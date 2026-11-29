@@ -122,11 +122,13 @@ Resources:
           const join = (parts) => parts.filter(Boolean).join('\n\n');
 
           // The head and the parts under MAX characters, the last part cut first.
+          // An empty part is left out, so it is never marked cut.
           const fit = (head, parts) => {
             const out = [...parts];
             for (let i = out.length - 1; i >= 0; i--) {
               const over = join([head, ...out]).length - MAX;
               if (over <= 0) break;
+              if (!out[i]) continue;
               const keep = out[i].length - over - CUT.length - 1;
               out[i] = keep > 0 ? `${out[i].slice(0, keep)} ${CUT}` : CUT;
             }
@@ -148,19 +150,21 @@ Resources:
           const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
           // Fires the hook: null once governor queued it, else what it answered.
+          // Signed once: a try again sends the same bytes, so the queue drops
+          // it as the same fire, and the tries end well inside the clock window.
           const send = async (text) => {
             const key = KEY.exec(env.HOOK_KEY || '');
             if (!key) return 'nothing, since the hook key is not v<version>.<hex> and no request was sent';
             const body = JSON.stringify({ text });
+            const t = Math.floor(Date.now() / 1000);
+            const hex = createHmac('sha256', key[2]).update(`${t}.${body}`).digest('hex');
+            const headers = { 'content-type': 'application/json', 'governor-signature': `v=${key[1]},t=${t},sha256=${hex}` };
             let answer;
             for (let i = 1; i <= TRIES; i++) {
               if (i > 1) await wait(2000 * i);
-              const t = Math.floor(Date.now() / 1000);
-              const hex = createHmac('sha256', key[2]).update(`${t}.${body}`).digest('hex');
               try {
                 const res = await fetch(env.HOOK_URL, {
-                  method: 'POST', body, signal: AbortSignal.timeout(10000),
-                  headers: { 'content-type': 'application/json', 'governor-signature': `v=${key[1]},t=${t},sha256=${hex}` },
+                  method: 'POST', body, headers, redirect: 'manual', signal: AbortSignal.timeout(10000),
                 });
                 if (res.status === 202) { log('info', 'alarm-hook-fired', { status: 202, tries: i }); return null; }
                 answer = String(res.status);

@@ -41,11 +41,11 @@ const ENV = {
 };
 
 type Answer = number | 'none';
-type Request = { url: string, method: string, headers: Record<string, string>, body: string, signal: unknown };
+type Request = { url: string, method: string, headers: Record<string, string>, body: string, signal: unknown, redirect?: string };
 type Log = { level: string, line: string };
 
 /** Runs the template's function once over `event`. Each request takes the next answer, then 202. */
-async function run(event: unknown, { env = {}, answers = [] }: { env?: Partial<typeof ENV>, answers?: Answer[] } = {}) {
+async function run(event: unknown, { env = {}, answers = [], tick = 0 }: { env?: Partial<typeof ENV>, answers?: Answer[], tick?: number } = {}) {
   const requests: Request[] = [];
   const published: Array<Record<string, unknown>> = [];
   const logs: Log[] = [];
@@ -65,7 +65,9 @@ async function run(event: unknown, { env = {}, answers = [] }: { env?: Partial<t
   };
   const record = (level: string) => (...args: unknown[]) => { logs.push({ level, line: args.map(String).join(' ') }); };
   const console = { log: record('info'), info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
-  class FixedDate extends Date { static override now() { return T * 1000; } }
+  // The clock moves `tick` seconds each time the code reads it.
+  let reads = 0;
+  class FixedDate extends Date { static override now() { return (T + tick * reads++) * 1000; } }
   const module = { exports: {} as { handler?: (event: unknown) => Promise<unknown> } };
   vm.runInNewContext(code(), {
     module, exports: module.exports, require, fetch, console, AbortSignal,
@@ -137,6 +139,14 @@ describe('the alarm hook: what it sends', () => {
     assert.match(text, /d\s*\[cut\]$/);
   });
 
+  test('an alarm with no description and a long reason marks one cut, in the reason, and none for the missing description', async () => {
+    const { requests } = await run(alarm({ NewStateReason: 'r'.repeat(3000), AlarmDescription: '' }));
+    const text = textOf(requests[0]);
+    assert.ok(text.length < 2000, `${text.length} characters`);
+    assert.equal(text.split('[cut]').length - 1, 1, text.slice(-40));
+    assert.match(text, /r \[cut\]$/);
+  });
+
   test('a change to OK or to insufficient data sends nothing and publishes nothing', async () => {
     for (const state of ['OK', 'INSUFFICIENT_DATA']) {
       const { requests, published } = await run(alarm({ NewStateValue: state, OldStateValue: 'ALARM' }));
@@ -185,6 +195,23 @@ describe('the alarm hook: what it does with each answer', () => {
       assert.equal(published[0]?.TopicArn, FALLBACK);
       assert.ok(String(published[0]?.Message).includes(answer === 'none' ? 'no answer' : String(answer)), String(published[0]?.Message));
     }
+  });
+
+  test('a try again resends the same signed bytes, so the queue drops it as one fire even as the clock moves', async () => {
+    const { requests } = await run(alarm(), { answers: ['none', 503, 202], tick: 7 });
+    assert.equal(requests.length, 3);
+    for (const request of requests.slice(1)) {
+      assert.equal(request.body, requests[0]?.body);
+      assert.equal(request.headers['governor-signature'], requests[0]?.headers['governor-signature']);
+    }
+  });
+
+  test('a redirect is not followed: it goes to the fallback topic at once, like any other refusal', async () => {
+    const { requests, published } = await run(alarm(), { answers: [307] });
+    assert.equal(requests[0]?.redirect, 'manual');
+    assert.equal(requests.length, 1);
+    assert.equal(published.length, 1);
+    assert.ok(String(published[0]?.Message).includes('307'));
   });
 
   test('an answer that clears on a later try publishes nothing', async () => {
