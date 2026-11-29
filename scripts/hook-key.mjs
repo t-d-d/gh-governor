@@ -92,6 +92,13 @@ export const parseArgs = (argv) => {
   if (values.version !== undefined && !/^[1-9][0-9]{0,8}$/.test(values.version)) throw new Error('--version is the hook\'s keyVersion, a positive whole number');
   if (values.env !== undefined && values.env.trim() === '') throw new Error('--env is the name of an environment of the repo');
   if (values.env !== undefined && values.repository) throw new Error('--env and --repository are refused together: --env saves to an environment of the repo, --repository to the repo itself');
+  const keyName = githubName('--key-name', values['key-name'] ?? DEFAULT_KEY_NAME);
+  const urlName = githubName('--url-name', values['url-name'] ?? DEFAULT_URL_NAME);
+  // GitHub matches a secret's name in any case, so the URL's secret would
+  // replace the key. A variable lives apart from secrets and may share it.
+  if (values['url-secret'] && keyName.toUpperCase() === urlName.toUpperCase()) {
+    throw new Error('--key-name and --url-name name one secret with --url-secret, so the URL would overwrite the key: give them different names');
+  }
   return {
     repo: /** @type {string} */ (values.repo),
     hook: /** @type {string} */ (values.hook),
@@ -101,8 +108,8 @@ export const parseArgs = (argv) => {
     ...(values.env === undefined ? {} : { env: values.env }),
     ...(values.repository ? { repository: /** @type {const} */ (true) } : {}),
     ...(values['url-secret'] ? { urlSecret: /** @type {const} */ (true) } : {}),
-    keyName: githubName('--key-name', values['key-name'] ?? DEFAULT_KEY_NAME),
-    urlName: githubName('--url-name', values['url-name'] ?? DEFAULT_URL_NAME),
+    keyName,
+    urlName,
   };
 };
 
@@ -238,6 +245,7 @@ export const run = (args, io) => {
     io.err(`The hook's URL: ${url}`);
     io.err('Save the key and the URL in the caller\'s environment:');
     for (const command of saveCommands(args, url)) io.err(`  ${command}`);
+    io.err('For a repo whose deploy uses no environment, leave out --env <environment> in both to save on the repo itself.');
     return;
   }
 

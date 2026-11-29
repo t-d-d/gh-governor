@@ -229,6 +229,7 @@ describe('scripts/hook-key.mjs', () => {
       assert.ok(err.includes(`gh variable set GOVERNOR_HOOK_URL --repo acme/factory --env <environment> --body ${URL_OPERATOR_PROD}`), err);
       assert.equal(err.includes(keyOf(1).slice(3)), false, 'the key is not on stderr');
       assert.equal(f.gh.some((c) => c.argv[0] !== 'api'), false, 'nothing is written');
+      assert.ok(err.includes('leave out --env <environment> in both to save on the repo itself'), err);
     });
 
     test('the printed secret command repeats the flags the run was given, and uses the names given', () => {
@@ -420,6 +421,16 @@ describe('scripts/hook-key.mjs', () => {
         () => run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository', '--url-secret']), f.io),
         /now holds the secret GOVERNOR_HOOK_KEY, but saving the secret GOVERNOR_HOOK_URL failed: .*Resource not accessible/,
       );
+    });
+
+    test('refuses one name for the key and the URL, in any case, since the URL secret would overwrite the key', () => {
+      for (const urlName of ['GOVERNOR_HOOK_KEY', 'governor_hook_key']) {
+        assert.throws(
+          () => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository', '--url-secret', '--url-name', urlName]),
+          (e: Error) => e.message.includes('--key-name') && e.message.includes('--url-name'),
+        );
+      }
+      assert.equal(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--url-name', 'GOVERNOR_HOOK_KEY']).urlName, 'GOVERNOR_HOOK_KEY', 'a variable may share the secret\'s name');
     });
 
     test('without --env or --repository, the printed URL command saves a secret', () => {

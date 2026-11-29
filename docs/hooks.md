@@ -59,7 +59,7 @@ The `prod` environment of `acme/factory` then holds the secret `GOVERNOR_HOOK_KE
 
 A repo whose deploy uses no GitHub environment takes `--repository` in place of `--env`. The script then saves the same secret and variable on the repo itself, and the key still never appears on screen. The two flags together are refused.
 
-A public repo's run logs are public, and they show a variable's value. A public repo adds `--url-secret`, which saves the URL as a secret named by `--url-name` in place of a variable. It works with `--env` and with `--repository`:
+A public repo's run logs are public, and they show a variable's value. A public repo adds `--url-secret`, which saves the URL as a secret named by `--url-name` in place of a variable. The caller's workflow then reads it from `secrets.`, not `vars.`. The key and the URL must have different names, since the second secret would replace the first. It works with `--env` and with `--repository`:
 
 ```bash
 node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --repository --url-secret
@@ -71,6 +71,8 @@ An owner who is not an admin of the repo leaves out `--env` and `--repository`. 
 (key="$(node scripts/hook-key.mjs --repo acme/factory --hook operator-prod)" && printf '%s' "$key" | gh secret set GOVERNOR_HOOK_KEY --repo acme/factory --env <environment>)
 gh variable set GOVERNOR_HOOK_URL --repo acme/factory --env <environment> --body <hook URL>
 ```
+
+For a repo whose deploy uses no environment, leave out `--env <environment>` in both, and they save on the repo itself.
 
 Rotating `governor/hook-secret` replaces every hook's key at once.
 
