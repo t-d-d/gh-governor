@@ -353,4 +353,82 @@ describe('scripts/hook-key.mjs', () => {
       assert.throws(() => run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--env', 'prod']), f.io), /holds the secret GOVERNOR_HOOK_KEY.*GOVERNOR_HOOK_URL failed/);
     });
   });
+
+  describe('with --repository', () => {
+    test('reads the flag, and refuses it beside --env, naming both', () => {
+      assert.equal(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository']).repository, true);
+      assert.throws(
+        () => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository', '--env', 'prod']),
+        (e: Error) => e.message.includes('--env') && e.message.includes('--repository'),
+      );
+    });
+
+    test('saves the key on stdin and the URL as a variable on the repo itself, and prints no key', () => {
+      const f = fakes({ pages: [] });
+      run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository']), f.io);
+      assert.deepEqual(f.gh.filter((c) => c.argv[0] !== 'api'), [
+        { argv: ['secret', 'set', 'GOVERNOR_HOOK_KEY', '--repo', 'acme/factory'], input: keyOf(1) },
+        { argv: ['variable', 'set', 'GOVERNOR_HOOK_URL', '--repo', 'acme/factory', '--body', URL_OPERATOR_PROD] },
+      ]);
+      assert.equal(f.gh.some((c) => c.argv.some((a) => a.includes('/environments'))), false, 'no environment is looked up');
+      for (const { argv } of f.gh) assert.equal(argv.some((a) => a.includes(keyOf(1).slice(3))), false, 'the key is in no argument list');
+      const said = [...f.out, ...f.err].join('\n');
+      assert.equal(said.includes(keyOf(1).slice(3)), false, 'the key is not printed');
+      for (const part of ['acme/factory', 'GOVERNOR_HOOK_KEY', 'GOVERNOR_HOOK_URL', URL_OPERATOR_PROD]) assert.ok(said.includes(part), part);
+      assert.equal(said.includes('environment'), false, said);
+    });
+
+    test('a variable write that fails after the secret saved says the secret is saved', () => {
+      const f = fakes({ failSet: 'variable' });
+      assert.throws(() => run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository']), f.io), /acme\/factory now holds the secret GOVERNOR_HOOK_KEY.*variable GOVERNOR_HOOK_URL failed/);
+    });
+  });
+
+  describe('with --url-secret', () => {
+    const urlSecret = (scope: string[]) => {
+      const f = fakes();
+      run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', ...scope, '--url-secret', '--url-name', 'ALARM_URL']), f.io);
+      return f;
+    };
+
+    test('saves the URL as a secret under --env, on stdin, and sets no variable', () => {
+      const f = urlSecret(['--env', 'prod']);
+      assert.deepEqual(f.gh.filter((c) => c.argv[0] !== 'api'), [
+        { argv: ['secret', 'set', 'GOVERNOR_HOOK_KEY', '--repo', 'acme/factory', '--env', 'prod'], input: keyOf(1) },
+        { argv: ['secret', 'set', 'ALARM_URL', '--repo', 'acme/factory', '--env', 'prod'], input: URL_OPERATOR_PROD },
+      ]);
+      assert.ok(f.out.join('\n').includes('secret ALARM_URL'), f.out.join('\n'));
+    });
+
+    test('saves the URL as a secret under --repository, and sets no variable', () => {
+      const f = urlSecret(['--repository']);
+      assert.deepEqual(f.gh.filter((c) => c.argv[0] !== 'api'), [
+        { argv: ['secret', 'set', 'GOVERNOR_HOOK_KEY', '--repo', 'acme/factory'], input: keyOf(1) },
+        { argv: ['secret', 'set', 'ALARM_URL', '--repo', 'acme/factory'], input: URL_OPERATOR_PROD },
+      ]);
+    });
+
+    test('a URL secret write that fails after the key saved says which was saved and which was not', () => {
+      let calls = 0;
+      const f = fakes();
+      const gh = f.io.gh;
+      f.io.gh = (argv: string[], input?: string) => {
+        if (argv[0] === 'secret' && (calls += 1) === 2) throw new Error('HTTP 403: Resource not accessible by integration');
+        return gh(argv, input);
+      };
+      assert.throws(
+        () => run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--repository', '--url-secret']), f.io),
+        /now holds the secret GOVERNOR_HOOK_KEY, but saving the secret GOVERNOR_HOOK_URL failed: .*Resource not accessible/,
+      );
+    });
+
+    test('without --env or --repository, the printed URL command saves a secret', () => {
+      const f = fakes();
+      run(parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--url-secret']), f.io);
+      assert.deepEqual(f.out, [keyOf(1)]);
+      const err = f.err.join('\n');
+      assert.ok(err.includes(`gh secret set GOVERNOR_HOOK_URL --repo acme/factory --env <environment> --body ${URL_OPERATOR_PROD}`), err);
+      assert.equal(err.includes('gh variable set'), false, err);
+    });
+  });
 });
