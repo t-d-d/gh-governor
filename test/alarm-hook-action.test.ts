@@ -30,6 +30,7 @@ const action = () => yaml.load(readFileSync(join(DIR, 'action.yml'), 'utf8')) as
 const TOPIC = 'arn:aws:sns:us-east-1:123456789012:acme-alerts';
 const FALLBACK = 'arn:aws:sns:us-east-1:123456789012:acme-alerts-email';
 const URL = 'https://receiver.example/hooks/acme/factory/operator-prod';
+const EMAIL = 'ops@example.com';
 const KEY = 'v1.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 const INPUTS = {
@@ -38,6 +39,7 @@ const INPUTS = {
   HOOK_KEY: KEY,
   LABEL: 'prod',
   FALLBACK_TOPIC_ARN: FALLBACK,
+  FALLBACK_EMAIL: '',
   STACK_NAME: 'alarm-hook',
 };
 
@@ -104,14 +106,16 @@ function flags(call: string[]): Record<string, string[]> {
   return out;
 }
 
-describe('fitness: the alarm hook action masks the URL and the key before any other step (public-repo.md)', () => {
-  test('its first step masks the URL and the key, read from its inputs through env', () => {
+describe('fitness: the alarm hook action masks the URL, the key and the address before any other step (public-repo.md)', () => {
+  test('its first step masks the URL, the key and the address, read from its inputs through env', () => {
     const [first, ...rest] = action().runs.steps;
     assert.ok(first, 'the action has a first step');
     assert.equal(first.env?.HOOK_URL, '${{ inputs.hook-url }}');
     assert.equal(first.env?.HOOK_KEY, '${{ inputs.hook-key }}');
     assert.match(first.run ?? '', /::add-mask::\$HOOK_URL/);
     assert.match(first.run ?? '', /::add-mask::\$HOOK_KEY/);
+    assert.equal(first.env?.FALLBACK_EMAIL, '${{ inputs.fallback-email }}');
+    assert.match(first.run ?? '', /::add-mask::\$FALLBACK_EMAIL/);
     for (const step of rest) assert.doesNotMatch(step.run ?? '', /add-mask/, 'only the first step masks');
   });
 
@@ -119,8 +123,8 @@ describe('fitness: the alarm hook action masks the URL and the key before any ot
     const first = action().runs.steps[0]!;
     const out = (env: Record<string, string>) =>
       spawnSync('bash', ['-c', first.run ?? ''], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } }).stdout;
-    assert.equal(out({ HOOK_URL: URL, HOOK_KEY: KEY }), `::add-mask::${URL}\n::add-mask::${KEY}\n`);
-    assert.equal(out({ HOOK_URL: '', HOOK_KEY: '' }), '');
+    assert.equal(out({ HOOK_URL: URL, HOOK_KEY: KEY, FALLBACK_EMAIL: EMAIL }), `::add-mask::${URL}\n::add-mask::${KEY}\n::add-mask::${EMAIL}\n`);
+    assert.equal(out({ HOOK_URL: '', HOOK_KEY: '', FALLBACK_EMAIL: '' }), '');
   });
 
   test('no input appears inside a run block as an expression', () => {
@@ -132,11 +136,13 @@ describe('the alarm hook action', () => {
   test('is a composite action with the inputs the template takes', () => {
     const a = action();
     assert.equal(a.runs.using, 'composite');
-    assert.deepEqual(Object.keys(a.inputs).sort(), ['fallback-topic-arn', 'hook-key', 'hook-url', 'label', 'stack-name', 'topic-arn']);
+    assert.deepEqual(Object.keys(a.inputs).sort(), ['fallback-email', 'fallback-topic-arn', 'hook-key', 'hook-url', 'label', 'stack-name', 'topic-arn']);
     assert.equal(a.inputs['topic-arn']?.required, true);
     assert.equal(a.inputs.label?.required, true);
     assert.equal(a.inputs['stack-name']?.default, 'alarm-hook');
     assert.notEqual(a.inputs['fallback-topic-arn']?.required, true);
+    assert.notEqual(a.inputs['fallback-email']?.required, true);
+    assert.equal(a.inputs['fallback-email']?.default, '');
   });
 
   test('its apply step hands every input to the script through env', () => {
@@ -149,6 +155,7 @@ describe('the alarm hook action', () => {
       HOOK_KEY: '${{ inputs.hook-key }}',
       LABEL: '${{ inputs.label }}',
       FALLBACK_TOPIC_ARN: '${{ inputs.fallback-topic-arn }}',
+      FALLBACK_EMAIL: '${{ inputs.fallback-email }}',
       STACK_NAME: '${{ inputs.stack-name }}',
     });
   });
@@ -181,7 +188,23 @@ describe('the alarm hook action', () => {
       { ParameterKey: 'HookKey', ParameterValue: KEY },
       { ParameterKey: 'Label', ParameterValue: 'prod' },
       { ParameterKey: 'FallbackTopicArn', ParameterValue: FALLBACK },
+      { ParameterKey: 'FallbackEmail', ParameterValue: '' },
     ]);
+  });
+
+  test('with an address, it passes it as FallbackEmail, and in no argument', () => {
+    const r = run({ ...INPUTS, FALLBACK_TOPIC_ARN: '', FALLBACK_EMAIL: EMAIL });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.params?.find((p) => p.ParameterKey === 'FallbackEmail'), { ParameterKey: 'FallbackEmail', ParameterValue: EMAIL });
+    for (const arg of r.calls[0]!) assert.ok(!arg.includes(EMAIL), `the address is in ${arg}`);
+  });
+
+  // An address removed from the caller is removed from the stack, which then
+  // drops the topic and the subscription it made for it.
+  test('with no address, it passes FallbackEmail empty, so a stack that had one drops it', () => {
+    const r = run({ ...INPUTS, FALLBACK_EMAIL: '' });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.params?.find((p) => p.ParameterKey === 'FallbackEmail'), { ParameterKey: 'FallbackEmail', ParameterValue: '' });
   });
 
   test('the stack takes the name it is given', () => {
