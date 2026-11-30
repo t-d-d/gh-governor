@@ -269,8 +269,13 @@ function* nodes(value: Json): Generator<Json> {
   else if (value !== null && typeof value === 'object') for (const v of Object.values(value)) yield* nodes(v);
 }
 
-/** The template under one set of parameter values, its conditions and `Fn::If`s resolved. */
-function resolved(params: Record<string, string>): Record<string, any> {
+/**
+ * The template under one set of parameter values, its conditions and
+ * `Fn::If`s resolved, and each resource and output whose condition is false
+ * left out. An optional parameter not named is empty, its default.
+ */
+function resolved(given: Record<string, string>): Record<string, any> {
+  const params: Record<string, string> = { FallbackTopicArn: '', FallbackEmail: '', ...given };
   const tpl = template() as Record<string, any>;
   const noValue = (v: Json) => v !== null && typeof v === 'object' && (v as Record<string, Json>).Ref === 'AWS::NoValue';
   const value = (node: Json): Json => {
@@ -280,6 +285,8 @@ function resolved(params: Record<string, string>): Record<string, any> {
     if ('Ref' in o && typeof o.Ref === 'string' && o.Ref in params) return params[o.Ref];
     if ('Fn::Equals' in o) { const [a, b] = value(o['Fn::Equals']) as Json[]; return a === b; }
     if ('Fn::Not' in o) return !(value(o['Fn::Not']) as Json[])[0];
+    if ('Fn::And' in o) return (value(o['Fn::And']) as Json[]).every(Boolean);
+    if ('Fn::Or' in o) return (value(o['Fn::Or']) as Json[]).some(Boolean);
     if ('Condition' in o && Object.keys(o).length === 1) return value(tpl.Conditions[o.Condition as string]);
     if ('Fn::If' in o) {
       const [name, yes, no] = o['Fn::If'] as [string, Json, Json];
@@ -287,7 +294,33 @@ function resolved(params: Record<string, string>): Record<string, any> {
     }
     return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, value(v)]).filter(([, v]) => !noValue(v)));
   };
-  return value(tpl) as Record<string, any>;
+  const out = value(tpl) as Record<string, any>;
+  for (const section of ['Resources', 'Outputs']) {
+    const kept = Object.entries((tpl[section] ?? {}) as Record<string, { Condition?: string }>)
+      .filter(([, r]) => r.Condition === undefined || value(tpl.Conditions[r.Condition]))
+      .map(([id]) => [id, out[section][id]]);
+    out[section] = Object.fromEntries(kept);
+  }
+  return out;
+}
+
+/** Whether every assertion of the template's rule `name` holds for `params`. */
+function ruleHolds(name: string, params: Record<string, string>): boolean {
+  const rule = (template() as Record<string, any>).Rules?.[name];
+  assert.ok(rule, `the template has the rule ${name}`);
+  const value = (node: Json): Json => {
+    if (Array.isArray(node)) return node.map(value);
+    if (node === null || typeof node !== 'object') return node;
+    const o = node as Record<string, Json>;
+    if ('Ref' in o) { assert.ok(String(o.Ref) in params, `Ref ${o.Ref}`); return params[String(o.Ref)]!; }
+    if ('Fn::Equals' in o) { const [a, b] = value(o['Fn::Equals']) as Json[]; return a === b; }
+    if ('Fn::Not' in o) return !(value(o['Fn::Not']) as Json[])[0];
+    if ('Fn::And' in o) return (value(o['Fn::And']) as Json[]).every(Boolean);
+    if ('Fn::Or' in o) return (value(o['Fn::Or']) as Json[]).some(Boolean);
+    throw new Error(`the rule uses ${Object.keys(o).join(', ')}, which this reader does not know`);
+  };
+  if (rule.RuleCondition !== undefined && !value(rule.RuleCondition)) return true;
+  return (rule.Assertions as Array<{ Assert: Json }>).every((a) => value(a.Assert) === true);
 }
 
 const statementsOf = (tpl: Record<string, any>) => (tpl.Resources.Role.Properties.Policies ?? [])
@@ -307,7 +340,8 @@ describe('the alarm hook: the template', () => {
       if (typeof o.Ref === 'string') assert.ok(params.has(o.Ref) || resources.has(o.Ref) || PSEUDO.has(o.Ref), `Ref ${o.Ref}`);
       if (Array.isArray(o['Fn::GetAtt'])) assert.ok(resources.has(String(o['Fn::GetAtt'][0])), `GetAtt ${o['Fn::GetAtt']}`);
       if (Array.isArray(o['Fn::If'])) assert.ok(conditions.has(String(o['Fn::If'][0])), `If ${o['Fn::If'][0]}`);
-      for (const key of Object.keys(o)) if (key.startsWith('Fn::')) assert.ok(['Fn::GetAtt', 'Fn::If', 'Fn::Not', 'Fn::Equals', 'Fn::Sub'].includes(key), key);
+      if (typeof o.Condition === 'string') assert.ok(conditions.has(o.Condition), `Condition ${o.Condition}`);
+      for (const key of Object.keys(o)) if (key.startsWith('Fn::')) assert.ok(['Fn::GetAtt', 'Fn::If', 'Fn::Not', 'Fn::Equals', 'Fn::And', 'Fn::Or', 'Fn::Sub'].includes(key), key);
     }
     for (const [id, r] of Object.entries(tpl.Resources as Record<string, { Type: string }>)) assert.match(r.Type, /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/, id);
     // A short-form tag would stop the plain YAML read every file under
@@ -315,11 +349,16 @@ describe('the alarm hook: the template', () => {
     assert.doesNotMatch(readFileSync(resolve(REPO_ROOT, PATH), 'utf8'), /^[^#\n]*:\s*!\w/m);
   });
 
-  test('its parameters: the topic, the hook\'s URL, the key as NoEcho, a label and an optional fallback topic', () => {
+  test('its parameters: the topic, the hook\'s URL, the key as NoEcho, a label, an optional fallback topic and an optional address as NoEcho', () => {
     const p = template().Parameters ?? {};
-    assert.deepEqual(Object.keys(p).sort(), ['FallbackTopicArn', 'HookKey', 'HookUrl', 'Label', 'TopicArn']);
+    assert.deepEqual(Object.keys(p).sort(), ['FallbackEmail', 'FallbackTopicArn', 'HookKey', 'HookUrl', 'Label', 'TopicArn']);
     assert.equal((p.HookKey as { NoEcho?: unknown }).NoEcho, true);
+    assert.equal((p.FallbackEmail as { NoEcho?: unknown }).NoEcho, true);
     assert.equal(p.FallbackTopicArn?.Default, '');
+    assert.equal(p.FallbackEmail?.Default, '');
+    const pattern = new RegExp(String((p.FallbackEmail as { AllowedPattern?: string }).AllowedPattern));
+    for (const ok of ['', 'ops@example.com']) assert.match(ok, pattern, ok);
+    for (const bad of ['ops', 'ops@', '@example.com', 'ops@example.com other@example.com']) assert.doesNotMatch(bad, pattern, bad);
     for (const name of ['TopicArn', 'HookUrl', 'HookKey', 'Label']) assert.equal(p[name]?.Default, undefined, name);
   });
 
@@ -329,7 +368,7 @@ describe('the alarm hook: the template', () => {
   });
 
   test('it holds the function, its role, its log group with a retention, its subscription and SNS\'s permission to invoke it', () => {
-    const tpl = resolved({ TopicArn: 'topic', FallbackTopicArn: '' });
+    const tpl = resolved({ TopicArn: 'topic' });
     const types = Object.fromEntries(Object.entries(tpl.Resources as Record<string, { Type: string }>).map(([id, r]) => [id, r.Type]));
     assert.deepEqual(types, {
       Function: 'AWS::Lambda::Function',
@@ -358,10 +397,11 @@ describe('the alarm hook: the template', () => {
       LABEL: { Ref: 'Label' },
       FALLBACK_TOPIC_ARN: '',
     });
+    assert.deepEqual(tpl.Outputs, {});
   });
 
   test('with no fallback topic the role may publish nowhere; with one it may publish there alone, and it is the failure destination', () => {
-    const without = resolved({ TopicArn: 'topic', FallbackTopicArn: '' });
+    const without = resolved({ TopicArn: 'topic' });
     assert.ok(!actionsOf(without).some((a: string) => a.startsWith('sns:')), JSON.stringify(actionsOf(without)));
     assert.equal(without.Resources.InvokeConfig.Properties.DestinationConfig, undefined);
     assert.equal(without.Resources.Function.Properties.Environment.Variables.FALLBACK_TOPIC_ARN, '');
@@ -374,6 +414,57 @@ describe('the alarm hook: the template', () => {
 
     for (const tpl of [without, withTopic]) {
       for (const a of actionsOf(tpl)) assert.ok(a === 'sns:Publish' || a.startsWith('logs:'), a);
+      const types = Object.values(tpl.Resources as Record<string, { Type: string, Properties: Record<string, Json> }>);
+      assert.ok(!types.some((r) => r.Type === 'AWS::SNS::Topic'), 'the stack makes no topic');
+      assert.ok(!types.some((r) => r.Type === 'AWS::SNS::Subscription' && r.Properties.Protocol === 'email'), 'the stack makes no email subscription');
+      assert.deepEqual(tpl.Outputs, {});
+    }
+  });
+
+  test('with an address, the stack makes a topic and an email subscription to it; the role may publish there alone, and it is the failure destination', () => {
+    const tpl = resolved({ TopicArn: 'topic', FallbackEmail: 'ops@example.com' });
+    const r = tpl.Resources as Record<string, { Type: string, Properties: Record<string, any> }>;
+    const topics = Object.entries(r).filter(([, x]) => x.Type === 'AWS::SNS::Topic');
+    assert.equal(topics.length, 1, 'one topic');
+    const [topicId] = topics[0]!;
+    const ref = { Ref: topicId };
+    const emails = Object.values(r).filter((x) => x.Type === 'AWS::SNS::Subscription' && x.Properties.Protocol === 'email');
+    assert.equal(emails.length, 1, 'one email subscription');
+    assert.deepEqual(emails[0]!.Properties, { Protocol: 'email', TopicArn: ref, Endpoint: 'ops@example.com' });
+
+    const publish = statementsOf(tpl).filter((s: { Action: string | string[] }) => [s.Action].flat().some((a) => a.startsWith('sns:')));
+    assert.deepEqual(publish.map((s: { Action: Json, Resource: Json }) => [s.Action, s.Resource]), [['sns:Publish', ref]]);
+    assert.deepEqual(r.InvokeConfig!.Properties.DestinationConfig, { OnFailure: { Destination: ref } });
+    assert.deepEqual(r.Function!.Properties.Environment.Variables.FALLBACK_TOPIC_ARN, ref);
+    for (const a of actionsOf(tpl)) assert.ok(a === 'sns:Publish' || a.startsWith('logs:'), a);
+
+    // The stack outputs the topic it made, and only that.
+    assert.deepEqual(Object.values(tpl.Outputs).map((o: any) => o.Value), [ref]);
+  });
+
+  test('with an address, the function publishes its fallback message to the topic the stack made', async () => {
+    const tpl = resolved({ TopicArn: 'topic', FallbackEmail: 'ops@example.com' });
+    const made = `arn:aws:sns:us-east-1:${ACCOUNT_ID_PLACEHOLDER}:alarm-hook-FallbackTopic-ABC123`;
+    const variable = tpl.Resources.Function.Properties.Environment.Variables.FALLBACK_TOPIC_ARN as { Ref: string };
+    assert.equal(tpl.Resources[variable.Ref]?.Type, 'AWS::SNS::Topic', 'the function reads the topic the stack made');
+    const { published } = await run(alarm(), { env: { FALLBACK_TOPIC_ARN: made }, answers: [401] });
+    assert.equal(published.length, 1);
+    assert.equal(published[0]?.TopicArn, made);
+  });
+
+  test('applying the stack with both an address and a fallback topic is refused by a rule that names both', () => {
+    const rules = (template() as Record<string, any>).Rules ?? {};
+    const refusing = Object.keys(rules).filter((name) => !ruleHolds(name, { FallbackEmail: 'ops@example.com', FallbackTopicArn: 'fallback' }));
+    assert.equal(refusing.length, 1, 'one rule refuses both');
+    const name = refusing[0]!;
+    for (const params of [
+      { FallbackEmail: '', FallbackTopicArn: '' },
+      { FallbackEmail: 'ops@example.com', FallbackTopicArn: '' },
+      { FallbackEmail: '', FallbackTopicArn: 'fallback' },
+    ]) assert.ok(ruleHolds(name, params), JSON.stringify(params));
+    for (const a of rules[name].Assertions as Array<{ AssertDescription?: string }>) {
+      assert.match(a.AssertDescription ?? '', /FallbackEmail/);
+      assert.match(a.AssertDescription ?? '', /FallbackTopicArn/);
     }
   });
 });
@@ -381,7 +472,7 @@ describe('the alarm hook: the template', () => {
 describe('the alarm hook: the docs', () => {
   test('docs/hooks.md describes the template, its parameters, the answers and the two shapes', () => {
     const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
-    for (const part of [PATH, 'TopicArn', 'HookUrl', 'HookKey', 'Label', 'FallbackTopicArn', 'aws cloudformation deploy', 'Email and hook for every alarm', 'Email only when the hook fails']) {
+    for (const part of [PATH, 'TopicArn', 'HookUrl', 'HookKey', 'Label', 'FallbackTopicArn', 'FallbackEmail', 'fallback-email', 'aws cloudformation deploy', 'Email and hook for every alarm', 'Email only when the hook fails']) {
       assert.ok(doc.includes(part), part);
     }
   });

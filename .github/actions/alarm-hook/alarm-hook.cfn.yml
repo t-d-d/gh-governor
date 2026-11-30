@@ -1,8 +1,9 @@
 # The alarm hook: a function that takes the notifications of an SNS topic
 # and fires a repo's governor hook with each alarm, signed with the hook's
 # key as docs/hooks.md says. An alarm governor does not accept goes to an
-# optional fallback topic. docs/hooks.md ("A caller on AWS") says how to
-# apply it.
+# optional fallback topic: one the caller names, or one the stack makes with
+# an email subscription for an address the caller gives. docs/hooks.md ("A
+# caller on AWS") says how to apply it.
 #
 # The function's code is inline, so this file is the whole caller. The
 # function tries a request three times itself, so AWS does not try the
@@ -38,15 +39,61 @@ Parameters:
     Default: ''
     Description: Optional. The ARN of an SNS topic that takes each alarm governor did not accept.
     AllowedPattern: '^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]+)?$'
+  FallbackEmail:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional. An address the stack subscribes to a fallback topic of its own, which takes each alarm governor did not accept.
+    AllowedPattern: '^([^@\s]+@[^@\s]+)?$'
+
+# A fallback topic is named or made, not both: the function has one.
+Rules:
+  OneFallback:
+    Assertions:
+      - Assert:
+          Fn::Or:
+            - Fn::Equals:
+                - Ref: FallbackEmail
+                - ''
+            - Fn::Equals:
+                - Ref: FallbackTopicArn
+                - ''
+        AssertDescription: Give FallbackEmail or FallbackTopicArn, not both.
 
 Conditions:
-  HasFallback:
+  MakesFallback:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: FallbackEmail
+          - ''
+  NamesFallback:
     Fn::Not:
       - Fn::Equals:
           - Ref: FallbackTopicArn
           - ''
+  HasFallback:
+    Fn::Or:
+      - Condition: MakesFallback
+      - Condition: NamesFallback
 
 Resources:
+  # Made only for an address. AWS emails it a link to confirm, and delivers
+  # nothing until it is followed. Without the address the next apply removes
+  # both.
+  FallbackTopic:
+    Type: AWS::SNS::Topic
+    Condition: MakesFallback
+
+  FallbackSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: MakesFallback
+    Properties:
+      Protocol: email
+      TopicArn:
+        Ref: FallbackTopic
+      Endpoint:
+        Ref: FallbackEmail
+
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -82,7 +129,10 @@ Resources:
                   - Effect: Allow
                     Action: sns:Publish
                     Resource:
-                      Ref: FallbackTopicArn
+                      Fn::If:
+                        - MakesFallback
+                        - Ref: FallbackTopic
+                        - Ref: FallbackTopicArn
             - Ref: AWS::NoValue
 
   Function:
@@ -108,7 +158,10 @@ Resources:
           LABEL:
             Ref: Label
           FALLBACK_TOPIC_ARN:
-            Ref: FallbackTopicArn
+            Fn::If:
+              - MakesFallback
+              - Ref: FallbackTopic
+              - Ref: FallbackTopicArn
       Code:
         ZipFile: |
           const { createHmac } = require('node:crypto');
@@ -207,7 +260,10 @@ Resources:
           - HasFallback
           - OnFailure:
               Destination:
-                Ref: FallbackTopicArn
+                Fn::If:
+                  - MakesFallback
+                  - Ref: FallbackTopic
+                  - Ref: FallbackTopicArn
           - Ref: AWS::NoValue
 
   InvokePermission:
@@ -228,3 +284,10 @@ Resources:
         Ref: TopicArn
       Endpoint:
         Fn::GetAtt: [Function, Arn]
+
+Outputs:
+  FallbackTopicArn:
+    Condition: MakesFallback
+    Description: The fallback topic the stack made for FallbackEmail.
+    Value:
+      Ref: FallbackTopic

@@ -4,8 +4,8 @@
 # to aws in a file only this user may read, under the runner's temporary
 # folder, so the key is in no command's arguments. The file is removed
 # whether the apply passes or fails. Every parameter is passed, an empty
-# FallbackTopicArn too: deploy keeps a stack's previous value for one it is
-# not given, so a fallback topic the caller removed would stay.
+# FallbackTopicArn or FallbackEmail too: deploy keeps a stack's previous
+# value for one it is not given, so a fallback the caller removed would stay.
 set -euo pipefail
 
 if [ -z "${HOOK_URL:-}" ] || [ -z "${HOOK_KEY:-}" ]; then
@@ -20,7 +20,8 @@ trap 'rm -f "$params"' EXIT
 python3 -I -c '
 import json, os, sys
 names = [("TopicArn", "TOPIC_ARN"), ("HookUrl", "HOOK_URL"), ("HookKey", "HOOK_KEY"),
-         ("Label", "LABEL"), ("FallbackTopicArn", "FALLBACK_TOPIC_ARN")]
+         ("Label", "LABEL"), ("FallbackTopicArn", "FALLBACK_TOPIC_ARN"),
+         ("FallbackEmail", "FALLBACK_EMAIL")]
 params = [{"ParameterKey": key, "ParameterValue": os.environ.get(env, "")} for key, env in names]
 with open(sys.argv[1], "w") as f:
     json.dump(params, f)

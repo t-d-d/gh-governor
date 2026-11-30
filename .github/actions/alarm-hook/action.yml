@@ -4,9 +4,11 @@
 # what the stack does and the permissions the caller's role needs.
 #
 # A public repo's run log is public, and Actions masks only a secret's exact
-# string, so the first step masks the hook's URL and key before any line of
-# the action's own. The runner prints the caller's inputs and this step's env
-# before the mask, so a caller passes both straight from secrets. Inputs reach the shell through env, never written into a script. The
+# string, so the first step masks the hook's URL and key, and the fallback
+# address, before any line of the action's own. The runner prints the
+# caller's inputs and this step's env before the mask, so a caller passes
+# each straight from a secret. Inputs reach the shell through env, never
+# written into a script. The
 # script passes the parameters to aws in a file, so the key is in no
 # command's arguments.
 name: Alarm hook
@@ -34,6 +36,10 @@ inputs:
     description: Optional. The ARN of an SNS topic that takes each alarm governor did not accept.
     required: false
     default: ''
+  fallback-email:
+    description: Optional. An address the stack subscribes to a fallback topic it makes. Pass it from a secret. Not with fallback-topic-arn.
+    required: false
+    default: ''
   stack-name:
     description: The stack's name.
     required: false
@@ -42,14 +48,16 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Mask the hook's URL and key
+    - name: Mask the hook's URL and key and the fallback address
       shell: bash
       env:
         HOOK_URL: ${{ inputs.hook-url }}
         HOOK_KEY: ${{ inputs.hook-key }}
+        FALLBACK_EMAIL: ${{ inputs.fallback-email }}
       run: |
         if [ -n "$HOOK_URL" ]; then echo "::add-mask::$HOOK_URL"; fi
         if [ -n "$HOOK_KEY" ]; then echo "::add-mask::$HOOK_KEY"; fi
+        if [ -n "$FALLBACK_EMAIL" ]; then echo "::add-mask::$FALLBACK_EMAIL"; fi
 
     - name: Apply the alarm hook's stack
       shell: bash
@@ -59,5 +67,6 @@ runs:
         HOOK_KEY: ${{ inputs.hook-key }}
         LABEL: ${{ inputs.label }}
         FALLBACK_TOPIC_ARN: ${{ inputs.fallback-topic-arn }}
+        FALLBACK_EMAIL: ${{ inputs.fallback-email }}
         STACK_NAME: ${{ inputs.stack-name }}
       run: bash "$GITHUB_ACTION_PATH/apply.sh"
