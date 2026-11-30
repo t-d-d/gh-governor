@@ -44,7 +44,9 @@ function newer(a: [number, number, number], b: [number, number, number]): boolea
 /**
  * What is wrong with the action's version in the tree at `cwd`, against the
  * action as it is on `main`. A file under the action's folder that differs
- * from main needs a version newer than main's. None means the version is
+ * from main needs a version newer than main's, and the version is never
+ * lower than main's, since Dependabot would never move a pin to a lower
+ * tag. None means the version is
  * well formed and every change is released. A clone without `main` is a
  * problem, never a pass.
  */
@@ -68,9 +70,12 @@ export function releaseProblems(cwd: string, main = 'origin/main'): string[] {
   if (diff.status !== 0 || untracked.status !== 0) return [`git could not compare ${ACTION_DIR} with ${main}`];
   const changed = [...diff.stdout.split('\n'), ...untracked.stdout.split('\n')]
     .filter((path) => path !== '' && path !== VERSION_FILE);
-  if (changed.length === 0) return [];
   const shown = git(cwd, 'show', `${main}:${VERSION_FILE}`);
   const theirs = shown.status === 0 ? parse(shown.stdout.trim()) : undefined;
+  if (theirs !== undefined && newer(theirs, ours)) {
+    return [`${VERSION_FILE} holds ${version}, lower than ${shown.stdout.trim()} on ${main}: a version never goes back`];
+  }
+  if (changed.length === 0) return [];
   if (theirs === undefined || newer(ours, theirs)) return [];
   return [`${changed.join(', ')} changed from ${main}, so ${VERSION_FILE} needs a version newer than ${shown.stdout.trim()}, not ${version}`];
 }
@@ -151,6 +156,13 @@ describe('every change to the alarm hook action carries a new version', () => {
     }
   });
 
+  test('a version lower than main\'s fails, even with nothing else changed', () => {
+    withRepo('1.1.0', (dir) => {
+      write(dir, VERSION_FILE, '1.0.9\n');
+      assert.match(releaseProblems(dir)[0] as string, /lower than/);
+    });
+  });
+
   test('a change to the docs alone needs no version', () => {
     withRepo('1.0.0', (dir) => {
       write(dir, 'docs/hooks.md', '# Hooks, changed\n');
@@ -187,7 +199,7 @@ describe('every change to the alarm hook action carries a new version', () => {
   });
 });
 
-type Job = { 'runs-on'?: unknown, permissions?: unknown, steps?: { name?: string, run?: string, uses?: string, with?: Record<string, unknown> }[] };
+type Job = { 'runs-on'?: unknown, uses?: string, needs?: unknown, permissions?: unknown, steps?: { name?: string, run?: string, uses?: string, with?: Record<string, unknown> }[] };
 
 const workflow = () => loadWorkflow(WORKFLOW).workflow as { on?: any, permissions?: unknown, jobs: Record<string, Job> };
 
@@ -202,9 +214,11 @@ function tagStep(): string {
 /**
  * Runs the workflow's tag step in a clone of a bare repo that stands in for
  * GitHub, at its newest commit, with `tags` already on the bare repo at its
- * first commit. Returns the step's exit code and the bare repo's tags.
+ * first commit. With `changeAction`, the newest commit also changes a file
+ * under the action beside VERSION. Returns the step's exit code and the
+ * bare repo's tags.
  */
-function runTagStep(version: string, tags: string[]): { status: number | null, output: string, tags: Record<string, string>, head: string, first: string } {
+function runTagStep(version: string, tags: string[], changeAction = false): { status: number | null, output: string, tags: Record<string, string>, head: string, first: string } {
   const root = mkdtempSync(join(tmpdir(), 'alarm-hook-tag-'));
   try {
     const origin = join(root, 'origin.git');
@@ -214,11 +228,13 @@ function runTagStep(version: string, tags: string[]): { status: number | null, o
     for (const [k, v] of [['user.email', 'test@example.com'], ['user.name', 'test'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]) git(work, 'config', k as string, v as string);
     mkdirSync(join(work, ACTION_DIR), { recursive: true });
     write(work, VERSION_FILE, '0.9.0\n');
+    write(work, `${ACTION_DIR}/action.yml`, 'name: Alarm hook\n');
     git(work, 'add', '.');
     git(work, 'commit', '--quiet', '-m', 'first');
     const first = git(work, 'rev-parse', 'HEAD').stdout.trim();
     for (const tag of tags) git(work, 'tag', tag);
     write(work, VERSION_FILE, `${version}\n`);
+    if (changeAction) write(work, `${ACTION_DIR}/action.yml`, 'name: Alarm hook, changed\n');
     git(work, 'commit', '--quiet', '-am', 'second');
     const head = git(work, 'rev-parse', 'HEAD').stdout.trim();
     git(work, 'remote', 'add', 'origin', origin);
@@ -247,7 +263,19 @@ describe('a push to main tags the action\'s version once, and never moves a tag'
     assert.deepEqual(w.permissions, { contents: 'write' });
     for (const [id, job] of Object.entries(w.jobs)) {
       assert.ok(job.permissions === undefined || JSON.stringify(job.permissions) === JSON.stringify({ contents: 'write' }), `job ${id} widens its permissions`);
+      if (job.uses !== undefined) continue;
       assert.match(String(job['runs-on']), /^ubuntu-\d/, `job ${id} runs on GitHub's runners`);
+    }
+  });
+
+  test('it tags only after the gate passes on the pushed commit', () => {
+    const jobs = workflow().jobs;
+    const gates = Object.entries(jobs).filter(([, job]) => job.uses === './.github/workflows/gate.yml').map(([id]) => id);
+    assert.equal(gates.length, 1, 'one job calls the gate');
+    for (const [id, job] of Object.entries(jobs)) {
+      if (!(job.steps ?? []).some((s) => typeof s.run === 'string')) continue;
+      const needs = [job.needs].flat();
+      assert.ok(needs.includes(gates[0]), `job ${id} needs the gate`);
     }
   });
 
@@ -260,6 +288,13 @@ describe('a push to main tags the action\'s version once, and never moves a tag'
   test('where v<version> already has a tag, it pushes nothing and moves nothing', () => {
     const r = runTagStep('1.0.0', ['v1.0.0']);
     assert.equal(r.status, 0, r.output);
+    assert.deepEqual(r.tags, { 'v1.0.0': r.first });
+  });
+
+  test('where v<version> has a tag on another tree of the action, it fails and moves nothing', () => {
+    const r = runTagStep('1.0.0', ['v1.0.0'], true);
+    assert.notEqual(r.status, 0);
+    assert.match(r.output, /differs from v1\.0\.0/);
     assert.deepEqual(r.tags, { 'v1.0.0': r.first });
   });
 

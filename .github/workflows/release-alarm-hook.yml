@@ -10,7 +10,16 @@
 # naming the commit it was taken from.
 #
 # It runs on every push to main, not only one that touches the action, so a
-# run that failed to push its tag is made good by the next merge.
+# run that failed to push its tag is made good by the next merge. Like the
+# stack deploy, it calls the gate first: a tag reaches every served repo
+# that pins the action, so a red main tags nothing.
+#
+# A pull request's gate compares the action with main as it was when the
+# check ran, and on main the gate compares main with itself. So a change
+# merged on a stale check can reach main with the version already tagged.
+# Where v<version> has a tag and the action, VERSION aside, differs from
+# the tagged commit, the run fails: that change has no tag, and the fix is
+# a new version.
 name: release alarm hook
 
 on:
@@ -26,7 +35,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    uses: ./.github/workflows/gate.yml
+
   tag:
+    needs: gate
     name: tag
     runs-on: ubuntu-24.04
     steps:
@@ -44,6 +57,12 @@ jobs:
           status=0
           git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null || status=$?
           if [ "$status" -eq 0 ]; then
+            dir=.github/actions/alarm-hook
+            git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+            if ! git diff --quiet "refs/tags/$tag" "$GITHUB_SHA" -- "$dir" ":(exclude)$dir/VERSION"; then
+              echo "::error title=release::$dir differs from $tag, which is already tagged: give the change a new version in $dir/VERSION"
+              exit 1
+            fi
             echo "$tag already has a tag: nothing to push."
             exit 0
           fi
