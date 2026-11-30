@@ -113,7 +113,37 @@ The function signs the request once and sends the same bytes on each try, so gov
 - **Email and hook for every alarm.** The repo's email stays subscribed to its alerts topic, and the function is subscribed beside it. No alarm can be lost, and the fallback topic is not needed.
 - **Email only when the hook fails.** The alerts topic has only the function. The email is subscribed to a second topic, which the repo passes as `FallbackTopicArn`.
 
-**Applying it.** A repo that does not apply it from its deploy workflow can apply it with the AWS CLI. The key is read from the environment, so it is not typed and stays out of the shell's history, but the shell expands it into the command's arguments, which anyone who may list the machine's processes can read while the command runs:
+**Applying it from a deploy.** The action [`.github/actions/alarm-hook`](../.github/actions/alarm-hook/action.yml) applies the template as a stack of its own. Add its step to the deploy job, after the step that sets AWS credentials and a region, and pin it to a commit of this repo with the tag beside it:
+
+```yaml
+- uses: t-d-d/gh-governor/.github/actions/alarm-hook@<commit> # v<version>
+  with:
+    topic-arn: arn:aws:sns:us-east-1:123456789012:acme-alerts
+    hook-url: ${{ secrets.GOVERNOR_HOOK_URL }}
+    hook-key: ${{ secrets.GOVERNOR_HOOK_KEY }}
+    label: prod
+```
+
+| Input | What it is | Parameter |
+|---|---|---|
+| `topic-arn` | Required. The SNS topic the repo's alarms publish to. | `TopicArn` |
+| `hook-url` | The hook's full URL. Pass it from a secret. | `HookUrl` |
+| `hook-key` | The hook's key. Pass it from a secret. | `HookKey` |
+| `label` | Required. A short name for where the alarm fired. | `Label` |
+| `fallback-topic-arn` | Optional. The topic that takes an alarm governor did not accept. | `FallbackTopicArn` |
+| `stack-name` | Optional. The stack's name, `alarm-hook` unless given. | |
+
+The action masks the URL and the key in the run log before any other line, since a public repo's log is public. Where the URL or the key is empty it applies nothing, says so in one line and passes, so the step can merge before the owner mints the key. It passes the parameters to the AWS CLI in a file only the runner's user may read, under the runner's temporary folder, so the key is in no command's arguments, and removes the file whether the apply passes or fails. A run with nothing changed passes. The stack is applied in the job's region, which must be the topic's.
+
+The deploy role needs, beside reading the topic:
+
+- `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet`, `DeleteChangeSet`, `DescribeStacks`, `DescribeStackEvents` and `GetTemplateSummary` on the stack.
+- `iam:CreateRole`, `DeleteRole`, `GetRole`, `PutRolePolicy`, `DeleteRolePolicy`, `GetRolePolicy` and `PassRole` on the function's role, whose name starts with the stack's name.
+- `lambda:CreateFunction`, `DeleteFunction`, `GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `UpdateFunctionConfiguration`, `TagResource`, `ListTags`, `AddPermission`, `RemovePermission`, `GetFunctionEventInvokeConfig`, `PutFunctionEventInvokeConfig`, `UpdateFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` on the function.
+- `logs:CreateLogGroup`, `DeleteLogGroup`, `PutRetentionPolicy`, `DescribeLogGroups` and `TagResource` on the function's log group.
+- `sns:Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the topic.
+
+**Applying it by hand.** A repo that does not use the action can apply the template with the AWS CLI. The key is read from the environment, so it is not typed and stays out of the shell's history, but the shell expands it into the command's arguments, which anyone who may list the machine's processes can read while the command runs:
 
 ```bash
 aws cloudformation deploy \

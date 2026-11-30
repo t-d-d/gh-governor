@@ -92,7 +92,7 @@ The kit also holds `.github/workflows/heartbeat.yml` and `.github/workflows/conf
 4. For a dark factory, also set `workflows.ci` to the repo's CI workflow, the human-only globs to the repo's own paths, and the checklist if the repo has rules of its own. Create the `triage: build` label. A CI workflow that runs only after the merge needs `prReview.waitForCi` set to `false`. For deploy messages, mark the shipping job as the `deployMessages` entry in [the config reference](config-reference.md#deploymessages) says. Set `merge` to false if a person should merge each pass after all, and require the `governor` check in a ruleset.
 5. Merge them through a pull request. The config check runs on it.
 
-The dark factory keeps `hooks` off, since a hook needs a key the owner mints after the file merges. To add a hook, merge a `hooks` entry, then mint its key as [Hooks](hooks.md) says.
+The dark factory keeps `hooks` off, since a hook needs a key the owner mints after the file merges. To add a hook, merge a `hooks` entry, then mint its key as [Hooks](hooks.md) says. A repo whose alarms publish to an SNS topic can fire its hook from them with one step in its deploy, as [A caller on AWS](hooks.md#a-caller-on-aws) shows.
 
 ### The heartbeat checker
 
