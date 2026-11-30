@@ -41,10 +41,12 @@ a reader at a ticket they cannot open, or at the wrong one here.
   false, and no step of the image action or the deploy job writes a job
   summary or uploads an artifact.
 - The alarm hook's action (.github/actions/alarm-hook/action.yml) masks
-  the hook's URL and key in its first step, before any line that could
-  print either, since a caller may hand them on in a form Actions does not
-  know as a secret. Its inputs reach the shell through `env`, and the key
-  reaches `aws` in a file, never in a command's arguments.
+  the hook's URL and key in its first step, before any line of its own,
+  since Actions masks only a secret's exact string. The runner prints the
+  calling step's inputs and the first step's env before that mask, so a
+  caller passes the URL and the key straight from secrets. Its inputs reach
+  the shell through `env`, and the key reaches `aws` in a file, never in a
+  command's arguments.
 - The App key, the claude.ai login and the drop-box writer live in AWS
   Secrets Manager under `governor/`, in the bootstrap stack
   (infra/bootstrap.cfn.yml). The operator writes them with

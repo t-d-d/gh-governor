@@ -12,7 +12,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
@@ -48,7 +48,7 @@ for a in "$@"; do printf '%s\\n' "$a" >> "$FAKE_LOG/args"; done
 printf -- '--\\n' >> "$FAKE_LOG/args"
 for a in "$@"; do
   case "$a" in
-    file://*) f="\${a#file://}"; cp "$f" "$FAKE_LOG/params.json"; stat -c '%a' "$f" > "$FAKE_LOG/mode"; printf '%s\\n' "$f" > "$FAKE_LOG/path" ;;
+    file://*) f="\${a#file://}"; cp "$f" "$FAKE_LOG/params.json"; { stat -c '%a' "$f" 2>/dev/null || stat -f '%Lp' "$f"; } > "$FAKE_LOG/mode"; printf '%s\\n' "$f" > "$FAKE_LOG/path" ;;
   esac
 done
 exit "\${FAKE_EXIT:-0}"
@@ -60,7 +60,7 @@ function run(env: Partial<typeof INPUTS>, { exit = 0 }: { exit?: number } = {}) 
   const bin = join(root, 'bin');
   const log = join(root, 'log');
   const temp = join(root, 'runner-temp');
-  for (const d of [bin, log, temp]) spawnSync('mkdir', ['-p', d]);
+  for (const d of [bin, log, temp]) mkdirSync(d, { recursive: true });
   writeFileSync(join(bin, 'aws'), FAKE_AWS);
   chmodSync(join(bin, 'aws'), 0o755);
   try {
@@ -189,10 +189,13 @@ describe('the alarm hook action', () => {
     assert.deepEqual(flags(r.calls[0]!)['--stack-name'], ['acme-alarm-hook']);
   });
 
-  test('with no fallback topic, it passes no FallbackTopicArn', () => {
+  // `aws cloudformation deploy` keeps a stack's previous value for a
+  // parameter it is not given, so a left-out FallbackTopicArn would keep a
+  // fallback topic the caller has since removed.
+  test('with no fallback topic, it passes FallbackTopicArn empty, so a stack that had one drops it', () => {
     const r = run({ ...INPUTS, FALLBACK_TOPIC_ARN: '' });
     assert.equal(r.status, 0, r.out);
-    assert.deepEqual(r.params?.map((p) => p.ParameterKey), ['TopicArn', 'HookUrl', 'HookKey', 'Label']);
+    assert.deepEqual(r.params?.find((p) => p.ParameterKey === 'FallbackTopicArn'), { ParameterKey: 'FallbackTopicArn', ParameterValue: '' });
   });
 
   test('a value with quotes, spaces and an equals sign reaches its parameter whole', () => {

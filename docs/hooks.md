@@ -133,7 +133,7 @@ The function signs the request once and sends the same bytes on each try, so gov
 | `fallback-topic-arn` | Optional. The topic that takes an alarm governor did not accept. | `FallbackTopicArn` |
 | `stack-name` | Optional. The stack's name, `alarm-hook` unless given. | |
 
-The action masks the URL and the key in the run log before any other line, since a public repo's log is public. Where the URL or the key is empty it applies nothing, says so in one line and passes, so the step can merge before the owner mints the key. It passes the parameters to the AWS CLI in a file only the runner's user may read, under the runner's temporary folder, so the key is in no command's arguments, and removes the file whether the apply passes or fails. A run with nothing changed passes. The stack is applied in the job's region, which must be the topic's.
+The action masks the URL and the key in the run log before any line of its own, since a public repo's log is public. The runner prints the step's inputs before the action starts, so pass the URL and the key straight from secrets, which Actions already masks. Where the URL or the key is empty it applies nothing, says so in one line and passes, so the step can merge before the owner mints the key. It passes the parameters to the AWS CLI in a file only the runner's user may read, under the runner's temporary folder, so the key is in no command's arguments, and removes the file whether the apply passes or fails. A run with nothing changed passes. The stack is applied in the job's region, which must be the topic's. A first apply that fails, such as for a missing permission, leaves the stack in `ROLLBACK_COMPLETE`, which `deploy` cannot update: delete the stack, then run the deploy again.
 
 The deploy role needs, beside reading the topic:
 
@@ -158,4 +158,4 @@ aws cloudformation deploy \
     FallbackTopicArn=arn:aws:sns:us-east-1:123456789012:acme-alerts-email
 ```
 
-Leave out `FallbackTopicArn` for the first shape. The stack must be in the topic's region.
+For the first shape, pass `FallbackTopicArn=` with nothing after it rather than leaving it out: `deploy` keeps an existing stack's value for a parameter it is not given, so a fallback topic the stack had would stay. The stack must be in the topic's region.

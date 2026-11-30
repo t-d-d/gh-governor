@@ -3,7 +3,9 @@
 # action (action.yml) sets each input in the environment. The parameters go
 # to aws in a file only this user may read, under the runner's temporary
 # folder, so the key is in no command's arguments. The file is removed
-# whether the apply passes or fails.
+# whether the apply passes or fails. Every parameter is passed, an empty
+# FallbackTopicArn too: deploy keeps a stack's previous value for one it is
+# not given, so a fallback topic the caller removed would stay.
 set -euo pipefail
 
 if [ -z "${HOOK_URL:-}" ] || [ -z "${HOOK_KEY:-}" ]; then
@@ -20,7 +22,6 @@ import json, os, sys
 names = [("TopicArn", "TOPIC_ARN"), ("HookUrl", "HOOK_URL"), ("HookKey", "HOOK_KEY"),
          ("Label", "LABEL"), ("FallbackTopicArn", "FALLBACK_TOPIC_ARN")]
 params = [{"ParameterKey": key, "ParameterValue": os.environ.get(env, "")} for key, env in names]
-params = [p for p in params if p["ParameterKey"] != "FallbackTopicArn" or p["ParameterValue"]]
 with open(sys.argv[1], "w") as f:
     json.dump(params, f)
 ' "$params"

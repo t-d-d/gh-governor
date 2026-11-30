@@ -4,8 +4,9 @@
 # what the stack does and the permissions the caller's role needs.
 #
 # A public repo's run log is public, and Actions masks only a secret's exact
-# string, so the first step masks the hook's URL and key before any other
-# line. Inputs reach the shell through env, never written into a script. The
+# string, so the first step masks the hook's URL and key before any line of
+# the action's own. The runner prints the caller's inputs and this step's env
+# before the mask, so a caller passes both straight from secrets. Inputs reach the shell through env, never written into a script. The
 # script passes the parameters to aws in a file, so the key is in no
 # command's arguments.
 name: Alarm hook
