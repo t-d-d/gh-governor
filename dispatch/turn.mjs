@@ -147,6 +147,7 @@ import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } 
 import { launcher, routineLaunch } from './launcher.mjs';
 import { RELAY, autoOf, relayOf, reviewOf } from './trust.mjs';
 import { launchPlan } from './launch-plan.mjs';
+import { environmentList } from './environment-list.mjs';
 
 export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, SCHEDULE_LAUNCH_WINDOW_MS, ticketOf } from './launch-plan.mjs';
 
@@ -2522,15 +2523,6 @@ export const sqsEnqueue = (client, url) => async (message, dedupId) => {
  */
 const ARCHIVE_API = 'https://api.anthropic.com/v1/code/sessions';
 
-/**
- * The login's cloud environments, the list `/remote-env` shows: the CLI
- * reads it with `GET /v1/environment_providers` under the login's token and
- * its organization, and a session-create falls back to the first entry when
- * its default environment ID is not in it. So the dispatcher turns a name
- * into its ID itself, and never hands the CLI a name.
- */
-const ENVIRONMENTS_API = 'https://api.anthropic.com/v1/environment_providers';
-
 /** The API the routines and the connector list are on. */
 const API = 'https://api.anthropic.com';
 
@@ -3183,14 +3175,7 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
     installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
     configFile: github.configFile,
     fileReads: github.fileReads,
-    environments: async (token, organization) => {
-      const response = await fetch(ENVIRONMENTS_API, {
-        headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', ...(organization === null ? {} : { 'x-organization-uuid': organization }) },
-        signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-      });
-      if (!response.ok) throw new Error(`GET /v1/environment_providers: ${response.status}`);
-      return response.json();
-    },
+    environments: (token, organization) => environmentList({ fetch, sleep: (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); }), log }, token, organization),
     cap: dispatchCap(env.DISPATCH_CAP),
     messageCeiling: messageCeiling(env.MESSAGE_CEILING),
     now: () => Date.now(),
