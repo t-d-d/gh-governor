@@ -381,15 +381,20 @@ jobs:
       # step, since the runner prints the action's inputs before the action's
       # own mask, and it takes no env block for either to show in. A file
       # with no `operator` hook skips the action. A rollback of the main stack
-      # leaves the alarm hook's stack as it is.
+      # leaves the alarm hook's stack as it is. Both steps sit between the
+      # apply and the first probe, so each has a timeout: a hung one fails,
+      # and the probe still runs, where the job's timeout would cancel the
+      # run before the probe, with no rollback and no page.
       - name: Read the operator hook's key and URL for governor's own alarms
         id: operator_hook
         if: ${{ !inputs.probe_only }}
+        timeout-minutes: 2
         run: |
           node scripts/own-alarm-hook.mjs
 
       - name: Fire the operator hook from governor's own alarms
         if: ${{ !inputs.probe_only && steps.operator_hook.outputs.apply == 'true' }}
+        timeout-minutes: 10
         uses: ./.github/actions/alarm-hook
         with:
           topic-arn: ${{ steps.operator_hook.outputs.topic-arn }}

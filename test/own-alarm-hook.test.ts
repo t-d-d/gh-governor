@@ -143,7 +143,17 @@ describe('.github/workflows/deploy.yml: governor\'s own alarm hook', () => {
     assert.ok(read > steps.findIndex(appliesStack('governor')), 'the read is not after the main stack\'s apply');
     assert.ok(apply > read, 'the action is not called after the read');
     assert.match(steps[read]?.run ?? '', /^node scripts\/own-alarm-hook\.mjs\s*$/m);
-    assert.ok(read < steps.findIndex(withId('probe')) && apply < steps.findIndex(withId('probe')), 'it runs after the probe, where only the rollback may run');
+    assert.ok(read < steps.findIndex(withId('probe')) && apply < steps.findIndex(withId('probe')), 'it does not run before the probe: after the probe only the rollback may run');
+  });
+
+  // Both run between the apply and the first probe. A hung read or stack
+  // apply would otherwise hold the probe until the job's timeout cancels the
+  // run before the probe starts, and that cancel neither rolls back nor pages.
+  test('each step has a timeout of its own, so a hung one fails and the probe still runs', () => {
+    for (const at of [read, apply]) {
+      const minutes = (steps[at] as { 'timeout-minutes'?: number })['timeout-minutes'];
+      assert.ok(typeof minutes === 'number' && minutes > 0 && minutes <= 15, `${steps[at]?.name} has no timeout of its own`);
+    }
   });
 
   test('is absent from a probe-only run, and skipped when the file lists no operator hook', () => {
