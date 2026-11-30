@@ -158,19 +158,22 @@ describe('.github/workflows/deploy.yml: governor\'s own alarm hook', () => {
     }
   });
 
-  test('installs the repo\'s locked packages before it runs the script, since the deploy job installs none of its own', () => {
-    const lines = (steps[read]?.run ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    assert.deepEqual(lines, ['npm ci --ignore-scripts --no-audit --no-fund', 'node scripts/own-alarm-hook.mjs']);
-    // Every package the script loads, from whichever file, is one the root
-    // lockfile installs: node finds the root's node_modules from scripts/ and
-    // dispatch/ alike, and dispatch/node_modules from dispatch/ alone.
-    const root = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'));
-    const listed = Object.keys({ ...root.dependencies, ...root.devDependencies });
+  test('installs the task\'s locked packages before it runs the script, since the deploy job installs none of its own', () => {
+    const lines = (steps[read]?.run ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+    assert.deepEqual(lines, [
+      '(cd dispatch && npm ci --ignore-scripts --omit=dev --no-audit --no-fund)',
+      'mv dispatch/node_modules node_modules',
+      'node scripts/own-alarm-hook.mjs',
+    ]);
+    // Every package the script loads, from whichever file, is one the task's
+    // lockfile installs. Moved to the root, node finds it from scripts/ and
+    // dispatch/ alike.
+    const listed = Object.keys(JSON.parse(readFileSync(resolve(REPO_ROOT, 'dispatch/package.json'), 'utf8')).dependencies);
     for (const path of importClosure(REPO_ROOT, 'scripts/own-alarm-hook.mjs')) {
       for (const spec of moduleSpecifiers(readFileSync(resolve(REPO_ROOT, path), 'utf8'))) {
-        if (/^\.{1,2}\//.test(spec) || isBuiltin(spec)) continue;
+        if (/^\.{0,2}\//.test(spec) || isBuiltin(spec)) continue;
         const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!;
-        assert.ok(listed.includes(name), `${path} imports ${name}, which the root package.json does not list`);
+        assert.ok(listed.includes(name), `${path} imports ${name}, which dispatch/package.json does not list`);
       }
     }
   });
