@@ -379,8 +379,11 @@ jobs:
       # keyVersion this checkout's config file names, and builds its URL from
       # the stack's output. It masks both before any other line, in this
       # step, since the runner prints the action's inputs before the action's
-      # own mask, and it takes no env block for either to show in. A file
-      # with no `operator` hook skips the action. A rollback of the main stack
+      # own mask, and it takes no env block for either to show in. The job
+      # installs no packages of its own, and the script reads the config file
+      # with dispatch/repo-config.mjs, which needs zod, so the step installs
+      # the repo's locked packages first, as the gate does. A file with no
+      # `operator` hook skips the action. A rollback of the main stack
       # leaves the alarm hook's stack as it is. Both steps sit between the
       # apply and the first probe, so each has a timeout: a hung one fails,
       # and the probe still runs, where the job's timeout would cancel the
@@ -388,8 +391,9 @@ jobs:
       - name: Read the operator hook's key and URL for governor's own alarms
         id: operator_hook
         if: ${{ !inputs.probe_only }}
-        timeout-minutes: 2
+        timeout-minutes: 5
         run: |
+          npm ci --ignore-scripts --no-audit --no-fund
           node scripts/own-alarm-hook.mjs
 
       - name: Fire the operator hook from governor's own alarms

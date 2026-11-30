@@ -19,6 +19,8 @@ import { REPO_ROOT, appliesStack, usesAction, withId } from './helpers/repo-mode
 import { loadWorkflow } from './helpers/workflow.ts';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { hookKey } from '../dispatch/webhook/hook.mjs';
+import { isBuiltin } from 'node:module';
+import { importClosure, moduleSpecifiers } from './helpers/imports.ts';
 
 const SCRIPT = resolve(REPO_ROOT, 'scripts/own-alarm-hook.mjs');
 const KEY_SCRIPT = resolve(REPO_ROOT, 'scripts/hook-key.mjs');
@@ -153,6 +155,23 @@ describe('.github/workflows/deploy.yml: governor\'s own alarm hook', () => {
     for (const at of [read, apply]) {
       const minutes = (steps[at] as { 'timeout-minutes'?: number })['timeout-minutes'];
       assert.ok(typeof minutes === 'number' && minutes > 0 && minutes <= 15, `${steps[at]?.name} has no timeout of its own`);
+    }
+  });
+
+  test('installs the repo\'s locked packages before it runs the script, since the deploy job installs none of its own', () => {
+    const lines = (steps[read]?.run ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    assert.deepEqual(lines, ['npm ci --ignore-scripts --no-audit --no-fund', 'node scripts/own-alarm-hook.mjs']);
+    // Every package the script loads, from whichever file, is one the root
+    // lockfile installs: node finds the root's node_modules from scripts/ and
+    // dispatch/ alike, and dispatch/node_modules from dispatch/ alone.
+    const root = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'));
+    const listed = Object.keys({ ...root.dependencies, ...root.devDependencies });
+    for (const path of importClosure(REPO_ROOT, 'scripts/own-alarm-hook.mjs')) {
+      for (const spec of moduleSpecifiers(readFileSync(resolve(REPO_ROOT, path), 'utf8'))) {
+        if (/^\.{1,2}\//.test(spec) || isBuiltin(spec)) continue;
+        const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!;
+        assert.ok(listed.includes(name), `${path} imports ${name}, which the root package.json does not list`);
+      }
     }
   });
 
