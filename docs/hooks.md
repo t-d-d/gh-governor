@@ -124,6 +124,8 @@ The function signs the request once and sends the same bytes on each try, so gov
     label: prod
 ```
 
+Each change to the action carries a new version, in its `VERSION` file, and a push to main tags that commit `v<version>`. A tag is never moved. Dependabot, with `github-actions` updates over the workflow that holds the step, moves the commit and the tag comment together by pull request when a newer tag appears. Pin the full commit the tag names, not the tag, since a tag is only a name and a commit cannot change.
+
 | Input | What it is | Parameter |
 |---|---|---|
 | `topic-arn` | Required. The SNS topic the repo's alarms publish to. | `TopicArn` |
