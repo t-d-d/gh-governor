@@ -8,6 +8,8 @@
  *   node scripts/hook-key.mjs --repo <owner/repo> --hook <name> [--version <n>]
  *     [--env <environment> | --repository] [--url-secret]
  *     [--key-name <name>] [--url-name <name>]
+ *     [--parameter-store <prefix> --target-profile <aws profile>
+ *       [--target-region <region>] [--target-account <id>]]
  *     [--profile <aws profile>] [--stack governor]
  *
  * Without `--version`, the version is the hook's `keyVersion` in the repo's
@@ -21,6 +23,14 @@
  * has the URL and the two commands that save both values. The caller needs the
  * version for its header's `v=`, and the hex digits, as text, to sign with.
  *
+ * `--parameter-store <prefix>` writes the key, a SecureString, to
+ * `<prefix>/hook-key` and the URL, a String, to `<prefix>/hook-url`, in the
+ * account `--target-profile` reaches, and overwrites both on a second run.
+ * `--profile` still reads governor's stack and its secret. The script prints
+ * the target account before it writes, and with `--target-account` writes only
+ * where that is the account. It shows neither value, and the key reaches the
+ * aws CLI in a file only this user may read.
+ *
  * Run it once per hook, and again after raising the hook's `keyVersion`. It
  * needs Node, the aws CLI with access to the stack, and the gh CLI logged in
  * as someone who may read the repo and, for `--env` or `--repository`, set its
@@ -28,6 +38,9 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { HOOK_NAME, REPO_NAME } from '../dispatch/webhook/fire.mjs';
 import { hookKey } from '../dispatch/webhook/hook.mjs';
@@ -41,6 +54,15 @@ export const HOOK_SECRET_ID = 'governor/hook-secret';
 export const DEFAULT_STACK = 'governor';
 export const DEFAULT_KEY_NAME = 'GOVERNOR_HOOK_KEY';
 export const DEFAULT_URL_NAME = 'GOVERNOR_HOOK_URL';
+/** The parameters under `--parameter-store`'s prefix. */
+export const KEY_PARAMETER = 'hook-key';
+export const URL_PARAMETER = 'hook-url';
+
+/**
+ * A prefix Parameter Store takes as a path: `/` and one or more names of
+ * letters, digits, `_`, `.` and `-`, with no `/` at the end.
+ */
+const PREFIX = /^(\/[A-Za-z0-9_.-]+)+$/;
 
 /** The environments API's largest page. */
 const PER_PAGE = 100;
@@ -49,6 +71,7 @@ const PER_PAGE = 100;
  * @typedef {{
  *   repo: string, hook: string, version?: number, profile?: string, stack?: string, env?: string,
  *   repository?: true, urlSecret?: true, keyName: string, urlName: string,
+ *   parameterStore?: string, targetProfile?: string, targetRegion?: string, targetAccount?: string,
  * }} Args
  * @typedef {{
  *   aws: (argv: string[]) => string,
@@ -85,6 +108,8 @@ export const parseArgs = (argv) => {
       repo: { type: 'string' }, hook: { type: 'string' }, version: { type: 'string' }, profile: { type: 'string' },
       stack: { type: 'string' }, env: { type: 'string' }, 'key-name': { type: 'string' }, 'url-name': { type: 'string' },
       repository: { type: 'boolean' }, 'url-secret': { type: 'boolean' },
+      'parameter-store': { type: 'string' }, 'target-profile': { type: 'string' },
+      'target-region': { type: 'string' }, 'target-account': { type: 'string' },
     },
   });
   if (!REPO_NAME.test(values.repo ?? '')) throw new Error('--repo is the served repo, as owner/repo');
@@ -92,6 +117,21 @@ export const parseArgs = (argv) => {
   if (values.version !== undefined && !/^[1-9][0-9]{0,8}$/.test(values.version)) throw new Error('--version is the hook\'s keyVersion, a positive whole number');
   if (values.env !== undefined && values.env.trim() === '') throw new Error('--env is the name of an environment of the repo');
   if (values.env !== undefined && values.repository) throw new Error('--env and --repository are refused together: --env saves to an environment of the repo, --repository to the repo itself');
+  const store = values['parameter-store'];
+  if (store === undefined) {
+    for (const flag of ['target-profile', 'target-region', 'target-account']) {
+      if (values[/** @type {'target-profile'} */ (flag)] !== undefined) throw new Error(`--${flag} names where --parameter-store writes, and is refused without it`);
+    }
+  } else {
+    if (!PREFIX.test(store)) throw new Error('--parameter-store is a Parameter Store path: it starts with /, does not end with one, and holds letters, digits, _, . and - between');
+    if (!values['target-profile']) throw new Error('--parameter-store needs --target-profile, the AWS profile that writes in the served repo\'s account');
+    if (values.env !== undefined) throw new Error('--parameter-store and --env are refused together: --parameter-store writes to Parameter Store, --env to an environment of the repo');
+    if (values.repository) throw new Error('--parameter-store and --repository are refused together: --parameter-store writes to Parameter Store, --repository to the repo itself');
+    for (const flag of ['url-secret', 'key-name', 'url-name']) {
+      if (values[/** @type {'url-secret'} */ (flag)] !== undefined) throw new Error(`--${flag} names what is saved in GitHub, and is refused with --parameter-store, which names its parameters ${KEY_PARAMETER} and ${URL_PARAMETER}`);
+    }
+    if (values['target-account'] !== undefined && !/^[0-9]{12}$/.test(values['target-account'])) throw new Error('--target-account is an AWS account id, 12 digits');
+  }
   const keyName = githubName('--key-name', values['key-name'] ?? DEFAULT_KEY_NAME);
   const urlName = githubName('--url-name', values['url-name'] ?? DEFAULT_URL_NAME);
   // GitHub matches a secret's name in any case, so the URL's secret would
@@ -108,6 +148,10 @@ export const parseArgs = (argv) => {
     ...(values.env === undefined ? {} : { env: values.env }),
     ...(values.repository ? { repository: /** @type {const} */ (true) } : {}),
     ...(values['url-secret'] ? { urlSecret: /** @type {const} */ (true) } : {}),
+    ...(store === undefined ? {} : { parameterStore: store }),
+    ...(values['target-profile'] ? { targetProfile: values['target-profile'] } : {}),
+    ...(values['target-region'] ? { targetRegion: values['target-region'] } : {}),
+    ...(values['target-account'] ? { targetAccount: values['target-account'] } : {}),
     keyName,
     urlName,
   };
@@ -213,8 +257,64 @@ export const saveCommands = (args, url) => {
 };
 
 /**
- * One run: the key and the URL, then either both printed as above or both
- * saved to `--env` or `--repository`.
+ * The account `--target-profile` reaches, checked against `--target-account`.
+ * A profile that cannot sign in stops the run here, before anything is read
+ * or written.
+ *
+ * @param {Args} args
+ * @param {Io} io
+ * @param {string[]} target - The profile and region flags of every call that writes.
+ */
+const targetAccount = (args, io, target) => {
+  let account;
+  try {
+    account = io.aws(['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text', ...target]).trim();
+  } catch (error) {
+    throw new Error(`profile ${args.targetProfile} cannot sign in, so nothing was written: ${/** @type {Error} */ (error).message}`);
+  }
+  if (args.targetAccount !== undefined && account !== args.targetAccount) {
+    throw new Error(`profile ${args.targetProfile} reaches account ${account}, not ${args.targetAccount} as --target-account says, so nothing was written`);
+  }
+  return account;
+};
+
+/**
+ * Writes the key and the URL to Parameter Store, overwriting both. Each value
+ * reaches the aws CLI as `file://` in a folder only this user may read, so
+ * the key is in no command's arguments, and AWS CLI v1 cannot take the URL
+ * for one to fetch. The folder is removed whether the writes pass or fail.
+ *
+ * @param {Args & { parameterStore: string }} args
+ * @param {Io} io
+ * @param {{ key: string, url: string, account: string, target: string[] }} values
+ */
+const writeParameters = (args, io, { key, url, account, target }) => {
+  const keyName = `${args.parameterStore}/${KEY_PARAMETER}`;
+  const urlName = `${args.parameterStore}/${URL_PARAMETER}`;
+  const dir = mkdtempSync(join(tmpdir(), 'hook-key-'));
+  try {
+    const put = (/** @type {string} */ name, /** @type {string} */ type, /** @type {string} */ value) => {
+      const file = join(dir, name.slice(name.lastIndexOf('/') + 1));
+      writeFileSync(file, value, { mode: 0o600 });
+      io.aws(['ssm', 'put-parameter', '--name', name, '--type', type, '--value', `file://${file}`, '--overwrite', ...target]);
+    };
+    put(keyName, 'SecureString', key);
+    try {
+      put(urlName, 'String', url);
+    } catch (error) {
+      throw new Error(`account ${account} now holds ${keyName}, but writing ${urlName} failed: ${/** @type {Error} */ (error).message}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  io.out(`Account ${account}, Parameter Store:`);
+  io.out(`  ${keyName}: the hook's key, version ${args.version}, for the action's hook-key-parameter`);
+  io.out(`  ${urlName}: the hook's URL, for the action's hook-url-parameter`);
+};
+
+/**
+ * One run: the key and the URL, then either both printed as above, or both
+ * saved to `--env` or `--repository`, or both written to `--parameter-store`.
  *
  * @param {Args} args
  * @param {Io} io
@@ -235,10 +335,19 @@ export const run = (args, io) => {
         + (names.length === 0 ? `${args.repo} has no environments.` : `Its environments: ${names.join(', ')}.`));
     }
   }
+  const target = args.targetProfile === undefined ? [] : ['--profile', args.targetProfile, ...(args.targetRegion ? ['--region', args.targetRegion] : [])];
+  // Checked before the hook secret is read, as the environment is.
+  const account = args.parameterStore === undefined ? undefined : targetAccount(args, io, target);
+  if (account !== undefined) io.err(`Writing to account ${account}, with profile ${args.targetProfile}${args.targetRegion ? ` in ${args.targetRegion}` : ''}.`);
   const key = keyLine({ repo: args.repo, hook: args.hook, version, ...(args.profile ? { profile: args.profile } : {}) }, (secretId, profile) => io.aws([
     'secretsmanager', 'get-secret-value', '--secret-id', secretId, '--query', 'SecretString', '--output', 'text',
     ...(profile ? ['--profile', profile] : []),
   ]));
+
+  if (args.parameterStore !== undefined && account !== undefined) {
+    writeParameters({ ...args, parameterStore: args.parameterStore, version }, io, { key, url, account, target });
+    return;
+  }
 
   if (args.env === undefined && !args.repository) {
     io.out(key);
