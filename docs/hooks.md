@@ -65,6 +65,18 @@ A public repo's run logs are public, and they show a variable's value. A public 
 node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --repository --url-secret
 ```
 
+A repo that keeps both values in Parameter Store, in its own AWS account, takes `--parameter-store <prefix>` in place of `--env` or `--repository`, and the one command writes both:
+
+```bash
+node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --parameter-store /acme/governor --target-profile acme [--target-region <r>] [--target-account <id>] [--profile <p>]
+```
+
+The account then holds `/acme/governor/hook-key`, a SecureString with the key as `v<version>.<hex>`, and `/acme/governor/hook-url`, a String with the hook's full URL. These two names are what the action's `hook-key-parameter` and `hook-url-parameter` inputs take, and the script prints them at the end. It shows neither value.
+
+Two AWS identities take part. `--profile` reads governor's stack and its hook secret, as before. `--target-profile`, which `--parameter-store` needs, writes the two parameters in the served repo's account. `--target-region` names the region where it is not the profile's own: the one where the alarm hook's stack is. Before it writes, the script prints the account the target profile reaches. With `--target-account <id>` it writes only where that is the account, and otherwise stops with both ids. A target profile that cannot sign in stops the run before the hook secret is read and before anything is written.
+
+A second run overwrites both values, which is how a key is rotated. The key reaches the AWS CLI in a file only the user running the script may read, never in a command's arguments, and the file is removed whether the write passes or fails. If the URL's write fails after the key's, the script says which parameter was written and which was not. The prefix starts with `/` and does not end with one, does not begin with `aws` or `ssm`, which Parameter Store keeps for itself, and has at most 14 levels. `--parameter-store` is refused beside `--env` or `--repository`, and beside `--url-secret`, `--key-name` or `--url-name`, which name what is saved in GitHub.
+
 An owner who is not an admin of the repo leaves out `--env` and `--repository`. The script then prints the key alone on stdout, and on stderr the hook's URL and the two commands that save both values. Whoever runs them needs admin on the repo and the same AWS access, since the first runs the script again. The first saves the key only when that run succeeds, so an expired AWS session cannot replace a working key with an empty one:
 
 ```bash

@@ -8,7 +8,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOOK_SECRET_ID, hookUrl, keyLine, parseArgs, run, saveCommands } from '../../scripts/hook-key.mjs';
@@ -21,6 +21,8 @@ const URL_OPERATOR_PROD = `${BASE}hooks/acme/factory/operator-prod`;
 const SECRET = 'hook-secret-test';
 
 type Call = { argv: string[], input?: string };
+/** A Parameter Store write as the fake aws saw it: the file's text and mode, read during the call. */
+type Put = { argv: string[], name: string, type: string, value: string, mode: number, path: string };
 
 /**
  * Fakes for aws and gh. `gh` answers by the call: the config file, the
@@ -32,19 +34,35 @@ const fakes = (o: {
   config?: string | Error,
   pages?: string[][],
   failSet?: string,
+  account?: string,
+  failSts?: string,
+  failPut?: string,
 } = {}) => {
   const aws: Call[] = [];
+  const puts: Put[] = [];
   const gh: Call[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const pages = o.pages ?? [['dev', 'prod']];
   const total = pages.flat().length;
   return {
-    aws, gh, out, err,
+    aws, gh, out, err, puts,
     io: {
       aws: (argv: string[]) => {
         aws.push({ argv });
         if (argv[0] === 'secretsmanager') return `${SECRET}\n`;
+        if (argv[0] === 'sts' && argv[1] === 'get-caller-identity') {
+          if (o.failSts) throw new Error(o.failSts);
+          return `${o.account ?? '123456789012'}\n`;
+        }
+        if (argv[0] === 'ssm' && argv[1] === 'put-parameter') {
+          const name = argv[argv.indexOf('--name') + 1]!;
+          const value = argv[argv.indexOf('--value') + 1]!;
+          const path = value.replace(/^file:\/\//, '');
+          puts.push({ argv, name, type: argv[argv.indexOf('--type') + 1]!, value: readFileSync(path, 'utf8'), mode: statSync(path).mode & 0o777, path });
+          if (o.failPut && name.endsWith(o.failPut)) throw new Error('aws ssm put-parameter failed: AccessDeniedException');
+          return '{"Version": 2, "Tier": "Standard"}';
+        }
         if (argv[0] === 'cloudformation') {
           const outputs = o.outputs === undefined ? [{ OutputKey: 'WebhookUrl', OutputValue: BASE }] : o.outputs;
           const query = argv[argv.indexOf('--query') + 1] ?? '';
@@ -440,6 +458,169 @@ describe('scripts/hook-key.mjs', () => {
       const err = f.err.join('\n');
       assert.ok(err.includes(`gh secret set GOVERNOR_HOOK_URL --repo acme/factory --env <environment> --body ${URL_OPERATOR_PROD}`), err);
       assert.equal(err.includes('gh variable set'), false, err);
+    });
+  });
+
+  describe('with --parameter-store', () => {
+    const PS = ['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', '/acme/governor', '--target-profile', 'acme'];
+    const keyHex = keyOf(1).slice(3);
+    // A second fake account. Tests hold no id but AWS's example, and the check is a string match.
+    const OTHER_ACCOUNT = 'other-account';
+
+    test('reads the prefix and the target identity', () => {
+      assert.deepEqual(parseArgs([...PS, '--target-region', 'eu-west-1', '--target-account', '123456789012', '--profile', 'ops']), {
+        repo: 'acme/factory', hook: 'operator-prod', profile: 'ops', parameterStore: '/acme/governor',
+        targetProfile: 'acme', targetRegion: 'eu-west-1', targetAccount: '123456789012',
+        keyName: 'GOVERNOR_HOOK_KEY', urlName: 'GOVERNOR_HOOK_URL',
+      });
+    });
+
+    test('writes the key as a SecureString and the URL as a String under the prefix, with the target profile, and prints neither', () => {
+      const f = fakes();
+      run(parseArgs(PS), f.io);
+      assert.deepEqual(f.puts.map((p) => [p.name, p.type, p.value]), [
+        ['/acme/governor/hook-key', 'SecureString', keyOf(1)],
+        ['/acme/governor/hook-url', 'String', URL_OPERATOR_PROD],
+      ]);
+      for (const p of f.puts) {
+        assert.ok(p.argv.includes('--overwrite'), p.argv.join(' '));
+        assert.deepEqual(p.argv.slice(p.argv.indexOf('--profile'), p.argv.indexOf('--profile') + 2), ['--profile', 'acme']);
+      }
+      const said = [...f.out, ...f.err].join('\n');
+      assert.equal(said.includes(keyHex), false, 'the key is not printed');
+      assert.equal(said.includes(URL_OPERATOR_PROD), false, 'the URL is not printed');
+      assert.ok(said.includes('/acme/governor/hook-key') && said.includes('/acme/governor/hook-url'), said);
+      assert.ok(said.includes('hook-key-parameter') && said.includes('hook-url-parameter'), said);
+      assert.deepEqual(f.gh, [{ argv: ['api', '-H', 'Accept: application/vnd.github.raw', `repos/acme/factory/contents/${CONFIG_PATH}`] }], 'gh only reads the config file');
+    });
+
+    test('reads governor\'s stack and secret with --profile, and writes with --target-profile in --target-region', () => {
+      const f = fakes();
+      run(parseArgs([...PS, '--profile', 'ops', '--target-region', 'eu-west-1']), f.io);
+      for (const { argv } of f.aws) {
+        const profile = argv[argv.indexOf('--profile') + 1];
+        if (argv[0] === 'cloudformation' || argv[0] === 'secretsmanager') {
+          assert.equal(profile, 'ops', argv.join(' '));
+          assert.equal(argv.includes('--region'), false, argv.join(' '));
+        } else {
+          assert.equal(profile, 'acme', argv.join(' '));
+          assert.equal(argv[argv.indexOf('--region') + 1], 'eu-west-1', argv.join(' '));
+        }
+      }
+      assert.equal(f.aws.filter((c) => c.argv[0] === 'ssm').length, 2);
+    });
+
+    test('the key is in no aws argument, its file is this user\'s alone, and every file is gone after the run', () => {
+      const f = fakes();
+      run(parseArgs(PS), f.io);
+      for (const { argv } of f.aws) assert.equal(argv.some((a) => a.includes(keyHex)), false, argv.join(' '));
+      for (const p of f.puts) {
+        assert.equal(p.mode, 0o600, p.name);
+        assert.equal(existsSync(p.path), false, p.path);
+      }
+    });
+
+    test('the files are gone when a write fails', () => {
+      for (const failPut of ['hook-key', 'hook-url']) {
+        const f = fakes({ failPut });
+        assert.throws(() => run(parseArgs(PS), f.io));
+        assert.ok(f.puts.length > 0);
+        for (const p of f.puts) assert.equal(existsSync(p.path), false, `${failPut}: ${p.path}`);
+      }
+    });
+
+    test('prints the account the target profile reaches before it writes', () => {
+      const f = fakes();
+      const order: string[] = [];
+      const { aws, err, out } = f.io;
+      f.io.aws = (argv) => { order.push(argv.slice(0, 2).join(' ')); return aws(argv); };
+      f.io.err = (line) => { order.push(`said: ${line}`); err(line); };
+      f.io.out = (line) => { order.push(`said: ${line}`); out(line); };
+      run(parseArgs(PS), f.io);
+      const sts = f.aws.find((c) => c.argv[0] === 'sts')!.argv;
+      assert.equal(sts[sts.indexOf('--profile') + 1], 'acme');
+      const told = order.findIndex((x) => x.startsWith('said:') && x.includes('123456789012'));
+      assert.ok(told >= 0, order.join('\n'));
+      assert.ok(told < order.indexOf('ssm put-parameter'), order.join('\n'));
+    });
+
+    test('with --target-account naming another account, writes nothing, reads no hook secret, and names both ids', () => {
+      const f = fakes({ account: OTHER_ACCOUNT });
+      assert.throws(
+        () => run(parseArgs([...PS, '--target-account', '123456789012']), f.io),
+        (e: Error) => e.message.includes('123456789012') && e.message.includes(OTHER_ACCOUNT),
+      );
+      assert.deepEqual(f.puts, []);
+      assert.equal(f.aws.some((c) => c.argv[0] === 'secretsmanager'), false);
+    });
+
+    test('with --target-account naming the account it reaches, writes', () => {
+      const f = fakes();
+      run(parseArgs([...PS, '--target-account', '123456789012']), f.io);
+      assert.equal(f.puts.length, 2);
+    });
+
+    test('a target profile that cannot sign in stops the run before anything is written', () => {
+      const f = fakes({ failSts: 'aws sts get-caller-identity failed: The SSO session has expired' });
+      assert.throws(() => run(parseArgs(PS), f.io), /acme.*SSO session has expired/);
+      assert.deepEqual(f.puts, []);
+      assert.equal(f.aws.some((c) => c.argv[0] === 'secretsmanager'), false);
+    });
+
+    test('a URL write that fails after the key says which parameter was written and which was not', () => {
+      const f = fakes({ failPut: 'hook-url' });
+      assert.throws(() => run(parseArgs(PS), f.io), /123456789012 now holds \/acme\/governor\/hook-key, but writing \/acme\/governor\/hook-url failed: .*AccessDenied/);
+    });
+
+    test('a second run overwrites both parameters', () => {
+      const f = fakes();
+      run(parseArgs([...PS, '--version', '1']), f.io);
+      run(parseArgs([...PS, '--version', '2']), f.io);
+      assert.deepEqual(f.puts.map((p) => [p.name, p.value]), [
+        ['/acme/governor/hook-key', keyOf(1)], ['/acme/governor/hook-url', URL_OPERATOR_PROD],
+        ['/acme/governor/hook-key', keyOf(2)], ['/acme/governor/hook-url', URL_OPERATOR_PROD],
+      ]);
+      assert.ok(f.puts.every((p) => p.argv.includes('--overwrite')));
+    });
+
+    test('is refused without --target-profile, or beside --env or --repository, naming both flags', () => {
+      assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', '/acme/governor']), /--target-profile/);
+      for (const other of [['--env', 'prod'], ['--repository']]) {
+        assert.throws(() => parseArgs([...PS, ...other]), (e: Error) => e.message.includes('--parameter-store') && e.message.includes(other[0]!), other.join(' '));
+      }
+    });
+
+    test('refuses a prefix that does not start with /, or ends with one', () => {
+      for (const prefix of ['acme/governor', '/acme/governor/', '/', '', '/acme//governor', '/acme governor']) {
+        assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', prefix, '--target-profile', 'acme']), /--parameter-store/, prefix);
+      }
+      assert.equal(parseArgs([...PS.slice(0, 5), '/acme', ...PS.slice(6)]).parameterStore, '/acme');
+    });
+
+    test('refuses a prefix under AWS\'s reserved aws or ssm, or too deep for its parameters', () => {
+      const deep = '/a'.repeat(15);
+      for (const prefix of ['/aws', '/AWS/governor', '/ssm/governor', '/Ssm', '/awsome', deep]) {
+        assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', prefix, '--target-profile', 'acme']), /--parameter-store/, prefix);
+      }
+      assert.equal(parseArgs([...PS.slice(0, 5), '/a'.repeat(14), ...PS.slice(6)]).parameterStore, '/a'.repeat(14));
+      assert.equal(parseArgs([...PS.slice(0, 5), '/acme/aws', ...PS.slice(6)]).parameterStore, '/acme/aws');
+    });
+
+    test('refuses a --target-region that is empty or no region name', () => {
+      for (const region of ['', 'eu west 1', 'EU-WEST-1', 'euwest1']) {
+        assert.throws(() => parseArgs([...PS, '--target-region', region]), /--target-region/, region);
+      }
+      assert.equal(parseArgs([...PS, '--target-region', 'us-gov-west-1']).targetRegion, 'us-gov-west-1');
+    });
+
+    test('refuses the target flags without --parameter-store, and the GitHub-only flags with it', () => {
+      for (const flag of [['--target-profile', 'acme'], ['--target-region', 'eu-west-1'], ['--target-account', '123456789012']]) {
+        assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', ...flag]), /--parameter-store/, flag[0]);
+      }
+      for (const flag of [['--url-secret'], ['--key-name', 'K'], ['--url-name', 'U']]) {
+        assert.throws(() => parseArgs([...PS, ...flag]), (e: Error) => e.message.includes(flag[0]!), flag[0]);
+      }
+      assert.throws(() => parseArgs([...PS, '--target-account', '12345']), /--target-account/);
     });
   });
 });
