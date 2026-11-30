@@ -95,7 +95,7 @@ A repo whose alarms publish to an SNS topic need not write a caller. The stack t
 
 The stack holds the function, its role, its log group, kept 30 days, its subscription to the topic, the permission SNS needs to invoke it, and the function's invoke settings, which turn off AWS's retries and name the fallback topic as where a failed invocation goes. Where a fallback topic is given or made, the role may publish to it alone. Where there is none, the role may publish nowhere.
 
-Where `FallbackEmail` is given, the stack also holds the fallback topic and the address's email subscription to it, and outputs the topic's ARN as `FallbackTopicArn`. AWS emails the address a link when the subscription is made, and delivers nothing to it until the link is followed. A changed address is a new subscription, so it gets a new link to follow. Taking the address away removes the topic and the subscription on the next apply.
+Where `FallbackEmail` is given, the stack also holds the fallback topic and the address's email subscription to it, and outputs the topic's ARN as `FallbackTopicArn`. AWS emails the address a link when the subscription is made, and delivers nothing to it until the link is followed. A changed address is a new subscription, so it gets a new link to follow. AWS deletes a subscription whose link is not followed within a few days, and applying the stack again with the same address does not make it again, so the topic is left with no one to email. To get a new link, apply once with the address taken out, then once with it back. Taking the address away removes the topic and the subscription on the next apply.
 
 **The text.** For a CloudWatch alarm that changed to `ALARM`, the label, the alarm's name, its reason and its description, under 2,000 characters. The description is cut first, and a cut ends `[cut]`. A notification that is not a CloudWatch alarm, such as a page a deploy publishes, is sent as the label, its subject and its message, the message cut first. A change to `OK` or to insufficient data sends nothing.
 
@@ -147,7 +147,7 @@ The deploy role needs, beside reading the topic:
 - `lambda:CreateFunction`, `DeleteFunction`, `GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `UpdateFunctionConfiguration`, `TagResource`, `ListTags`, `AddPermission`, `RemovePermission`, `GetFunctionEventInvokeConfig`, `PutFunctionEventInvokeConfig`, `UpdateFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` on the function.
 - `logs:CreateLogGroup`, `DeleteLogGroup`, `PutRetentionPolicy`, `DescribeLogGroups` and `TagResource` on the function's log group.
 - `sns:Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the topic.
-- With `FallbackEmail`, `sns:CreateTopic`, `DeleteTopic`, `GetTopicAttributes`, `SetTopicAttributes`, `TagResource`, `ListTagsForResource`, `Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the fallback topic, whose name starts with the stack's name.
+- With `FallbackEmail`, `sns:CreateTopic`, `DeleteTopic`, `GetTopicAttributes`, `SetTopicAttributes`, `GetDataProtectionPolicy`, `TagResource`, `UntagResource`, `ListTagsForResource`, `ListSubscriptionsByTopic`, `Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the fallback topic, whose name starts with the stack's name.
 
 **Applying it by hand.** A repo that does not use the action can apply the template with the AWS CLI. The key is read from the environment, so it is not typed and stays out of the shell's history, but the shell expands it into the command's arguments, which anyone who may list the machine's processes can read while the command runs:
 
@@ -161,7 +161,8 @@ aws cloudformation deploy \
     HookUrl="$GOVERNOR_HOOK_URL" \
     HookKey="$GOVERNOR_HOOK_KEY" \
     Label=prod \
-    FallbackTopicArn=arn:aws:sns:us-east-1:123456789012:acme-alerts-email
+    FallbackTopicArn=arn:aws:sns:us-east-1:123456789012:acme-alerts-email \
+    FallbackEmail=
 ```
 
-For the second shape, pass `FallbackEmail="$ALARM_FALLBACK_EMAIL"` in place of `FallbackTopicArn`. Pass whichever of `FallbackTopicArn=` and `FallbackEmail=` is not used with nothing after it rather than leaving it out: `deploy` keeps an existing stack's value for a parameter it is not given, so a fallback the stack had would stay. The stack must be in the topic's region.
+For the second shape, pass `FallbackEmail="$ALARM_FALLBACK_EMAIL"` and `FallbackTopicArn=` instead. Pass whichever of `FallbackTopicArn=` and `FallbackEmail=` is not used with nothing after it rather than leaving it out: `deploy` keeps an existing stack's value for a parameter it is not given, so a fallback the stack had would stay. The stack must be in the topic's region.

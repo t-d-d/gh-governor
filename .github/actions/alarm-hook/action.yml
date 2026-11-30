@@ -8,9 +8,8 @@
 # address, before any line of the action's own. The runner prints the
 # caller's inputs and this step's env before the mask, so a caller passes
 # each straight from a secret. Inputs reach the shell through env, never
-# written into a script. The
-# script passes the parameters to aws in a file, so the key is in no
-# command's arguments.
+# written into a script. The script passes the parameters to aws in a file,
+# so the key is in no command's arguments.
 name: Alarm hook
 description: >-
   Applies the alarm hook's stack, which fires a governor hook with each alarm
