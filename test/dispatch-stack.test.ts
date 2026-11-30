@@ -1241,6 +1241,8 @@ const runDeploy = ({ probeOnly = false, outcomes = {} as Record<string, 'success
     previous: { image_uri: previousImage, updated_at: '2026-01-01T00:00:00Z' },
     image: { image_uri: newImage },
     apply: { changed: String(changed) },
+    // A config file that lists the operator hook, as this repo's does.
+    operator_hook: { apply: 'true' },
   };
   const state: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
   const ran: string[] = [];

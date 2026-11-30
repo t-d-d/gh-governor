@@ -175,6 +175,10 @@ Never sign that login out: a sign-out revokes the stored copy too. Each refresh 
 
 Every alarm in [infra/governor.cfn.yml](../infra/governor.cfn.yml) emails the alert address through the `governor-alerts` topic, once the subscription is confirmed. Each email carries the alarm's description, which says what fired, which log to read, and what to do.
 
+Where the deployment serves its own repo, each alarm also fires that repo's `operator` hook, so a session starts there, reads the alarm and the log it names, and files an issue or raises a pull request. The deploy applies the [alarm hook](hooks.md#a-caller-on-aws) to `governor-alerts` as a stack of its own, `governor-alarm-hook`, with the hook's key derived from `governor/hook-secret` at the `keyVersion` in `.github/governor.json`. Nobody mints that key: to rotate it, raise `keyVersion` and merge. A fork whose file lists no `operator` hook skips the step, and its alarms only email.
+
+The email stays subscribed beside the hook. Some alarms mean governor cannot start a session, and the hook's fire then waits until governor is back, so the email is what reaches you in time.
+
 A message an archived session refused is not an error, and neither is a review the login's session limit refused. Neither pages.
 
 ## Troubleshooting
