@@ -3169,13 +3169,15 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
 
   const owners = dispatchOwners(env.DISPATCH_OWNERS);
   const github = taskGithub({ memory, appKey, log, resends });
+  /** @param {number} ms @returns {Promise<void>} */
+  const sleep = (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); });
 
   return {
     owners,
     installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
     configFile: github.configFile,
     fileReads: github.fileReads,
-    environments: (token, organization) => environmentList({ fetch, sleep: (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); }), log }, token, organization),
+    environments: (token, organization) => environmentList({ fetch, sleep, log }, token, organization),
     cap: dispatchCap(env.DISPATCH_CAP),
     messageCeiling: messageCeiling(env.MESSAGE_CEILING),
     now: () => Date.now(),
@@ -3321,7 +3323,7 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
       if (!response.ok) throw new Error(`PUT ${key} failed: ${response.status} ${response.statusText}`);
       return { key };
     },
-    sleep: (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); }),
+    sleep,
     fires: env.DISPATCH_FIRES_QUEUE_URL ? sqsFires(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
     enqueue: env.DISPATCH_FIRES_QUEUE_URL ? sqsEnqueue(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
     // No table named: every read and write fails, so a workflow turn refuses, and a conflicts turn tells nobody, no periodic starts, no repo is swept, and every PR review fails, rather than guess.
