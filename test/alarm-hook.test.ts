@@ -1,0 +1,388 @@
+/**
+ * The alarm hook's stack template (.github/actions/alarm-hook/alarm-hook.cfn.yml):
+ * a function, inline in the template, that takes the notifications of an SNS
+ * topic and fires a repo's hook, and sends what governor does not accept to
+ * an optional fallback topic.
+ *
+ * The tests read the function's code out of the template and run it in a
+ * fresh context, with its HTTP call, its SNS publish, its clock and its
+ * timers faked at their boundary. The signature is checked with the
+ * receiver's own verifyHook, and against the known answer in
+ * test/dispatch-hook.test.ts.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import vm from 'node:vm';
+import { hookKey, readSignature, verifyHook } from '../dispatch/webhook/hook.mjs';
+import { ACCOUNT_ID_PLACEHOLDER, loadTemplate } from './helpers/cfn.ts';
+import { REPO_ROOT } from './helpers/repo-model.ts';
+
+const PATH = '.github/actions/alarm-hook/alarm-hook.cfn.yml';
+const template = () => loadTemplate(resolve(REPO_ROOT, PATH), { 'AWS::AccountId': ACCOUNT_ID_PLACEHOLDER, 'AWS::Region': 'us-east-1' });
+const code = () => String(template().Resources.Function?.Properties?.Code?.ZipFile ?? '');
+
+// The known answer in test/dispatch-hook.test.ts.
+const SECRET = 'hook-secret-fake';
+const REPO = 'acme/factory';
+const HOOK = 'operator-prod';
+const KEY = hookKey(SECRET, REPO, HOOK, 1);
+const T = 1790000000;
+
+const FALLBACK = `arn:aws:sns:us-east-1:${ACCOUNT_ID_PLACEHOLDER}:acme-alerts-fallback`;
+const ENV = {
+  HOOK_URL: `https://receiver.example/hooks/${REPO}/${HOOK}`,
+  HOOK_KEY: `v1.${KEY}`,
+  LABEL: 'prod',
+  FALLBACK_TOPIC_ARN: FALLBACK,
+};
+
+type Answer = number | 'none';
+type Request = { url: string, method: string, headers: Record<string, string>, body: string, signal: unknown, redirect?: string };
+type Log = { level: string, line: string };
+
+/** Runs the template's function once over `event`. Each request takes the next answer, then 202. */
+async function run(event: unknown, { env = {}, answers = [], tick = 0 }: { env?: Partial<typeof ENV>, answers?: Answer[], tick?: number } = {}) {
+  const requests: Request[] = [];
+  const published: Array<Record<string, unknown>> = [];
+  const logs: Log[] = [];
+  const queue = [...answers];
+  const fetch = async (url: string, init: Omit<Request, 'url'>) => {
+    requests.push({ url, ...init });
+    const answer = queue.shift() ?? 202;
+    if (answer === 'none') throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    return { status: answer };
+  };
+  class PublishCommand { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; } }
+  class SNSClient { async send(command: PublishCommand) { published.push(command.input); return {}; } }
+  const modules: Record<string, unknown> = { 'node:crypto': crypto, '@aws-sdk/client-sns': { SNSClient, PublishCommand } };
+  const require = (name: string) => {
+    if (!(name in modules)) throw new Error(`the function requires ${name}`);
+    return modules[name];
+  };
+  const record = (level: string) => (...args: unknown[]) => { logs.push({ level, line: args.map(String).join(' ') }); };
+  const console = { log: record('info'), info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
+  // The clock moves `tick` seconds each time the code reads it.
+  let reads = 0;
+  class FixedDate extends Date { static override now() { return (T + tick * reads++) * 1000; } }
+  const module = { exports: {} as { handler?: (event: unknown) => Promise<unknown> } };
+  vm.runInNewContext(code(), {
+    module, exports: module.exports, require, fetch, console, AbortSignal,
+    Date: FixedDate,
+    setTimeout: (f: () => void) => setImmediate(f),
+    process: { env: { ...ENV, ...env } },
+  });
+  assert.equal(typeof module.exports.handler, 'function', 'the code exports a handler');
+  await module.exports.handler!(event);
+  return { requests, published, logs };
+}
+
+const alarm = (over: Record<string, unknown> = {}) => ({
+  Records: [{
+    EventSource: 'aws:sns',
+    Sns: {
+      Subject: 'ALARM: "api-5xx" in US East (N. Virginia)',
+      Message: JSON.stringify({
+        AlarmName: 'api-5xx',
+        AlarmDescription: 'Read the api log group and find the failing route.',
+        NewStateValue: 'ALARM',
+        NewStateReason: 'Threshold Crossed: 1 datapoint [12.0] was greater than the threshold (5.0).',
+        OldStateValue: 'OK',
+        ...over,
+      }),
+    },
+  }],
+});
+
+const notice = (Subject: string | undefined, Message: string) => ({
+  Records: [{ EventSource: 'aws:sns', Sns: { ...(Subject === undefined ? {} : { Subject }), Message } }],
+});
+
+const textOf = (request: Request | undefined) => JSON.parse(String(request?.body)).text as string;
+
+describe('the alarm hook: what it sends', () => {
+  test('a CloudWatch alarm that changed to ALARM sends one signed request holding the label, name, reason and description', async () => {
+    const { requests, published } = await run(alarm());
+    assert.equal(requests.length, 1);
+    const [request] = requests;
+    assert.equal(request?.url, ENV.HOOK_URL);
+    assert.equal(request?.method, 'POST');
+    assert.equal(request?.headers['content-type'], 'application/json');
+    assert.ok(request?.signal, 'the request carries a timeout signal');
+    const body = JSON.parse(String(request?.body));
+    assert.deepEqual(Object.keys(body), ['text']);
+    for (const part of ['prod', 'api-5xx', 'Threshold Crossed', 'Read the api log group']) assert.ok(body.text.includes(part), part);
+    const signature = readSignature(request?.headers['governor-signature']);
+    assert.ok(signature, 'the header reads');
+    assert.ok(verifyHook(SECRET, { repo: REPO, hook: HOOK }, signature, Buffer.from(String(request?.body))));
+    assert.deepEqual(published, []);
+  });
+
+  test('for the known answer\'s secret, repo, hook, body and time, it sends that test\'s header', async () => {
+    const { requests } = await run(notice('api 5xx', ''), { env: { LABEL: 'ALARM' } });
+    assert.equal(requests[0]?.body, '{"text":"ALARM: api 5xx"}');
+    assert.equal(requests[0]?.headers['governor-signature'], 'v=1,t=1790000000,sha256=c1e2dcef847df26ed853c9e8d28795ab208bc950307acd3248c7eaa1c88180ee');
+  });
+
+  test('a long alarm stays under 2,000 characters, the description cut and marked before the reason', async () => {
+    const reason = 'r'.repeat(1023);
+    const description = 'd'.repeat(1024);
+    const { requests } = await run(alarm({ NewStateReason: reason, AlarmDescription: description }));
+    const text = textOf(requests[0]);
+    assert.ok(text.length < 2000, `${text.length} characters`);
+    assert.ok(text.includes(reason), 'the reason is whole');
+    assert.ok(text.includes('d'.repeat(100)), 'some of the description is kept');
+    assert.ok(!text.includes(description), 'the description is cut');
+    assert.match(text, /d\s*\[cut\]$/);
+  });
+
+  test('an alarm with no description and a long reason marks one cut, in the reason, and none for the missing description', async () => {
+    const { requests } = await run(alarm({ NewStateReason: 'r'.repeat(3000), AlarmDescription: '' }));
+    const text = textOf(requests[0]);
+    assert.ok(text.length < 2000, `${text.length} characters`);
+    assert.equal(text.split('[cut]').length - 1, 1, text.slice(-40));
+    assert.match(text, /r \[cut\]$/);
+  });
+
+  test('a change to OK or to insufficient data sends nothing and publishes nothing', async () => {
+    for (const state of ['OK', 'INSUFFICIENT_DATA']) {
+      const { requests, published } = await run(alarm({ NewStateValue: state, OldStateValue: 'ALARM' }));
+      assert.deepEqual([requests.length, published.length], [0, 0], state);
+    }
+  });
+
+  test('a notification that is not a CloudWatch alarm is sent as its subject and message, cut the same way', async () => {
+    const { requests } = await run(notice('Rollback failed', 'The deploy of api could not roll back.'));
+    const text = textOf(requests[0]);
+    assert.ok(text.startsWith('prod'), text);
+    assert.ok(text.includes('Rollback failed'), text);
+    assert.ok(text.includes('The deploy of api could not roll back.'), text);
+    const long = await run(notice('Rollback failed', 'm'.repeat(5000)));
+    const cut = textOf(long.requests[0]);
+    assert.ok(cut.length < 2000 && cut.includes('Rollback failed') && cut.endsWith('[cut]'), `${cut.length}`);
+  });
+});
+
+describe('the alarm hook: what it does with each answer', () => {
+  test('202 publishes nothing to the fallback topic, and logs the fire at info', async () => {
+    const { requests, published, logs } = await run(alarm(), { answers: [202] });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(published, []);
+    assert.ok(logs.some((l) => l.level === 'info' && l.line.includes('202')), JSON.stringify(logs));
+  });
+
+  test('401, 400, 404, 413 and 200 each publish one message to the fallback topic, with no second request', async () => {
+    for (const status of [401, 400, 404, 413, 200]) {
+      const { requests, published } = await run(alarm(), { answers: [status] });
+      assert.equal(requests.length, 1, String(status));
+      assert.equal(published.length, 1, String(status));
+      const [message] = published;
+      assert.equal(message?.TopicArn, FALLBACK);
+      assert.ok(String(message?.Message).includes(String(status)), String(status));
+      assert.ok(String(message?.Message).includes(textOf(requests[0])), 'the text the hook would have had');
+      assert.ok(String(message?.Subject).length <= 100);
+    }
+  });
+
+  test('429, a 5xx and no answer are tried again, then publish one message to the fallback topic', async () => {
+    for (const answer of [429, 503, 500, 'none'] as const) {
+      const { requests, published } = await run(alarm(), { answers: [answer, answer, answer, answer, answer] });
+      assert.ok(requests.length > 1, `${answer} is tried again`);
+      assert.equal(published.length, 1, String(answer));
+      assert.equal(published[0]?.TopicArn, FALLBACK);
+      assert.ok(String(published[0]?.Message).includes(answer === 'none' ? 'no answer' : String(answer)), String(published[0]?.Message));
+    }
+  });
+
+  test('a try again resends the same signed bytes, so the queue drops it as one fire even as the clock moves', async () => {
+    const { requests } = await run(alarm(), { answers: ['none', 503, 202], tick: 7 });
+    assert.equal(requests.length, 3);
+    for (const request of requests.slice(1)) {
+      assert.equal(request.body, requests[0]?.body);
+      assert.equal(request.headers['governor-signature'], requests[0]?.headers['governor-signature']);
+    }
+  });
+
+  test('a redirect is not followed: it goes to the fallback topic at once, like any other refusal', async () => {
+    const { requests, published } = await run(alarm(), { answers: [307] });
+    assert.equal(requests[0]?.redirect, 'manual');
+    assert.equal(requests.length, 1);
+    assert.equal(published.length, 1);
+    assert.ok(String(published[0]?.Message).includes('307'));
+  });
+
+  test('an answer that clears on a later try publishes nothing', async () => {
+    const { requests, published } = await run(alarm(), { answers: [503, 202] });
+    assert.equal(requests.length, 2);
+    assert.deepEqual(published, []);
+  });
+
+  test('with no fallback topic, each refusal logs at error and publishes nothing', async () => {
+    for (const answers of [[401], [400], [404], [413], [200], [429, 429, 429, 429], [503, 503, 503, 503], ['none', 'none', 'none', 'none']] as Answer[][]) {
+      const { published, logs } = await run(alarm(), { env: { FALLBACK_TOPIC_ARN: '' }, answers });
+      assert.deepEqual(published, [], String(answers));
+      const errors = logs.filter((l) => l.level === 'error');
+      assert.equal(errors.length, 1, String(answers));
+      assert.ok(errors[0]?.line.includes('api-5xx'), 'the error line says which alarm fired');
+    }
+  });
+
+  test('a key that is not v<version>.<hex> sends no request, and is handled as a refusal', async () => {
+    for (const bad of ['', KEY, `v1.${KEY.slice(1)}`, `v0.${KEY}`, `v1.${KEY.toUpperCase()}`, `v1.${KEY} `, 'v1.zz']) {
+      const withFallback = await run(alarm(), { env: { HOOK_KEY: bad } });
+      assert.equal(withFallback.requests.length, 0, bad);
+      assert.equal(withFallback.published.length, 1, bad);
+      const without = await run(alarm(), { env: { HOOK_KEY: bad, FALLBACK_TOPIC_ARN: '' } });
+      assert.equal(without.requests.length, 0, bad);
+      assert.deepEqual(without.published, []);
+      assert.equal(without.logs.filter((l) => l.level === 'error').length, 1, bad);
+    }
+  });
+
+  test('no log line and no fallback message holds the key', async () => {
+    const runs = await Promise.all([
+      run(alarm(), { answers: [202] }),
+      run(alarm(), { answers: [401] }),
+      run(alarm(), { answers: ['none', 'none', 'none', 'none'] }),
+      run(alarm(), { env: { FALLBACK_TOPIC_ARN: '' }, answers: [503, 503, 503, 503] }),
+      run(alarm({ NewStateValue: 'OK' })),
+      run(alarm(), { env: { HOOK_KEY: `v1.${KEY.slice(2)}` } }),
+    ]);
+    const written = runs.flatMap((r) => [...r.logs.map((l) => l.line), ...r.published.map((p) => JSON.stringify(p))]);
+    assert.ok(written.length > 0);
+    for (const line of written) assert.ok(!line.includes(KEY.slice(2, 40)), line);
+  });
+});
+
+// --- The template ------------------------------------------------------------
+
+type Json = unknown;
+const PSEUDO = new Set(['AWS::AccountId', 'AWS::Region', 'AWS::Partition', 'AWS::StackName', 'AWS::StackId', 'AWS::NoValue', 'AWS::URLSuffix']);
+
+/** Every node of a parsed template, depth first. */
+function* nodes(value: Json): Generator<Json> {
+  yield value;
+  if (Array.isArray(value)) for (const v of value) yield* nodes(v);
+  else if (value !== null && typeof value === 'object') for (const v of Object.values(value)) yield* nodes(v);
+}
+
+/** The template under one set of parameter values, its conditions and `Fn::If`s resolved. */
+function resolved(params: Record<string, string>): Record<string, any> {
+  const tpl = template() as Record<string, any>;
+  const noValue = (v: Json) => v !== null && typeof v === 'object' && (v as Record<string, Json>).Ref === 'AWS::NoValue';
+  const value = (node: Json): Json => {
+    if (Array.isArray(node)) return node.map(value).filter((v) => !noValue(v));
+    if (node === null || typeof node !== 'object') return node;
+    const o = node as Record<string, Json>;
+    if ('Ref' in o && typeof o.Ref === 'string' && o.Ref in params) return params[o.Ref];
+    if ('Fn::Equals' in o) { const [a, b] = value(o['Fn::Equals']) as Json[]; return a === b; }
+    if ('Fn::Not' in o) return !(value(o['Fn::Not']) as Json[])[0];
+    if ('Condition' in o && Object.keys(o).length === 1) return value(tpl.Conditions[o.Condition as string]);
+    if ('Fn::If' in o) {
+      const [name, yes, no] = o['Fn::If'] as [string, Json, Json];
+      return value(value(tpl.Conditions[name]) ? yes : no);
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, value(v)]).filter(([, v]) => !noValue(v)));
+  };
+  return value(tpl) as Record<string, any>;
+}
+
+const statementsOf = (tpl: Record<string, any>) => (tpl.Resources.Role.Properties.Policies ?? [])
+  .flatMap((p: any) => p.PolicyDocument.Statement as Array<{ Action: string | string[], Resource: Json }>);
+const actionsOf = (tpl: Record<string, any>) => statementsOf(tpl).flatMap((s: { Action: string | string[] }) => [s.Action].flat());
+
+describe('the alarm hook: the template', () => {
+  test(`${PATH} parses under the CloudFormation schema the other stacks load with, and every reference resolves`, () => {
+    const tpl = template() as Record<string, any>;
+    assert.equal(tpl.AWSTemplateFormatVersion, '2010-09-09');
+    const params = new Set(Object.keys(tpl.Parameters ?? {}));
+    const resources = new Set(Object.keys(tpl.Resources ?? {}));
+    const conditions = new Set(Object.keys(tpl.Conditions ?? {}));
+    for (const node of nodes(tpl)) {
+      if (node === null || typeof node !== 'object' || Array.isArray(node)) continue;
+      const o = node as Record<string, Json>;
+      if (typeof o.Ref === 'string') assert.ok(params.has(o.Ref) || resources.has(o.Ref) || PSEUDO.has(o.Ref), `Ref ${o.Ref}`);
+      if (Array.isArray(o['Fn::GetAtt'])) assert.ok(resources.has(String(o['Fn::GetAtt'][0])), `GetAtt ${o['Fn::GetAtt']}`);
+      if (Array.isArray(o['Fn::If'])) assert.ok(conditions.has(String(o['Fn::If'][0])), `If ${o['Fn::If'][0]}`);
+      for (const key of Object.keys(o)) if (key.startsWith('Fn::')) assert.ok(['Fn::GetAtt', 'Fn::If', 'Fn::Not', 'Fn::Equals', 'Fn::Sub'].includes(key), key);
+    }
+    for (const [id, r] of Object.entries(tpl.Resources as Record<string, { Type: string }>)) assert.match(r.Type, /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/, id);
+    // A short-form tag would stop the plain YAML read every file under
+    // .github/actions gets (test/action-pins.test.ts).
+    assert.doesNotMatch(readFileSync(resolve(REPO_ROOT, PATH), 'utf8'), /^[^#\n]*:\s*!\w/m);
+  });
+
+  test('its parameters: the topic, the hook\'s URL, the key as NoEcho, a label and an optional fallback topic', () => {
+    const p = template().Parameters ?? {};
+    assert.deepEqual(Object.keys(p).sort(), ['FallbackTopicArn', 'HookKey', 'HookUrl', 'Label', 'TopicArn']);
+    assert.equal((p.HookKey as { NoEcho?: unknown }).NoEcho, true);
+    assert.equal(p.FallbackTopicArn?.Default, '');
+    for (const name of ['TopicArn', 'HookUrl', 'HookKey', 'Label']) assert.equal(p[name]?.Default, undefined, name);
+  });
+
+  test('the function\'s code fits inline, under 4,096 characters', () => {
+    assert.ok(code().length > 0);
+    assert.ok(code().length <= 4096, `${code().length} characters`);
+  });
+
+  test('it holds the function, its role, its log group with a retention, its subscription and SNS\'s permission to invoke it', () => {
+    const tpl = resolved({ TopicArn: 'topic', FallbackTopicArn: '' });
+    const types = Object.fromEntries(Object.entries(tpl.Resources as Record<string, { Type: string }>).map(([id, r]) => [id, r.Type]));
+    assert.deepEqual(types, {
+      Function: 'AWS::Lambda::Function',
+      Role: 'AWS::IAM::Role',
+      LogGroup: 'AWS::Logs::LogGroup',
+      Subscription: 'AWS::SNS::Subscription',
+      InvokePermission: 'AWS::Lambda::Permission',
+      InvokeConfig: 'AWS::Lambda::EventInvokeConfig',
+    });
+    const r = tpl.Resources;
+    assert.ok(Number(r.LogGroup.Properties.RetentionInDays) > 0);
+    assert.deepEqual(r.Function.Properties.LoggingConfig, { LogGroup: { Ref: 'LogGroup' } });
+    assert.equal(r.Subscription.Properties.Protocol, 'lambda');
+    assert.equal(r.Subscription.Properties.TopicArn, 'topic');
+    assert.equal(r.InvokePermission.Properties.Principal, 'sns.amazonaws.com');
+    assert.equal(r.InvokePermission.Properties.SourceArn, 'topic');
+    assert.equal(r.InvokePermission.Properties.Action, 'lambda:InvokeFunction');
+    // The function tries again itself, so AWS does not: a second invocation
+    // would send the request again and could reach the fallback twice.
+    assert.equal(r.InvokeConfig.Properties.MaximumRetryAttempts, 0);
+    // Three tries of 10 seconds and the waits between them fit.
+    assert.ok(Number(r.Function.Properties.Timeout) >= 45);
+    assert.deepEqual(r.Function.Properties.Environment.Variables, {
+      HOOK_URL: { Ref: 'HookUrl' },
+      HOOK_KEY: { Ref: 'HookKey' },
+      LABEL: { Ref: 'Label' },
+      FALLBACK_TOPIC_ARN: '',
+    });
+  });
+
+  test('with no fallback topic the role may publish nowhere; with one it may publish there alone, and it is the failure destination', () => {
+    const without = resolved({ TopicArn: 'topic', FallbackTopicArn: '' });
+    assert.ok(!actionsOf(without).some((a: string) => a.startsWith('sns:')), JSON.stringify(actionsOf(without)));
+    assert.equal(without.Resources.InvokeConfig.Properties.DestinationConfig, undefined);
+    assert.equal(without.Resources.Function.Properties.Environment.Variables.FALLBACK_TOPIC_ARN, '');
+
+    const withTopic = resolved({ TopicArn: 'topic', FallbackTopicArn: 'fallback' });
+    const publish = statementsOf(withTopic).filter((s: { Action: string | string[] }) => [s.Action].flat().some((a) => a.startsWith('sns:')));
+    assert.deepEqual(publish.map((s: { Action: Json, Resource: Json }) => [s.Action, s.Resource]), [['sns:Publish', 'fallback']]);
+    assert.deepEqual(withTopic.Resources.InvokeConfig.Properties.DestinationConfig, { OnFailure: { Destination: 'fallback' } });
+    assert.equal(withTopic.Resources.Function.Properties.Environment.Variables.FALLBACK_TOPIC_ARN, 'fallback');
+
+    for (const tpl of [without, withTopic]) {
+      for (const a of actionsOf(tpl)) assert.ok(a === 'sns:Publish' || a.startsWith('logs:'), a);
+    }
+  });
+});
+
+describe('the alarm hook: the docs', () => {
+  test('docs/hooks.md describes the template, its parameters, the answers and the two shapes', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    for (const part of [PATH, 'TopicArn', 'HookUrl', 'HookKey', 'Label', 'FallbackTopicArn', 'aws cloudformation deploy', 'Email and hook for every alarm', 'Email only when the hook fails']) {
+      assert.ok(doc.includes(part), part);
+    }
+  });
+});

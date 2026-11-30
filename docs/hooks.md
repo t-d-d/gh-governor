@@ -77,3 +77,55 @@ For a repo whose deploy uses no environment, leave out `--env <environment>` in 
 Rotating `governor/hook-secret` replaces every hook's key at once.
 
 **Revoking a key.** Raise the hook's `keyVersion` in the file in a pull request and merge it. Until governor next reads the file, the task refuses each fire signed with the old key. After that read, the receiver answers each one `401` before it reaches the queue. Either way each one logs `hook-key-stale` and pages as `governor-hook-key-stale`. Then mint the new version's key and give it to the caller. The repo's other hooks keep working throughout. To retire a hook, remove it from the file: once governor has read the file, the receiver answers its caller `401` and logs it at warn, which pages nobody.
+
+## A caller on AWS
+
+A repo whose alarms publish to an SNS topic need not write a caller. The stack template [`.github/actions/alarm-hook/alarm-hook.cfn.yml`](../.github/actions/alarm-hook/alarm-hook.cfn.yml) holds one: a function subscribed to the topic that fires the hook with each alarm, signed as above. Its code is inline, so the file is the whole caller, and a repo may copy it.
+
+**Parameters.**
+
+| Parameter | What it is |
+|---|---|
+| `TopicArn` | The ARN of the SNS topic the alarms publish to. The stack subscribes the function to it. |
+| `HookUrl` | The hook's full URL, `GOVERNOR_HOOK_URL` as the key script saves it. |
+| `HookKey` | The hook's key as `v<version>.<hex>`, `GOVERNOR_HOOK_KEY` as the key script saves it. `NoEcho`. The function reads it from its environment, so whoever may read the function's settings in the account may read the key. |
+| `Label` | A short name for where the alarm fired, such as a stage. It starts the text. |
+| `FallbackTopicArn` | Optional. The ARN of an SNS topic that takes each alarm governor did not accept. |
+
+The stack holds the function, its role, its log group, kept 30 days, its subscription to the topic, the permission SNS needs to invoke it, and the function's invoke settings, which turn off AWS's retries and name the fallback topic as where a failed invocation goes. Where a fallback topic is given, the role may publish to it alone. Where none is given, the role may publish nowhere.
+
+**The text.** For a CloudWatch alarm that changed to `ALARM`, the label, the alarm's name, its reason and its description, under 2,000 characters. The description is cut first, and a cut ends `[cut]`. A notification that is not a CloudWatch alarm, such as a page a deploy publishes, is sent as the label, its subject and its message, the message cut first. A change to `OK` or to insufficient data sends nothing.
+
+**What the function does with each answer.** It waits 10 seconds for one.
+
+| Governor answers | The function |
+|---|---|
+| `202` | Logs the fire at info. |
+| `429`, `503`, any other `5xx`, or no answer | Tries again, up to three tries in all. Then the alarm goes to the fallback topic. |
+| `401`, `400`, `404`, `413`, `200`, a redirect, or anything else | Sends the alarm to the fallback topic at once, since the same request cannot succeed. It follows no redirect. |
+
+A key that is not `v<version>.<hex>` sends no request and goes to the fallback topic the same way. The message there says which alarm fired, in the text the hook would have had, and what governor answered. With no fallback topic, the function logs the same at error and publishes nothing. No log line holds the key.
+
+The function signs the request once and sends the same bytes on each try, so governor takes a try that reaches it after an earlier one as the same fire, not a second. The function tries again itself, so AWS does not retry the invocation, and an alarm reaches the fallback topic once. If the function itself fails and a fallback topic is given, AWS publishes a record of the failed invocation there, with the notification inside it. With no fallback topic, a failed invocation leaves only its log.
+
+**Two shapes a repo can choose.**
+
+- **Email and hook for every alarm.** The repo's email stays subscribed to its alerts topic, and the function is subscribed beside it. No alarm can be lost, and the fallback topic is not needed.
+- **Email only when the hook fails.** The alerts topic has only the function. The email is subscribed to a second topic, which the repo passes as `FallbackTopicArn`.
+
+**Applying it.** A repo that does not apply it from its deploy workflow can apply it with the AWS CLI. The key is read from the environment, so it is not typed and stays out of the shell's history, but the shell expands it into the command's arguments, which anyone who may list the machine's processes can read while the command runs:
+
+```bash
+aws cloudformation deploy \
+  --stack-name acme-alarm-hook \
+  --template-file .github/actions/alarm-hook/alarm-hook.cfn.yml \
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides \
+    TopicArn=arn:aws:sns:us-east-1:123456789012:acme-alerts \
+    HookUrl="$GOVERNOR_HOOK_URL" \
+    HookKey="$GOVERNOR_HOOK_KEY" \
+    Label=prod \
+    FallbackTopicArn=arn:aws:sns:us-east-1:123456789012:acme-alerts-email
+```
+
+Leave out `FallbackTopicArn` for the first shape. The stack must be in the topic's region.
