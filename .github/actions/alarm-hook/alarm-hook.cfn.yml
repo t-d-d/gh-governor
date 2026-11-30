@@ -5,6 +5,11 @@
 # an email subscription for an address the caller gives. docs/hooks.md ("A
 # caller on AWS") says how to apply it.
 #
+# The hook's URL and key come one of two ways: as values, which the function
+# holds in its settings, or as the names of two Parameter Store parameters in
+# the stack's own account and region, which the function reads when it needs
+# them. Given the names, neither value is in the function's settings.
+#
 # The function's code is inline, so this file is the whole caller. The
 # function tries a request three times itself, so AWS does not try the
 # invocation again: a second invocation would send the request again and
@@ -24,12 +29,22 @@ Parameters:
     AllowedPattern: '^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_.-]+$'
   HookUrl:
     Type: String
-    Description: The hook's full URL, as scripts/hook-key.mjs saves it.
-    AllowedPattern: '^https://.+$'
+    Description: The hook's full URL, as scripts/hook-key.mjs saves it. Empty where HookUrlParameter is given.
+    AllowedPattern: '^(https://.+)?$'
   HookKey:
     Type: String
     NoEcho: true
-    Description: The hook's key as v<version>.<hex>, as scripts/hook-key.mjs saves it.
+    Description: The hook's key as v<version>.<hex>, as scripts/hook-key.mjs saves it. Empty where HookKeyParameter is given.
+  HookUrlParameter:
+    Type: String
+    Default: ''
+    Description: Optional, with HookKeyParameter in place of HookUrl and HookKey. The name of a String parameter in this account and region that holds the hook's URL, starting with a slash.
+    AllowedPattern: '^(/[A-Za-z0-9_.-]+)*$'
+  HookKeyParameter:
+    Type: String
+    Default: ''
+    Description: Optional, with HookUrlParameter. The name of a SecureString parameter in this account and region, under the account's default key, that holds the hook's key, starting with a slash.
+    AllowedPattern: '^(/[A-Za-z0-9_.-]+)*$'
   Label:
     Type: String
     Description: A short name for where the alarm fired, such as a stage. It starts the text.
@@ -46,8 +61,28 @@ Parameters:
     Description: Optional. An address the stack subscribes to a fallback topic of its own, which takes each alarm governor did not accept.
     AllowedPattern: '^([^@\s]+@[^@\s]+)?$'
 
-# A fallback topic is named or made, not both: the function has one.
+# A fallback topic is named or made, not both: the function has one. The
+# hook's URL and key come as values or as names, each pair whole, never a mix.
 Rules:
+  OneWay:
+    Assertions:
+      - Assert:
+          Fn::Or:
+            - Fn::And:
+                - Fn::Not:
+                    - Fn::Equals: [Ref: HookUrl, '']
+                - Fn::Not:
+                    - Fn::Equals: [Ref: HookKey, '']
+                - Fn::Equals: [Ref: HookUrlParameter, '']
+                - Fn::Equals: [Ref: HookKeyParameter, '']
+            - Fn::And:
+                - Fn::Equals: [Ref: HookUrl, '']
+                - Fn::Equals: [Ref: HookKey, '']
+                - Fn::Not:
+                    - Fn::Equals: [Ref: HookUrlParameter, '']
+                - Fn::Not:
+                    - Fn::Equals: [Ref: HookKeyParameter, '']
+        AssertDescription: Give HookUrl and HookKey, or HookUrlParameter and HookKeyParameter, each pair whole and not both.
   OneFallback:
     Assertions:
       - Assert:
@@ -61,6 +96,11 @@ Rules:
         AssertDescription: Give FallbackEmail or FallbackTopicArn, not both.
 
 Conditions:
+  ReadsParameters:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: HookKeyParameter
+          - ''
   MakesFallback:
     Fn::Not:
       - Fn::Equals:
@@ -134,6 +174,22 @@ Resources:
                         - Ref: FallbackTopic
                         - Ref: FallbackTopicArn
             - Ref: AWS::NoValue
+        # Given the names, the two parameters and nothing else. A
+        # SecureString under the account's default key, aws/ssm, needs no
+        # kms:Decrypt here: that key's own policy lets anyone in the account
+        # decrypt through Parameter Store. A key of the caller's own would.
+        - Fn::If:
+            - ReadsParameters
+            - PolicyName: parameters
+              PolicyDocument:
+                Version: '2012-10-17'
+                Statement:
+                  - Effect: Allow
+                    Action: ssm:GetParameters
+                    Resource:
+                      - Fn::Sub: 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HookUrlParameter}'
+                      - Fn::Sub: 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${HookKeyParameter}'
+            - Ref: AWS::NoValue
 
   Function:
     Type: AWS::Lambda::Function
@@ -145,6 +201,8 @@ Resources:
         Fn::GetAtt: [Role, Arn]
       MemorySize: 128
       # Three tries of 10 seconds, the waits between them, and the publish.
+      # Given the names, also two reads of Parameter Store and the first try
+      # that a 401 ends at once.
       Timeout: 60
       LoggingConfig:
         LogGroup:
@@ -152,9 +210,13 @@ Resources:
       Environment:
         Variables:
           HOOK_URL:
-            Ref: HookUrl
+            Fn::If: [ReadsParameters, Ref: AWS::NoValue, Ref: HookUrl]
           HOOK_KEY:
-            Ref: HookKey
+            Fn::If: [ReadsParameters, Ref: AWS::NoValue, Ref: HookKey]
+          HOOK_URL_PARAMETER:
+            Fn::If: [ReadsParameters, Ref: HookUrlParameter, Ref: AWS::NoValue]
+          HOOK_KEY_PARAMETER:
+            Fn::If: [ReadsParameters, Ref: HookKeyParameter, Ref: AWS::NoValue]
           LABEL:
             Ref: Label
           FALLBACK_TOPIC_ARN:
@@ -162,6 +224,20 @@ Resources:
               - MakesFallback
               - Ref: FallbackTopic
               - Ref: FallbackTopicArn
+      # The code, top to bottom:
+      # - fit: the head and the parts under MAX characters, the last part cut
+      #   first. An empty part is left out, so it is never marked cut.
+      # - textOf: the text for one notification, or null for one that sends
+      #   nothing.
+      # - hook: the URL and the key. Given the names, it reads both parameters
+      #   and keeps them five minutes, or reads again when asked. A read that
+      #   fails is not kept, and is logged by the error's name alone.
+      # - post: fires the hook, and gives null once governor queued it, else
+      #   what it answered. It signs once, so a try again sends the same bytes,
+      #   the queue drops it as the same fire, and the tries end well inside
+      #   the clock window.
+      # - send: a 401 may mean the key in Parameter Store has changed, so given
+      #   the names it reads both again and posts once more.
       Code:
         ZipFile: |
           const { createHmac } = require('node:crypto');
@@ -174,8 +250,6 @@ Resources:
             console[level](JSON.stringify({ level, event, label: env.LABEL, ...data }));
           const join = (parts) => parts.filter(Boolean).join('\n\n');
 
-          // The head and the parts under MAX characters, the last part cut first.
-          // An empty part is left out, so it is never marked cut.
           const fit = (head, parts) => {
             const out = [...parts];
             for (let i = out.length - 1; i >= 0; i--) {
@@ -188,7 +262,6 @@ Resources:
             return join([head, ...out]).slice(0, MAX);
           };
 
-          // The text for one notification, or null for one that sends nothing.
           const textOf = ({ Subject, Message = '' }) => {
             let a;
             try { a = JSON.parse(Message); } catch { a = null; }
@@ -202,12 +275,26 @@ Resources:
 
           const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-          // Fires the hook: null once governor queued it, else what it answered.
-          // Signed once: a try again sends the same bytes, so the queue drops
-          // it as the same fire, and the tries end well inside the clock window.
-          const send = async (text) => {
-            const key = KEY.exec(env.HOOK_KEY || '');
-            if (!key) return 'nothing, since the hook key is not v<version>.<hex> and no request was sent';
+          const P = env.HOOK_KEY_PARAMETER;
+          let kept, at;
+          const hook = async (again) => {
+            if (!P) return [env.HOOK_URL, env.HOOK_KEY];
+            if (again || !kept || Date.now() - at > 3e5) {
+              kept = null;
+              try {
+                const { SSMClient, GetParametersCommand } = require('@aws-sdk/client-ssm');
+                const Names = [env.HOOK_URL_PARAMETER, P];
+                const { Parameters: got = [] } = await new SSMClient({}).send(new GetParametersCommand({ Names, WithDecryption: true }));
+                const v = Names.map((n) => got.find((p) => p.Name === n)?.Value);
+                if (v.every(Boolean)) { kept = v; at = Date.now(); }
+              } catch (e) { log('warn', 'alarm-hook-unread', { error: e.name }); }
+            }
+            return kept || [];
+          };
+
+          const post = async ([url, raw], text) => {
+            const key = KEY.exec(raw || '');
+            if (!key || !/^https:\/\//.test(url)) return 'nothing: no https URL and v<version>.<hex> key, so no request was sent';
             const body = JSON.stringify({ text });
             const t = Math.floor(Date.now() / 1000);
             const hex = createHmac('sha256', key[2]).update(`${t}.${body}`).digest('hex');
@@ -216,9 +303,7 @@ Resources:
             for (let i = 1; i <= TRIES; i++) {
               if (i > 1) await wait(2000 * i);
               try {
-                const res = await fetch(env.HOOK_URL, {
-                  method: 'POST', body, headers, redirect: 'manual', signal: AbortSignal.timeout(10000),
-                });
+                const res = await fetch(url, { method: 'POST', body, headers, redirect: 'manual', signal: AbortSignal.timeout(10000) });
                 if (res.status === 202) { log('info', 'alarm-hook-fired', { status: 202, tries: i }); return null; }
                 answer = String(res.status);
                 if (res.status !== 429 && res.status < 500) return answer;
@@ -228,6 +313,11 @@ Resources:
               log('warn', 'alarm-hook-retry', { answer, tries: i });
             }
             return `${answer}, after ${TRIES} tries`;
+          };
+
+          const send = async (text) => {
+            const answer = await post(await hook(), text);
+            return answer === '401' && P ? post(await hook(1), text) : answer;
           };
 
           exports.handler = async (event) => {

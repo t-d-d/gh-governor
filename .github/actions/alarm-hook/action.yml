@@ -10,11 +10,17 @@
 # each straight from a secret. Inputs reach the shell through env, never
 # written into a script. The script passes the parameters to aws in a file,
 # so the key is in no command's arguments.
+#
+# A public repo passes the names of two Parameter Store parameters in its own
+# account in place of the URL and the key. The names are not secrets, so they
+# are not masked, and neither value then passes through GitHub.
 name: Alarm hook
 description: >-
   Applies the alarm hook's stack, which fires a governor hook with each alarm
   an SNS topic carries. With no hook URL or key yet, it applies nothing and
-  passes.
+  passes. Given the names of the URL's and the key's Parameter Store
+  parameters in place of the values, it applies nothing and passes until both
+  exist.
 
 inputs:
   topic-arn:
@@ -26,6 +32,14 @@ inputs:
     default: ''
   hook-key:
     description: The hook's key, as the key script saves it. Pass it from a secret.
+    required: false
+    default: ''
+  hook-url-parameter:
+    description: Optional, with hook-key-parameter in place of hook-url and hook-key. The name of the String parameter in Parameter Store, in the job's account and region, that holds the hook's URL.
+    required: false
+    default: ''
+  hook-key-parameter:
+    description: Optional, with hook-url-parameter. The name of the SecureString parameter that holds the hook's key.
     required: false
     default: ''
   label:
@@ -68,4 +82,6 @@ runs:
         FALLBACK_TOPIC_ARN: ${{ inputs.fallback-topic-arn }}
         FALLBACK_EMAIL: ${{ inputs.fallback-email }}
         STACK_NAME: ${{ inputs.stack-name }}
+        HOOK_URL_PARAMETER: ${{ inputs.hook-url-parameter }}
+        HOOK_KEY_PARAMETER: ${{ inputs.hook-key-parameter }}
       run: bash "$GITHUB_ACTION_PATH/apply.sh"

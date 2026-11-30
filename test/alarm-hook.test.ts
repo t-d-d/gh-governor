@@ -275,7 +275,7 @@ function* nodes(value: Json): Generator<Json> {
  * left out. An optional parameter not named is empty, its default.
  */
 function resolved(given: Record<string, string>): Record<string, any> {
-  const params: Record<string, string> = { FallbackTopicArn: '', FallbackEmail: '', ...given };
+  const params: Record<string, string> = { FallbackTopicArn: '', FallbackEmail: '', HookUrlParameter: '', HookKeyParameter: '', ...given };
   const tpl = template() as Record<string, any>;
   const noValue = (v: Json) => v !== null && typeof v === 'object' && (v as Record<string, Json>).Ref === 'AWS::NoValue';
   const value = (node: Json): Json => {
@@ -323,6 +323,9 @@ function ruleHolds(name: string, params: Record<string, string>): boolean {
   return (rule.Assertions as Array<{ Assert: Json }>).every((a) => value(a.Assert) === true);
 }
 
+// A hook given its URL and key as values, the way since 1.0.0.
+const VALUES_WAY = { HookUrl: ENV.HOOK_URL, HookKey: ENV.HOOK_KEY, HookUrlParameter: '', HookKeyParameter: '' };
+
 const statementsOf = (tpl: Record<string, any>) => (tpl.Resources.Role.Properties.Policies ?? [])
   .flatMap((p: any) => p.PolicyDocument.Statement as Array<{ Action: string | string[], Resource: Json }>);
 const actionsOf = (tpl: Record<string, any>) => statementsOf(tpl).flatMap((s: { Action: string | string[] }) => [s.Action].flat());
@@ -351,7 +354,7 @@ describe('the alarm hook: the template', () => {
 
   test('its parameters: the topic, the hook\'s URL, the key as NoEcho, a label, an optional fallback topic and an optional address as NoEcho', () => {
     const p = template().Parameters ?? {};
-    assert.deepEqual(Object.keys(p).sort(), ['FallbackEmail', 'FallbackTopicArn', 'HookKey', 'HookUrl', 'Label', 'TopicArn']);
+    assert.deepEqual(Object.keys(p).sort(), ['FallbackEmail', 'FallbackTopicArn', 'HookKey', 'HookKeyParameter', 'HookUrl', 'HookUrlParameter', 'Label', 'TopicArn']);
     assert.equal((p.HookKey as { NoEcho?: unknown }).NoEcho, true);
     assert.equal((p.FallbackEmail as { NoEcho?: unknown }).NoEcho, true);
     assert.equal(p.FallbackTopicArn?.Default, '');
@@ -454,17 +457,298 @@ describe('the alarm hook: the template', () => {
 
   test('applying the stack with both an address and a fallback topic is refused by a rule that names both', () => {
     const rules = (template() as Record<string, any>).Rules ?? {};
-    const refusing = Object.keys(rules).filter((name) => !ruleHolds(name, { FallbackEmail: 'ops@example.com', FallbackTopicArn: 'fallback' }));
+    const refusing = Object.keys(rules).filter((name) => !ruleHolds(name, { ...VALUES_WAY, FallbackEmail: 'ops@example.com', FallbackTopicArn: 'fallback' }));
     assert.equal(refusing.length, 1, 'one rule refuses both');
     const name = refusing[0]!;
     for (const params of [
       { FallbackEmail: '', FallbackTopicArn: '' },
       { FallbackEmail: 'ops@example.com', FallbackTopicArn: '' },
       { FallbackEmail: '', FallbackTopicArn: 'fallback' },
-    ]) assert.ok(ruleHolds(name, params), JSON.stringify(params));
+    ]) assert.ok(ruleHolds(name, { ...VALUES_WAY, ...params }), JSON.stringify(params));
     for (const a of rules[name].Assertions as Array<{ AssertDescription?: string }>) {
       assert.match(a.AssertDescription ?? '', /FallbackEmail/);
       assert.match(a.AssertDescription ?? '', /FallbackTopicArn/);
+    }
+  });
+});
+
+// --- Parameter Store ---------------------------------------------------------
+
+const URL_NAME = '/acme/factory/governor-hook-url';
+const KEY_NAME = '/acme/factory/governor-hook-key';
+const KEY_2 = hookKey(SECRET, REPO, HOOK, 2);
+const NAMES_ENV = { HOOK_URL_PARAMETER: URL_NAME, HOOK_KEY_PARAMETER: KEY_NAME, LABEL: 'prod', FALLBACK_TOPIC_ARN: FALLBACK };
+
+type Store = { values: Record<string, string>, fails?: boolean };
+
+/**
+ * One warm function, given the two names: its handler can be called again,
+ * as AWS calls a warm one, with the clock moved between calls. Parameter
+ * Store is faked at its client, and records each read.
+ */
+function warm(store: Store, { env = {} }: { env?: Record<string, string> } = {}) {
+  const requests: Request[] = [];
+  const published: Array<Record<string, unknown>> = [];
+  const logs: Log[] = [];
+  const reads: Array<Record<string, unknown>> = [];
+  let queue: Answer[] = [];
+  let now = T * 1000;
+  const fetch = async (url: string, init: Omit<Request, 'url'>) => {
+    requests.push({ url, ...init });
+    const answer = queue.shift() ?? 202;
+    if (answer === 'none') throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    return { status: answer };
+  };
+  class PublishCommand { input: Record<string, unknown>; constructor(input: Record<string, unknown>) { this.input = input; } }
+  class SNSClient { async send(command: PublishCommand) { published.push(command.input); return {}; } }
+  class GetParametersCommand { input: { Names: string[], WithDecryption?: boolean }; constructor(input: { Names: string[], WithDecryption?: boolean }) { this.input = input; } }
+  class SSMClient {
+    async send(command: GetParametersCommand) {
+      reads.push(command.input);
+      if (store.fails) throw Object.assign(new Error('not authorized to perform ssm:GetParameters'), { name: 'AccessDeniedException' });
+      const names = command.input.Names;
+      return {
+        Parameters: names.filter((n) => n in store.values).map((n) => ({ Name: n, Type: n === KEY_NAME ? 'SecureString' : 'String', Value: store.values[n] })),
+        InvalidParameters: names.filter((n) => !(n in store.values)),
+      };
+    }
+  }
+  const modules: Record<string, unknown> = {
+    'node:crypto': crypto,
+    '@aws-sdk/client-sns': { SNSClient, PublishCommand },
+    '@aws-sdk/client-ssm': { SSMClient, GetParametersCommand },
+  };
+  const require = (name: string) => {
+    if (!(name in modules)) throw new Error(`the function requires ${name}`);
+    return modules[name];
+  };
+  const record = (level: string) => (...args: unknown[]) => { logs.push({ level, line: args.map(String).join(' ') }); };
+  const console = { log: record('info'), info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
+  class Clock extends Date { static override now() { return now; } }
+  const module = { exports: {} as { handler?: (event: unknown) => Promise<unknown> } };
+  vm.runInNewContext(code(), {
+    module, exports: module.exports, require, fetch, console, AbortSignal,
+    Date: Clock,
+    setTimeout: (f: () => void) => setImmediate(f),
+    process: { env: { ...NAMES_ENV, ...env } },
+  });
+  return {
+    requests, published, logs, reads,
+    /** Calls the handler once with `event`; each request takes the next answer, then 202. */
+    fire: async (event: unknown, answers: Answer[] = []) => { queue = [...answers]; await module.exports.handler!(event); },
+    later: (seconds: number) => { now += seconds * 1000; },
+  };
+}
+
+const stored = (key = `v1.${KEY}`): Store => ({ values: { [URL_NAME]: ENV.HOOK_URL, [KEY_NAME]: key } });
+const signedWith = (request: Request | undefined, version: number) => {
+  const signature = readSignature(request?.headers['governor-signature']);
+  assert.ok(signature, 'the header reads');
+  assert.equal(signature.version, version);
+  return verifyHook(SECRET, { repo: REPO, hook: HOOK }, signature, Buffer.from(String(request?.body)));
+};
+
+describe('the alarm hook: the URL and key from Parameter Store', () => {
+  test('given the two names, an alarm sends one request to the URL parameter\'s value, signed with the key parameter\'s value', async () => {
+    const f = warm(stored());
+    await f.fire(alarm());
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0]?.url, ENV.HOOK_URL);
+    assert.ok(signedWith(f.requests[0], 1), 'verifyHook accepts it');
+    assert.deepEqual(f.published, []);
+    assert.equal(f.reads.length, 1);
+    assert.deepEqual([...(f.reads[0]?.Names as string[])].sort(), [KEY_NAME, URL_NAME].sort());
+    assert.equal(f.reads[0]?.WithDecryption, true, 'the key is a SecureString');
+  });
+
+  test('a second alarm inside five minutes reads Parameter Store no second time; one after it reads again', async () => {
+    const f = warm(stored());
+    await f.fire(alarm());
+    f.later(299);
+    await f.fire(alarm());
+    assert.equal(f.reads.length, 1);
+    f.later(2);
+    await f.fire(alarm());
+    assert.equal(f.reads.length, 2);
+    assert.equal(f.requests.length, 3);
+  });
+
+  test('after a 401 it reads both parameters again and tries once more, with the new key; a 202 then publishes nothing', async () => {
+    const store = stored();
+    const f = warm(store);
+    await f.fire(alarm());
+    store.values[KEY_NAME] = `v2.${KEY_2}`;
+    await f.fire(alarm(), [401, 202]);
+    assert.equal(f.reads.length, 2, 'read again after the 401');
+    assert.equal(f.requests.length, 3);
+    assert.ok(signedWith(f.requests[1], 1), 'the first try used the kept key');
+    assert.ok(signedWith(f.requests[2], 2), 'the second try used the key read again');
+    assert.deepEqual(f.published, []);
+  });
+
+  test('a second 401 goes to the fallback once, and to one error line where there is none', async () => {
+    const f = warm(stored());
+    await f.fire(alarm(), [401, 401]);
+    assert.equal(f.reads.length, 2);
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.published.length, 1);
+    assert.ok(String(f.published[0]?.Message).includes('401'));
+
+    const without = warm(stored(), { env: { FALLBACK_TOPIC_ARN: '' } });
+    await without.fire(alarm(), [401, 401]);
+    assert.equal(without.requests.length, 2);
+    assert.deepEqual(without.published, []);
+    assert.equal(without.logs.filter((l) => l.level === 'error').length, 1);
+  });
+
+  test('a 400 is not read again: only a 401 might be a new key', async () => {
+    const f = warm(stored());
+    await f.fire(alarm(), [400]);
+    assert.deepEqual([f.reads.length, f.requests.length, f.published.length], [1, 1, 1]);
+  });
+
+  test('a parameter that does not exist, or cannot be read, sends no request and goes to the fallback, or to an error line', async () => {
+    const missingKey: Store = { values: { [URL_NAME]: ENV.HOOK_URL } };
+    const missingUrl: Store = { values: { [KEY_NAME]: `v1.${KEY}` } };
+    const denied: Store = { ...stored(), fails: true };
+    const notHttps: Store = { values: { [URL_NAME]: 'http://receiver.example/hooks/acme/factory/operator-prod', [KEY_NAME]: `v1.${KEY}` } };
+    const badKey = stored(KEY);
+    for (const [name, store] of Object.entries({ missingKey, missingUrl, denied, notHttps, badKey })) {
+      const f = warm(store);
+      await f.fire(alarm());
+      assert.equal(f.requests.length, 0, name);
+      assert.equal(f.published.length, 1, name);
+      const without = warm(store, { env: { FALLBACK_TOPIC_ARN: '' } });
+      await without.fire(alarm());
+      assert.equal(without.requests.length, 0, name);
+      assert.deepEqual(without.published, [], name);
+      assert.equal(without.logs.filter((l) => l.level === 'error').length, 1, name);
+    }
+  });
+
+  test('a failed read is not kept: the next alarm reads again', async () => {
+    const store: Store = { ...stored(), fails: true };
+    const f = warm(store);
+    await f.fire(alarm());
+    store.fails = false;
+    await f.fire(alarm());
+    assert.equal(f.reads.length, 2);
+    assert.equal(f.requests.length, 1);
+  });
+
+  test('a read again after a 401 that fails is not kept either: the next alarm inside five minutes reads again', async () => {
+    const store = stored();
+    const f = warm(store);
+    await f.fire(alarm());
+    store.fails = true;
+    await f.fire(alarm(), [401]);
+    assert.equal(f.published.length, 1);
+    store.fails = false;
+    f.later(10);
+    await f.fire(alarm());
+    assert.equal(f.reads.length, 3);
+    assert.equal(f.requests.length, 3);
+    assert.equal(f.published.length, 1);
+  });
+
+  test('no log line and no fallback message holds the key read from Parameter Store', async () => {
+    const runs = [warm(stored()), warm(stored()), warm(stored(), { env: { FALLBACK_TOPIC_ARN: '' } }), warm({ ...stored(), fails: true }), warm(stored(`v1.${KEY.slice(2)}`))];
+    await runs[0]!.fire(alarm());
+    await runs[1]!.fire(alarm(), [401, 401]);
+    await runs[2]!.fire(alarm(), ['none', 'none', 'none', 'none']);
+    await runs[3]!.fire(alarm());
+    await runs[4]!.fire(alarm());
+    const written = runs.flatMap((r) => [...r.logs.map((l) => l.line), ...r.published.map((p) => JSON.stringify(p))]);
+    assert.ok(written.length > 0);
+    for (const line of written) assert.ok(!line.includes(KEY.slice(2, 40)), line);
+  });
+
+  test('given the values, the function never loads the Parameter Store client', async () => {
+    // run() offers no Parameter Store client, so loading one would throw.
+    const { requests } = await run(alarm());
+    assert.equal(requests.length, 1);
+  });
+});
+
+/** A `Fn::Sub` string with the stack's pseudo parameters and `params` put in. */
+const sub = (node: Json, params: Record<string, string>) => {
+  const o = node as { 'Fn::Sub'?: string };
+  assert.equal(typeof o?.['Fn::Sub'], 'string', JSON.stringify(node));
+  const values: Record<string, string> = { 'AWS::Partition': 'aws', 'AWS::Region': 'us-east-1', 'AWS::AccountId': ACCOUNT_ID_PLACEHOLDER, ...params };
+  return o['Fn::Sub']!.replace(/\$\{([^}]+)\}/g, (_, name: string) => {
+    assert.ok(name in values, `Sub names ${name}`);
+    return values[name]!;
+  });
+};
+
+describe('the alarm hook: the template, given the two names', () => {
+  const NAMES_WAY = { HookUrl: '', HookKey: '', HookUrlParameter: URL_NAME, HookKeyParameter: KEY_NAME };
+
+  test('the names are optional, and a name is a path from the root of Parameter Store', () => {
+    const p = template().Parameters ?? {};
+    for (const name of ['HookUrlParameter', 'HookKeyParameter']) {
+      assert.equal(p[name]?.Default, '', name);
+      const pattern = new RegExp(String((p[name] as { AllowedPattern?: string }).AllowedPattern));
+      for (const ok of ['', '/governor-hook-key', '/acme/factory/governor-hook-key', '/a_b.c-d']) assert.match(ok, pattern, ok);
+      for (const bad of ['governor-hook-key', '/', '/a//b', '/a/', '/a b', 'arn:aws:ssm:us-east-1:123456789012:parameter/a']) assert.doesNotMatch(bad, pattern, bad);
+    }
+    const url = new RegExp(String((p.HookUrl as { AllowedPattern?: string }).AllowedPattern));
+    for (const ok of ['', ENV.HOOK_URL]) assert.match(ok, url, ok);
+    assert.doesNotMatch('http://receiver.example/', url);
+  });
+
+  test('the function\'s settings hold the names and no HOOK_URL or HOOK_KEY', () => {
+    const tpl = resolved({ TopicArn: 'topic', ...NAMES_WAY });
+    assert.deepEqual(tpl.Resources.Function.Properties.Environment.Variables, {
+      HOOK_URL_PARAMETER: URL_NAME,
+      HOOK_KEY_PARAMETER: KEY_NAME,
+      LABEL: { Ref: 'Label' },
+      FALLBACK_TOPIC_ARN: '',
+    });
+  });
+
+  test('the role may read those two parameters and nothing else in Parameter Store', () => {
+    const tpl = resolved({ TopicArn: 'topic', ...NAMES_WAY });
+    const reading = statementsOf(tpl).filter((s: { Action: string | string[] }) => [s.Action].flat().some((a) => /^(ssm|kms):/.test(a)));
+    assert.equal(reading.length, 1, JSON.stringify(reading));
+    const [statement] = reading as Array<{ Effect: string, Action: string | string[], Resource: Json }>;
+    assert.equal(statement!.Effect, 'Allow');
+    assert.deepEqual([statement!.Action].flat(), ['ssm:GetParameters']);
+    const arns = ([statement!.Resource].flat() as Json[]).map((r) => sub(r, { HookUrlParameter: URL_NAME, HookKeyParameter: KEY_NAME })).sort();
+    assert.deepEqual(arns, [
+      `arn:aws:ssm:us-east-1:${ACCOUNT_ID_PLACEHOLDER}:parameter${KEY_NAME}`,
+      `arn:aws:ssm:us-east-1:${ACCOUNT_ID_PLACEHOLDER}:parameter${URL_NAME}`,
+    ]);
+    for (const a of actionsOf(tpl)) assert.ok(a === 'ssm:GetParameters' || a === 'sns:Publish' || a.startsWith('logs:'), a);
+  });
+
+  test('given the values, the role may read nothing in Parameter Store', () => {
+    const tpl = resolved({ TopicArn: 'topic', ...VALUES_WAY });
+    for (const a of actionsOf(tpl)) assert.ok(!/^(ssm|kms):/.test(a), a);
+  });
+
+  test('applying the stack with a mix of the two ways, or with both, is refused by one rule that says so', () => {
+    const rules = (template() as Record<string, any>).Rules ?? {};
+    const fallbacks = { FallbackEmail: '', FallbackTopicArn: '' };
+    const holds = (name: string, params: Record<string, string>) => ruleHolds(name, { ...fallbacks, ...params });
+    const both = { HookUrl: ENV.HOOK_URL, HookKey: ENV.HOOK_KEY, HookUrlParameter: URL_NAME, HookKeyParameter: KEY_NAME };
+    const refusing = Object.keys(rules).filter((name) => !holds(name, both));
+    assert.equal(refusing.length, 1, 'one rule refuses both ways');
+    const name = refusing[0]!;
+    assert.ok(holds(name, VALUES_WAY), 'the values');
+    assert.ok(holds(name, NAMES_WAY), 'the names');
+    const mixes = [
+      { ...VALUES_WAY, HookUrl: '', HookUrlParameter: URL_NAME },
+      { ...VALUES_WAY, HookKey: '', HookKeyParameter: KEY_NAME },
+      { ...VALUES_WAY, HookKeyParameter: KEY_NAME },
+      { ...NAMES_WAY, HookKey: ENV.HOOK_KEY },
+      { ...NAMES_WAY, HookUrlParameter: '' },
+      { ...VALUES_WAY, HookKey: '' },
+      { HookUrl: '', HookKey: '', HookUrlParameter: '', HookKeyParameter: '' },
+    ];
+    for (const mix of mixes) assert.ok(!holds(name, mix), JSON.stringify(mix));
+    for (const a of rules[name].Assertions as Array<{ AssertDescription?: string }>) {
+      for (const p of ['HookUrl', 'HookKey', 'HookUrlParameter', 'HookKeyParameter']) assert.match(a.AssertDescription ?? '', new RegExp(`\\b${p}\\b`), p);
     }
   });
 });
@@ -473,6 +757,13 @@ describe('the alarm hook: the docs', () => {
   test('docs/hooks.md describes the template, its parameters, the answers and the two shapes', () => {
     const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
     for (const part of [PATH, 'TopicArn', 'HookUrl', 'HookKey', 'Label', 'FallbackTopicArn', 'FallbackEmail', 'fallback-email', 'aws cloudformation deploy', 'Email and hook for every alarm', 'Email only when the hook fails']) {
+      assert.ok(doc.includes(part), part);
+    }
+  });
+
+  test('docs/hooks.md describes the two parameters, the two inputs, why a public repo uses them, and the deploy role\'s extra permission', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    for (const part of ['HookUrlParameter', 'HookKeyParameter', 'hook-url-parameter', 'hook-key-parameter', 'SecureString', 'ssm:DescribeParameters', 'ssm:GetParameters', 'A public repo']) {
       assert.ok(doc.includes(part), part);
     }
   });
