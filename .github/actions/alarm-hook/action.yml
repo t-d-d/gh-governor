@@ -1,0 +1,63 @@
+# The alarm hook: applies alarm-hook.cfn.yml, beside this file, as a stack of
+# its own in the caller's AWS account and region. The caller's job already
+# holds AWS credentials and a region. docs/hooks.md ("A caller on AWS") says
+# what the stack does and the permissions the caller's role needs.
+#
+# A public repo's run log is public, and Actions masks only a secret's exact
+# string, so the first step masks the hook's URL and key before any line of
+# the action's own. The runner prints the caller's inputs and this step's env
+# before the mask, so a caller passes both straight from secrets. Inputs reach the shell through env, never written into a script. The
+# script passes the parameters to aws in a file, so the key is in no
+# command's arguments.
+name: Alarm hook
+description: >-
+  Applies the alarm hook's stack, which fires a governor hook with each alarm
+  an SNS topic carries. With no hook URL or key yet, it applies nothing and
+  passes.
+
+inputs:
+  topic-arn:
+    description: The ARN of the SNS topic the repo's alarms publish to.
+    required: true
+  hook-url:
+    description: The hook's full URL, as the key script saves it. Pass it from a secret.
+    required: false
+    default: ''
+  hook-key:
+    description: The hook's key, as the key script saves it. Pass it from a secret.
+    required: false
+    default: ''
+  label:
+    description: A short name for where the alarm fired, such as a stage.
+    required: true
+  fallback-topic-arn:
+    description: Optional. The ARN of an SNS topic that takes each alarm governor did not accept.
+    required: false
+    default: ''
+  stack-name:
+    description: The stack's name.
+    required: false
+    default: alarm-hook
+
+runs:
+  using: composite
+  steps:
+    - name: Mask the hook's URL and key
+      shell: bash
+      env:
+        HOOK_URL: ${{ inputs.hook-url }}
+        HOOK_KEY: ${{ inputs.hook-key }}
+      run: |
+        if [ -n "$HOOK_URL" ]; then echo "::add-mask::$HOOK_URL"; fi
+        if [ -n "$HOOK_KEY" ]; then echo "::add-mask::$HOOK_KEY"; fi
+
+    - name: Apply the alarm hook's stack
+      shell: bash
+      env:
+        TOPIC_ARN: ${{ inputs.topic-arn }}
+        HOOK_URL: ${{ inputs.hook-url }}
+        HOOK_KEY: ${{ inputs.hook-key }}
+        LABEL: ${{ inputs.label }}
+        FALLBACK_TOPIC_ARN: ${{ inputs.fallback-topic-arn }}
+        STACK_NAME: ${{ inputs.stack-name }}
+      run: bash "$GITHUB_ACTION_PATH/apply.sh"
