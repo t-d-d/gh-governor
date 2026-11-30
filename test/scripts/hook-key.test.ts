@@ -464,8 +464,8 @@ describe('scripts/hook-key.mjs', () => {
   describe('with --parameter-store', () => {
     const PS = ['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', '/acme/governor', '--target-profile', 'acme'];
     const keyHex = keyOf(1).slice(3);
-    // A second fake account. The scan allows AWS's example id alone, so this one is derived from it.
-    const OTHER_ACCOUNT = String(123456789012 + 1);
+    // A second fake account. Tests hold no id but AWS's example, and the check is a string match.
+    const OTHER_ACCOUNT = 'other-account';
 
     test('reads the prefix and the target identity', () => {
       assert.deepEqual(parseArgs([...PS, '--target-region', 'eu-west-1', '--target-account', '123456789012', '--profile', 'ops']), {
@@ -595,6 +595,22 @@ describe('scripts/hook-key.mjs', () => {
         assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', prefix, '--target-profile', 'acme']), /--parameter-store/, prefix);
       }
       assert.equal(parseArgs([...PS.slice(0, 5), '/acme', ...PS.slice(6)]).parameterStore, '/acme');
+    });
+
+    test('refuses a prefix under AWS\'s reserved aws or ssm, or too deep for its parameters', () => {
+      const deep = '/a'.repeat(15);
+      for (const prefix of ['/aws', '/AWS/governor', '/ssm/governor', '/Ssm', '/awsome', deep]) {
+        assert.throws(() => parseArgs(['--repo', 'acme/factory', '--hook', 'operator-prod', '--parameter-store', prefix, '--target-profile', 'acme']), /--parameter-store/, prefix);
+      }
+      assert.equal(parseArgs([...PS.slice(0, 5), '/a'.repeat(14), ...PS.slice(6)]).parameterStore, '/a'.repeat(14));
+      assert.equal(parseArgs([...PS.slice(0, 5), '/acme/aws', ...PS.slice(6)]).parameterStore, '/acme/aws');
+    });
+
+    test('refuses a --target-region that is empty or no region name', () => {
+      for (const region of ['', 'eu west 1', 'EU-WEST-1', 'euwest1']) {
+        assert.throws(() => parseArgs([...PS, '--target-region', region]), /--target-region/, region);
+      }
+      assert.equal(parseArgs([...PS, '--target-region', 'us-gov-west-1']).targetRegion, 'us-gov-west-1');
     });
 
     test('refuses the target flags without --parameter-store, and the GitHub-only flags with it', () => {

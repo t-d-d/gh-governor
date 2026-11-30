@@ -63,6 +63,12 @@ export const URL_PARAMETER = 'hook-url';
  * letters, digits, `_`, `.` and `-`, with no `/` at the end.
  */
 const PREFIX = /^(\/[A-Za-z0-9_.-]+)+$/;
+/** Parameter Store refuses a name whose first level begins `aws` or `ssm`, in any case. */
+const RESERVED_PREFIX = /^\/(aws|ssm)/i;
+/** Parameter Store's deepest name, in levels. The prefix leaves one for its parameters. */
+const MAX_LEVELS = 15;
+/** An AWS region's name, such as eu-west-1 or us-gov-west-1. */
+const REGION = /^[a-z]{2}(-[a-z]+)+-[0-9]+$/;
 
 /** The environments API's largest page. */
 const PER_PAGE = 100;
@@ -124,6 +130,9 @@ export const parseArgs = (argv) => {
     }
   } else {
     if (!PREFIX.test(store)) throw new Error('--parameter-store is a Parameter Store path: it starts with /, does not end with one, and holds letters, digits, _, . and - between');
+    if (RESERVED_PREFIX.test(store)) throw new Error('--parameter-store may not begin with aws or ssm, which Parameter Store keeps for itself');
+    if (store.split('/').length - 1 >= MAX_LEVELS) throw new Error(`--parameter-store has at most ${MAX_LEVELS - 1} levels, so its parameters stay within Parameter Store's ${MAX_LEVELS}`);
+    if (values['target-region'] !== undefined && !REGION.test(values['target-region'])) throw new Error('--target-region is an AWS region\'s name, such as eu-west-1');
     if (!values['target-profile']) throw new Error('--parameter-store needs --target-profile, the AWS profile that writes in the served repo\'s account');
     if (values.env !== undefined) throw new Error('--parameter-store and --env are refused together: --parameter-store writes to Parameter Store, --env to an environment of the repo');
     if (values.repository) throw new Error('--parameter-store and --repository are refused together: --parameter-store writes to Parameter Store, --repository to the repo itself');
@@ -258,8 +267,8 @@ export const saveCommands = (args, url) => {
 
 /**
  * The account `--target-profile` reaches, checked against `--target-account`.
- * A profile that cannot sign in stops the run here, before anything is read
- * or written.
+ * A profile that cannot sign in stops the run here, before the hook secret is
+ * read and before anything is written.
  *
  * @param {Args} args
  * @param {Io} io
@@ -270,7 +279,7 @@ const targetAccount = (args, io, target) => {
   try {
     account = io.aws(['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text', ...target]).trim();
   } catch (error) {
-    throw new Error(`profile ${args.targetProfile} cannot sign in, so nothing was written: ${/** @type {Error} */ (error).message}`);
+    throw new Error(`profile ${args.targetProfile} could not say which account it reaches${args.targetRegion ? ` in ${args.targetRegion}` : ''}, so nothing was written: ${/** @type {Error} */ (error).message}`);
   }
   if (args.targetAccount !== undefined && account !== args.targetAccount) {
     throw new Error(`profile ${args.targetProfile} reaches account ${account}, not ${args.targetAccount} as --target-account says, so nothing was written`);
