@@ -6,20 +6,25 @@
  * hook's full URL.
  *
  *   node scripts/hook-key.mjs --repo <owner/repo> --hook <name> [--version <n>]
- *     [--env <environment>] [--key-name <name>] [--url-name <name>]
+ *     [--env <environment> | --repository] [--url-secret]
+ *     [--key-name <name>] [--url-name <name>]
  *     [--profile <aws profile>] [--stack governor]
  *
  * Without `--version`, the version is the hook's `keyVersion` in the repo's
  * config file on its default branch, so a new hook's config change merges
  * first. With `--env`, it saves the key as a secret and the URL as a variable
  * in that environment of the repo, which must exist, and never shows the key.
- * Without it, stdout is `v<version>.<hex key>` and nothing else, and stderr
+ * `--repository` does the same on the repo itself, with no environment. With
+ * `--url-secret` the URL is saved as a secret in place of a variable, as a
+ * public repo needs, since its run logs show a variable's value. Without
+ * `--env` or `--repository`, stdout is `v<version>.<hex key>` and nothing else, and stderr
  * has the URL and the two commands that save both values. The caller needs the
  * version for its header's `v=`, and the hex digits, as text, to sign with.
  *
  * Run it once per hook, and again after raising the hook's `keyVersion`. It
  * needs Node, the aws CLI with access to the stack, and the gh CLI logged in
- * as someone who may read the repo and, for `--env`, set its secrets.
+ * as someone who may read the repo and, for `--env` or `--repository`, set its
+ * secrets.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -43,7 +48,7 @@ const PER_PAGE = 100;
 /**
  * @typedef {{
  *   repo: string, hook: string, version?: number, profile?: string, stack?: string, env?: string,
- *   keyName: string, urlName: string,
+ *   repository?: true, urlSecret?: true, keyName: string, urlName: string,
  * }} Args
  * @typedef {{
  *   aws: (argv: string[]) => string,
@@ -79,12 +84,21 @@ export const parseArgs = (argv) => {
     options: {
       repo: { type: 'string' }, hook: { type: 'string' }, version: { type: 'string' }, profile: { type: 'string' },
       stack: { type: 'string' }, env: { type: 'string' }, 'key-name': { type: 'string' }, 'url-name': { type: 'string' },
+      repository: { type: 'boolean' }, 'url-secret': { type: 'boolean' },
     },
   });
   if (!REPO_NAME.test(values.repo ?? '')) throw new Error('--repo is the served repo, as owner/repo');
   if (!HOOK_NAME.test(values.hook ?? '')) throw new Error('--hook is the hook\'s name in the repo\'s config file: lower-case letters, digits and hyphens');
   if (values.version !== undefined && !/^[1-9][0-9]{0,8}$/.test(values.version)) throw new Error('--version is the hook\'s keyVersion, a positive whole number');
   if (values.env !== undefined && values.env.trim() === '') throw new Error('--env is the name of an environment of the repo');
+  if (values.env !== undefined && values.repository) throw new Error('--env and --repository are refused together: --env saves to an environment of the repo, --repository to the repo itself');
+  const keyName = githubName('--key-name', values['key-name'] ?? DEFAULT_KEY_NAME);
+  const urlName = githubName('--url-name', values['url-name'] ?? DEFAULT_URL_NAME);
+  // GitHub matches a secret's name in any case, so the URL's secret would
+  // replace the key. A variable lives apart from secrets and may share it.
+  if (values['url-secret'] && keyName.toUpperCase() === urlName.toUpperCase()) {
+    throw new Error('--key-name and --url-name name one secret with --url-secret, so the URL would overwrite the key: give them different names');
+  }
   return {
     repo: /** @type {string} */ (values.repo),
     hook: /** @type {string} */ (values.hook),
@@ -92,8 +106,10 @@ export const parseArgs = (argv) => {
     ...(values.profile ? { profile: values.profile } : {}),
     ...(values.stack ? { stack: values.stack } : {}),
     ...(values.env === undefined ? {} : { env: values.env }),
-    keyName: githubName('--key-name', values['key-name'] ?? DEFAULT_KEY_NAME),
-    urlName: githubName('--url-name', values['url-name'] ?? DEFAULT_URL_NAME),
+    ...(values.repository ? { repository: /** @type {const} */ (true) } : {}),
+    ...(values['url-secret'] ? { urlSecret: /** @type {const} */ (true) } : {}),
+    keyName,
+    urlName,
   };
 };
 
@@ -192,13 +208,13 @@ export const saveCommands = (args, url) => {
   const scope = `--repo ${shellWord(args.repo)} --env <environment>`;
   return [
     `(key="$(${run})" && printf '%s' "$key" | gh secret set ${args.keyName} ${scope})`,
-    `gh variable set ${args.urlName} ${scope} --body ${shellWord(url)}`,
+    `gh ${args.urlSecret ? 'secret' : 'variable'} set ${args.urlName} ${scope} --body ${shellWord(url)}`,
   ];
 };
 
 /**
  * One run: the key and the URL, then either both printed as above or both
- * saved to `--env`.
+ * saved to `--env` or `--repository`.
  *
  * @param {Args} args
  * @param {Io} io
@@ -224,24 +240,29 @@ export const run = (args, io) => {
     ...(profile ? ['--profile', profile] : []),
   ]));
 
-  if (args.env === undefined) {
+  if (args.env === undefined && !args.repository) {
     io.out(key);
     io.err(`The hook's URL: ${url}`);
     io.err('Save the key and the URL in the caller\'s environment:');
     for (const command of saveCommands(args, url)) io.err(`  ${command}`);
+    io.err('For a repo whose deploy uses no environment, leave out --env <environment> in both to save on the repo itself.');
     return;
   }
 
-  const scope = ['--repo', args.repo, '--env', args.env];
+  const scope = ['--repo', args.repo, ...(args.env === undefined ? [] : ['--env', args.env])];
+  const where = args.env === undefined ? args.repo : `${args.repo}'s ${args.env} environment`;
+  const urlKind = args.urlSecret ? 'secret' : 'variable';
   io.gh(['secret', 'set', args.keyName, ...scope], key);
   try {
-    io.gh(['variable', 'set', args.urlName, ...scope, '--body', url]);
+    // A secret's value goes on stdin, as the key's does.
+    if (args.urlSecret) io.gh(['secret', 'set', args.urlName, ...scope], url);
+    else io.gh(['variable', 'set', args.urlName, ...scope, '--body', url]);
   } catch (error) {
-    throw new Error(`${args.repo}'s ${args.env} environment now holds the secret ${args.keyName}, but saving the variable ${args.urlName} failed: ${/** @type {Error} */ (error).message}`);
+    throw new Error(`${where} now holds the secret ${args.keyName}, but saving the ${urlKind} ${args.urlName} failed: ${/** @type {Error} */ (error).message}`);
   }
-  io.out(`${args.repo}, environment ${args.env}:`);
+  io.out(args.env === undefined ? `${args.repo}, on the repository:` : `${args.repo}, environment ${args.env}:`);
   io.out(`  secret ${args.keyName}: the hook's key, version ${version}`);
-  io.out(`  variable ${args.urlName}: ${url}`);
+  io.out(`  ${urlKind} ${args.urlName}: ${url}`);
 };
 
 /**
