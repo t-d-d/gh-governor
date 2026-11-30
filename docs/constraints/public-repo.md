@@ -47,6 +47,10 @@ a reader at a ticket they cannot open, or at the wrong one here.
   env before that mask, so a caller passes each straight from a secret. Its inputs reach
   the shell through `env`, and the key reaches `aws` in a file, never in a
   command's arguments.
+- The deploy reads `governor/hook-secret` for one purpose: to derive governor's
+  own `operator` hook key (scripts/own-alarm-hook.mjs). The script masks the
+  key and the hook's URL before it writes any other line, and the step that
+  runs it has no `env` block, so neither value is printed before the mask.
 - The App key, the claude.ai login and the drop-box writer live in AWS
   Secrets Manager under `governor/`, in the bootstrap stack
   (infra/bootstrap.cfn.yml). The operator writes them with
@@ -66,6 +70,8 @@ a reader at a ticket they cannot open, or at the wrong one here.
 - The deploy's values: `fitness: the alert email never passes through
   GitHub, and the drop box is a repository secret (public-repo.md)`, in the
   same file.
+- The deploy's own hook key: `fitness: the deploy masks governor's own hook key
+  and URL before any other line (public-repo.md)` in test/own-alarm-hook.test.ts.
 - The alarm hook's mask: `fitness: the alarm hook action masks the URL,
   the key and the address before any other step (public-repo.md)` in
   test/alarm-hook-action.test.ts.
@@ -87,4 +93,4 @@ a reader at a ticket they cannot open, or at the wrong one here.
 - Map another repo's issue numbers onto this repo's: the number then points
   at an unrelated issue here.
 
-History: Set when governor's code was extracted into this repo, October 2026. Earlier decisions are in a private repo. The alert email and the drop box moved from repository variables to secrets in #3, the alert email to Parameter Store in #7, and the deploy role's ARN to a secret, with the account id masked in the deploy's log, in #5. The image build stopped uploading its build record and writing a summary in #128. `SelectLabels` left the stack and the deploy's repository variables in #180. A doc may name the service governor was distilled from, but no file names its repo, since #272. In a doc the name may not end a path or take a backslash or any `.` suffix but its site's `.com`, since #466. The alarm hook's action masks the hook's URL and key before any other line since #802, under PRD #800, and the fallback address with them since #812, under PRD #800.
+History: Set when governor's code was extracted into this repo, October 2026. Earlier decisions are in a private repo. The alert email and the drop box moved from repository variables to secrets in #3, the alert email to Parameter Store in #7, and the deploy role's ARN to a secret, with the account id masked in the deploy's log, in #5. The image build stopped uploading its build record and writing a summary in #128. `SelectLabels` left the stack and the deploy's repository variables in #180. A doc may name the service governor was distilled from, but no file names its repo, since #272. In a doc the name may not end a path or take a backslash or any `.` suffix but its site's `.com`, since #466. The alarm hook's action masks the hook's URL and key before any other line since #802, under PRD #800, and the fallback address with them since #812, under PRD #800. The deploy derives governor's own hook key from `governor/hook-secret`, masked before any other line, since #805, under PRD #800.

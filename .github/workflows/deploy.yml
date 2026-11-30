@@ -28,7 +28,9 @@
 # derive the image tag from the image's inputs, build only when that tag is
 # new, read the default VPC's subnets, package and apply the main stack, point
 # the App's webhook at the receiver, read back what GitHub and AWS now hold
-# (scripts/conformance.mjs), and run the task's probe. The probe proves what a
+# (scripts/conformance.mjs), apply the alarm hook that fires the `operator`
+# hook from governor's own alarms (scripts/own-alarm-hook.mjs), and run the
+# task's probe. The probe proves what a
 # gate test cannot: that the task can pull its image, reach the network, hold
 # a pseudo-terminal and find the CLI. A red probe is a red deploy.
 #
@@ -370,6 +372,36 @@ jobs:
           while IFS= read -r line; do [[ -n "$line" ]] && echo "::add-mask::${line}"; done <<<"$APP_PRIVATE_KEY"
           export APP_ID APP_PRIVATE_KEY
           node scripts/conformance.mjs
+
+      # Governor's own alarms fire the `operator` hook in this repo, and the
+      # email stays subscribed to the alerts topic, so every alarm does both.
+      # The script derives the hook's key from governor/hook-secret at the
+      # keyVersion this checkout's config file names, and builds its URL from
+      # the stack's output. It masks both before any other line, in this
+      # step, since the runner prints the action's inputs before the action's
+      # own mask, and it takes no env block for either to show in. A file
+      # with no `operator` hook skips the action. A rollback of the main stack
+      # leaves the alarm hook's stack as it is. Both steps sit between the
+      # apply and the first probe, so each has a timeout: a hung one fails,
+      # and the probe still runs, where the job's timeout would cancel the
+      # run before the probe, with no rollback and no page.
+      - name: Read the operator hook's key and URL for governor's own alarms
+        id: operator_hook
+        if: ${{ !inputs.probe_only }}
+        timeout-minutes: 2
+        run: |
+          node scripts/own-alarm-hook.mjs
+
+      - name: Fire the operator hook from governor's own alarms
+        if: ${{ !inputs.probe_only && steps.operator_hook.outputs.apply == 'true' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/alarm-hook
+        with:
+          topic-arn: ${{ steps.operator_hook.outputs.topic-arn }}
+          hook-url: ${{ steps.operator_hook.outputs.hook-url }}
+          hook-key: ${{ steps.operator_hook.outputs.hook-key }}
+          label: governor
+          stack-name: governor-alarm-hook
 
       # The same script an operator runs; it exits with the task's exit code,
       # 1 when the runtime cannot hold a pseudo-terminal or find the CLI, and

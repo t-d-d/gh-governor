@@ -12,6 +12,11 @@
     "tickets": { "forbid": [{ "labels": ["type: prd"] }] },
     "merge": false
   },
+  "hooks": {
+    "sessions": {
+      "operator": { "prompt": { "file": ".github/hooks/operator.md" }, "keyVersion": 1, "perHour": 4 }
+    }
+  },
   "signOff": {},
   "sessionRules": {}
 }
