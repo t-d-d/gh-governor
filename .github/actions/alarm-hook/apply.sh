@@ -18,9 +18,15 @@ if [ -n "${HOOK_URL_PARAMETER:-}${HOOK_KEY_PARAMETER:-}" ]; then
     echo "Give hook-url and hook-key, or hook-url-parameter and hook-key-parameter, each pair whole and not both." >&2
     exit 1
   fi
+  if [ "$HOOK_URL_PARAMETER" = "$HOOK_KEY_PARAMETER" ]; then
+    echo "hook-url-parameter and hook-key-parameter name the same parameter. Give the URL's and the key's names." >&2
+    exit 1
+  fi
+  # JSON, not text: text output applies the query to each page, and a filtered
+  # describe can split its matches over pages, so the count would be per page.
   found="$(aws ssm describe-parameters \
     --parameter-filters "Key=Name,Option=Equals,Values=$HOOK_URL_PARAMETER,$HOOK_KEY_PARAMETER" \
-    --query 'length(Parameters)' --output text)"
+    --query 'length(Parameters)' --output json)"
   if [ "$found" != 2 ]; then
     echo "The hook's URL and key are not both in Parameter Store yet, so the alarm hook's stack is not applied."
     exit 0

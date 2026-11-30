@@ -201,6 +201,8 @@ Resources:
         Fn::GetAtt: [Role, Arn]
       MemorySize: 128
       # Three tries of 10 seconds, the waits between them, and the publish.
+      # Given the names, also two reads of Parameter Store and the first try
+      # that a 401 ends at once.
       Timeout: 60
       LoggingConfig:
         LogGroup:

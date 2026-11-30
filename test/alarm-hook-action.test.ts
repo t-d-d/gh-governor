@@ -270,6 +270,9 @@ describe('the alarm hook action', () => {
     assert.ok(!ask.some((a) => /get-parameter|with-decryption/.test(a)), 'it reads no value');
     const filters = flags(ask)['--parameter-filters']?.join(' ') ?? '';
     assert.ok(filters.includes(URL_NAME) && filters.includes(KEY_NAME), filters);
+    // Text output applies the query to each page, so a count split over
+    // pages would print a line per page. JSON output counts the whole result.
+    assert.deepEqual(flags(ask)['--output'], ['json']);
     assert.deepEqual(deploy.slice(0, 2), ['cloudformation', 'deploy']);
     assert.deepEqual(r.params, [
       { ParameterKey: 'TopicArn', ParameterValue: TOPIC },
@@ -299,6 +302,7 @@ describe('the alarm hook action', () => {
     ['a URL and a key name', { ...NAMES, HOOK_URL: URL, HOOK_URL_PARAMETER: '' }],
     ['a key and a URL name', { ...NAMES, HOOK_KEY: KEY, HOOK_KEY_PARAMETER: '' }],
     ['one name alone', { ...NAMES, HOOK_KEY_PARAMETER: '' }],
+    ['the same name twice', { ...NAMES, HOOK_KEY_PARAMETER: URL_NAME }],
   ];
   for (const [name, env] of mixes) {
     test(`given ${name}, it fails with a message that says so, and calls aws not at all`, () => {
