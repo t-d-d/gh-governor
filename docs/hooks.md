@@ -87,13 +87,17 @@ A repo whose alarms publish to an SNS topic need not write a caller. The stack t
 | Parameter | What it is |
 |---|---|
 | `TopicArn` | The ARN of the SNS topic the alarms publish to. The stack subscribes the function to it. |
-| `HookUrl` | The hook's full URL, `GOVERNOR_HOOK_URL` as the key script saves it. |
-| `HookKey` | The hook's key as `v<version>.<hex>`, `GOVERNOR_HOOK_KEY` as the key script saves it. `NoEcho`. The function reads it from its environment, so whoever may read the function's settings in the account may read the key. |
+| `HookUrl` | The hook's full URL, `GOVERNOR_HOOK_URL` as the key script saves it. Empty where `HookUrlParameter` is given. |
+| `HookKey` | The hook's key as `v<version>.<hex>`, `GOVERNOR_HOOK_KEY` as the key script saves it. `NoEcho`. The function reads it from its environment, so whoever may read the function's settings in the account may read the key. Empty where `HookKeyParameter` is given. |
+| `HookUrlParameter` | Optional, with `HookKeyParameter`, in place of `HookUrl` and `HookKey`. The name of a String parameter in Parameter Store, in the stack's own account and region, that holds the hook's URL. A name starts with a slash, such as `/acme/governor-hook-url`. |
+| `HookKeyParameter` | Optional, with `HookUrlParameter`. The name of a SecureString parameter, under the account's default key `aws/ssm`, that holds the hook's key. |
 | `Label` | A short name for where the alarm fired, such as a stage. It starts the text. |
 | `FallbackTopicArn` | Optional. The ARN of an SNS topic that takes each alarm governor did not accept. |
 | `FallbackEmail` | Optional. An address to email each alarm governor did not accept. The stack makes a fallback topic and subscribes the address to it. `NoEcho`. Not with `FallbackTopicArn`: a stack given both is refused, with a message that names both. |
 
-The stack holds the function, its role, its log group, kept 30 days, its subscription to the topic, the permission SNS needs to invoke it, and the function's invoke settings, which turn off AWS's retries and name the fallback topic as where a failed invocation goes. Where a fallback topic is given or made, the role may publish to it alone. Where there is none, the role may publish nowhere.
+The hook's URL and key come one of two ways: as `HookUrl` and `HookKey`, or as `HookUrlParameter` and `HookKeyParameter`. A stack given a mix, or both, is refused, with a message that names all four. Given the names, the function's settings hold the names and neither value. The function reads both parameters when it first needs them and keeps them five minutes. A `401` from governor makes it read both again and try once more before it takes the answer as a refusal, so a new key takes effect at the next alarm, with no deploy. A parameter it cannot read, or one that does not exist, sends no request and is handled as a refusal, as a bad key is.
+
+The stack holds the function, its role, its log group, kept 30 days, its subscription to the topic, the permission SNS needs to invoke it, and the function's invoke settings, which turn off AWS's retries and name the fallback topic as where a failed invocation goes. Where a fallback topic is given or made, the role may publish to it alone. Where there is none, the role may publish nowhere. Given the names, the role may call `ssm:GetParameters` on those two parameters and nothing else in Parameter Store. It needs no `kms:Decrypt` for a SecureString under `aws/ssm`, since that key's own policy lets any principal in the account decrypt through Parameter Store. A key of the caller's own is not supported: its key policy, or the role, would have to allow `kms:Decrypt`, and the template grants it nowhere.
 
 Where `FallbackEmail` is given, the stack also holds the fallback topic and the address's email subscription to it, and outputs the topic's ARN as `FallbackTopicArn`. AWS emails the address a link when the subscription is made, and delivers nothing to it until the link is followed. A changed address is a new subscription, so it gets a new link to follow. AWS deletes a subscription whose link is not followed within a few days, and applying the stack again with the same address does not make it again, so the topic is left with no one to email. To get a new link, apply once with the address taken out, then once with it back. Taking the address away removes the topic and the subscription on the next apply.
 
@@ -107,7 +111,7 @@ Where `FallbackEmail` is given, the stack also holds the fallback topic and the 
 | `429`, `503`, any other `5xx`, or no answer | Tries again, up to three tries in all. Then the alarm goes to the fallback topic. |
 | `401`, `400`, `404`, `413`, `200`, a redirect, or anything else | Sends the alarm to the fallback topic at once, since the same request cannot succeed. It follows no redirect. |
 
-A key that is not `v<version>.<hex>` sends no request and goes to the fallback topic the same way. The message there says which alarm fired, in the text the hook would have had, and what governor answered. With no fallback topic, the function logs the same at error and publishes nothing. No log line holds the key.
+A key that is not `v<version>.<hex>`, or a URL that is not `https`, sends no request and goes to the fallback topic the same way. The message there says which alarm fired, in the text the hook would have had, and what governor answered. With no fallback topic, the function logs the same at error and publishes nothing. No log line holds the key.
 
 The function signs the request once and sends the same bytes on each try, so governor takes a try that reaches it after an earlier one as the same fire, not a second. The function tries again itself, so AWS does not retry the invocation, and an alarm reaches the fallback topic once. If the function itself fails and a fallback topic is given, AWS publishes a record of the failed invocation there, with the notification inside it. With no fallback topic, a failed invocation leaves only its log.
 
@@ -128,19 +132,35 @@ The function signs the request once and sends the same bytes on each try, so gov
     fallback-email: ${{ secrets.ALARM_FALLBACK_EMAIL }}
 ```
 
+**A public repo** passes the names of two parameters in its own account in place of the two secrets:
+
+```yaml
+- uses: t-d-d/gh-governor/.github/actions/alarm-hook@<commit> # v<version>
+  with:
+    topic-arn: arn:aws:sns:us-east-1:123456789012:acme-alerts
+    hook-url-parameter: /acme/governor-hook-url
+    hook-key-parameter: /acme/governor-hook-key
+    label: prod
+    fallback-email: ${{ secrets.ALARM_FALLBACK_EMAIL }}
+```
+
+Any workflow run on any branch can read a repository secret, so anything that can push a branch can add a workflow that reads the key and sends it away. In a served repo that includes every session, and a session in a public repo reads text strangers write. A parameter in the repo's own account is reached from GitHub only through the deploy role, which such a repo lets a job on main alone assume. So the key and the URL stay out of GitHub, and out of the function's settings too. The names are not secrets, so the workflow may hold them as they are. Put the URL in a String parameter and the key in a SecureString parameter under the account's default key, in the stack's region. The secrets way still works for a repo that wants it.
+
 Each change to the action carries a new version, in its `VERSION` file, never lower than the last, and a push to main whose gate passes tags that commit `v<version>`. A tag is never moved. Dependabot, with `github-actions` updates over the workflow that holds the step, moves the commit and the tag comment together by pull request when a newer tag appears. Pin the full commit the tag names, not the tag, since a tag is only a name and a commit cannot change.
 
 | Input | What it is | Parameter |
 |---|---|---|
 | `topic-arn` | Required. The SNS topic the repo's alarms publish to. | `TopicArn` |
-| `hook-url` | The hook's full URL. Pass it from a secret. | `HookUrl` |
-| `hook-key` | The hook's key. Pass it from a secret. | `HookKey` |
+| `hook-url` | The hook's full URL. Pass it from a secret. Not with the two names. | `HookUrl` |
+| `hook-key` | The hook's key. Pass it from a secret. Not with the two names. | `HookKey` |
+| `hook-url-parameter` | Optional, with `hook-key-parameter`, in place of `hook-url` and `hook-key`. The name of the URL's parameter. It needs `v1.2.0` or later. | `HookUrlParameter` |
+| `hook-key-parameter` | Optional, with `hook-url-parameter`. The name of the key's parameter. It needs `v1.2.0` or later. | `HookKeyParameter` |
 | `label` | Required. A short name for where the alarm fired. | `Label` |
 | `fallback-topic-arn` | Optional. The topic that takes an alarm governor did not accept. | `FallbackTopicArn` |
 | `fallback-email` | Optional. An address to email an alarm governor did not accept. Pass it from a secret. Not with `fallback-topic-arn`. It needs `v1.1.0` or later: an earlier pin ignores it with only a warning, and no email is sent. | `FallbackEmail` |
 | `stack-name` | Optional. The stack's name, `alarm-hook` unless given. | |
 
-The action masks the URL, the key and the address in the run log before any line of its own, since a public repo's log is public. The runner prints the step's inputs before the action starts, so pass each straight from a secret, which Actions already masks. The key script does not save the address: the repo's owner sets it as a secret beside the key. An empty `fallback-email` passes an empty `FallbackEmail`, as an empty `fallback-topic-arn` does, so an address taken out of the step is taken out of the stack. Where the URL or the key is empty it applies nothing, says so in one line and passes, so the step can merge before the owner mints the key. It passes the parameters to the AWS CLI in a file only the runner's user may read, under the runner's temporary folder, so the key is in no command's arguments, and removes the file whether the apply passes or fails. A run with nothing changed passes. The stack is applied in the job's region, which must be the topic's. A first apply that fails, such as for a missing permission, leaves the stack in `ROLLBACK_COMPLETE`, which `deploy` cannot update: delete the stack, then run the deploy again.
+The action masks the URL, the key and the address in the run log before any line of its own, since a public repo's log is public. The runner prints the step's inputs before the action starts, so pass each straight from a secret, which Actions already masks. The key script does not save the address: the repo's owner sets it as a secret beside the key. An empty `fallback-email` passes an empty `FallbackEmail`, as an empty `fallback-topic-arn` does, so an address taken out of the step is taken out of the stack. Where the URL or the key is empty it applies nothing, says so in one line and passes, so the step can merge before the owner mints the key. Given the two names, it asks Parameter Store whether both exist, by name, reading neither value, and where one is missing it applies nothing, says so in one line and passes, for the same reason. Given a mix of values and names, or one name alone, it fails with a message that says so, and applies nothing. It passes every parameter, the ones not used empty, so a stack that moves from one way to the other keeps nothing of the first. It passes the parameters to the AWS CLI in a file only the runner's user may read, under the runner's temporary folder, so the key is in no command's arguments, and removes the file whether the apply passes or fails. A run with nothing changed passes. The stack is applied in the job's region, which must be the topic's. A first apply that fails, such as for a missing permission, leaves the stack in `ROLLBACK_COMPLETE`, which `deploy` cannot update: delete the stack, then run the deploy again.
 
 The deploy role needs, beside reading the topic:
 
@@ -149,6 +169,7 @@ The deploy role needs, beside reading the topic:
 - `lambda:CreateFunction`, `DeleteFunction`, `GetFunction`, `GetFunctionConfiguration`, `UpdateFunctionCode`, `UpdateFunctionConfiguration`, `TagResource`, `ListTags`, `AddPermission`, `RemovePermission`, `GetFunctionEventInvokeConfig`, `PutFunctionEventInvokeConfig`, `UpdateFunctionEventInvokeConfig` and `DeleteFunctionEventInvokeConfig` on the function.
 - `logs:CreateLogGroup`, `DeleteLogGroup`, `PutRetentionPolicy`, `DescribeLogGroups` and `TagResource` on the function's log group.
 - `sns:Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the topic.
+- With the two names, `ssm:DescribeParameters`, which asks whether they exist. It takes no resource but `*`, and reads names and types, never a value.
 - With `FallbackEmail`, `sns:CreateTopic`, `DeleteTopic`, `GetTopicAttributes`, `SetTopicAttributes`, `GetDataProtectionPolicy`, `TagResource`, `UntagResource`, `ListTagsForResource`, `ListSubscriptionsByTopic`, `Subscribe`, `Unsubscribe` and `GetSubscriptionAttributes` on the fallback topic, whose name starts with the stack's name.
 
 **Applying it by hand.** A repo that does not use the action can apply the template with the AWS CLI. The key is read from the environment, so it is not typed and stays out of the shell's history, but the shell expands it into the command's arguments, which anyone who may list the machine's processes can read while the command runs:
@@ -167,4 +188,4 @@ aws cloudformation deploy \
     FallbackEmail=
 ```
 
-For the second shape, pass `FallbackEmail="$ALARM_FALLBACK_EMAIL"` and `FallbackTopicArn=` instead. Pass whichever of `FallbackTopicArn=` and `FallbackEmail=` is not used with nothing after it rather than leaving it out: `deploy` keeps an existing stack's value for a parameter it is not given, so a fallback the stack had would stay. The stack must be in the topic's region.
+For the second shape, pass `FallbackEmail="$ALARM_FALLBACK_EMAIL"` and `FallbackTopicArn=` instead. To use Parameter Store, pass `HookUrlParameter` and `HookKeyParameter` with the two names, and `HookUrl=` and `HookKey=` empty. The other way round, pass `HookUrlParameter=` and `HookKeyParameter=` empty, for the same reason. Pass whichever of `FallbackTopicArn=` and `FallbackEmail=` is not used with nothing after it rather than leaving it out: `deploy` keeps an existing stack's value for a parameter it is not given, so a fallback the stack had would stay. The stack must be in the topic's region.

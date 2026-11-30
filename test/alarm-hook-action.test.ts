@@ -43,6 +43,10 @@ const INPUTS = {
   STACK_NAME: 'alarm-hook',
 };
 
+const URL_NAME = '/acme/factory/governor-hook-url';
+const KEY_NAME = '/acme/factory/governor-hook-key';
+const NAMES = { ...INPUTS, HOOK_URL: '', HOOK_KEY: '', HOOK_URL_PARAMETER: URL_NAME, HOOK_KEY_PARAMETER: KEY_NAME };
+
 // The stand-in for `aws`: each argument on a line of its own, then a copy of
 // the parameters file and its mode, then the exit code the test asked for.
 const FAKE_AWS = `#!/usr/bin/env bash
@@ -53,11 +57,12 @@ for a in "$@"; do
     file://*) f="\${a#file://}"; cp "$f" "$FAKE_LOG/params.json"; { stat -c '%a' "$f" 2>/dev/null || stat -f '%Lp' "$f"; } > "$FAKE_LOG/mode"; printf '%s\\n' "$f" > "$FAKE_LOG/path" ;;
   esac
 done
+if [ "$1" = ssm ]; then printf '%s\\n' "\${FAKE_FOUND:-2}"; exit 0; fi
 exit "\${FAKE_EXIT:-0}"
 `;
 
 /** Runs the action's script once, with `env` as its inputs. */
-function run(env: Partial<typeof INPUTS>, { exit = 0 }: { exit?: number } = {}) {
+function run(env: Partial<typeof NAMES>, { exit = 0, found = 2 }: { exit?: number, found?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'alarm-hook-action-'));
   const bin = join(root, 'bin');
   const log = join(root, 'log');
@@ -74,6 +79,7 @@ function run(env: Partial<typeof INPUTS>, { exit = 0 }: { exit?: number } = {}) 
         RUNNER_TEMP: temp,
         FAKE_LOG: log,
         FAKE_EXIT: String(exit),
+        FAKE_FOUND: String(found),
         ...env,
       },
     });
@@ -136,7 +142,7 @@ describe('the alarm hook action', () => {
   test('is a composite action with the inputs the template takes', () => {
     const a = action();
     assert.equal(a.runs.using, 'composite');
-    assert.deepEqual(Object.keys(a.inputs).sort(), ['fallback-email', 'fallback-topic-arn', 'hook-key', 'hook-url', 'label', 'stack-name', 'topic-arn']);
+    assert.deepEqual(Object.keys(a.inputs).sort(), ['fallback-email', 'fallback-topic-arn', 'hook-key', 'hook-key-parameter', 'hook-url', 'hook-url-parameter', 'label', 'stack-name', 'topic-arn']);
     assert.equal(a.inputs['topic-arn']?.required, true);
     assert.equal(a.inputs.label?.required, true);
     assert.equal(a.inputs['stack-name']?.default, 'alarm-hook');
@@ -157,6 +163,8 @@ describe('the alarm hook action', () => {
       FALLBACK_TOPIC_ARN: '${{ inputs.fallback-topic-arn }}',
       FALLBACK_EMAIL: '${{ inputs.fallback-email }}',
       STACK_NAME: '${{ inputs.stack-name }}',
+      HOOK_URL_PARAMETER: '${{ inputs.hook-url-parameter }}',
+      HOOK_KEY_PARAMETER: '${{ inputs.hook-key-parameter }}',
     });
   });
 
@@ -189,6 +197,10 @@ describe('the alarm hook action', () => {
       { ParameterKey: 'Label', ParameterValue: 'prod' },
       { ParameterKey: 'FallbackTopicArn', ParameterValue: FALLBACK },
       { ParameterKey: 'FallbackEmail', ParameterValue: '' },
+      // Empty, so a stack that once had the names drops them: deploy keeps a
+      // previous value for a parameter it is not given.
+      { ParameterKey: 'HookUrlParameter', ParameterValue: '' },
+      { ParameterKey: 'HookKeyParameter', ParameterValue: '' },
     ]);
   });
 
@@ -236,6 +248,65 @@ describe('the alarm hook action', () => {
       assert.equal(r.mode, '600');
       assert.ok(r.path?.includes('runner-temp'), `the file is under the runner's temporary folder: ${r.path}`);
       assert.deepEqual(r.leftInTemp, []);
+      assert.ok(!r.out.includes(KEY.slice(3)), 'the key is not printed');
+    });
+  }
+
+  test('the names are optional inputs, not masked, since they are not secrets', () => {
+    const a = action();
+    for (const name of ['hook-url-parameter', 'hook-key-parameter']) {
+      assert.notEqual(a.inputs[name]?.required, true, name);
+      assert.equal(a.inputs[name]?.default, '', name);
+    }
+    assert.doesNotMatch(a.runs.steps[0]?.run ?? '', /PARAMETER/);
+  });
+
+  test('given the two names, it asks Parameter Store whether both exist, then passes the names and no values', () => {
+    const r = run(NAMES);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.calls.length, 2, JSON.stringify(r.calls));
+    const [ask, deploy] = r.calls as [string[], string[]];
+    assert.deepEqual(ask.slice(0, 2), ['ssm', 'describe-parameters']);
+    assert.ok(!ask.some((a) => /get-parameter|with-decryption/.test(a)), 'it reads no value');
+    const filters = flags(ask)['--parameter-filters']?.join(' ') ?? '';
+    assert.ok(filters.includes(URL_NAME) && filters.includes(KEY_NAME), filters);
+    assert.deepEqual(deploy.slice(0, 2), ['cloudformation', 'deploy']);
+    assert.deepEqual(r.params, [
+      { ParameterKey: 'TopicArn', ParameterValue: TOPIC },
+      { ParameterKey: 'HookUrl', ParameterValue: '' },
+      { ParameterKey: 'HookKey', ParameterValue: '' },
+      { ParameterKey: 'Label', ParameterValue: 'prod' },
+      { ParameterKey: 'FallbackTopicArn', ParameterValue: FALLBACK },
+      { ParameterKey: 'FallbackEmail', ParameterValue: '' },
+      { ParameterKey: 'HookUrlParameter', ParameterValue: URL_NAME },
+      { ParameterKey: 'HookKeyParameter', ParameterValue: KEY_NAME },
+    ]);
+  });
+
+  for (const found of [0, 1]) {
+    test(`given the two names and ${found} of them in Parameter Store, it applies nothing, says so in one line and passes`, () => {
+      const r = run(NAMES, { found });
+      assert.equal(r.status, 0, r.out);
+      assert.equal(r.calls.length, 1);
+      assert.deepEqual(r.calls[0]!.slice(0, 2), ['ssm', 'describe-parameters']);
+      assert.equal(r.out.trim().split('\n').length, 1, r.out);
+      assert.match(r.out, /Parameter Store/);
+    });
+  }
+
+  const mixes: Array<[string, Partial<typeof NAMES>]> = [
+    ['both ways', { ...NAMES, HOOK_URL: URL, HOOK_KEY: KEY }],
+    ['a URL and a key name', { ...NAMES, HOOK_URL: URL, HOOK_URL_PARAMETER: '' }],
+    ['a key and a URL name', { ...NAMES, HOOK_KEY: KEY, HOOK_KEY_PARAMETER: '' }],
+    ['one name alone', { ...NAMES, HOOK_KEY_PARAMETER: '' }],
+  ];
+  for (const [name, env] of mixes) {
+    test(`given ${name}, it fails with a message that says so, and calls aws not at all`, () => {
+      const r = run(env);
+      assert.notEqual(r.status, 0, r.out);
+      assert.deepEqual(r.calls, []);
+      assert.match(r.out, /hook-url-parameter/);
+      assert.match(r.out, /hook-key-parameter/);
       assert.ok(!r.out.includes(KEY.slice(3)), 'the key is not printed');
     });
   }
