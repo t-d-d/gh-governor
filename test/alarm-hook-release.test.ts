@@ -5,8 +5,10 @@
  * action's VERSION file, and a workflow on a push to main tags that commit
  * `v<version>` when the version has no tag yet. It never moves a tag.
  *
- * The version check compares this clone's tree with origin/main, so the
- * gate's checkout fetches the whole history (.github/workflows/gate.yml).
+ * The version check compares this clone's tree with origin/main, and with
+ * the commit tagged v<version> where the clone holds that tag, so the
+ * gate's checkout fetches the whole history and the tags
+ * (.github/workflows/gate.yml).
  * The workflow's tag step runs here with bash and git, against a bare repo
  * in a temporary folder standing in for GitHub.
  */
@@ -75,9 +77,29 @@ export function releaseProblems(cwd: string, main = 'origin/main'): string[] {
   if (theirs !== undefined && newer(theirs, ours)) {
     return [`${VERSION_FILE} holds ${version}, lower than ${shown.stdout.trim()} on ${main}: a version never goes back`];
   }
+  const problems = taggedProblems(cwd, version);
+  if (changed.length === 0) return problems;
+  if (theirs === undefined || newer(ours, theirs)) return problems;
+  return [`${changed.join(', ')} changed from ${main}, so ${VERSION_FILE} needs a version newer than ${shown.stdout.trim()}, not ${version}`, ...problems];
+}
+
+/**
+ * Where this clone holds the tag `v<version>`, the files under the action,
+ * VERSION aside, that differ from the commit it names. Main alone is not
+ * enough: a check that ran before another change to the action merged
+ * compared with a main that did not yet hold it. A clone without the tag
+ * has nothing to compare, and the release workflow still refuses a tag it
+ * cannot push.
+ */
+function taggedProblems(cwd: string, version: string): string[] {
+  const tag = `v${version}`;
+  if (git(cwd, 'rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`).status !== 0) return [];
+  const diff = git(cwd, 'diff', '--name-only', `refs/tags/${tag}`, '--', ACTION_DIR, `:(exclude)${VERSION_FILE}`);
+  const untracked = git(cwd, 'ls-files', '--others', '--exclude-standard', '--', ACTION_DIR, `:(exclude)${VERSION_FILE}`);
+  if (diff.status !== 0 || untracked.status !== 0) return [`git could not compare ${ACTION_DIR} with ${tag}`];
+  const changed = [...diff.stdout.split('\n'), ...untracked.stdout.split('\n')].filter((path) => path !== '');
   if (changed.length === 0) return [];
-  if (theirs === undefined || newer(ours, theirs)) return [];
-  return [`${changed.join(', ')} changed from ${main}, so ${VERSION_FILE} needs a version newer than ${shown.stdout.trim()}, not ${version}`];
+  return [`${changed.join(', ')} differs from ${tag}, which is already tagged, so ${VERSION_FILE} needs a version with no tag, not ${version}`];
 }
 
 /** A repo with the action's folder committed on main, its origin/main pointing there. */
@@ -191,6 +213,53 @@ describe('every change to the alarm hook action carries a new version', () => {
     withRepo('1.0.0', (dir) => {
       git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
       assert.match(releaseProblems(dir)[0] as string, /there is no origin\/main/);
+    });
+  });
+
+  test('a change under a version already tagged fails, though main has an older version', () => {
+    withRepo('1.1.0', (dir) => {
+      write(dir, `${ACTION_DIR}/action.yml`, 'name: Alarm hook, one change\n');
+      write(dir, VERSION_FILE, '1.2.0\n');
+      git(dir, 'commit', '--quiet', '-am', 'the change that merged first');
+      git(dir, 'tag', 'v1.2.0');
+      git(dir, 'checkout', '--quiet', '-b', 'second', 'origin/main');
+      write(dir, `${ACTION_DIR}/action.yml`, 'name: Alarm hook, another change\n');
+      write(dir, VERSION_FILE, '1.2.0\n');
+      const problems = releaseProblems(dir);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0] as string, /action\.yml differs from v1\.2\.0/);
+    });
+  });
+
+  test('a new file under the action, not yet added to git, differs from the tag', () => {
+    withRepo('1.1.0', (dir) => {
+      write(dir, VERSION_FILE, '1.2.0\n');
+      git(dir, 'commit', '--quiet', '-am', 'version');
+      git(dir, 'tag', 'v1.2.0');
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      write(dir, `${ACTION_DIR}/helper.sh`, 'echo\n');
+      write(dir, VERSION_FILE, '1.2.0\n');
+      assert.ok(releaseProblems(dir).some((p) => /helper\.sh differs from v1\.2\.0/.test(p)));
+    });
+  });
+
+  test('a tree that matches the commit its version is tagged at passes', () => {
+    withRepo('1.1.0', (dir) => {
+      write(dir, `${ACTION_DIR}/action.yml`, 'name: Alarm hook, changed\n');
+      write(dir, VERSION_FILE, '1.2.0\n');
+      git(dir, 'commit', '--quiet', '-am', 'release');
+      git(dir, 'tag', 'v1.2.0');
+      write(dir, 'docs/hooks.md', '# Hooks, changed\n');
+      assert.deepEqual(releaseProblems(dir), []);
+    });
+  });
+
+  test('another version\'s tag is not compared', () => {
+    withRepo('1.1.0', (dir) => {
+      git(dir, 'tag', 'v1.1.0');
+      write(dir, `${ACTION_DIR}/action.yml`, 'name: Alarm hook, changed\n');
+      write(dir, VERSION_FILE, '1.2.0\n');
+      assert.deepEqual(releaseProblems(dir), []);
     });
   });
 
