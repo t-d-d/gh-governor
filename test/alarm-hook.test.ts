@@ -767,4 +767,26 @@ describe('the alarm hook: the docs', () => {
       assert.ok(doc.includes(part), part);
     }
   });
+
+  test('docs/hooks.md gives the log group\'s and the function\'s names in the shape CloudFormation makes from the template', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    const resources = template().Resources as Record<string, { Type: string, Properties?: Record<string, unknown> }>;
+    for (const [type, nameProperty] of [['AWS::Logs::LogGroup', 'LogGroupName'], ['AWS::Lambda::Function', 'FunctionName']]) {
+      const found = Object.entries(resources).filter(([, resource]) => resource.Type === type);
+      assert.equal(found.length, 1, type);
+      const [id, resource] = found[0] ?? ['', { Type: '' }];
+      // A name of its own would make the shape in the docs wrong.
+      assert.equal(resource.Properties?.[nameProperty ?? ''], undefined, `${id} has no ${nameProperty}`);
+      assert.ok(doc.includes(`\`<stack name>-${id}-<suffix>\``), `${id}'s shape`);
+    }
+  });
+
+  test('docs/hooks.md says the function logs to the stack\'s own log group, and how to recover a failed first apply', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    const logging = template().Resources.Function?.Properties?.LoggingConfig as { LogGroup?: { Ref?: string } } | undefined;
+    assert.equal(logging?.LogGroup?.Ref, 'LogGroup');
+    for (const part of ['/aws/lambda/<function>', 'logs:FilterLogEvents', 'ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'cloudformation:DeleteStack', 'delete-stack --stack-name', '--retain-resources']) {
+      assert.ok(doc.includes(part), part);
+    }
+  });
 });
