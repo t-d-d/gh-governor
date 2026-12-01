@@ -1,8 +1,8 @@
 /**
  * The gate workflow, .github/workflows/gate.yml. It gates pull requests, not
  * branch pushes. A pull request from a branch here and a fork's pull request
- * are gated by the same run, and main is gated by deploy.yml and pages.yml,
- * which call it before they publish.
+ * are gated by the same run, and main is gated by deploy.yml, pages.yml and
+ * release-alarm-hook.yml, which call it before they publish.
  *
  * It used to run on a push to a branch here as well, and skip its pull
  * request job for that branch so as not to gate a commit twice. GitHub
@@ -14,7 +14,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
 import { loadWorkflow } from './helpers/workflow.ts';
@@ -72,5 +72,18 @@ describe('the gate runs once per pull request', () => {
     for (const file of ['deploy.yml', 'pages.yml']) {
       assert.equal(load(file).jobs.gate?.uses, './.github/workflows/gate.yml', `${file} calls the gate`);
     }
+  });
+
+  test('its header comment names every workflow that calls it', () => {
+    // Whoever changes the gate's workflow_call shape reads this comment to
+    // find the callers, so a caller it leaves out goes unchecked.
+    const comments = readFileSync(resolve(WORKFLOWS, 'gate.yml'), 'utf8')
+      .split('\n').filter((line) => line.trimStart().startsWith('#')).join(' ');
+    const callers = readdirSync(WORKFLOWS)
+      .filter((f) => /\.ya?ml$/.test(f) && f !== 'gate.yml')
+      .filter((f) => Object.values(load(f).jobs as Record<string, { uses?: unknown }>)
+        .some((job) => job.uses === './.github/workflows/gate.yml'));
+    assert.ok(callers.length > 0, 'some workflow calls the gate');
+    assert.deepEqual(callers.filter((f) => !comments.includes(f)), []);
   });
 });
