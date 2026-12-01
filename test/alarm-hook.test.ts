@@ -772,11 +772,11 @@ describe('the alarm hook: the docs', () => {
     const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
     const resources = template().Resources as Record<string, { Type: string, Properties?: Record<string, unknown> }>;
     for (const [type, nameProperty] of [['AWS::Logs::LogGroup', 'LogGroupName'], ['AWS::Lambda::Function', 'FunctionName']]) {
-      const ids = Object.keys(resources).filter((id) => resources[id].Type === type);
-      assert.equal(ids.length, 1, type);
-      const [id] = ids;
+      const found = Object.entries(resources).filter(([, resource]) => resource.Type === type);
+      assert.equal(found.length, 1, type);
+      const [id, resource] = found[0] ?? ['', { Type: '' }];
       // A name of its own would make the shape in the docs wrong.
-      assert.equal(resources[id].Properties?.[nameProperty], undefined, `${id} has no ${nameProperty}`);
+      assert.equal(resource.Properties?.[nameProperty ?? ''], undefined, `${id} has no ${nameProperty}`);
       assert.ok(doc.includes(`\`<stack name>-${id}-<suffix>\``), `${id}'s shape`);
     }
   });
@@ -785,7 +785,7 @@ describe('the alarm hook: the docs', () => {
     const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
     const logging = template().Resources.Function?.Properties?.LoggingConfig as { LogGroup?: { Ref?: string } } | undefined;
     assert.equal(logging?.LogGroup?.Ref, 'LogGroup');
-    for (const part of ['/aws/lambda/<function>', 'logs:FilterLogEvents', 'ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'cloudformation:DeleteStack']) {
+    for (const part of ['/aws/lambda/<function>', 'logs:FilterLogEvents', 'ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'cloudformation:DeleteStack', 'delete-stack --stack-name', '--retain-resources']) {
       assert.ok(doc.includes(part), part);
     }
   });
