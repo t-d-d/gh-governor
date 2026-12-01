@@ -48,7 +48,8 @@ function newer(a: [number, number, number], b: [number, number, number]): boolea
  * action as it is on `main`. A file under the action's folder that differs
  * from main needs a version newer than main's, and the version is never
  * lower than main's, since Dependabot would never move a pin to a lower
- * tag. None means the version is
+ * tag. Where the clone holds the tag v<version>, the action, VERSION aside,
+ * also matches the commit that tag names. None means the version is
  * well formed and every change is released. A clone without `main` is a
  * problem, never a pass.
  */
@@ -99,7 +100,7 @@ function taggedProblems(cwd: string, version: string): string[] {
   if (diff.status !== 0 || untracked.status !== 0) return [`git could not compare ${ACTION_DIR} with ${tag}`];
   const changed = [...diff.stdout.split('\n'), ...untracked.stdout.split('\n')].filter((path) => path !== '');
   if (changed.length === 0) return [];
-  return [`${changed.join(', ')} differs from ${tag}, which is already tagged, so ${VERSION_FILE} needs a version with no tag, not ${version}`];
+  return [`${changed.join(', ')} ${changed.length === 1 ? 'differs' : 'differ'} from ${tag}, which is already tagged, so ${VERSION_FILE} needs a version with no tag, not ${version}`];
 }
 
 /** A repo with the action's folder committed on main, its origin/main pointing there. */

@@ -17,10 +17,13 @@
 # A pull request's gate compares the action with main, and with the commit
 # v<version> is tagged at, as both were when the check ran. So a change
 # merged on a stale check can still reach main with the version already
-# tagged. The gate this workflow calls then fails, and so does this step
-# where it runs alone: where v<version> has a tag and the action, VERSION
-# aside, differs from the tagged commit, that change has no tag, and the
-# fix is a new version.
+# tagged. Where v<version> has a tag and the action, VERSION aside,
+# differs from the tagged commit, that change has no tag, and the fix is a
+# new version. Main's gate then fails on every run, so this workflow, the
+# deploy and the pages publish all stop, and so does every pull request's
+# gate but the one that moves the version. That is meant: the change is
+# otherwise in no release until someone notices. This step checks the
+# same, for a run where the gate's clone held no tags.
 name: release alarm hook
 
 on:
