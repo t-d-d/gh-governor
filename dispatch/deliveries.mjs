@@ -115,8 +115,10 @@ export const DISPATCHER_LABEL = '[governor] Automated message from governor, act
  * What the GitHub label adds where the text quotes something. A body
  * governor relays from GitHub is quoted with `>` under its author's login
  * and standing (dispatch/webhook/mention.mjs), and nothing governor writes
- * itself is, so a line that starts with `>` is relayed text. Most messages
- * relay none, and their label says nothing of quotes. The note does not say
+ * itself is, so a line that starts with `>` is relayed text. A repo's
+ * `prompts` text may hold a Markdown quote too, and then the note is said
+ * where it is not needed, which misleads nobody. Most messages relay
+ * nothing, and their label says nothing of quotes. The note does not say
  * quoted text is to be ignored: a remark from the PR's owner is work the
  * session should do.
  */
