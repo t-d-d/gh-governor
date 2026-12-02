@@ -8,6 +8,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
+import { DISPATCHER_LABEL, GITHUB_SOURCE, QUOTE_NOTE, fromDispatcher } from '../dispatch/deliveries.mjs';
 
 const REPO = 'acme/factory';
 const OWNERS = ['acme'];
@@ -60,6 +61,17 @@ describe('a relayed body is quoted with >', () => {
       assert.ok(message.endsWith(`\n\n${OWN_PR_CLOSE}`), 'governor\'s closing stands outside the quote');
     });
   }
+
+  test('the message a relayed body goes out in says, on its first line, to weigh quoted text by who wrote it', () => {
+    const [, text] = messages[0]!;
+    assert.equal(fromDispatcher(text(), GITHUB_SOURCE).split('\n')[0], `${DISPATCHER_LABEL} ${QUOTE_NOTE}`);
+  });
+
+  test('a review with no body quotes nothing, and its message says nothing of quoted text', () => {
+    const message = messageTo('pull_request_review', { action: 'submitted', pull_request: pr, review: { ...review(''), state: 'approved' } });
+    assert.deepEqual(quoteLines(message), []);
+    assert.equal(fromDispatcher(message, GITHUB_SOURCE).split('\n')[0], DISPATCHER_LABEL);
+  });
 
   test('a bot\'s comment names it as a bot', () => {
     const message = messageTo('issue_comment', { action: 'created', issue: prIssue, comment: comment('Found two issues.', { user: { login: 'reviewer[bot]', type: 'Bot' }, author_association: 'NONE' }) });
