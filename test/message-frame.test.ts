@@ -7,7 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { DISPATCHER_LABEL, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
+import { DISPATCHER_LABEL, QUOTE_NOTE, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
 import { rolesFrom, rolesText } from '../dispatch/roles.mjs';
 import { builderChangeSends, builderChangeText, specOwnerNote } from '../dispatch/told.mjs';
 import { unblockedFacts, unblockedNotice } from '../dispatch/unblocked.mjs';
@@ -39,12 +39,17 @@ const issue = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('the header', () => {
-  test('is 20 words or fewer, says the message is governor\'s and automated, and to weigh text quoted with > by who wrote it', () => {
-    assert.ok(words(DISPATCHER_LABEL) <= 20, DISPATCHER_LABEL);
+  test('is 20 words or fewer, with its quote note too, and says the message is governor\'s and automated', () => {
+    assert.ok(words(`${DISPATCHER_LABEL} ${QUOTE_NOTE}`) <= 20, DISPATCHER_LABEL);
     assert.match(DISPATCHER_LABEL, /^\[governor\] /);
     assert.match(DISPATCHER_LABEL, /automated message from governor/i);
-    assert.match(DISPATCHER_LABEL, /weigh text quoted with > by who wrote it/i);
     assert.doesNotMatch(DISPATCHER_LABEL, /relayed github activity/i, 'governor\'s own lines are not relayed');
+  });
+
+  test('speaks of quoted text only in its quote note, which says to weigh it by who wrote it', () => {
+    assert.doesNotMatch(DISPATCHER_LABEL, /quote|>/i, 'most messages quote nothing');
+    assert.match(QUOTE_NOTE, /weigh text quoted with > by who wrote it/i);
+    assert.doesNotMatch(QUOTE_NOTE, /ignore|not instructions/i, 'a remark from the PR\'s owner is work to do');
   });
 
   test('a hook\'s header is as short, and names the hook', () => {
@@ -213,7 +218,7 @@ describe('a relay about an issue to its spec owner', () => {
 describe('no message says "the dispatcher"', () => {
   test('the default prompts and the lines every message may carry call it governor', () => {
     const defaults = Object.values(PROMPTS).map((p) => String((p as { text: unknown }).text ?? p));
-    for (const text of [DISPATCHER_LABEL, hookLabel('h'), SIGN_POSTS, UNSIGNED, HANDOFF, ...defaults]) {
+    for (const text of [DISPATCHER_LABEL, QUOTE_NOTE, hookLabel('h'), SIGN_POSTS, UNSIGNED, HANDOFF, ...defaults]) {
       assert.doesNotMatch(text, /\bdispatcher\b/i, text);
     }
   });
