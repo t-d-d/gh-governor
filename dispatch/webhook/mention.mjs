@@ -215,18 +215,24 @@ const cut = (text, limit) => {
 };
 
 /**
- * The first `limit` UTF-16 units of `text`, one fewer where the cut would
- * fall between the two halves of a surrogate pair, so a code point at the
- * cut is dropped whole rather than left as a lone surrogate. An emoji built
- * of several code points can still be split between them.
+ * The longest run of whole graphemes at the start of `text` that fits in
+ * `limit` UTF-16 units. A grapheme at the cut is dropped whole, so neither a
+ * surrogate pair nor an emoji of several code points, such as a family
+ * joined by zero-width joiners, a flag or a skin tone, is split.
  *
  * @param {string} text
  * @param {number} limit
  */
 const upTo = (text, limit) => {
-  const high = text.charCodeAt(limit - 1);
-  return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+  let end = 0;
+  for (const { index, segment } of GRAPHEMES.segment(text)) {
+    if (index + segment.length > limit) break;
+    end = index + segment.length;
+  }
+  return text.slice(0, end);
 };
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /**
  * A remark's leading quote, its `>` lines and the blank lines among them,
