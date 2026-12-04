@@ -17,11 +17,12 @@ import { handle } from '../dispatch/webhook/route.mjs';
 import { dispatchMarker, dispatchedTo, lastDispatch, parseFire, RELAY } from '../dispatch/webhook/fire.mjs';
 import { switchOf } from '../dispatch/webhook/switches.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
-import { planClosingPr, planTicket } from '../dispatch/ticket-fire.mjs';
+import { planClosingPr } from '../dispatch/ticket-fire.mjs';
 import { GITHUB_SOURCE, deliveries } from '../dispatch/deliveries.mjs';
 import { sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { closedBy } from '../dispatch/pr-body.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -87,7 +88,7 @@ const pull = (action: string, body: string, over: Record<string, unknown> = {}) 
   ...over,
 });
 
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CLAIM,
@@ -188,91 +189,7 @@ describe('the receiver: a PR that comes to close a ticket queues a closingPr fir
   });
 });
 
-// ── The task: a dispatch comment's fire queued before #565 ──────────────
-
 type Sent = { session: string, text: string, opts: Record<string, unknown> };
-
-const TEXT = '[#7 A ticket](https://github.com/acme/factory/issues/7) has a new builder.';
-const dispatched = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: TEXT, event: 'dispatched', state: 'open', labels: [CLAIM], owner: SPEC, builder: BUILDER, authors: [], ...over }) as never;
-
-const relayContext = ({ archived = [] as string[] } = {}) => {
-  const sent: Sent[] = [];
-  const reads: string[] = [];
-  const ctx = {
-    readerFor: async () => { reads.push('reader'); return {}; },
-    configOf: () => CONFIG,
-    delivery: () => ({
-      ownerOf: async () => { reads.push('ownerOf'); return { session: null }; },
-      deliver: async ({ session }: { session: string }, text: string, opts: Record<string, unknown>) => {
-        sent.push({ session, text, opts });
-        const gone = archived.includes(session);
-        return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? 'archived' : null, fallback: null, dropped: null, skipped: null, relinked: null };
-      },
-    }),
-    now: () => NOW,
-    log: () => {},
-  };
-  return { ctx: ctx as never, sent, reads };
-};
-
-describe('planTicket: a dispatch comment\'s fire queued before the relay dropped it still reaches the spec owner and the displaced builder', () => {
-  test('pickup\'s launch comment reaches the spec owner, naming the builder, and not the builder; nothing is read', async () => {
-    const { ctx, sent, reads } = relayContext();
-    await planTicket(dispatched(), ctx);
-    assert.deepEqual(sent.map((s) => s.session), [SPEC]);
-    assert.ok(sent[0]!.text.startsWith(TEXT), sent[0]!.text);
-    assert.ok(sent[0]!.text.includes(`You are its spec owner; [its builder](${BUILDER}) is another session.`), sent[0]!.text);
-    assert.match(sent[0]!.text, /Nothing is asked of you\./);
-    assert.doesNotMatch(sent[0]!.text, /sign off/);
-    assert.deepEqual(reads, []);
-  });
-
-  test('a spec session that is its own builder hears nothing of its own launch', async () => {
-    const { ctx, sent } = relayContext();
-    await planTicket(dispatched({ owner: BUILDER }), ctx);
-    assert.deepEqual(sent, []);
-  });
-
-  test('a live displaced builder is told another session builds the ticket, and asked to stop and sign off', async () => {
-    const { ctx, sent } = relayContext();
-    await planTicket(dispatched({ builder: OTHER, displaced: BUILDER }), ctx);
-    assert.deepEqual(sent.map((s) => s.session), [SPEC, BUILDER]);
-    assert.ok(sent[0]!.text.includes(`You are its spec owner; [its builder](${OTHER}) is another session.`), sent[0]!.text);
-    assert.doesNotMatch(sent[0]!.text, /sign off/);
-    const told = sent[1]!.text;
-    assert.ok(told.startsWith(TEXT), told);
-    assert.match(told, /no longer build #7: \[another session\]\(https:\/\/claude.ai\/code\/session_01OTHER\) does/);
-    assert.match(told, /stop/i);
-    assert.match(told, /sign off unless you know a reason not to/);
-    assert.equal(sent[1]!.opts.closing, true);
-    assert.deepEqual(sent[1]!.opts.on, [7]);
-  });
-
-  test('a displaced builder that is the new builder, or archived, asks nothing of anyone', async () => {
-    const same = relayContext();
-    await planTicket(dispatched({ builder: BUILDER, displaced: BUILDER }), same.ctx);
-    assert.deepEqual(same.sent.map((s) => s.session), [SPEC]);
-    const gone = relayContext({ archived: [BUILDER] });
-    const plan = await planTicket(dispatched({ builder: OTHER, displaced: BUILDER }), gone.ctx) as any;
-    assert.deepEqual(gone.sent.map((s) => s.session), [SPEC, BUILDER]);
-    assert.equal(plan.answer.messaged.ok, true, 'a gone builder is no fault');
-  });
-
-  test('a spec owner that built its own ticket is told it no longer builds it, and stays its spec owner', async () => {
-    const { ctx, sent } = relayContext();
-    await planTicket(dispatched({ builder: OTHER, displaced: SPEC }), ctx);
-    assert.deepEqual(sent.map((s) => s.session), [SPEC]);
-    assert.match(sent[0]!.text, /no longer build #7: \[another session\]\(https:\/\/claude.ai\/code\/session_01OTHER\) does/);
-    assert.match(sent[0]!.text, /remain its spec owner/);
-    assert.doesNotMatch(sent[0]!.text, /sign off/);
-  });
-
-  test('on a ticket no session link ends, only the displaced builder hears', async () => {
-    const { ctx, sent } = relayContext();
-    await planTicket(dispatched({ owner: undefined, builder: OTHER, displaced: BUILDER }), ctx);
-    assert.deepEqual(sent.map((s) => s.session), [BUILDER]);
-  });
-});
 
 // ── The task: a PR that comes to close a claimed ticket ─────────────────
 

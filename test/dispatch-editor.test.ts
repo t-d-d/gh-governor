@@ -30,6 +30,7 @@ import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -72,7 +73,7 @@ const handled = async (payload: unknown) => {
     hookSecret: async () => 'hook-secret',
     listedHooks: async () => null,
     countFire: async () => 'counted' as const,
-    repoItem: async () => ({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
+    repoItem: async () => hookItem({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
     owners: ['acme'],
     appId: APP_ID,
     enqueue: async (message: Record<string, unknown>) => { queued.push(message); return `m-${queued.length}`; },
@@ -98,10 +99,10 @@ describe('the receiver: a body edit carries its time, page and first words', () 
   });
 
   test('a ticket fire carries an edit only on a body edit, and an edit names its time and page', () => {
-    const fire = { kind: 'ticket', issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM], edited: EDIT };
+    const fire = { kind: 'ticket', authors: [], issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM], edited: EDIT };
     assert.throws(() => parseFire(fire), /edited/);
     assert.throws(() => parseFire({ ...fire, event: 'edit', edited: { ...EDIT, at: 'yesterday' } }), /when it was made/);
-    assert.throws(() => parseFire({ kind: 'message', session: OWNER, text: 'x', edited: { ...EDIT, url: 'https://example.com/7' } }), /github\.com/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], session: OWNER, text: 'x', edited: { ...EDIT, url: 'https://example.com/7' } }), /github\.com/);
   });
 });
 

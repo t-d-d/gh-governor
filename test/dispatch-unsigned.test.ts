@@ -23,6 +23,7 @@ import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.m
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -47,7 +48,7 @@ const ISSUE_URL = `https://github.com/${REPO}/issues/7`;
 const sign = (body: string) => `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`;
 
 /** The hook-table item the task writes: every switch on but `off`. */
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CLAIM,
@@ -145,10 +146,10 @@ describe('parseFire', () => {
 
   test('a fire queued before the change, carrying a post or a close time, is read without them', () => {
     const post = { at: POSTED, url: `${ISSUE_URL}#issuecomment-1`, words: 'the parser' };
-    const ticket = { kind: 'ticket', repo: REPO, issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM] };
+    const ticket = { kind: 'ticket', repo: REPO, authors: [], issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM] };
     assert.deepEqual(parseFire({ ...ticket, unsigned: post }), ticket);
     assert.deepEqual(parseFire({ ...ticket, event: 'close', state: 'closed', closedAt: POSTED }), { ...ticket, event: 'close', state: 'closed' });
-    const message = { kind: 'message', repo: REPO, session: OWNER, text: 'x', event: 'close' };
+    const message = { kind: 'message', repo: REPO, authors: [], session: OWNER, text: 'x', event: 'close' };
     assert.deepEqual(parseFire({ ...message, closedAt: POSTED }), message);
     assert.deepEqual(parseFire({ ...message, event: 'comments', unsigned: post }), { ...message, event: 'comments' });
   });

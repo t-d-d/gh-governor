@@ -176,6 +176,21 @@ export const TRUST_VALUES = /** @type {const} */ ([...ASSOCIATIONS, BOT]);
 const TRUST_SET = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
 
 /**
+ * The trust values a fire was judged by in the receiver (`authors`), which
+ * every fire the receiver judges carries, refused where missing or not
+ * trust values.
+ *
+ * @param {Record<string, unknown> | null} e
+ * @param {string} what
+ * @returns {string[]}
+ */
+const authorsOf = (e, what) => {
+  const authors = e?.authors;
+  if (!(Array.isArray(authors) && authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) throw new Error(`${what}'s authors must be trust values, got: ${JSON.stringify(authors)}`);
+  return [...authors];
+};
+
+/**
  * Whose text may reach a session that is already running where a repo's
  * file sets no `trust.relay`: the authors with a say, and any bot, since a
  * review bot's findings are what a session waits for.
@@ -375,8 +390,9 @@ export const lastDispatch = (comments) => {
  *   `ticket`: on a summons on an issue, the issue's state and labels and
  *   the spec owner its body names, read from the payload as a ticket fire's
  *   are, so the task finds the ticket's roles before it starts anyone
- *   (dispatch/dispatch-fire.mjs). A summons on a PR carries none, and so
- *   does one queued before the receiver named it.
+ *   (dispatch/dispatch-fire.mjs). A summons on a PR carries none. A fire
+ *   with `ticket` but no `on`, or with `assigner` but no `ticket`, is
+ *   refused.
  * @typedef {{ state: 'open' | 'closed', labels: string[], owner?: string }} SummonedTicket
  * @typedef {{ old: 'owned' | 'unsigned' | 'person', from?: string }} MovedLink
  *   A body edit that moved an issue's owner link to the session the new
@@ -392,7 +408,7 @@ export const lastDispatch = (comments) => {
  *   body's words around the change (`editWords`,
  *   dispatch/webhook/mention.mjs), by which the task matches the tool call
  *   that made it (dispatch/editor.mjs).
- * @typedef {{ kind: 'message', text: string, fallback?: Fallback, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, mergedAt?: string, mergedInto?: string, subscribed?: true, authors?: string[], offer?: string, moved?: MovedLink, edited?: BodyEdit }
+ * @typedef {{ kind: 'message', text: string, fallback?: Fallback, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, mergedAt?: string, mergedInto?: string, subscribed?: true, authors: string[], offer?: string, moved?: MovedLink, edited?: BodyEdit }
  *   & ({ session: string } | { byBranch: true, on: number, poster?: string })} MessageFire
  *   `session`, or `byBranch` for the live session on a PR's head branch, which the task finds.
  *   `mergedAt`: on a PR's merge, the ref it landed at, its merge commit or
@@ -412,8 +428,7 @@ export const lastDispatch = (comments) => {
  *   `trust.relay`, each a trust value ({@link authorKind}): who wrote what
  *   it relays, and who opened the issue or PR whose body named the session
  *   or that an event is on. Governor's own App is never among them. The
- *   task judges them again from the file. A fire queued before the
- *   receiver judged by them carries none, and was judged by the default.
+ *   task judges them again from the file.
  *   `offer`: on an issue owner's message of a comment a session signed,
  *   that session. Where the owner refuses as archived, the task offers it
  *   the issue under `sessionRules` (dispatch/offer.mjs).
@@ -426,7 +441,7 @@ export const lastDispatch = (comments) => {
  *   A fire queued before governor stopped searching for who wrote an
  *   unsigned post or made a close may carry `unsigned` or `closedAt`: it
  *   is read without them.
- * @typedef {{ kind: 'offer', issue: number, session: string, authors?: string[] }} OfferFire
+ * @typedef {{ kind: 'offer', issue: number, session: string, authors: string[] }} OfferFire
  *   A session's signed comment on an issue whose body is a session's
  *   unsigned post, which names no owner: the task offers `session` the
  *   issue (dispatch/offer.mjs). `authors`: as a message fire's.
@@ -462,7 +477,7 @@ export const lastDispatch = (comments) => {
  *   A ticket of the fire's repo that `blocker` blocked, which just closed,
  *   by `pr` where a merge closed it. No body or diff: the fire must fit
  *   the lane ({@link FIRE_BUDGET}).
- * @typedef {{ kind: 'ticket', issue: number, text: string, event: 'comments' | 'close' | 'edit' | 'dispatched', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors?: string[], builder?: string, displaced?: string, moved?: MovedLink, edited?: BodyEdit }} TicketFire
+ * @typedef {{ kind: 'ticket', issue: number, text: string, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors: string[], moved?: MovedLink, edited?: BodyEdit }} TicketFire
  *   A comment on an issue, the issue closed or reopened, or its body
  *   edited (`edit`), where the issue may be claimed: its spec owner and, on a claimed ticket, its builders
  *   hear it, each told which role it holds (dispatch/ticket-fire.mjs). The
@@ -476,11 +491,6 @@ export const lastDispatch = (comments) => {
  *   `trust.relay`, absent where it names none. `poster`: the session that
  *   signed the comment, which hears nothing of its own post. `closing`: as
  *   a message fire's. `authors`: as a message fire's.
- *   A `dispatched` event is governor's own dispatch comment, a change of
- *   builder: `builder` is the session it names, and `displaced` the
- *   builder it took the ticket from, where it names one. It reaches the
- *   spec owner and the displaced builder, never the builder it names, and
- *   the task reads nothing to send it.
  *   `moved`: on an `edit`, where the edit moved the owner link, where it
  *   was before ({@link MovedLink}); `owner` is the session the new body
  *   names.
@@ -491,7 +501,7 @@ export const lastDispatch = (comments) => {
  *   ticket. The task reads the PR and each ticket it closes, and where a
  *   claimed ticket's builder is not the PR's owner, posts the dispatch
  *   comment naming that owner (dispatch/ticket-fire.mjs).
- * @typedef {{ kind: 'prEdit', pr: number, from: string, to: string, authors?: string[], closing?: true }} PrEditFire
+ * @typedef {{ kind: 'prEdit', pr: number, from: string, to: string, authors: string[], closing?: true }} PrEditFire
  *   A PR body edit, by no bot, that moved the PR's session link from
  *   `from` to `to`, both read under the repo's `trust.relay`. Under
  *   `prMessages` and `sessionRules` the task sends `from` a notice and,
@@ -541,7 +551,7 @@ export const build = Object.freeze({
    * @param {({ session: string, byBranch?: undefined, poster?: undefined } | { session?: undefined, byBranch: true, poster?: string | undefined }) & {
    *   text: string, on?: number | undefined, event?: SubscriptionEvent | undefined, commit?: string | undefined,
    *   closing?: boolean | undefined, mergedAt?: string | undefined, mergedInto?: string | undefined, subscribed?: boolean | undefined, fallback?: Fallback | undefined,
-   *   authors?: string[] | undefined, offer?: string | null | undefined, moved?: MovedLink | undefined,
+   *   authors: string[], offer?: string | null | undefined, moved?: MovedLink | undefined,
    *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {MessageFire}
@@ -550,6 +560,7 @@ export const build = Object.freeze({
     kind: 'message',
     ...(byBranch === true ? { byBranch, ...present({ poster }) } : { session }),
     text,
+    authors,
     ...present({
       on,
       event,
@@ -558,7 +569,6 @@ export const build = Object.freeze({
       mergedAt,
       mergedInto,
       subscribed: subscribed === true ? /** @type {true} */ (true) : undefined,
-      authors,
       fallback: fallback && present(fallback),
       offer: offer ?? undefined,
       moved,
@@ -601,41 +611,38 @@ export const build = Object.freeze({
 
   /**
    * @param {{
-   *   issue: number, text: string, event: 'comments' | 'close' | 'edit' | 'dispatched', state: 'open' | 'closed', labels: string[],
+   *   issue: number, text: string, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[],
    *   owner?: string | null | undefined, poster?: string | null | undefined, closing?: boolean | undefined,
-   *   authors?: string[] | undefined,
-   *   builder?: string | null | undefined, displaced?: string | null | undefined, moved?: MovedLink | undefined,
+   *   authors: string[], moved?: MovedLink | undefined,
    *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {TicketFire}
    */
-  ticket: ({ issue, text, event, state, labels, owner, poster, closing, authors, builder, displaced, moved, edited }) => ({
+  ticket: ({ issue, text, event, state, labels, owner, poster, closing, authors, moved, edited }) => ({
     kind: 'ticket',
     issue,
     text,
     event,
     state,
     labels,
+    authors,
     ...present({
       owner: owner ?? undefined,
       poster: poster ?? undefined,
       closing: closing === true ? /** @type {true} */ (true) : undefined,
-      authors,
-      builder: builder ?? undefined,
-      displaced: displaced ?? undefined,
       moved,
       edited: edited ?? undefined,
     }),
   }),
 
-  /** @param {{ issue: number, session: string, authors?: string[] | undefined }} args @returns {OfferFire} */
-  offer: ({ issue, session, authors }) => ({ kind: 'offer', issue, session, ...present({ authors }) }),
+  /** @param {{ issue: number, session: string, authors: string[] }} args @returns {OfferFire} */
+  offer: ({ issue, session, authors }) => ({ kind: 'offer', issue, session, authors }),
 
   /** @param {{ pr: number }} args @returns {ClosingPrFire} */
   closingPr: ({ pr }) => ({ kind: 'closingPr', pr }),
 
-  /** @param {{ pr: number, from: string, to: string, authors?: string[] | undefined, closing?: true | undefined }} args @returns {PrEditFire} */
-  prEdit: ({ pr, from, to, authors, closing }) => ({ kind: 'prEdit', pr, from, to, ...present({ authors }), ...(closing === true ? { closing } : {}) }),
+  /** @param {{ pr: number, from: string, to: string, authors: string[], closing?: true | undefined }} args @returns {PrEditFire} */
+  prEdit: ({ pr, from, to, authors, closing }) => ({ kind: 'prEdit', pr, from, to, authors, ...(closing === true ? { closing } : {}) }),
 
   /**
    * Each title on one line and at most {@link TITLE_LIMIT} characters, so
@@ -925,6 +932,9 @@ const parseKind = (event) => {
     if (typeof e?.prompt !== 'string' || e.prompt.trim() === '') {
       throw new Error('a dispatch invocation needs a prompt');
     }
+    // Only a summons on an issue names an assigner or its ticket, and it names both the issue and its ticket.
+    if (e.assigner !== undefined && e.ticket === undefined) throw new Error('a dispatch invocation\'s assigner goes only with the ticket it assigned');
+    if (e.ticket !== undefined && e.on === undefined) throw new Error('a dispatch invocation\'s ticket goes only with the issue it is on');
     return {
       kind,
       prompt: e.prompt,
@@ -968,8 +978,7 @@ const parseKind = (event) => {
   if (kind === 'offer') {
     if (!isPositiveInt(e?.issue)) throw new Error(`an offer invocation's issue must be a positive integer, got: ${JSON.stringify(e?.issue)}`);
     if (!(typeof e?.session === 'string' && MESSAGE_SESSION.test(e.session))) throw new Error(`an offer invocation's session must be a session id or claude.ai/code URL, got: ${JSON.stringify(e?.session)}`);
-    if (e?.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) throw new Error(`an offer invocation's authors are trust values, got: ${JSON.stringify(e.authors)}`);
-    return { kind, issue: Number(e?.issue), session: e.session, ...(e?.authors === undefined ? {} : { authors: [.../** @type {string[]} */ (e.authors)] }) };
+    return { kind, issue: Number(e?.issue), session: e.session, authors: authorsOf(e, 'an offer invocation') };
   }
   if (kind === 'prEdit') {
     if (!isPositiveInt(e?.pr)) throw new Error(`a prEdit invocation's pr must be a positive integer, got: ${JSON.stringify(e?.pr)}`);
@@ -978,9 +987,9 @@ const parseKind = (event) => {
       const value = e?.[key];
       if (!(typeof value === 'string' && value.startsWith('https://claude.ai/code/') && MESSAGE_SESSION.test(value))) throw new Error(`a prEdit invocation's ${key} must be a claude.ai/code session URL, got: ${JSON.stringify(e?.[key])}`);
     }
-    if (e?.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) throw new Error(`a prEdit invocation's authors are trust values, got: ${JSON.stringify(e.authors)}`);
+    const authors = authorsOf(e, 'a prEdit invocation');
     if (e?.closing !== undefined && e.closing !== true) throw new Error(`a prEdit invocation's closing is true or absent, got: ${JSON.stringify(e.closing)}`);
-    return { kind, pr: Number(e?.pr), from: String(e?.from), to: String(e?.to), ...(e?.authors === undefined ? {} : { authors: [.../** @type {string[]} */ (e.authors)] }), ...(e?.closing === true ? { closing: /** @type {const} */ (true) } : {}) };
+    return { kind, pr: Number(e?.pr), from: String(e?.from), to: String(e?.to), authors, ...(e?.closing === true ? { closing: /** @type {const} */ (true) } : {}) };
   }
   if (kind === 'closingPr') {
     if (!isPositiveInt(e?.pr)) throw new Error(`a closingPr invocation's pr must be a positive integer, got: ${JSON.stringify(e?.pr)}`);
@@ -1050,9 +1059,7 @@ const parseMessage = (e, event) => {
   if (e.mergedInto !== undefined && !(isBranch(e.mergedInto) && e.mergedAt !== undefined)) {
     throw new Error(`a message invocation's mergedInto must be a branch, beside a mergedAt, got: ${JSON.stringify(e.mergedInto)}`);
   }
-  if (e.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => TRUST_SET.has(String(a)) && typeof a === 'string'))) {
-    throw new Error(`a message invocation's authors are trust values, got: ${JSON.stringify(e.authors)}`);
-  }
+  const authors = authorsOf(e, 'a message invocation');
   if (e.offer !== undefined && !(typeof e.offer === 'string' && MESSAGE_SESSION.test(e.offer))) {
     throw new Error(`a message invocation's offer must be a session id or claude.ai/code URL, got: ${JSON.stringify(e.offer)}`);
   }
@@ -1065,6 +1072,7 @@ const parseMessage = (e, event) => {
     kind: 'message',
     ...to,
     text: e.text,
+    authors,
     ...(e.fallback === undefined ? {} : { fallback: parseFallback(e.fallback) }),
     ...(e.on === undefined ? {} : { on: Number(e.on) }),
     ...(e.event === undefined ? {} : { event: /** @type {SubscriptionEvent} */ (e.event) }),
@@ -1073,7 +1081,6 @@ const parseMessage = (e, event) => {
     ...(e.mergedAt === undefined ? {} : { mergedAt: /** @type {string} */ (e.mergedAt) }),
     ...(e.mergedInto === undefined ? {} : { mergedInto: /** @type {string} */ (e.mergedInto) }),
     ...(e.subscribed === true ? { subscribed: /** @type {true} */ (true) } : {}),
-    ...(e.authors === undefined ? {} : { authors: /** @type {string[]} */ ([...e.authors]) }),
     ...(e.offer === undefined ? {} : { offer: /** @type {string} */ (e.offer) }),
     ...(moved === undefined ? {} : { moved }),
     ...(edited === undefined ? {} : { edited }),
@@ -1300,14 +1307,17 @@ const parseTicket = (e) => {
   const refuse = (/** @type {string} */ what) => { throw new Error(`a ticket invocation's ${what}, got: ${JSON.stringify(e)?.slice(0, 300)}`); };
   if (!isPositiveInt(e?.issue)) refuse('issue must be a positive integer');
   if (typeof e?.text !== 'string' || e.text.trim() === '') refuse('text must say what happened');
-  if (e?.event !== 'comments' && e?.event !== 'close' && e?.event !== 'edit' && e?.event !== 'dispatched') refuse('event must be comments, close, edit or dispatched');
+  if (e?.event !== 'comments' && e?.event !== 'close' && e?.event !== 'edit') refuse('event must be comments, close or edit');
   if (e?.state !== 'open' && e?.state !== 'closed') refuse('state must be open or closed');
   if (!Array.isArray(e?.labels) || !e.labels.every((l) => typeof l === 'string')) refuse('labels must be label names');
-  for (const key of /** @type {const} */ (['owner', 'poster', 'builder', 'displaced'])) {
+  for (const key of /** @type {const} */ (['builder', 'displaced'])) {
+    if (e?.[key] !== undefined) refuse(`${key} goes on no ticket fire`);
+  }
+  for (const key of /** @type {const} */ (['owner', 'poster'])) {
     if (e?.[key] !== undefined && !(typeof e[key] === 'string' && MESSAGE_SESSION.test(e[key]))) refuse(`${key} must be a session id or claude.ai/code URL`);
   }
   if (e?.closing !== undefined && e.closing !== true) refuse('closing must be true or absent');
-  if (e?.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) refuse('authors must be trust values');
+  const authors = authorsOf(e, 'a ticket invocation');
   if (e?.moved !== undefined && e.event !== 'edit') refuse('moved goes only on an edit');
   const moved = e?.moved === undefined ? undefined : parseMoved(e.moved, 'a ticket invocation');
   if (e?.edited !== undefined && e.event !== 'edit') refuse('edited goes only on an edit');
@@ -1317,15 +1327,13 @@ const parseTicket = (e) => {
     kind: 'ticket',
     issue: Number(t.issue),
     text: String(t.text),
-    event: /** @type {'comments' | 'close' | 'edit' | 'dispatched'} */ (t.event),
+    event: /** @type {'comments' | 'close' | 'edit'} */ (t.event),
     state: /** @type {'open' | 'closed'} */ (t.state),
     labels: [.../** @type {string[]} */ (t.labels)],
+    authors,
     ...(t.owner === undefined ? {} : { owner: String(t.owner) }),
     ...(t.poster === undefined ? {} : { poster: String(t.poster) }),
     ...(t.closing === true ? { closing: /** @type {true} */ (true) } : {}),
-    ...(t.authors === undefined ? {} : { authors: [.../** @type {string[]} */ (t.authors)] }),
-    ...(t.builder === undefined ? {} : { builder: String(t.builder) }),
-    ...(t.displaced === undefined ? {} : { displaced: String(t.displaced) }),
     ...(moved === undefined ? {} : { moved }),
     ...(edited === undefined ? {} : { edited }),
   };
