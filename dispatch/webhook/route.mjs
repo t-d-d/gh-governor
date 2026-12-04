@@ -106,7 +106,7 @@
 
 import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
+import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
 import { MENTION, MENTION_EVENTS, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, oneLine, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
@@ -982,7 +982,7 @@ export const handle = async (request, deps) => {
   const delivery = headers['x-github-delivery'];
   logUnreadBodies(payload, event, delivery, deps);
   logIssueEdited(payload, event, delivery, deps);
-  const decision = await judged(({ relay, bodies, claim }) => routeEvent({ event, payload, owners: deps.owners, appId: deps.appId, relay, bodies, claim }), delivery, deps);
+  const decision = await judged(({ relay, bodies, claim }) => routeEvent({ event, payload, owners: deps.owners, appId: deps.appId, relay, bodies, claim }), listedRepo(payload, deps.owners), delivery, deps);
   if (decision.fires.length === 0) {
     // Never an error: an outsider who installed the App must not page anyone.
     deps.log('webhook-ignored', { level: 'info', delivery: delivery ?? null, github: event, reason: decision.reason });
@@ -1020,34 +1020,43 @@ export const handle = async (request, deps) => {
 export const receiverRelay = (relay) => [...new Set([...SUMMONERS, ...(relay ?? RELAY)])];
 
 /**
- * A delivery routed under the repo's item in the hook table, less the fires
- * the item drops. It is first routed under every trust value, reading
- * every body, and where that queues nothing, reading none: a delivery
- * that queues nothing both ways queues nothing under any list, short of a
- * session's own post on a stranger's PR naming that session, and reads no
- * item. Otherwise the item is read once, the delivery routed again under
- * the item's `trust.relay` ({@link receiverRelay}), a body read under that
- * list alone (the default where it names none), its ticket fires settled
- * by the item's claim label ({@link settleClaims}), and each fire the
- * item's ready labels, review labels, measures or switches drop is dropped
- * ({@link switchedOn}). A
- * read that fails, or an item that is malformed, is logged at error and
- * routes under the defaults and drops nothing by switch or label: the task
- * still refuses a fire its repo's file does not allow, and a 503 would
- * lose the delivery, which GitHub does not send again by itself.
+ * The repo a delivery's payload names, where it is a repo name and its
+ * owner is on the owner list; undefined otherwise, which `routeEvent`
+ * refuses with its reason.
+ *
+ * @param {any} payload
+ * @param {readonly string[]} owners
+ * @returns {string | undefined}
+ */
+const listedRepo = (payload, owners) => {
+  const repo = payload?.repository?.full_name;
+  if (typeof repo !== 'string' || !REPO_NAME.test(repo)) return undefined;
+  return ownerListed(owners, repo.slice(0, repo.indexOf('/'))) ? repo : undefined;
+};
+
+/**
+ * A delivery routed once under its repo's item in the hook table, less the
+ * fires the item drops. For a listed repo (`repo`) the item is read once,
+ * whether or not the delivery queues anything, and the delivery routed
+ * under the item's `trust.relay` ({@link receiverRelay}), a body read under
+ * that list alone (the default where it names none), its ticket fires
+ * settled by the item's claim label ({@link settleClaims}), and each fire
+ * the item's ready labels, review labels, measures or switches drop is
+ * dropped ({@link switchedOn}). A delivery for no listed repo reads no
+ * item, and `routeEvent` refuses it. A read that fails, or an item that is
+ * malformed, is logged at error and routes under the defaults and drops
+ * nothing by switch or label: the task still refuses a fire its repo's
+ * file does not allow, and a 503 would lose the delivery, which GitHub
+ * does not send again by itself.
  *
  * @param {(trust: { relay: readonly string[], bodies: readonly string[], claim: string | null }) => Decision} route
+ * @param {string | undefined} repo
  * @param {string | undefined} delivery
  * @param {Deps} deps
  * @returns {Promise<Decision>}
  */
-const judged = async (route, delivery, deps) => {
-  const widest = route({ relay: TRUST_VALUES, bodies: TRUST_VALUES, claim: null });
-  // A body read under every list can turn a summons into a message the
-  // receiver refuses, so a delivery goes unread only where reading no body
-  // queues nothing either.
-  const repo = (widest.fires[0] ?? route({ relay: TRUST_VALUES, bodies: [], claim: null }).fires[0])?.fire.repo;
-  if (repo === undefined) return widest;
+const judged = async (route, repo, delivery, deps) => {
+  if (repo === undefined) return route({ relay: receiverRelay(null), bodies: RELAY, claim: null });
   /** @type {import('./hook-table.mjs').Known | null} */
   let item;
   try {
@@ -1056,7 +1065,7 @@ const judged = async (route, delivery, deps) => {
     deps.log('webhook-switches-unread', { level: 'error', delivery: delivery ?? null, repo, error: String(/** @type {any} */ (error)?.message ?? error) });
     return route({ relay: receiverRelay(null), bodies: RELAY, claim: null });
   }
-  return switchedOn(route({ relay: receiverRelay(item?.relay), bodies: item?.relay ?? RELAY, claim: item?.claim ?? null }), item, delivery, deps);
+  return switchedOn(route({ relay: receiverRelay(item?.relay), bodies: item?.relay ?? RELAY, claim: item?.claim ?? null }), repo, item, delivery, deps);
 };
 
 /**
@@ -1073,14 +1082,14 @@ const judged = async (route, delivery, deps) => {
  * nowhere.
  *
  * @param {Decision} decision
+ * @param {string} repo
  * @param {import('./hook-table.mjs').Known | null} item
  * @param {string | undefined} delivery
  * @param {Deps} deps
  * @returns {Decision}
  */
-const switchedOn = (decision, item, delivery, deps) => {
-  const repo = decision.fires[0]?.fire.repo;
-  if (repo === undefined || item === null) return decision;
+const switchedOn = (decision, repo, item, delivery, deps) => {
+  if (item === null) return decision;
   /** @type {Queued[]} */
   const kept = [];
   /** @type {string[]} */
