@@ -117,7 +117,6 @@ const context = ({ config = CONFIG, comments = [{ body: MARKER }] as Array<{ bod
         return { ok: !gone && !faults, answered: !faults, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : faults ? 'claude exited 1: HTTP 503' : null, fallback: fallbacks[session] ?? null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => true,
     state: {},
     start: async (asked: Record<string, unknown>) => { started.push(asked); return { outcome: 'dispatched', sessionUrl: FRESH, status: 0, output: '' }; },
     open: async () => true,

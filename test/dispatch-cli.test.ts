@@ -45,7 +45,6 @@ const dispatched = (...outcomes: string[]) => ({
   kind: 'schedule' as const,
   dispatched: outcomes.map((outcome, i) => ({ issue: i + 1, outcome, sessionUrl: null })),
   heartbeat: outcomes.some((o) => o !== 'failed'),
-  loginStored: false,
 });
 
 describe('exitCodeFor', () => {
@@ -96,7 +95,7 @@ describe('exitCodeFor', () => {
   // head branch: a send that faulted is the operator's to read, as a
   // message's is; no session on the branch, or a gone one, is not.
   test('a refused summons whose send to the head branch\'s session faulted is a fault; one nobody held or a gone session refused is not', () => {
-    const dispatch = (messaged: { ok: boolean, refused: boolean, skipped: string | null }) => ({ kind: 'dispatch', dispatched: [], loginStored: false, messaged });
+    const dispatch = (messaged: { ok: boolean, refused: boolean, skipped: string | null }) => ({ kind: 'dispatch', dispatched: [], messaged });
     assert.equal(exitCodeFor(dispatch({ ok: true, refused: false, skipped: null })), 0);
     assert.equal(exitCodeFor(dispatch({ ok: false, refused: false, skipped: 'no live session holds PR #42\'s head branch' })), 0);
     assert.equal(exitCodeFor(dispatch({ ok: false, refused: true, skipped: null })), 0);
@@ -104,22 +103,22 @@ describe('exitCodeFor', () => {
   });
 
   test('a message is the CLI\'s answer: 0 delivered, 1 refused', () => {
-    assert.equal(exitCodeFor({ kind: 'message', ok: true, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, loginStored: false }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false }), 1);
+    assert.equal(exitCodeFor({ kind: 'message', ok: true, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived' }), 1);
   });
   test('a refused message whose fallback session started is a success; one whose fallback failed too is not', () => {
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' } }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'unconfirmed', sessionUrl: null } }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'failed', sessionUrl: null } }), 1);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'forwarded', sessionUrl: 'https://claude.ai/code/session_01NEW' } }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'skipped', sessionUrl: null } }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' } }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'unconfirmed', sessionUrl: null } }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'failed', sessionUrl: null } }), 1);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'forwarded', sessionUrl: 'https://claude.ai/code/session_01NEW' } }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'skipped', sessionUrl: null } }), 0);
   });
   // A takeover's session started but the PR body still names the archived
   // owner: the operator is told, and the next remark takes the PR over again.
   test('a takeover whose relink GitHub refused exits 1, though its session started', () => {
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: false }), 1);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: true }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', loginStored: false, fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: null }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: false }), 1);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: true }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, sessionUrl: null, error: 'archived', fallback: { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01NEW' }, relinked: null }), 0);
   });
   /**
    * A subscriber's message: a refusal is a gone subscriber, dropped
@@ -127,10 +126,10 @@ describe('exitCodeFor', () => {
    * either. A send the CLI never answered still fails.
    */
   test('a refused subscriber, dropped or not, and a skipped own push exit 0; an unanswered send exits 1', () => {
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: true, sessionUrl: null, error: 'archived', loginStored: false, fallback: null, dropped: true }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: true, sessionUrl: null, error: 'archived', loginStored: false, fallback: null, dropped: false }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: null, sessionUrl: null, error: null, loginStored: false, fallback: null, dropped: null, skipped: 'its own push, bbbbbbbbbbbb' }), 0);
-    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: false, sessionUrl: null, error: 'network', loginStored: false, fallback: null, dropped: null }), 1);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: true, sessionUrl: null, error: 'archived', fallback: null, dropped: true }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: true, sessionUrl: null, error: 'archived', fallback: null, dropped: false }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: null, sessionUrl: null, error: null, fallback: null, dropped: null, skipped: 'its own push, bbbbbbbbbbbb' }), 0);
+    assert.equal(exitCodeFor({ kind: 'message', ok: false, answered: false, sessionUrl: null, error: 'network', fallback: null, dropped: null }), 1);
   });
   /**
    * A workflow turn fails only on a fault: a send the CLI never
@@ -140,7 +139,7 @@ describe('exitCodeFor', () => {
    */
   test('a workflow turn fails on a send nobody answered, a send failing on a live session, or a fallback that started nothing, not on a gone session', () => {
     const delivery = (over: Record<string, unknown>) => ({ prs: [1], session: 's', ok: true, answered: true, refused: false, error: null, fallback: null, ...over });
-    const wf = (...deliveries: Array<Record<string, unknown>>) => ({ kind: 'workflow', reason: null, deliveries: deliveries.map(delivery), loginStored: false });
+    const wf = (...deliveries: Array<Record<string, unknown>>) => ({ kind: 'workflow', reason: null, deliveries: deliveries.map(delivery) });
     assert.equal(exitCodeFor(wf()), 0, 'nobody to tell');
     assert.equal(exitCodeFor(wf({})), 0);
     assert.equal(exitCodeFor(wf({ ok: false, refused: true, error: 'archived' })), 0, 'a deploy note to a gone session');
@@ -152,7 +151,7 @@ describe('exitCodeFor', () => {
 
   test('a branch-run turn fails on a send nobody answered or one failing on a live session, not on a gone session or nobody to tell', () => {
     const delivery = (over: Record<string, unknown>) => ({ prs: [], session: 's', ok: true, answered: true, refused: false, error: null, fallback: null, ...over });
-    const br = (...deliveries: Array<Record<string, unknown>>) => ({ kind: 'branch-run', reason: 'r', deliveries: deliveries.map(delivery), loginStored: false });
+    const br = (...deliveries: Array<Record<string, unknown>>) => ({ kind: 'branch-run', reason: 'r', deliveries: deliveries.map(delivery) });
     assert.equal(exitCodeFor(br()), 0, 'nobody signed the commit or holds the branch');
     assert.equal(exitCodeFor(br({})), 0);
     assert.equal(exitCodeFor(br({ ok: false, refused: true, error: 'archived' })), 0, 'a gone session waits on nothing');
@@ -163,12 +162,12 @@ describe('exitCodeFor', () => {
   // A repo whose part of the turn failed fails the turn, whatever its kind.
   test('a non-empty unread exits 1 on every kind, refusal or not', () => {
     const unread = [{ repo: 'acme/factory', error: 'hook table: AccessDeniedException' }];
-    assert.equal(exitCodeFor({ kind: 'workflow', reason: null, deliveries: [], loginStored: false, unread } as never), 1);
-    assert.equal(exitCodeFor({ kind: 'job', deliveries: [], loginStored: false, unread } as never), 1);
-    assert.equal(exitCodeFor({ kind: 'branch-run', deliveries: [], loginStored: false, unread } as never), 1);
+    assert.equal(exitCodeFor({ kind: 'workflow', reason: null, deliveries: [], unread } as never), 1);
+    assert.equal(exitCodeFor({ kind: 'job', deliveries: [], unread } as never), 1);
+    assert.equal(exitCodeFor({ kind: 'branch-run', deliveries: [], unread } as never), 1);
     assert.equal(exitCodeFor({ kind: 'review', reviews: [], unread } as never), 1);
     assert.equal(exitCodeFor({ kind: 'conflicts', checks: [], unread } as never), 1);
-    assert.equal(exitCodeFor({ kind: 'message', ok: true, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, loginStored: false, unread }), 1);
+    assert.equal(exitCodeFor({ kind: 'message', ok: true, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, unread }), 1);
     assert.equal(exitCodeFor({ kind: 'hook', messaged: { ok: true }, unread } as never), 1);
     assert.equal(exitCodeFor({ kind: 'unblocked', messaged: { ok: true, refused: false }, dispatched: [], unread }), 1);
     assert.equal(exitCodeFor({ kind: 'schedule', refusal: 'type: bug is not one of acme/factory\'s ready labels', unread } as never), 1);
@@ -222,7 +221,7 @@ describe('main', () => {
   test('a message into an archived session is the caller\'s answer: exits 1, but is no dispatcher failure', async () => {
     const { args, logged, exits } = harness({
       env: { DISPATCH_EVENT: '{"kind":"message","session":"session_01OLD","text":"hi"}' },
-      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'cloud session session_01OLD is archived and cannot accept new messages', loginStored: false }),
+      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'cloud session session_01OLD is archived and cannot accept new messages' }),
     });
     await main(args as never);
     assert.equal(logged[0]?.event, 'dispatch-result');
@@ -232,7 +231,7 @@ describe('main', () => {
   test('a message into an archived session in a turn with an unread repo is a dispatcher failure', async () => {
     const { args, logged, exits } = harness({
       env: { DISPATCH_EVENT: '{"kind":"message","session":"session_01OLD","text":"hi"}' },
-      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'archived', loginStored: false, unread: [{ repo: 'acme/factory', error: 'hook table: AccessDeniedException' }] }),
+      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'archived', unread: [{ repo: 'acme/factory', error: 'hook table: AccessDeniedException' }] }),
     });
     await main(args as never);
     assert.equal(logged[0]?.event, 'dispatch-failed');
@@ -242,7 +241,7 @@ describe('main', () => {
   test('a message into an archived session in a turn whose heartbeat went unwritten is a dispatcher failure', async () => {
     const { args, logged, exits } = harness({
       env: { DISPATCH_EVENT: '{"kind":"message","session":"session_01OLD","text":"hi"}' },
-      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'archived', loginStored: false, heartbeatUnwritten: [{ repo: 'acme/factory', error: 'Bad credentials' }] }),
+      run: async () => ({ kind: 'message', ok: false, archived: true, sessionUrl: null, error: 'archived', heartbeatUnwritten: [{ repo: 'acme/factory', error: 'Bad credentials' }] }),
     });
     await main(args as never);
     assert.equal(logged[0]?.event, 'dispatch-failed');
@@ -252,7 +251,7 @@ describe('main', () => {
   test('any other failed message is a dispatcher failure', async () => {
     const { args, logged, exits } = harness({
       env: { DISPATCH_EVENT: '{"kind":"message","session":"session_01ABC","text":"hi"}' },
-      run: async () => ({ kind: 'message', ok: false, archived: false, sessionUrl: null, error: 'Error: --cloud requires a claude.ai login', loginStored: false }),
+      run: async () => ({ kind: 'message', ok: false, archived: false, sessionUrl: null, error: 'Error: --cloud requires a claude.ai login' }),
     });
     await main(args as never);
     assert.equal(logged[0]?.event, 'dispatch-failed');

@@ -102,21 +102,16 @@ export const planUnblocked = async (invocation, ctx) => {
   // The spec owner's message of a comment this turn posted on a ticket
   // nobody builds, `row` as the turn read it: governor's comment is a
   // record for people, which the relay sends to nobody. A send that fails
-  // is logged, and the comment stands. The login a send may refresh is
-  // stored, since the answers below store none.
+  // is logged, and the comment stands.
   /** @param {{ body?: unknown, author?: string, association?: string, app?: boolean }} row @param {string} comment */
   const tellOwnerOf = async (row, comment) => {
-    try {
-      await specOwnerTeller({
-        read: async () => row,
-        relay: relayOf(config),
-        deliver: (session, text, options) => ctx.delivery().deliver({ session }, text, { source: GITHUB_SOURCE, kind: 'told', ...options }),
-        log: ctx.log,
-        repo,
-      })(issue, comment);
-    } finally {
-      await ctx.storeLogin();
-    }
+    await specOwnerTeller({
+      read: async () => row,
+      relay: relayOf(config),
+      deliver: (session, text, options) => ctx.delivery().deliver({ session }, text, { source: GITHUB_SOURCE, kind: 'told', ...options }),
+      log: ctx.log,
+      repo,
+    })(issue, comment);
   };
   if (!turnsOn(config, 'pickup') && !turnsOn(config, 'unblocked')) {
     const why = `${repo}'s ${CONFIG_PATH} turns neither pickup nor unblocked on`;
@@ -133,8 +128,7 @@ export const planUnblocked = async (invocation, ctx) => {
   // An unreadable `Blocked until:` line holds a ticket ready or not ready
   // by its labels, which reads as blocked, and is said once on it whatever
   // the repo's switches say. A claimed or excluded ticket is not held.
-  // Its comment tells the spec owner, and the login the send may refresh
-  // is stored, since the answers below store none.
+  // Its comment tells the spec owner.
   const unread = status.open && status.holds.includes('unreadable') ? unreadableOf(ticket) : undefined;
   if (unread !== undefined) await reportUnreadable({ reader, repo, issue, value: unread, log: ctx.log, tell: (_n, comment) => tellOwner(comment) });
   // A not-planned close takes a ready, unclaimed ticket's ready labels off
@@ -217,41 +211,36 @@ export const planUnblocked = async (invocation, ctx) => {
     const sent = [];
     /** @type {{ asked: string[], archived: string[], unreached: string[] }} */
     const asks = { asked: [], archived: [], unreached: [] };
-    let loginStored = false;
-    try {
-      for (const { session, owns, merged } of builders) {
-        // A PR's builder that answers archived hands the message to the live
-        // session on its PRs' head branches, as a PR's owner does. One whose
-        // PR has merged is told so.
-        const told = await ctx.delivery().deliver({ session }, merged ? `${text}\n\n${mergedNote(issue)}` : text, { source: GITHUB_SOURCE, kind: 'unblocked', on: [issue], owns });
-        sent.push(told);
-        // A refusal whose ask the live session on the branch failed to take
-        // reached nobody, which is no vacant role. A session asked twice,
-        // as a builder and on another's branch, is named once.
-        const forwarded = told.fallback?.outcome === 'forwarded';
-        const took = forwarded ? told.fallback?.sessionUrl ?? session : session;
-        if (told.ok || forwarded) {
-          if (!asks.asked.some((s) => sameSession(s, took))) asks.asked.push(took);
-        } else if (told.refused && told.fallback?.outcome !== 'failed') asks.archived.push(session);
-        else asks.unreached.push(session);
-        ctx.log('dispatch-unblocked', { ...about, session, builder: roles.by, ...(owns.length === 0 ? {} : { prs: owns }), outcome: outcomeOf(told) });
-      }
-      // A refused builder leaves the role vacant: its ask goes to nobody,
-      // and the spec owner is not asked in its place.
-      if (asks.asked.length === 0 && asks.unreached.length === 0 && asks.archived.length > 0) {
-        ctx.log('dispatch-unblocked', { ...about, builders: roles.builders, outcome: 'no builder took the ask, so it goes to nobody: the builder role is vacant' });
-      }
-      // The spec owner hears the close as a notice that asks nothing and
-      // names the builders that were asked.
-      if (noticed !== null) await sendNotice(ctx, invocation, about, noticed, { ...asks, what: row === 'claimed' && invocation.pr !== undefined ? 'what merged' : 'this close' }, ticket.title);
-    } finally {
-      loginStored = await ctx.storeLogin();
+    for (const { session, owns, merged } of builders) {
+      // A PR's builder that answers archived hands the message to the live
+      // session on its PRs' head branches, as a PR's owner does. One whose
+      // PR has merged is told so.
+      const told = await ctx.delivery().deliver({ session }, merged ? `${text}\n\n${mergedNote(issue)}` : text, { source: GITHUB_SOURCE, kind: 'unblocked', on: [issue], owns });
+      sent.push(told);
+      // A refusal whose ask the live session on the branch failed to take
+      // reached nobody, which is no vacant role. A session asked twice,
+      // as a builder and on another's branch, is named once.
+      const forwarded = told.fallback?.outcome === 'forwarded';
+      const took = forwarded ? told.fallback?.sessionUrl ?? session : session;
+      if (told.ok || forwarded) {
+        if (!asks.asked.some((s) => sameSession(s, took))) asks.asked.push(took);
+      } else if (told.refused && told.fallback?.outcome !== 'failed') asks.archived.push(session);
+      else asks.unreached.push(session);
+      ctx.log('dispatch-unblocked', { ...about, session, builder: roles.by, ...(owns.length === 0 ? {} : { prs: owns }), outcome: outcomeOf(told) });
     }
+    // A refused builder leaves the role vacant: its ask goes to nobody,
+    // and the spec owner is not asked in its place.
+    if (asks.asked.length === 0 && asks.unreached.length === 0 && asks.archived.length > 0) {
+      ctx.log('dispatch-unblocked', { ...about, builders: roles.builders, outcome: 'no builder took the ask, so it goes to nobody: the builder role is vacant' });
+    }
+    // The spec owner hears the close as a notice that asks nothing and
+    // names the builders that were asked.
+    if (noticed !== null) await sendNotice(ctx, invocation, about, noticed, { ...asks, what: row === 'claimed' && invocation.pr !== undefined ? 'what merged' : 'this close' }, ticket.title);
     // The turn's answer: a send to a builder that failed, so the turn says
     // so, else one that took it, else the last refusal.
     // A send held at the ceiling is no fault, so one that faulted goes first.
     const messaged = sent.find((t) => !t.ok && !t.refused && t.capped !== true) ?? sent.find((t) => t.ok) ?? /** @type {import('./deliveries.mjs').Delivery} */ (sent.at(-1));
-    return { answer: { kind: invocation.kind, row, commented, messaged, dispatched: [], loginStored } };
+    return { answer: { kind: invocation.kind, row, commented, messaged, dispatched: [] } };
   }
   // A not-ready ticket's spec work starts with no person choosing the
   // ticket, so only for an author the repo's trust.auto lets in. Anyone
@@ -284,15 +273,10 @@ export const planUnblocked = async (invocation, ctx) => {
     const fallback = ctx.cap === 0 ? undefined : { ...spec(), issue };
     /** @type {import('./deliveries.mjs').Delivery} */
     let told;
-    let loginStored = false;
-    try {
-      told = await ctx.delivery().deliver({ session: owner }, ownerSpecMessage(invocation, ctx.prompts, config.labels, ticket.title), { source: GITHUB_SOURCE, kind: 'unblocked-spec', on: [issue], fallback, run: runOf(config, 'unblocked'), spec: true });
-    } finally {
-      loginStored = await ctx.storeLogin();
-    }
+    told = await ctx.delivery().deliver({ session: owner }, ownerSpecMessage(invocation, ctx.prompts, config.labels, ticket.title), { source: GITHUB_SOURCE, kind: 'unblocked-spec', on: [issue], fallback, run: runOf(config, 'unblocked'), spec: true });
     const outcome = ownerOutcome(told, `no spec session starts: ${CAP_ZERO_REASON}`);
     ctx.log('dispatch-unblocked', { ...about, owner, outcome });
-    return { answer: { kind: invocation.kind, row, messaged: told, dispatched: [], loginStored } };
+    return { answer: { kind: invocation.kind, row, messaged: told, dispatched: [] } };
   }
   /** @type {import('./turn.mjs').PlannedLaunch[]} */
   const launches = [];

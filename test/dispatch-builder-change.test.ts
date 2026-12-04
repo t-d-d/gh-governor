@@ -209,7 +209,6 @@ const relayContext = ({ archived = [] as string[] } = {}) => {
         return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? 'archived' : null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => true,
     now: () => NOW,
     log: () => {},
   };
@@ -318,7 +317,6 @@ const prContext = ({
         return { ok: true, answered: true, refused: false, sessionUrl: session, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => true,
     now: () => NOW,
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
   };

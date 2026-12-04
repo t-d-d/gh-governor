@@ -313,7 +313,7 @@ const harness = (over: {
 };
 
 type Review = { pr: number, outcome: string, reason?: string | null, error?: string | null, test?: number };
-type ReviewTurn = { kind: 'review', reviews: Review[], loginStored: boolean };
+type ReviewTurn = { kind: 'review', reviews: Review[] };
 
 /** A fire these tests write naming no repo is the factory's: every review fire is (dispatch/repo-config.mjs). */
 const run = (event: unknown, deps: Parameters<typeof runNamed>[1]) =>

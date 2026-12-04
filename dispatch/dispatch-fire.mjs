@@ -215,19 +215,14 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
   // is a quoted comment, and one that reaches the role on its own leaves
   // the notice asking nothing.
   const asked = askedOf(assigner !== undefined ? 'own' : remark === null ? 'notice' : 'quoted', ticket.state === 'open');
-  try {
-    for (const holder of sends) {
-      const { session, role, owns } = holder;
-      let told = await ctx.delivery().deliver({ session }, `${roleNotice({ issue: on, assigner, remark })}\n\n${rolesText(roles, holder, asked)}`, { source: GITHUB_SOURCE, kind: 'summons-notice', on: [on], owns, strict: true });
-      // A refusal is no fault: what failed is handing the notice on.
-      if (told.refused && faults(told)) told = { ...told, error: `${session} is archived, and the live session on the head branch of PR ${owns.map((n) => `#${n}`).join(', ')} could not be found or did not take the notice` };
-      sent.push(told);
-      const outcome = told.ok ? 'forwarded' : taken(told) ? 'handed to the live session on its PR\'s head branch' : told.capped ? 'held at the message ceiling' : faults(told) ? 'not forwarded' : 'its session is archived';
-      ctx.log('dispatch-launch', { ...(faults(told) ? {} : { level: 'info' }), repo, issue: on, session, role, outcome, ...(faults(told) ? { error: told.error } : {}) });
-    }
-  } catch (error) {
-    await ctx.storeLogin();
-    throw error;
+  for (const holder of sends) {
+    const { session, role, owns } = holder;
+    let told = await ctx.delivery().deliver({ session }, `${roleNotice({ issue: on, assigner, remark })}\n\n${rolesText(roles, holder, asked)}`, { source: GITHUB_SOURCE, kind: 'summons-notice', on: [on], owns, strict: true });
+    // A refusal is no fault: what failed is handing the notice on.
+    if (told.refused && faults(told)) told = { ...told, error: `${session} is archived, and the live session on the head branch of PR ${owns.map((n) => `#${n}`).join(', ')} could not be found or did not take the notice` };
+    sent.push(told);
+    const outcome = told.ok ? 'forwarded' : taken(told) ? 'handed to the live session on its PR\'s head branch' : told.capped ? 'held at the message ceiling' : faults(told) ? 'not forwarded' : 'its session is archived';
+    ctx.log('dispatch-launch', { ...(faults(told) ? {} : { level: 'info' }), repo, issue: on, session, role, outcome, ...(faults(told) ? { error: told.error } : {}) });
   }
   const faulted = sent.find(faults);
   if (faulted !== undefined) return { kind: 'told', told: faulted };
@@ -245,10 +240,7 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
  * live session on the branch, owns nothing either. A read whether `on` is a
  * PR that fails is `none`, logged at warn: a summons on an issue owes the
  * lookup nothing. A lookup that fails is a `told` with its error, and
- * nothing starts beside a session that may be live. A send that throws
- * stores a login the CLI refreshed before the turn fails, as a hook's or an
- * unblocked fire's send does: the turn's own store-back runs only after the
- * plan.
+ * nothing starts beside a session that may be live.
  *
  * @param {{ repo: string, on: number, writer: string, prompt: string }} summons
  * @param {import('./turn.mjs').TurnContext} ctx
@@ -276,15 +268,10 @@ const toOwner = async ({ repo, on, writer, prompt }, ctx) => {
   if (!relayOf(config).includes(writer)) return { kind: 'held', session };
   /** @type {import('./deliveries.mjs').Delivery} */
   let told;
-  try {
-    // Strict: a branch lookup that fails after a linked owner answers
-    // archived fails the delivery, so no fresh session starts beside a
-    // session that may be live.
-    told = await ctx.delivery().deliver({ pr: on }, ownerText(prompt), { source: GITHUB_SOURCE, kind: 'summons', on: [on], strict: true });
-  } catch (error) {
-    await ctx.storeLogin();
-    throw error;
-  }
+  // Strict: a branch lookup that fails after a linked owner answers
+  // archived fails the delivery, so no fresh session starts beside a
+  // session that may be live.
+  told = await ctx.delivery().deliver({ pr: on }, ownerText(prompt), { source: GITHUB_SOURCE, kind: 'summons', on: [on], strict: true });
   // Nobody took it and nobody else was found: the PR has no live owner.
   if (told.skipped !== null || (told.refused && told.fallback === null)) return { kind: 'none' };
   return { kind: 'told', told };
