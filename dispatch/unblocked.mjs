@@ -63,6 +63,7 @@ import { UNATTENDED, build, ownerListed } from './webhook/fire.mjs';
 import { oneLine } from './webhook/mention.mjs';
 import { instruction } from './prompts.mjs';
 import { sessionLink, titleLink } from './roles.mjs';
+import { carriedName, carries } from './webhook/label-names.mjs';
 import { UNREADIED_MARKER, ticketStatus } from '../scripts/lib/ready-work.mjs';
 
 /**
@@ -355,12 +356,17 @@ export const unblockedNotice = (fire, ask, title) => {
  * repo's, where pickup reads the ticket as ready by its labels, and
  * none otherwise. A claimed ticket's session is told instead, and keeps its
  * labels; an excluded one is never picked up, so it keeps them too.
+
+ * Each is named as the ticket carries it, in its case, since GitHub removes
+ * a label by that name.
  *
  * @param {readonly string[]} on The ticket's labels.
  * @param {Pick<Labels, 'ready' | 'claim' | 'exclude'>} labels The repo's.
  * @returns {string[]}
  */
-export const readyToTakeOff = (on, labels) => (labelsSay(on, labels) === 'ready' ? [...labels.ready] : []);
+export const readyToTakeOff = (on, labels) => (labelsSay(on, labels) === 'ready'
+  ? labels.ready.map((label) => carriedName(on, label) ?? label)
+  : []);
 
 /**
  * The ready labels an earlier run of this close took off a ticket, read back
@@ -381,11 +387,15 @@ export const unreadiedSince = (on, removals, labels, since) => {
   const from = Date.parse(since);
   // Each label's latest removal, so one the App made and a person undid and
   // made again is the person's.
-  const latest = new Map(removals.map((r) => [r.label, r]));
-  const ours = new Set([...latest.values()].filter((r) => r.ours && Date.parse(r.at) >= from).map((r) => r.label));
-  const removed = labels.ready.filter((l) => ours.has(l) && !on.includes(l));
+  // Labels match in any case, so a removal is keyed by its name in lower case.
+  const latest = new Map(removals.map((r) => [r.label.toLowerCase(), r]));
+  const ours = [...latest.values()].filter((r) => r.ours && Date.parse(r.at) >= from).map((r) => r.label);
+  const removed = labels.ready.flatMap((l) => {
+    const name = carriedName(ours, l);
+    return name !== undefined && !carries(on, l) ? [name] : [];
+  });
   if (removed.length === 0 || labelsSay([...on, ...removed], labels) !== 'ready') return undefined;
-  return { removed, failed: labels.ready.filter((l) => on.includes(l)) };
+  return { removed, failed: labels.ready.flatMap((l) => carriedName(on, l) ?? []) };
 };
 
 /**
@@ -395,7 +405,7 @@ export const unreadiedSince = (on, removals, labels, since) => {
  * @param {readonly string[]} on
  * @param {Pick<Labels, 'ready' | 'claim' | 'exclude'>} labels
  */
-export const mayBeUnreadied = (on, labels) => labels.ready.some((l) => !on.includes(l)) && labelsSay([...on, ...labels.ready], labels) === 'ready';
+export const mayBeUnreadied = (on, labels) => labels.ready.some((l) => !carries(on, l)) && labelsSay([...on, ...labels.ready], labels) === 'ready';
 
 /** @param {readonly string[]} names */
 const listed = (names) => joined(names.map((n) => `\`${n}\``));

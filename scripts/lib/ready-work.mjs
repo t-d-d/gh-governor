@@ -20,6 +20,7 @@
  * Unit-tested in `test/scripts/ready-work.test.ts`.
  */
 
+import { carries } from '../../dispatch/webhook/label-names.mjs';
 import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs';
 
 /**
@@ -91,8 +92,7 @@ import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs'
  * @returns {LabelState}
  */
 export const labelRow = (on, labels) => {
-  const names = new Set((on ?? []).map((label) => label.toLowerCase()));
-  const has = (/** @type {string} */ label) => names.has(label.toLowerCase());
+  const has = (/** @type {string} */ label) => carries(on, label);
   if (labels.exclude.some(has)) return 'excluded';
   if (has(labels.claim)) return 'claimed';
   if (labels.ready.every(has)) return 'ready';

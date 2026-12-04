@@ -337,6 +337,13 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     assert.equal(lastDispatch([{ body: posted[0]!.body, ours: true }])?.at, stamp());
   });
 
+  test('a ticket carrying its claim label in another case is claimed: the new builder is named', async () => {
+    const { ctx, posted } = prContext({ labels: [CLAIM.toUpperCase()] });
+    await planClosingPr(closingPr, ctx);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: BUILDER });
+  });
+
   test('the builder\'s own PR posts nothing', async () => {
     const { ctx, posted } = prContext({ owners: { 9: BUILDER } });
     await planClosingPr(closingPr, ctx);

@@ -18,6 +18,7 @@
  * role, from what it returns, on every path that writes them.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { buildersOf } from './builders.mjs';
 import { ticketAuthor } from './trust.mjs';
 import { relayedBody, sameSession, sessionNamedIn } from './webhook/subscribe.mjs';
@@ -102,7 +103,7 @@ export const rolesOf = async ({ issue, relay, claim = '', ticket, owner, reader,
   else throw new Error(`rolesOf: #${issue} was neither handed in nor readable`);
   const spec = owner === undefined ? specOwnerOf(row, relay) : owner;
   const labels = row.labels ?? [];
-  if (claim === '' || !labels.includes(claim)) return rolesFrom({ issue, owner: spec });
+  if (!carries(labels, claim)) return rolesFrom({ issue, owner: spec });
   if (reader === undefined || ownerOf === undefined) throw new Error(`rolesOf: #${issue} is claimed, and no reader was handed in to find its builders`);
   const found = await buildersOf({ reader, ownerOf, issue, ticket: { state: String(row.state ?? 'open'), labels }, claim, relay, owner: spec });
   return rolesFrom({ issue, owner: spec, builders: found.sessions, owns: found.owns, by: found.by });

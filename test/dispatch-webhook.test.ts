@@ -2411,8 +2411,11 @@ describe('fitness: a label queues a selection fire only where the repo\'s hook-t
     assert.equal(logged.find((l) => l.event === 'webhook-ignored')?.level, 'info');
   });
 
-  test('a ready label matches exactly, as the task matches it', async () => {
-    assert.deepEqual((await handled(labelled('Mode: AFK'), listed)).selections, []);
+  // GitHub matches labels in any case, and so does pickup (`labelRow`).
+  test('a ready label matches in any case, as GitHub and pickup match it, and the fire names it as it was added', async () => {
+    const { selections, response } = await handled(labelled('Mode: AFK'), listed);
+    assert.equal(response.statusCode, 202, response.body);
+    assert.deepEqual(selections.map((f) => f.label), ['Mode: AFK']);
   });
 
   test('no item, an item from before the ready labels, a malformed item and a failed read queue the selection fire for any label', async () => {
@@ -2513,9 +2516,9 @@ describe('fitness: a blocker unlinked from a ready ticket queues its selection f
     assert.match(decision.reason, /#519 carries no label/);
   });
 
-  test('a ready label matches exactly, as the task matches it', async () => {
+  test('a ready label matches in any case, as GitHub and pickup match it, and the fire names it as the ticket carries it', async () => {
     const { fires } = await handled(unlinked('blocked_by_removed', { blocked_issue: ticket({ labels: [{ name: 'Mode: AFK' }] }) }), listed);
-    assert.deepEqual(fires, []);
+    assert.deepEqual(fires, [{ kind: 'schedule', issue: 519, label: 'Mode: AFK', repo: REPO }]);
   });
 
   test('a link added queues nothing, and says why', () => {

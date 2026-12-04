@@ -105,6 +105,7 @@
  * Pure: `handle` takes its I/O as `deps`. handler.mjs binds the real ones.
  */
 
+import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
@@ -245,7 +246,7 @@ const settleClaims = (decision, claim) => {
   const reasons = [];
   for (const ticket of tickets) {
     const claimed = /** @type {{ labels: string[], replaces: string | null }} */ (ticket.claimed);
-    const queues = claim === null || (claim !== undefined && claimed.labels.includes(claim));
+    const queues = claim === null || (claim !== undefined && carries(claimed.labels, claim));
     if (!queues) {
       fires = fires.filter((q) => q !== ticket);
       continue;
@@ -1105,7 +1106,7 @@ const switchedOn = (decision, item, delivery, deps) => {
       continue;
     }
     const label = fire.kind === 'schedule' ? fire.label : undefined;
-    if (label !== undefined && item?.ready && !item.ready.includes(label)) {
+    if (label !== undefined && item?.ready && !carries(item.ready, label)) {
       dropped.push(`its ${fire.kind} fire, as ${label} is not one of ${repo}'s ready labels`);
       continue;
     }
@@ -1152,7 +1153,7 @@ const switchedOn = (decision, item, delivery, deps) => {
 const pickedLabel = (queued, item) => {
   if (queued.ready === undefined || !item?.ready) return undefined;
   const ready = item.ready;
-  return queued.ready.find((label) => ready.includes(label)) ?? null;
+  return queued.ready.find((label) => carries(ready, label)) ?? null;
 };
 
 /**

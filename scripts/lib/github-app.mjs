@@ -14,6 +14,7 @@
  */
 
 import { createSign } from 'node:crypto';
+import { carries, carriesAny } from '../../dispatch/webhook/label-names.mjs';
 import { postedByApp } from '../../dispatch/webhook/review-comment.mjs';
 import { closedBy } from '../../dispatch/pr-body.mjs';
 import { relayedBody, sessionId, sessionsNamedIn } from '../../dispatch/webhook/subscribe.mjs';
@@ -616,7 +617,7 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
    */
   const claimedOf = (rows, claim) => {
     const closed = new Set(rows.filter((row) => row.pull).flatMap((row) => closedBy(String(row.body ?? ''), repo)));
-    return rows.filter((row) => !row.pull && row.labels.includes(claim) && !closed.has(row.number));
+    return rows.filter((row) => !row.pull && carries(row.labels, claim) && !closed.has(row.number));
   };
   /** Each open issue's and PR's sessions under a trust list, keyed by the list, each body read once per list. @type {Map<string, Promise<Array<OpenRow & { sessions: Set<string> }>>>} */
   const openSessions = new Map();
@@ -884,7 +885,7 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       const holds = (/** @type {OpenRow} */ row) => {
         if (labelsOf === null || holding === undefined) return row;
         const labels = labelsOf.get(row.number) ?? [];
-        return { ...row, holds: row.pull || labels.some((/** @type {string} */ l) => holding.includes(l)) };
+        return { ...row, holds: row.pull || carriesAny(labels, holding) };
       };
       const naming = mine.map(({ sessions: _sessions, ...row }) => holds(row));
       if (claim === undefined || claim === '') return naming;

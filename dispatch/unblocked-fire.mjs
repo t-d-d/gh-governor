@@ -10,6 +10,7 @@
  * as the fallback, or starts a spec session where it names none.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { sessionName } from '../scripts/lib/dispatch-prompt.mjs';
 import { outsiderReason, planSchedule, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { mayStartSpec, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
@@ -191,7 +192,7 @@ export const planUnblocked = async (invocation, ctx) => {
     // nobody: this turn tells the roles itself. An unclaimed ticket's spec
     // owner hears the comment; a claimed ticket's builders are asked below,
     // and its spec owner gets a notice.
-    if (!ticket.labels.includes(config.labels.claim)) {
+    if (!carries(ticket.labels, config.labels.claim)) {
       ctx.log('dispatch-unblocked', { ...about, outcome: 'commented', ...(unreadied === undefined ? {} : { unreadied }) });
       if (posted !== undefined) await tellOwner(posted);
       return { answer: { kind: invocation.kind, row, commented, dispatched: [] } };
