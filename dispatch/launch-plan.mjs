@@ -9,16 +9,12 @@
  */
 
 import { carriedName } from './webhook/label-names.mjs';
-import { authorPicked, mayPickUp, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
-import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
-import { byOf, PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from './pickup.mjs';
-import { reportUncounted, reportUnlooked, reportUnstarted } from './uncounted.mjs';
-import { judgeReady } from './start.mjs';
-import { relayOf, startOf } from './trust.mjs';
+import { rulesOf, sayVerdict, saysOwn, ticketVerdict } from './ticket-verdict.mjs';
+import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from './pickup.mjs';
+import { relayOf } from './trust.mjs';
 import { tellBuilderChange, tellerFor } from './told.mjs';
 import { rolesOf } from './roles.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-import { reportUnreadable } from './waits.mjs';
 import { GITHUB_SOURCE, outputTail, nameSpecSession } from './deliveries.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { LAUNCH_FAILED_EVENT, sayLaunchFailed } from './launch-failed.mjs';
@@ -231,14 +227,11 @@ export const launchPlan = async (plan, ctx, clock) => {
   /**
    * Claim one ticket: the claim label on, then the ready labels it takes
    * off. The plan was read before earlier launches that take minutes, so
-   * the ticket is read again first: one closed, unreadied, claimed, given
-   * one of the repo's excluded labels, given an open blocker or held by a
-   * `Blocked until:` line since (`ticketStatus`, `mayPickUp`) is skipped,
+   * the ticket is read again first, and one whose verdict is no longer a
+   * start (`ticketVerdict`, dispatch/ticket-verdict.mjs) is skipped,
    * untouched, since its session would proceed on the prompt's claim line
    * over someone else's work, or on work that waits on another. So is one
-   * whose author the repo's `trust.task` does not list (`authorPicked`),
-   * and one whose ready labels no one in the repo's `trust.start` added
-   * last (`judgeReady`), and one whose newest dispatch comment names a
+   * whose newest dispatch comment names a
    * session that is still live (`liveBuilder`), which is said once on the
    * ticket. A claim that fails puts the ticket's failed-launch
    * record, is released, says so on the ticket, and starts nothing.
@@ -258,44 +251,16 @@ export const launchPlan = async (plan, ctx, clock) => {
       ticketRows.set(keyOf(ticket), read);
       const { state, labels: on, wait } = read;
       carried = on ?? [];
-      const at = now();
-      const first = ticketStatus(read, { labels, now: at });
-      const ready = first.open && first.labels === 'ready';
-      // The rows are read only where the summary is missing and the rest
-      // still reads ready, as the selection reads them.
-      const rows = ready && read.openBlockers === undefined ? await github.blockers(issue) : undefined;
-      const status = rows === undefined ? first : ticketStatus(read, { labels, now: at, blockers: rows });
-      const blocked = ready && status.open && status.holds.includes('blocker');
-      if (!mayPickUp(status)) {
-        const line = wait === undefined ? '' : `, Blocked until: ${'until' in wait ? wait.until : `${wait.unreadable} (unreadable)`}`;
-        const open = blocked ? `, ${read.openBlockers ?? (rows ?? []).filter((b) => b.state === 'open').length} open blocker(s)` : '';
-        log('dispatch-claim', { repo, issue, outcome: 'skipped', reason: `no longer ready to claim: ${state}, labelled ${JSON.stringify(on)}${open}${line}` });
-        // Said only on a ticket still ready by its labels: one claimed or
-        // unreadied since is someone else's.
-        const unread = ready && status.open && status.holds.includes('unreadable') ? unreadableOf(read) : undefined;
-        if (unread !== undefined) await reportUnreadable({ reader: github, repo, issue, value: unread, log, tell: tellerFor(ctx, repo, GITHUB_SOURCE, read) });
-        return 'taken';
-      }
-      // Pickup starts only tickets whose author the repo's `by` lists.
-      const association = read.association ?? 'NONE';
-      if (!authorPicked(read, byOf(config))) {
-        log('dispatch-claim', { repo, issue, outcome: 'skipped', reason: strangerReason({ association }) });
-        return 'taken';
-      }
-      // A ready label counts only where someone in the repo's trust.start,
-      // or governor's App, added it last: a stranger's issue template, a
-      // labelling bot or a person the repo leaves out can add every ready
-      // label (`judgeReady`).
-      const judged = await judgeReady({ reader: github, repo, ticket: { ...read, number: issue }, ready: labels.ready, start: startOf(config) });
-      if (!judged.counts) {
-        if ('outsider' in judged) {
-          log('dispatch-claim', { repo, issue, outcome: 'skipped', reason: outsiderReason(judged.outsider) });
-          await reportUncounted({ reader: github, outsider: judged.outsider, log });
-        } else if ('unstarted' in judged) {
-          await reportUnstarted({ reader: github, unstarted: judged.unstarted, what: 'readied', event: 'dispatch-claim', log });
-        } else {
-          reportUnlooked({ unlooked: judged.unread, event: 'dispatch-claim', log });
+      // The ticket's verdict (dispatch/ticket-verdict.mjs). The failed-launch
+      // records held it at the plan, which this turn's claim follows.
+      const verdict = await ticketVerdict({ reader: github, repo, ticket: { ...read, number: issue }, rules: rulesOf(config), now: now() });
+      if (verdict.verdict !== 'start') {
+        if (!saysOwn(verdict)) {
+          const line = wait === undefined ? '' : `, Blocked until: ${'until' in wait ? wait.until : `${wait.unreadable} (unreadable)`}`;
+          const open = verdict.why === 'blocker' ? `, ${verdict.open} open blocker(s)` : '';
+          log('dispatch-claim', { repo, issue, outcome: 'skipped', reason: `no longer ready to claim: ${state}, labelled ${JSON.stringify(on)}${open}${line}` });
         }
+        await sayVerdict({ verdict, reader: github, repo, issue, rules: rulesOf(config), event: 'dispatch-claim', log, tell: tellerFor(ctx, repo, GITHUB_SOURCE, read) });
         return 'taken';
       }
       // The claim label is the only thing that says a builder holds the

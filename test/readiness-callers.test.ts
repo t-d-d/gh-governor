@@ -1,7 +1,8 @@
 /**
- * The selection and the claim's second read decide through `ticketStatus`
- * and `mayPickUp` (scripts/lib/ready-work.mjs), never by putting the
- * readiness checks together themselves. A path that combines them on its
+ * The selection and the claim's second read decide through the verdict
+ * module (dispatch/ticket-verdict.mjs), which reads `ticketStatus`
+ * (scripts/lib/ready-work.mjs), never by putting the readiness checks
+ * together themselves. A path that combines them on its
  * own is how a rule added to one path came to be missed in another.
  *
  * Each function is read as source text, from its declaration to the close
@@ -36,16 +37,18 @@ const CHECKS = /\b(labelRow|isBlocked|isWaiting|waitHolds)\s*\(/;
 /** The checks, and `heldUnreadied`, which the unblocked row reads through `mayStartSpec`. */
 const ALL_CHECKS = /\b(labelRow|isBlocked|isWaiting|waitHolds|heldUnreadied)\s*\(/;
 
-describe('the selection and the claim decide through ticketStatus', () => {
+describe('the selection and the claim decide through the verdict module', () => {
   const paths = [
-    { name: 'isEligible', path: 'scripts/lib/ready-work.mjs', start: 'const isEligible =' },
-    { name: 'planSchedule', path: 'scripts/lib/dispatch-router.mjs', start: 'export const planSchedule =' },
-    { name: 'claim', path: 'dispatch/launch-plan.mjs', start: '  const claim = async' },
+    { name: 'isEligible', path: 'scripts/lib/ready-work.mjs', start: 'const isEligible =', asks: /\bticketStatus\(/ },
+    { name: 'rowVerdict', path: 'dispatch/ticket-verdict.mjs', start: 'export const rowVerdict =', asks: /\bticketStatus\(/ },
+    { name: 'readVerdict', path: 'dispatch/ticket-verdict.mjs', start: 'export const readVerdict = async', asks: /\bticketStatus\(/ },
+    { name: 'planSchedule', path: 'scripts/lib/dispatch-router.mjs', start: 'export const planSchedule =', asks: /\browVerdict\([\s\S]*\breadVerdict\(/ },
+    { name: 'claim', path: 'dispatch/launch-plan.mjs', start: '  const claim = async', asks: /\bticketVerdict\(/ },
   ];
-  for (const { name, path, start } of paths) {
+  for (const { name, path, start, asks } of paths) {
     test(`${name} calls no readiness check directly`, () => {
       const body = bodyOf(path, start);
-      assert.match(body, /\bticketStatus\(/, `${name} asks ticketStatus`);
+      assert.match(body, asks, `${name} asks ${asks}`);
       assert.doesNotMatch(body, CHECKS);
     });
   }
