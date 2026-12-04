@@ -298,13 +298,6 @@ describe('handle — a hook fire', () => {
   });
 });
 
-/**
- * The hook table (dispatch/webhook/hook-table.mjs): the task writes, per
- * repo, the hooks its file lists and each one's key version, and the
- * receiver reads it after the signature, so a revoked key or a removed hook
- * never reaches the queue. A repo with no item yet is queued: the task
- * decides.
- */
 describe('handle: a hook secret stored with a newline at its end', () => {
   // An operator may write /governor/hook-secret by hand from a file that ends
   // in a newline. The key script trims the value it reads, so the receiver
@@ -320,8 +313,23 @@ describe('handle: a hook secret stored with a newline at its end', () => {
     assert.equal(response.statusCode, 202, response.body);
     assert.equal(queued.length, 1);
   });
+
+  test('a secret that is only whitespace verifies nothing, as the key script refuses it', async () => {
+    const key = hookKey('', REPO, HOOK, 1);
+    const { deps, queued } = harness({ hookSecret: async () => ' \n' });
+    const request = { ...fire(TEXT), headers: { 'Governor-Signature': hookSignature({ key, version: 1, t: T, body: TEXT }) } };
+    await assert.rejects(handle(request, deps), /hook secret is empty/);
+    assert.equal(queued.length, 0);
+  });
 });
 
+/**
+ * The hook table (dispatch/webhook/hook-table.mjs): the task writes, per
+ * repo, the hooks its file lists and each one's key version, and the
+ * receiver reads it after the signature, so a revoked key or a removed hook
+ * never reaches the queue. A repo with no item yet is queued: the task
+ * decides.
+ */
 describe('handle: the hook table', () => {
   const listed = (hooks: Record<string, number>) => async () => new Map(Object.entries(hooks).map(([name, keyVersion]) => [name, { keyVersion, perHour: 20 }]));
 

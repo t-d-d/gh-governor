@@ -1185,8 +1185,12 @@ const handleHook = async ({ repo, hook }, header, raw, deps) => {
     return { statusCode: 401, body: 'Governor-Signature is missing or malformed' };
   }
   // Trimmed as scripts/hook-key.mjs trims it, so a secret stored with a
-  // newline at its end gives the keys the key script minted from it.
-  if (!verifyHook((await deps.hookSecret()).trim(), { repo, hook }, signature, raw)) {
+  // newline at its end gives the keys the key script minted from it. One
+  // left empty is refused, as the key script refuses it: anyone could derive
+  // every key from an empty secret.
+  const hookSecret = (await deps.hookSecret()).trim();
+  if (hookSecret === '') throw new Error('the hook secret is empty');
+  if (!verifyHook(hookSecret, { repo, hook }, signature, raw)) {
     deps.log('hook-refused', { ...about, keyVersion: signature.version, reason: 'the signature does not match the key for this repo, hook and version' });
     return { statusCode: 401, body: 'signature does not match' };
   }
