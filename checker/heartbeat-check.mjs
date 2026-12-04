@@ -112,9 +112,23 @@ const monthAfter = (from) => {
 };
 
 /**
+ * The first time after `from` that day `monthDay` at `dayHour`, or 00:00
+ * where that is unset, comes round, in UTC.
+ *
+ * @param {{ monthDay: number, dayHour?: number }} limit
+ * @param {number} from
+ */
+const nextMonthDay = ({ monthDay, dayHour }, from) => {
+  const d = new Date(from);
+  const thisMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), monthDay, dayHour ?? 0);
+  return thisMonth > from ? thisMonth : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, monthDay, dayHour ?? 0);
+};
+
+/**
  * How long after `from` a periodic's next fire is late, before the
  * tolerance: its time limit; one calendar month for a limit naming
- * `monthDay`; one day for `dayHour` alone.
+ * `monthDay`, or until its next time where that comes later, as it does
+ * where a short month cuts the calendar month; one day for `dayHour` alone.
  *
  * @param {CheckLimit} limit
  * @param {number} from
@@ -122,7 +136,7 @@ const monthAfter = (from) => {
 const spanOf = (limit, from) => {
   if ('hours' in limit) return limit.hours * HOUR_MS;
   if ('days' in limit) return limit.days * DAY_MS;
-  if ('monthDay' in limit) return monthAfter(from) - from;
+  if ('monthDay' in limit) return Math.max(monthAfter(from), nextMonthDay(limit, from)) - from;
   return DAY_MS;
 };
 

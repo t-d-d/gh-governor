@@ -218,6 +218,13 @@ describe('the heartbeat check for a calendar limit', () => {
     assert.ok((await judged({ monthDay: 5, dayHour: 9 }, '2026-01-31T09:10:00Z', '2026-02-28T12:00:00Z')).fresh, 'one calendar month from the 31st ends with February');
   });
 
+  test('a limit naming monthDay is never late before its next time comes, where February cuts a month short', async () => {
+    // Read on 30 January at 06:00: day 28 at 23:00 comes next on 28 February,
+    // later in the day than one calendar month, cut to the 28th, ends.
+    assert.ok((await judged({ monthDay: 28, dayHour: 23 }, '2026-01-30T06:00:00Z', '2026-03-01T01:00:00Z')).fresh);
+    assert.equal((await judged({ monthDay: 28, dayHour: 23 }, '2026-01-30T06:00:00Z', '2026-03-01T03:00:00Z')).fresh, undefined);
+  });
+
   test('dayHour alone is a limit of one day', async () => {
     assert.ok((await judged({ dayHour: 4 }, '2026-12-03T04:10:00Z', '2026-12-04T07:00:00Z')).fresh);
     const late = await judged({ dayHour: 4 }, '2026-12-03T04:10:00Z', '2026-12-04T08:00:00Z');
