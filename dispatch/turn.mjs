@@ -1557,34 +1557,38 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * A merge's message by the repo's switches (dispatch/merge-notice.mjs).
    * With `deployMessages` off no deploy message will come, so the merge is
    * closing, and asks for the sign-off where nothing else holds it. With it
-   * on, the message names the repo's deploy targets, read from its
-   * workflows at the merge, or none where that read fails, logged at warn.
-   * A subscriber is told the PR's subscribers to deploys hear them.
+   * on, the message names the repo's deploy targets a push to the default
+   * branch `mergedInto` starts, read from its workflows at the merge, or
+   * none where that read fails, logged at warn. Where it reads none, no
+   * deploy message will come, and the merge is closing. A subscriber is
+   * told the PR's subscribers to deploys hear them.
    *
    * @param {string} text
    * @param {boolean} closing
    * @param {string | undefined} mergedAt
+   * @param {string | undefined} mergedInto
    * @param {number | undefined} on
    * @param {boolean} subscribed
    * @returns {Promise<{ text: string, closing: boolean }>}
    */
-  const merging = async (text, closing, mergedAt, on, subscribed) => {
+  const merging = async (text, closing, mergedAt, mergedInto, on, subscribed) => {
     if (mergedAt === undefined || repo === undefined) return { text, closing };
     const config = configOf(repo);
     if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
     /** @type {string[] | null} */
     let targets = null;
     try {
-      targets = await deployTargets(await getReader(), mergedAt);
+      targets = await deployTargets(await getReader(), mergedAt, mergedInto);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }
+    if (targets !== null && targets.length === 0) return { text, closing: true };
     return { text: `${text}\n\n${deployNote({ deployedLabels: turnsOn(config, 'deployedLabels'), targets, subscribed })}`, closing };
   };
 
   if (invocation.kind === 'message') {
     const { on, event, commit, fallback } = invocation;
-    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, on, invocation.subscribed === true);
+    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, invocation.mergedInto, on, invocation.subscribed === true);
     // What governor asks of a session the searches below find, to sign its
     // post or to comment instead of editing, runs only under sessionRules:
     // a session follows rules only where it was told them. The searches

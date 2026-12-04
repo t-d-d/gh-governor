@@ -251,6 +251,13 @@ describe('a subscriber\'s message invocation', () => {
     for (const mergedAt of ['', 'a b', 7, true]) assert.throws(() => parseFire({ ...base, event: 'close', mergedAt }), /mergedAt/, String(mergedAt));
   });
 
+  test('keeps the default branch a merge landed on, beside its ref, and refuses one that is no branch or stands alone', () => {
+    const fire = { ...base, on: 724, event: 'close', mergedAt: 'c'.repeat(40), mergedInto: 'trunk' };
+    assert.deepEqual(parseFire(fire), fire);
+    for (const mergedInto of ['', 'a b', 7, true]) assert.throws(() => parseFire({ ...base, event: 'close', mergedAt: 'c'.repeat(40), mergedInto }), /mergedInto/, String(mergedInto));
+    assert.throws(() => parseFire({ ...base, event: 'close', mergedInto: 'trunk' }), /mergedInto/);
+  });
+
   test('refuses an event outside the vocabulary, an on that is not a number, and a commit that is not one', () => {
     assert.throws(() => parseFire({ ...base, event: 'everything' }), /event/);
     assert.throws(() => parseFire({ ...base, on: '724' }), /on/);

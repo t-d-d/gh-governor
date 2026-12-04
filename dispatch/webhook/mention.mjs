@@ -432,6 +432,7 @@ const summonedTicket = (issue, bodies, appId) => {
  *   commit?: string | undefined,
  *   closing?: boolean,
  *   mergedAt?: string | undefined,
+ *   mergedInto?: string | undefined,
  *   issue?: boolean,
  *   unsigned?: boolean,
  *   post?: import('./fire.mjs').UnsignedPost | null,
@@ -459,7 +460,7 @@ const summonedTicket = (issue, bodies, appId) => {
  *   the session made the close itself (dispatch/editor.mjs).
  * @returns {Queued}
  */
-const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on, event, fallback, commit, closing, mergedAt, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
+const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
   const role = owner ? 'owner' : 'subscriber';
   const number = Number.isInteger(on?.number) ? on.number : undefined;
   /** @param {string} text @returns {MessageFire} */
@@ -471,6 +472,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
     commit,
     closing,
     mergedAt,
+    mergedInto,
     subscribed: !owner || issue,
     authors,
     offer: owner && issue && event === 'comments' ? offer : null,
@@ -498,9 +500,10 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  * session that posted it. `fallback`: the owner's fire carries one, which
  * takes the PR over. `closing`: `on` is finished with (an issue
  * closed, a PR closed unmerged); a reopen is the same event and closes
- * nothing. A merge is not closing here: `mergedAt`, the ref it landed at,
- * lets the task ask for the sign-off where the repo sends no deploy
- * messages, or name the deploys to come where it does (dispatch/merge-notice.mjs).
+ * nothing. A merge into the default branch is not closing here: `mergedAt`,
+ * the ref it landed at, and `mergedInto`, that branch, let the task ask for
+ * the sign-off where the repo sends no deploy messages, or name the deploys
+ * to come where it does (dispatch/merge-notice.mjs).
  *
  * @param {{
  *   on: any,
@@ -514,6 +517,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  *   commit?: string,
  *   closing?: boolean,
  *   mergedAt?: string | undefined,
+ *   mergedInto?: string | undefined,
  *   closedAt?: string | undefined,
  *   byBranch?: boolean,
  *   sessionPost?: boolean,
@@ -536,7 +540,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  *   ({@link UNSIGNED}). `post`: that post, as each fire carries it.
  * @returns {Fanout}
  */
-const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
+const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
   /** @type {Queued[]} */
   const fires = [];
   /** @type {string[]} */
@@ -545,14 +549,14 @@ const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = fals
   const named = kindsOf([by, onAuthor]);
   if (byBranch && sessionNamedIn(body) === null) {
     if (sessionPost && poster === null) skipped.push("a session's post naming no session, taken for the local session's own");
-    else fires.push(messageFire({ prompt, subscriber: { session: null, owner: true }, poster, on, event, fallback, commit, closing, mergedAt, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
+    else fires.push(messageFire({ prompt, subscriber: { session: null, owner: true }, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
   }
   for (const subscriber of subscribers) {
     if (poster !== null && sameSession(poster, subscriber.session)) {
       skipped.push(`${sessionId(poster)}'s own post`);
       continue;
     }
-    fires.push(messageFire({ prompt, subscriber, on, event, fallback, commit, closing, mergedAt, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
+    fires.push(messageFire({ prompt, subscriber, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
   }
   const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody subscribes to ${event}`] : [];
   return { fires, reason: [...fires.map((f) => f.reason), ...skipped, ...heard].join('; ') };
@@ -682,6 +686,23 @@ const pushPrompt = ({ pull_request: pr, sender, before, after, repository }, rol
 const mergedAt = (pr) => {
   if (isCommit(pr?.merge_commit_sha)) return pr.merge_commit_sha;
   return isBranch(pr?.base?.ref) ? pr.base.ref : 'HEAD';
+};
+
+/**
+ * What a merge's fire carries. One into a branch other than the payload's
+ * default, a stacked PR's, starts no deploy, so no deploy message will
+ * come: it is closing, as a close is. One into the default carries the ref
+ * it landed at and, where the payload names it, that branch. A payload
+ * naming no default branch is read as a merge into it.
+ *
+ * @param {any} payload
+ * @returns {{ closing: boolean, mergedAt?: string, mergedInto?: string }}
+ */
+const mergeOf = (payload) => {
+  const pr = payload?.pull_request;
+  const main = defaultBranch(payload);
+  if (main !== null && isBranch(pr?.base?.ref) && pr.base.ref !== main) return { closing: true };
+  return { closing: false, mergedAt: mergedAt(pr), ...(main === null ? {} : { mergedInto: main }) };
 };
 
 /**
@@ -1130,8 +1151,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
     event: 'close',
     poster: null,
     prompt: (role) => prClosedPrompt(payload, role),
-    closing: !pr?.merged,
-    ...(pr?.merged ? { mergedAt: mergedAt(pr) } : { closedAt: closedAtOf(pr) }),
+    ...(pr?.merged ? mergeOf(payload) : { closing: true, closedAt: closedAtOf(pr) }),
     byBranch: true,
     reason: `#${pr?.number} ${pr?.merged ? 'merged' : 'closed'}`,
   });
