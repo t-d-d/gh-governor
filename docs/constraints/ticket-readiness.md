@@ -20,9 +20,10 @@ and blocked on another, and a session started on work a person had held.
   `labelRow`, and wait end reads `isWaiting`. Lint refuses any other caller
   (eslint-rules/no-readiness-checks.mjs).
 - The checks are the claim label, `pickup.exclude`, the ticket's own
-  `Blocked until:` line, an open blocker, the failed-launch record, the
-  author's association under `trust.task`, and who added the ready labels
-  under `trust.start`, in that order. A ticket's labels meet the repo's
+  `Blocked until:` line, an open blocker by its dependency summary, the
+  failed-launch record, the author's association under `trust.task`, an
+  open blocker by its `blocked_by` rows where it has no summary, and who
+  added the ready labels under `trust.start`, in that order. A ticket's labels meet the repo's
   labels in any case, as GitHub matches labels.
 - A ticket's own `Blocked until:` line holds it whatever the switches say,
   and a line governor cannot read holds it too and gets one comment. A line

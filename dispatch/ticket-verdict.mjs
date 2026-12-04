@@ -24,7 +24,7 @@
  */
 
 import { authorPicked, ticketStatus } from '../scripts/lib/ready-work.mjs';
-import { strangerReason } from '../scripts/lib/dispatch-router.mjs';
+import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { judgeReady } from './start.mjs';
 import { START, startOf } from './trust.mjs';
 import { byOf, failedReason } from './pickup.mjs';
@@ -134,25 +134,6 @@ export const readVerdict = async ({ reader, repo, ticket, rules, now }) => {
 export const ticketVerdict = async (args) => rowVerdict(args.ticket, args.rules, args.now, args.repo) ?? readVerdict(args);
 
 /**
- * Why a verdict starts nothing, for a log line.
- *
- * @param {Verdict} verdict
- */
-export const verdictReason = (verdict) => {
-  if (verdict.verdict === 'start') return 'it may start';
-  switch (verdict.why) {
-    case 'closed': return 'it is closed';
-    case 'labels': return `its labels read ${verdict.labels}`;
-    case 'line': return `its Blocked until: line holds it until ${verdict.until}`;
-    case 'unreadable': return `its Blocked until: line, ${JSON.stringify(verdict.value)}, holds no date governor can read`;
-    case 'blocker': return `${verdict.open} open blocker(s) hold it`;
-    case 'failed': return failedReason(verdict.until);
-    case 'stranger': return strangerReason(verdict.stranger);
-    default: return `its ready labels do not count (${verdict.why})`;
-  }
-};
-
-/**
  * Whether {@link sayVerdict} says anything of its own for a verdict: a
  * line in the log or a comment on the ticket. A path that logs its own line
  * for a ticket it did not start leaves these out.
@@ -168,7 +149,8 @@ export const saysOwn = (verdict) => verdict.verdict !== 'start' && (verdict.why 
  * comment (`reportUnreadable`). A failed launch is logged at info. A
  * stranger's ticket is logged at info and, where a person readied it, gets
  * the `trust.task` refusal (`reportUntasked`). Ready labels no one with a
- * say added get the uncounted comment at warn (`reportUncounted`), a person
+ * say added get the uncounted comment at warn (`reportUncounted`), and a
+ * line on `event` where it is not pickup's own, a person
  * outside `trust.start` the refusal at info (`reportUnstarted`), and an
  * adder governor could not look up a warn line and no comment
  * (`reportUnlooked`). Each report catches its own failure.
@@ -198,6 +180,9 @@ export const sayVerdict = async ({ verdict, reader, repo, issue, rules, event, l
       await reportUntasked({ reader, stranger: verdict.stranger, what: 'readied', ready: rules.labels.ready, start: rules.start ?? START, event, log });
       return;
     case 'outsider':
+      // The uncounted warning is always on pickup's event; a claim or an
+      // unblocked fire says it on its own event too.
+      if (event !== 'dispatch-pickup') log(event, { repo, issue, outcome: 'skipped', reason: outsiderReason(verdict.outsider) });
       await reportUncounted({ reader, outsider: verdict.outsider, log });
       return;
     case 'unstarted':

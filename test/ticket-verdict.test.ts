@@ -139,6 +139,22 @@ describe('sayVerdict posts the one refusal comment and logs', () => {
     assert.ok(posted[0]?.includes(WAIT_UNREADABLE_MARKER));
   });
 
+  test('ready labels no one with a say added are said on the path\'s own event too, not only on pickup\'s', async () => {
+    const outsider = { repo: REPO, issue: 7, labels: READY, author: 'someone', association: 'NONE', addedBy: READY.map((label) => ({ label, actor: 'someone', bot: false })) };
+    const lines: Array<[string, Record<string, unknown> | undefined]> = [];
+    const reader = { allComments: async () => [], comment: async () => {} };
+    await sayVerdict({ verdict: { verdict: 'refuse', why: 'outsider', outsider }, reader: reader as never, repo: REPO, issue: 7, rules: { labels: LABELS }, event: 'dispatch-claim', log: (event, context) => { lines.push([event, context]); } });
+    const claim = lines.find(([event]) => event === 'dispatch-claim');
+    assert.equal(claim?.[1]?.outcome, 'skipped', JSON.stringify(lines));
+    assert.match(String(claim?.[1]?.reason), /ready label/);
+  });
+
+  test('on pickup\'s own event, ready labels no one with a say added are said once', async () => {
+    const outsider = { repo: REPO, issue: 7, labels: READY, author: 'someone', association: 'NONE', addedBy: READY.map((label) => ({ label, actor: 'someone', bot: false })) };
+    const { lines } = await said({ verdict: 'refuse', why: 'outsider', outsider });
+    assert.equal(lines.filter(([event, context]) => event === 'dispatch-pickup' && context?.outcome === 'skipped').length, 1);
+  });
+
   test('a stranger\'s ticket a person readied is logged at info and gets the refusal comment', async () => {
     const { lines, posted } = await said({ verdict: 'refuse', why: 'stranger', stranger: { repo: REPO, issue: 7, association: 'NONE', author: 'someone' } });
     assert.equal(lines[0]?.[1]?.level, 'info');
