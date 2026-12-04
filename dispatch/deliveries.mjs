@@ -953,8 +953,8 @@ export const deliveries = (deps) => {
     const about = { exclude: on, closing, standing, source, kind, subjects };
     const until = deps.now() + DELIVER_LAUNCHES * (deps.launchTimeoutMs ?? Infinity);
     const sent = await send(session, text, about, until);
-    // Held at the ceiling: no refusal, so nothing starts and nobody is
-    // dropped, and its own line has said so.
+    // Held at the ceiling: no refusal, so nothing starts, and its own line
+    // has said so.
     if (sent.capped) return { ok: false, answered: false, refused: false, sessionUrl: null, error: sent.error, fallback: null, relinked: null, capped: true };
     const { ok, sessionUrl, error, answered } = sent;
     const refused = refusedBy(sent);

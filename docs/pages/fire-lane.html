@@ -541,7 +541,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'GitHub posts two deliveries. Each one gets its own receiver invocation, and the two run in parallel.', focus: ['recv'],
           moves: [{ e: 'e-gh', k: 'delivery', t: 'issue_comment' }, { e: 'e-gh', k: 'delivery', t: 'issues', d: 380 }],
           apply: (s) => { s.receiver = '2 deliveries'; } },
-        { c: 'They become three fires. M1 carries the comment to the PR's owner session. The close becomes M2, a message to the session that filed the issue, and C1, which names the closed issue as freed. All three land on the lane in order, and GitHub gets 202 twice.', focus: ['queue'],
+        { c: 'They become three fires. M1 carries the comment to the PR\'s owner session. The close becomes M2, a message to the session that filed the issue, and C1, which names the closed issue as freed. All three land on the lane in order, and GitHub gets 202 twice.', focus: ['queue'],
           moves: [
             { e: 'e-send', k: 'fire', t: 'M1' }, { e: 'e-send', k: 'fire', t: 'M2', d: 320 }, { e: 'e-send', k: 'fire', t: 'C1', d: 640 },
             { e: 'e-gh', k: 'reply', t: '202', rev: true, d: 300 }, { e: 'e-gh', k: 'reply', t: '202', rev: true, d: 750 },
@@ -559,7 +559,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'The task comes up, long-polls the lane and takes M1, the head of the line. Its turn restores the login, carries the comment to the owner session and stores any refresh back.', focus: ['task', 'out'],
           pre: (s) => { take(s); }, moves: turnMoves('M1', 'msg'),
           apply: (s) => { working(s, 'M1'); out(s, 'msg → owner'); } },
-        { c: 'The task clears the CLI\'s state and takes M2, the close for the issue's filer. Each fire is its own turn.', focus: ['task', 'out'],
+        { c: 'The task clears the CLI\'s state and takes M2, the close for the issue\'s filer. Each fire is its own turn.', focus: ['task', 'out'],
           pre: (s) => { take(s); }, moves: turnMoves('M2', 'msg'),
           apply: (s) => { working(s, 'M2'); out(s, 'msg → filer'); } },
         { c: 'Then C1. The turn reads what the closed issue was blocking and finds one claimed ticket. It queues U1, an unblocked fire, and calls nobody, because the task that will take U1 is already running.', focus: ['queue', 'task'],
