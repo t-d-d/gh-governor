@@ -3,7 +3,7 @@
  * claims each picked-up ticket, starts its session through the launcher's
  * `start`, moves the launch's record through `started`, and then marks the
  * ticket or releases it. A failed launch that holds its repo skips the
- * repo's later launches, the launch window cuts the rest, and the plan's
+ * repo's later launches, the turn's clock cuts the rest, and the plan's
  * `done` hears what ran and what was left. A claim no marker covers is
  * logged stranded, whatever the loop threw. These tests hand it a plan and
  * fakes, not the turn harness.
@@ -11,7 +11,8 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAP_ZERO_REASON, CLAIM_STRANDED, REPO_SKIPPED, ROUTINE_REFUSED, SCHEDULE_LAUNCH_WINDOW_MS, launchPlan } from '../dispatch/launch-plan.mjs';
+import { CAP_ZERO_REASON, CLAIM_STRANDED, REPO_SKIPPED, ROUTINE_REFUSED, launchPlan } from '../dispatch/launch-plan.mjs';
+import { LAUNCH_TIMEOUT_MS, latestStart, turnClock } from '../dispatch/clock.mjs';
 import { readConfig } from '../dispatch/repo-config.mjs';
 import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from '../dispatch/pickup.mjs';
 import { LAUNCH_FAILED_EVENT, LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
@@ -26,6 +27,14 @@ import { join } from 'node:path';
 const REPO = 'acme/factory';
 const OTHER = 'acme/other';
 const NOW = Date.parse('2026-09-25T12:00:00Z');
+
+/** A turn's clock, started `ago` ms before NOW, read at NOW. */
+const clockFrom = (ago = 0) => {
+  let t = NOW - ago;
+  const clock = turnClock(() => t);
+  t = NOW;
+  return clock;
+};
 const CONFIG = (() => {
   const read = readConfig(factoryFile('.github/governor.json'));
   assert.ok(read.ok);
@@ -106,7 +115,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   test('a ticket carrying its ready labels in another case has each removed by the name it carries', async () => {
     const carried = READY.map((label) => label.toUpperCase());
     const { ctx, writes } = context({ labels: () => carried });
-    await launchPlan(plan([ticket(5)]), ctx, NOW);
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     const removed = writes.filter((w) => w.issue === 5 && w.op === 'remove').map((w) => w.label);
     assert.deepEqual(removed, CONFIG.labels.claimRemoves.map((label) => label.toUpperCase()));
   });
@@ -114,7 +123,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   test('a picked-up ticket is claimed, launched on its repo, recorded, and marked', async () => {
     const { ctx, logged, writes, asked } = context();
     const started: Array<{ outcome: Started, firedAt: string }> = [];
-    const ran = await launchPlan(plan([ticket(5, REPO, { started: async (outcome: Started, firedAt: string) => { started.push({ outcome, firedAt }); } })]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(5, REPO, { started: async (outcome: Started, firedAt: string) => { started.push({ outcome, firedAt }); } })]), ctx, clockFrom());
     assert.deepEqual(writes.slice(0, 3), [
       { repo: REPO, op: 'ensure', label: CLAIM },
       { repo: REPO, op: 'add', issue: 5, labels: [CLAIM] },
@@ -134,14 +143,14 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a spec session is not claimed and leaves no dispatch comment: its ticket\'s body names it as the owner', async () => {
     const { ctx, writes } = context();
-    await launchPlan(plan([ticket(6, REPO, { claim: false, holdsRepo: false })]), ctx, NOW);
+    await launchPlan(plan([ticket(6, REPO, { claim: false, holdsRepo: false })]), ctx, clockFrom());
     assert.deepEqual(writes.map((w) => w.op), ['body']);
     assert.equal(writes[0]!.text, relinkSession('The spec.', URL_OF(6)));
   });
 
   test('a spec session whose body write is refused is logged at error, and the plan goes on', async () => {
     const { ctx, logged } = context({ failWrite: (w) => w.op === 'body' });
-    const ran = await launchPlan(plan([ticket(6, REPO, { claim: false, holdsRepo: false }), ticket(7)]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(6, REPO, { claim: false, holdsRepo: false }), ticket(7)]), ctx, clockFrom());
     assert.deepEqual(ran.map((r) => r.issue), [6, 7]);
     const said = logged.find((l) => l.event === SPEC_OWNER);
     assert.equal(said?.level, 'error', JSON.stringify(logged));
@@ -150,7 +159,7 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a ticket no longer ready is skipped untouched: no launch, and nothing in what ran', async () => {
     const { ctx, writes, asked, logged } = context({ labels: () => [CLAIM] });
-    const ran = await launchPlan(plan([ticket(7)]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(7)]), ctx, clockFrom());
     assert.deepEqual(writes, []);
     assert.deepEqual(asked, []);
     assert.deepEqual(ran, []);
@@ -160,7 +169,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   test('a claim that fails is released, starts nothing, and reaches done as failed', async () => {
     const { ctx, writes, asked } = context({ failWrite: (w) => w.op === 'add' && w.labels?.[0] === CLAIM });
     let heard: { dispatched: unknown[], left: unknown[] } | undefined;
-    const ran = await launchPlan(plan([ticket(8)], async (r) => { heard = r; }), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(8)], async (r) => { heard = r; }), ctx, clockFrom());
     assert.deepEqual(asked, []);
     assert.ok(writes.some((w) => w.op === 'remove' && w.label === CLAIM), JSON.stringify(writes));
     assert.deepEqual(ran.map(({ outcome, issue }) => ({ outcome, issue })), [{ outcome: 'failed', issue: 8 }]);
@@ -170,7 +179,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   test('a failed launch releases its ticket and skips its repo: its later launches reach done as left', async () => {
     const { ctx, writes, asked, logged } = context({ launched: (a) => (a.issue === 9 ? { outcome: 'failed', sessionUrl: null, status: 1, output: 'no' } : { outcome: 'dispatched', sessionUrl: URL_OF(Number(a.issue)), status: 0, output: '' }) });
     let heard: { dispatched: unknown[], left: Array<{ issue: number }> } | undefined;
-    const ran = await launchPlan(plan([ticket(9), ticket(10), ticket(11, OTHER)], async (r) => { heard = r as typeof heard; }), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(9), ticket(10), ticket(11, OTHER)], async (r) => { heard = r as typeof heard; }), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [9, 11]);
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'remove' && w.label === CLAIM), 'the claim comes off');
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'add' && JSON.stringify(w.labels) === JSON.stringify(CONFIG.labels.claimRemoves)), 'the ready labels go back');
@@ -186,7 +195,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   // before the labels go back.
   test('a failed launch puts the ticket\'s failed-launch record, an hour long, before its ready labels go back', async () => {
     const { ctx, writes, held } = context({ launched: () => ({ outcome: 'failed', sessionUrl: null, status: 1, output: 'no' }) });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(held.map(({ repo, issue, until }) => ({ repo, issue, until })), [{ repo: REPO, issue: 9, until: new Date(NOW + PICKUP_FAILED_HOLD_MS).toISOString() }]);
     assert.equal(PICKUP_FAILED_HOLD_MS, 60 * 60 * 1000, 'an hour');
     const putBack = writes.findIndex((w) => w.issue === 9 && w.op === 'add' && JSON.stringify(w.labels) === JSON.stringify(CONFIG.labels.claimRemoves));
@@ -195,9 +204,9 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a launch that started, or a ticket not claimed, puts no failed-launch record', async () => {
     const { ctx, held } = context();
-    await launchPlan(plan([ticket(5)]), ctx, NOW);
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     const failing = context({ launched: () => ({ outcome: 'failed', sessionUrl: null, status: 1, output: 'no' }) });
-    await launchPlan(plan([ticket(6, REPO, { claim: false })]), failing.ctx, NOW);
+    await launchPlan(plan([ticket(6, REPO, { claim: false })]), failing.ctx, clockFrom());
     assert.deepEqual([...held, ...failing.held], []);
   });
 
@@ -206,7 +215,7 @@ describe('launchPlan starts every launch a plan holds', () => {
   // record that fire would claim again at once, and fail the same way.
   test('a claim that fails after taking a ready label off puts the failed-launch record before the labels go back', async () => {
     const { ctx, writes, held, asked } = context({ failWrite: (w) => w.op === 'remove' && w.label === CONFIG.labels.claimRemoves[0] });
-    await launchPlan(plan([ticket(8)]), ctx, NOW);
+    await launchPlan(plan([ticket(8)]), ctx, clockFrom());
     assert.deepEqual(asked, []);
     assert.deepEqual(held.map(({ repo, issue, until }) => ({ repo, issue, until })), [{ repo: REPO, issue: 8, until: new Date(NOW + PICKUP_FAILED_HOLD_MS).toISOString() }]);
     const putBack = writes.findIndex((w) => w.issue === 8 && w.op === 'add' && JSON.stringify(w.labels) === JSON.stringify(CONFIG.labels.claimRemoves));
@@ -215,17 +224,17 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a failed-launch record that cannot be put is logged at error, and the ticket is still released', async () => {
     const { ctx, writes, logged } = context({ failRecord: true, launched: () => ({ outcome: 'failed', sessionUrl: null, status: 1, output: 'no' }) });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'remove' && w.label === CLAIM), 'released');
     const said = logged.find((l) => l.event === PICKUP_FAILED_UNRECORDED);
     assert.equal(said?.level, 'error', JSON.stringify(logged));
     assert.equal(said?.issue, 9);
   });
 
-  test('past the launch window, nothing starts and every launch reaches done as left', async () => {
+  test('with no time left for a launch at its budget, nothing starts and every launch reaches done as left', async () => {
     const { ctx, asked, logged } = context();
     let heard: { dispatched: unknown[], left: unknown[] } | undefined;
-    const ran = await launchPlan(plan([ticket(12), ticket(13)], async (r) => { heard = r; }), ctx, NOW - SCHEDULE_LAUNCH_WINDOW_MS - 1);
+    const ran = await launchPlan(plan([ticket(12), ticket(13)], async (r) => { heard = r; }), ctx, clockFrom(latestStart(LAUNCH_TIMEOUT_MS) + 1));
     assert.deepEqual(asked, []);
     assert.deepEqual(ran, []);
     assert.equal(heard?.left.length, 2);
@@ -236,7 +245,7 @@ describe('launchPlan starts every launch a plan holds', () => {
     const periodic = { repo: REPO, issue: null, claim: false, holdsRepo: true, periodic: 'triage', asked: { prompt: 'triage', sessionName: 'triage' } };
     const { ctx, logged, asked } = context({ launched: (a) => (a.sessionName === 'triage' ? { outcome: 'failed', sessionUrl: null, status: null, output: 'refused', refused: true } : { outcome: 'dispatched', sessionUrl: URL_OF(14), status: 0, output: '' }) });
     let moved = 0;
-    const ran = await launchPlan(plan([{ ...periodic, started: async () => { moved += 1; } }, ticket(14)]), ctx, NOW);
+    const ran = await launchPlan(plan([{ ...periodic, started: async () => { moved += 1; } }, ticket(14)]), ctx, clockFrom());
     assert.equal(moved, 0);
     assert.ok(logged.some((l) => l.event === ROUTINE_REFUSED && l.periodic === 'triage'));
     assert.deepEqual(asked.map((a) => a.sessionName), ['triage', 'ticket-14']);
@@ -245,7 +254,7 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a launch that printed no session leaves its claim stranded, logged once and cleared', async () => {
     const { ctx, logged, writes } = context({ launched: () => ({ outcome: 'unconfirmed', sessionUrl: null, status: 0, output: '' }) });
-    await launchPlan(plan([ticket(15)]), ctx, NOW);
+    await launchPlan(plan([ticket(15)]), ctx, clockFrom());
     assert.ok(writes.some((w) => w.op === 'comment' && w.issue === 15));
     assert.deepEqual(logged.filter((l) => l.event === CLAIM_STRANDED).map((l) => [l.repo, l.issue]), [[REPO, 15]]);
     assert.equal(ctx.claims.size, 0);
@@ -253,7 +262,7 @@ describe('launchPlan starts every launch a plan holds', () => {
 
   test('a launch that throws still logs the stranded claim, and the throw goes on', async () => {
     const { ctx, logged } = context({ launched: () => { throw new Error('launcher down'); } });
-    await assert.rejects(launchPlan(plan([ticket(16)]), ctx, NOW), /launcher down/);
+    await assert.rejects(launchPlan(plan([ticket(16)]), ctx, clockFrom()), /launcher down/);
     assert.deepEqual(logged.filter((l) => l.event === CLAIM_STRANDED).map((l) => l.issue), [16]);
     assert.equal(ctx.claims.size, 0);
   });
@@ -272,7 +281,7 @@ describe('launchPlan starts every launch a plan holds', () => {
       },
       delivery: () => ({ deliver: ({ session }: { session: string }) => { sent.push(session); return new Promise(() => {}); } }),
     });
-    void launchPlan(plan([ticket(17), ticket(18)]), ctx, NOW);
+    void launchPlan(plan([ticket(17), ticket(18)]), ctx, clockFrom());
     for (let i = 0; i < 20 && sent.length === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(sent, [owner]);
     assert.deepEqual(logged.filter((l) => l.event === CLAIM_STRANDED).map((l) => l.issue), [18]);
@@ -290,7 +299,7 @@ describe('launchPlan starts every launch a plan holds', () => {
       },
       delivery: () => ({ deliver: async ({ session }: { session: string }, text: string) => { sent.push({ session, text }); return { ok: true, refused: false, error: null }; } }),
     });
-    await assert.rejects(launchPlan(plan([ticket(19), ticket(20)]), ctx, NOW), /launcher down/);
+    await assert.rejects(launchPlan(plan([ticket(19), ticket(20)]), ctx, clockFrom()), /launcher down/);
     assert.deepEqual(sent.map((s) => s.session), [owner]);
     assert.match(sent[0]!.text, /\[#19 .*\]\(https:\/\/github\.com\/acme\/factory\/issues\/19\) has \[a new builder\]\(https:\/\/claude\.ai\/code\/session_19\)/);
   });
@@ -303,7 +312,7 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
 
   test('a failed launch whose record was put gets one comment naming the hold\'s end and the launcher\'s log line', async () => {
     const { ctx, writes, held } = context({ launched: () => FAILED });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     const posted = said(writes, 9);
     assert.equal(posted.length, 1, JSON.stringify(writes));
     const text = posted[0]!.text!;
@@ -318,14 +327,14 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
 
   test('the comment quotes none of the launcher\'s output', async () => {
     const { ctx, writes } = context({ launched: () => FAILED });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     const text = said(writes, 9)[0]!.text!;
     for (const piece of ['Cloud session create failed', 'env_01SECRETENV', '4242']) assert.ok(!text.includes(piece), piece);
   });
 
   test('a failed claim whose record was put gets one comment naming the claim\'s log line', async () => {
     const { ctx, writes } = context({ failWrite: (w) => w.op === 'remove' && w.label === CONFIG.labels.claimRemoves[0] });
-    await launchPlan(plan([ticket(8)]), ctx, NOW);
+    await launchPlan(plan([ticket(8)]), ctx, clockFrom());
     const posted = said(writes, 8);
     assert.equal(posted.length, 1, JSON.stringify(writes));
     assert.match(posted[0]!.text!, /`dispatch-claim`/);
@@ -336,7 +345,7 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
     const earlier = { id: 1, body: `${LAUNCH_FAILED_MARKER}2026-09-25T11:00:00.000Z -->\nGovernor could not start a session.`, created_at: '2026-09-25T10:00:00Z', ours: true };
     const person = { id: 2, body: 'Why has this not started?', created_at: '2026-09-25T11:30:00Z', ours: false };
     const { ctx, writes, logged } = context({ launched: () => FAILED, comments: () => [earlier, person] });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(said(writes, 9), []);
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'remove' && w.label === CLAIM), 'still released');
     assert.ok(logged.some((l) => l.event === LAUNCH_FAILED_EVENT && l.issue === 9 && l.outcome === 'already said'), JSON.stringify(logged));
@@ -346,14 +355,14 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
     const earlier = { id: 1, body: `${LAUNCH_FAILED_MARKER}2026-09-24T11:00:00.000Z -->\nGovernor could not start a session.`, created_at: '2026-09-24T10:00:00Z', ours: true };
     const dispatched = { id: 2, body: '<!-- governor:dispatched 2026-09-24T12:00:00.000Z -->\nDispatched to https://claude.ai/code/session_01LATER at 2026-09-24T12:00:00.000Z.', created_at: '2026-09-24T12:00:00Z', ours: true };
     const { ctx, writes } = context({ launched: () => FAILED, comments: () => [earlier, dispatched] });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.equal(said(writes, 9).length, 1);
   });
 
   test('a failed-launch marker in someone else\'s comment is text: the failure is said', async () => {
     const copied = { id: 1, body: `${LAUNCH_FAILED_MARKER}2026-09-25T11:00:00.000Z -->`, created_at: '2026-09-25T10:00:00Z', ours: false };
     const { ctx, writes } = context({ launched: () => FAILED, comments: () => [copied] });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.equal(said(writes, 9).length, 1);
   });
 
@@ -361,26 +370,26 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
     const earlier = { id: 1, body: `${LAUNCH_FAILED_MARKER}2026-09-25T11:00:00.000Z -->\nGovernor could not start a session.`, created_at: '2026-09-25T10:00:00Z', ours: true };
     const review = { id: 2, body: 'Say what done means.\n<!-- governor:issue-review spec failure k -->', created_at: '2026-09-25T10:30:00Z', ours: true };
     const { ctx, writes, logged } = context({ launched: () => FAILED, comments: () => [earlier, review] });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(said(writes, 9), []);
     assert.ok(logged.some((l) => l.event === LAUNCH_FAILED_EVENT && l.issue === 9 && l.outcome === 'already said'), JSON.stringify(logged));
   });
 
   test('where the release failed, no comment is posted: the ticket is still claimed, so no fire tries it again', async () => {
     const { ctx, writes } = context({ launched: () => FAILED, failWrite: (w) => w.op === 'remove' && w.label === CLAIM });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(said(writes, 9), []);
   });
 
   test('where the record could not be put, no comment is posted', async () => {
     const { ctx, writes } = context({ failRecord: true, launched: () => FAILED });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(said(writes, 9), []);
   });
 
   test('a comment that fails is logged at error, and the release still runs', async () => {
     const { ctx, writes, logged } = context({ launched: () => FAILED, failWrite: (w) => w.op === 'comment' });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'remove' && w.label === CLAIM), 'released');
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'add' && JSON.stringify(w.labels) === JSON.stringify(CONFIG.labels.claimRemoves)), 'ready labels back');
     const line = logged.find((l) => l.event === LAUNCH_FAILED_EVENT && l.issue === 9);
@@ -392,7 +401,7 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
     // comment's own read is the second.
     let reads = 0;
     const { ctx, writes, logged } = context({ launched: () => FAILED, comments: () => { reads += 1; if (reads > 1) throw new Error('502'); return []; } });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.deepEqual(said(writes, 9), []);
     assert.ok(writes.some((w) => w.issue === 9 && w.op === 'remove' && w.label === CLAIM), 'released');
     assert.equal(logged.find((l) => l.event === LAUNCH_FAILED_EVENT && l.issue === 9)?.level, 'error');
@@ -410,7 +419,7 @@ describe('a ticket whose launch or claim failed is told so on its thread', () =>
       },
       delivery: () => ({ deliver: async ({ session }: { session: string }, text: string) => { sent.push({ session, text }); return { ok: true, refused: false, error: null }; } }),
     });
-    await launchPlan(plan([ticket(9)]), ctx, NOW);
+    await launchPlan(plan([ticket(9)]), ctx, clockFrom());
     assert.equal(said(writes, 9).length, 1);
     assert.deepEqual(sent.map((s) => s.session), [owner]);
     assert.match(sent[0]!.text, /could not start a session/);
@@ -431,7 +440,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
 
   test('a ready, unclaimed ticket whose newest dispatch names a live session is not claimed and starts nothing', async () => {
     const { ctx, writes, asked, logged, looked } = context({ comments: () => [dispatched(LIVE)], stopped: live });
-    const ran = await launchPlan(plan([ticket(12)]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked, []);
     assert.deepEqual(ran, []);
     assert.ok(!writes.some((w) => w.op === 'add' || w.op === 'remove' || w.op === 'ensure'), JSON.stringify(writes));
@@ -445,7 +454,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
 
   test('it gets one comment naming the session and what starts the ticket again', async () => {
     const { ctx, writes } = context({ comments: () => [dispatched(LIVE)], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     const posted = heldSaid(writes, 12);
     assert.equal(posted.length, 1, JSON.stringify(writes));
     const text = posted[0]!.text!;
@@ -456,13 +465,13 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
 
   test('it says what to do when that session will never end on its own', async () => {
     const { ctx, writes } = context({ comments: () => [dispatched(LIVE)], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.match(heldSaid(writes, 12)[0]!.text!, /no longer working on it, archive it/);
   });
 
   test('a comment that fails is logged as not said, and the ticket stays held', async () => {
     const { ctx, asked, logged } = context({ comments: () => [dispatched(LIVE)], stopped: live, failWrite: (w) => w.op === 'comment' });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked, []);
     const lines = logged.filter((l) => l.event === HELD_EVENT && l.issue === 12);
     assert.ok(!lines.some((l) => l.said === true), JSON.stringify(lines));
@@ -472,7 +481,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
   test('a later fire that finds it held again posts no second comment', async () => {
     const earlier = { id: 2, body: `${HELD_MARKER}session_01LIVEBUILDER -->\nPickup did not start this ticket.`, created_at: '2026-09-25T12:00:00Z', ours: true };
     const { ctx, writes, asked, logged } = context({ comments: () => [dispatched(LIVE), earlier], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked, []);
     assert.deepEqual(heldSaid(writes, 12), []);
     assert.ok(logged.some((l) => l.event === HELD_EVENT && l.issue === 12 && l.outcome === 'held'));
@@ -481,7 +490,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
   test('a held marker in someone else\'s comment is text: the comment is still posted', async () => {
     const copied = { id: 2, body: `${HELD_MARKER}session_01LIVEBUILDER -->`, created_at: '2026-09-25T12:00:00Z', ours: false };
     const { ctx, writes } = context({ comments: () => [dispatched(LIVE), copied], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.equal(heldSaid(writes, 12).length, 1);
   });
 
@@ -497,7 +506,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
       },
       delivery: () => ({ deliver: async ({ session }: { session: string }, text: string) => { sent.push({ session, text }); return { ok: true, refused: false, error: null }; } }),
     });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(sent.map((s) => s.session), [owner]);
     assert.ok(sent[0]!.text.includes(LIVE));
     assert.ok(!sent[0]!.text.includes(HELD_MARKER), 'the marker is governor\'s');
@@ -505,7 +514,7 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
 
   test('once that session is archived, the ticket is claimed and launched', async () => {
     const { ctx, asked, writes } = context({ comments: () => [dispatched(LIVE)], stopped: async () => ({ archived: true, branches: [] }) });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [12]);
     assert.ok(writes.some((w) => w.op === 'add' && w.labels?.[0] === CLAIM));
     assert.deepEqual(heldSaid(writes, 12), []);
@@ -513,13 +522,13 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
 
   test('once the sessions API no longer has that session, the ticket is claimed and launched', async () => {
     const { ctx, asked } = context({ comments: () => [dispatched(LIVE)], stopped: async () => null });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [12]);
   });
 
   test('a session read that fails starts nothing, is logged at error, and never reads as ended', async () => {
     const { ctx, asked, writes, logged } = context({ comments: (n) => (n === 12 ? [dispatched(LIVE)] : []), stopped: async () => { throw new Error('sessions API 503'); } });
-    const ran = await launchPlan(plan([ticket(12), ticket(13, OTHER)]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(12), ticket(13, OTHER)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [13], 'the other repo\'s ticket still starts');
     assert.ok(!writes.some((w) => w.issue === 12), JSON.stringify(writes));
     const line = logged.find((l) => l.event === 'dispatch-claim' && l.issue === 12);
@@ -533,22 +542,22 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
   test('a later fire reads the session again', async () => {
     let calls = 0;
     const { ctx, asked } = context({ comments: () => [dispatched(LIVE)], stopped: async () => { calls += 1; if (calls === 1) throw new Error('503'); return { archived: true, branches: [] }; } });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.equal(asked.length, 0);
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [12]);
   });
 
   test('a dispatch comment that names no session holds nothing, and reads no session', async () => {
     const { ctx, asked, looked } = context({ comments: () => [dispatched(null)], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [12]);
     assert.deepEqual(looked, []);
   });
 
   test('a dispatch comment governor\'s App did not post holds nothing, and reads no session', async () => {
     const { ctx, asked, looked } = context({ comments: () => [dispatched(LIVE, false)], stopped: live });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked.map((a) => a.issue), [12]);
     assert.deepEqual(looked, []);
   });
@@ -557,14 +566,14 @@ describe('a ticket whose dispatched session is still live is not claimed', () =>
     const older = dispatched(LIVE, true, '2026-09-24T10:00:00.000Z');
     const newer = { ...dispatched('https://claude.ai/code/session_01NEWER', true, '2026-09-25T10:00:00.000Z'), id: 2 };
     const { ctx, asked, looked } = context({ comments: () => [older, newer], stopped: async (s) => ({ archived: s !== 'session_01LIVEBUILDER', branches: [] }) });
-    await launchPlan(plan([ticket(12)]), ctx, NOW);
+    await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(looked.map((l) => l.session), ['session_01NEWER']);
     assert.deepEqual(asked.map((a) => a.issue), [12]);
   });
 
   test('a thread that cannot be read starts nothing and is logged', async () => {
     const { ctx, asked, logged } = context({ comments: () => { throw new Error('502'); } });
-    const ran = await launchPlan(plan([ticket(12)]), ctx, NOW);
+    const ran = await launchPlan(plan([ticket(12)]), ctx, clockFrom());
     assert.deepEqual(asked, []);
     assert.deepEqual(ran.map((r) => [r.issue, r.outcome]), [[12, 'failed']]);
     assert.ok(logged.some((l) => l.event === 'dispatch-claim' && l.issue === 12 && l.outcome === 'not claimed'), JSON.stringify(logged));

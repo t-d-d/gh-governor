@@ -13,7 +13,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DEADLINE_MS, exitCodeFor } from '../dispatch/cli.mjs';
-import { LAUNCH_TIMEOUT_MS, REVIEW_MARK_WINDOW_MS, REVIEW_WINDOW_MS, redactTranscript, run as runNamed } from '../dispatch/turn.mjs';
+import { LAUNCH_TIMEOUT_MS, REVIEW_CHECK_MS, redactTranscript, run as runNamed } from '../dispatch/turn.mjs';
+import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { standingLine } from '../dispatch/deliveries.mjs';
 import { ANSWER_SCHEMA, PR_FRAME, parseReview, readDigest } from '../dispatch/checklist.mjs';
@@ -625,7 +626,8 @@ describe('run — what reaches the owner session', () => {
     let t = NOW;
     const h = harness({
       answers: [COSTS],
-      now: () => { const at = t; t += 2 * 60 * 1000; return at; },
+      // A minute a read: the turn's clock counts from its start, so the first review starts four minutes in.
+      now: () => { const at = t; t += 60 * 1000; return at; },
       open: [{ number: 767, draft: false }, { number: 773, draft: false }],
       pulls: { 767: pullRow(), 773: pullRow({ number: 773, html_url: `https://github.com/${REPO}/pull/773` }) },
     });
@@ -824,7 +826,8 @@ describe('run: the owner named before the body is read', () => {
     const h = unnamed({
       open: [{ number: 767, draft: false }, { number: 780, draft: false }],
       pulls: { 767: pullRow({ body: UNNAMED }), 780: pullRow({ number: 780, body: UNNAMED }) },
-      now: () => { t += 4 * 60 * 1000; return t; },
+      // Ninety seconds a read, counted on the turn's clock from its start: the first review starts six minutes in, the second finds too little left.
+      now: () => { t += 90 * 1000; return t; },
     });
     const result = await review({ kind: 'review' }, h);
     assert.deepEqual(result.reviews.map((r) => [r.pr, r.outcome]), [[767, 'commented'], [780, 'out-of-time']]);
@@ -1830,13 +1833,14 @@ describe('run — a review of every open PR', () => {
     assert.equal(exitCodeFor(result as never), 1);
   });
 
-  test('past its window, no further review starts: the rest get the out-of-time check', async () => {
+  test('out of time, no further review starts: the rest get the out-of-time check', async () => {
     let t = NOW;
     const h = harness({
       open: [{ number: 767, draft: false }, { number: 780, draft: false }],
       pulls: { 767: pullRow(), 780: pullRow({ number: 780 }) },
       answers: [IAM],
-      now: () => { t += 4 * 60 * 1000; return t; },
+      // Ninety seconds a read, counted on the turn's clock from its start: the first review starts six minutes in, the second finds too little left.
+      now: () => { t += 90 * 1000; return t; },
     });
     const result = await review({ kind: 'review' }, h);
     assert.equal(h.judged.length, 1);
@@ -1870,18 +1874,18 @@ describe('run — a review of every open PR', () => {
         checksAt: (sha) => [{ name: 'gate', state: sha === PENDING_HEAD ? 'pending' : 'green' }],
         // The CI run at each head has finished green: only #784's required check waits.
         ciRuns: [HEAD, OTHER_HEAD, PENDING_HEAD].map((sha) => ciRun({ head_sha: sha })),
-        // The one review the window let start runs past it.
-        answers: () => { t += REVIEW_WINDOW_MS + 1; return cliOutput(IAM); },
+        // The one review the clock let start runs past the last start of another.
+        answers: () => { t += latestStart(LAUNCH_TIMEOUT_MS + REVIEW_CHECK_MS) + 1; return cliOutput(IAM); },
         now: () => t,
         ...over,
       });
       return { h, at: (ms: number) => { t = ms; }, now: () => t };
     };
 
-    test('past its window, each PR the turn did not reach fails the governor check, through the review\'s usual skips', async () => {
+    test('out of time, each PR the turn did not reach fails the governor check, through the review\'s usual skips', async () => {
       const { h } = late();
       const result = await review({ kind: 'review' }, h);
-      assert.equal(h.judged.length, 1, 'no review starts past the window');
+      assert.equal(h.judged.length, 1, 'no review starts once the clock has no time for one');
       assert.deepEqual(h.checkRuns.map((c) => [c.sha, c.state]), [
         [HEAD, 'neutral'],
         [OTHER_HEAD, 'failure'],
@@ -1913,11 +1917,11 @@ describe('run — a review of every open PR', () => {
       assert.equal(exitCodeFor(result as never), 0);
     });
 
-    test('past the second limit nothing more is written, and the rest are logged', async () => {
+    test('with no time left for a check, nothing more is written, and the rest are logged', async () => {
       const holder: { at?: (ms: number) => void } = {};
       const { h, at } = late({
-        // The first out-of-time check lands past the second limit.
-        checkRun: async (run) => { if (run.state === 'failure') holder.at!(NOW + REVIEW_MARK_WINDOW_MS + 1); },
+        // The first out-of-time check lands past the last start of another.
+        checkRun: async (run) => { if (run.state === 'failure') holder.at!(NOW + latestStart(REVIEW_CHECK_MS) + 1); },
       });
       holder.at = at;
       const result = await review({ kind: 'review' }, h);
@@ -1928,9 +1932,10 @@ describe('run — a review of every open PR', () => {
       assert.match(String(line?.reason), /out of time/);
     });
 
-    test('a review let start runs out its budget and the checks still fit inside the deadline', () => {
-      assert.ok(REVIEW_WINDOW_MS + LAUNCH_TIMEOUT_MS < REVIEW_MARK_WINDOW_MS, 'the second limit falls after the last review the window let start can end');
-      assert.ok(REVIEW_MARK_WINDOW_MS + 5 * 60_000 <= DEADLINE_MS, 'a check started before the second limit, its unbudgeted reads and the store-back end inside the deadline');
+    test('a review turn has time for one review at its full budget, and a check started late still leaves the store-back its reserve', () => {
+      assert.ok(latestStart(LAUNCH_TIMEOUT_MS + REVIEW_CHECK_MS) >= 5 * 60_000, 'reviews start for the first five minutes, as the reads before them take');
+      assert.ok(latestStart(REVIEW_CHECK_MS) + REVIEW_CHECK_MS + RESERVE_MS <= DEADLINE_MS);
+      assert.ok(REVIEW_CHECK_MS >= 3 * 60_000, 'a check\'s unbudgeted reads and write have minutes, not seconds');
     });
 
     test('a held pass with no item the turn ran out of time for gets the out-of-time check: it carries no check of its own', async () => {
