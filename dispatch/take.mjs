@@ -309,19 +309,17 @@ export const planPrEdit = async (invocation, ctx, { closing = null } = {}) => {
   }
   /** @type {number[]} */
   let announced = [];
-  let loginStored = false;
   if (!turnsOn(ctx.configOf(repo), 'subscribeMessages')) {
     ctx.log('dispatch-builder', { repo, pr, outcome: 'nothing announced', reason: `${repo}'s file does not turn subscribeMessages on` });
   } else {
     const checked = await closing({ kind: 'closingPr', pr, repo }, ctx);
     if ('answer' in checked) {
       announced = checked.answer.announced ?? [];
-      loginStored = checked.answer.loginStored === true;
     }
   }
   if (failed !== null) throw failed.error;
   const answer = /** @type {{ answer: NonNullable<Extract<import('./turn.mjs').Plan, { answer: unknown }>['answer']> }} */ (moved).answer;
-  return { answer: { ...answer, loginStored: answer.loginStored === true || loginStored, announced } };
+  return { answer: { ...answer, announced } };
 };
 
 /**
@@ -329,7 +327,7 @@ export const planPrEdit = async (invocation, ctx, { closing = null } = {}) => {
  *
  * @param {import('./webhook/fire.mjs').PrEditFire & { repo?: string }} invocation
  * @param {import('./turn.mjs').TurnContext} ctx
- * @returns {Promise<{ answer: { kind: 'prEdit', messaged: import('./deliveries.mjs').Delivery | null, dispatched: [], loginStored: boolean } }>}
+ * @returns {Promise<{ answer: { kind: 'prEdit', messaged: import('./deliveries.mjs').Delivery | null, dispatched: [] } }>}
  */
 const movePr = async (invocation, ctx) => {
   const repo = fireRepoOf(invocation);
@@ -337,27 +335,22 @@ const movePr = async (invocation, ctx) => {
   const at = { repo, pr, owner: sessionId(from), editor: sessionId(to) };
   const relay = relayOf(ctx.configOf(repo));
   const deliveries = ctx.delivery();
-  let loginStored = false;
   /** @type {import('./deliveries.mjs').Delivery | null} */
   let notice = null;
   /** @type {import('./deliveries.mjs').Delivery | null} */
   let told = null;
-  try {
-    notice = await deliveries.deliver({ session: from }, prEditText(pr, to), { source: GITHUB_SOURCE, kind: 'notice', on: [pr] });
-    if (notice.ok) {
-      told = await relinkPr({ repo, pr, from, to, at, relay, ctx, deliveries });
-    } else if (notice.refused) {
-      ctx.log(TAKE, { ...at, outcome: 'nothing written: the editor owns the PR by its link', reason: 'the old owner is archived' });
-    } else {
-      ctx.log(TAKE, { ...at, outcome: 'nothing done', reason: notice.capped === true ? 'the old owner\'s notice was held at the message ceiling' : 'the old owner\'s notice was not sent', ...(notice.capped === true ? {} : { level: 'error', error: notice.error }) });
-    }
-  } finally {
-    loginStored = await ctx.storeLogin();
+  notice = await deliveries.deliver({ session: from }, prEditText(pr, to), { source: GITHUB_SOURCE, kind: 'notice', on: [pr] });
+  if (notice.ok) {
+    told = await relinkPr({ repo, pr, from, to, at, relay, ctx, deliveries });
+  } else if (notice.refused) {
+    ctx.log(TAKE, { ...at, outcome: 'nothing written: the editor owns the PR by its link', reason: 'the old owner is archived' });
+  } else {
+    ctx.log(TAKE, { ...at, outcome: 'nothing done', reason: notice.capped === true ? 'the old owner\'s notice was held at the message ceiling' : 'the old owner\'s notice was not sent', ...(notice.capped === true ? {} : { level: 'error', error: notice.error }) });
   }
   // A send that faulted goes first, so the turn fails on it.
   const sent = [notice, told].filter((d) => d !== null);
   const messaged = sent.find((d) => !d.ok && !d.refused && d.capped !== true) ?? told ?? notice;
-  return { answer: { kind: 'prEdit', messaged, dispatched: [], loginStored } };
+  return { answer: { kind: 'prEdit', messaged, dispatched: [] } };
 };
 
 /**

@@ -623,12 +623,7 @@ export const planAuthor = async (invocation, ctx) => {
   const found = await ctx.findAuthor(on, post);
   /** @type {import('./deliveries.mjs').Delivery[]} */
   let sent = [];
-  let loginStored = false;
-  try {
-    sent = await tellAuthor({ repo, on, post, found, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
-  } finally {
-    loginStored = await ctx.storeLogin();
-  }
+  sent = await tellAuthor({ repo, on, post, found, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
   const messaged = sent.find((d) => !d.ok && !d.refused && d.capped !== true) ?? sent.at(-1) ?? null;
-  return { answer: { kind: invocation.kind, messaged, dispatched: [], loginStored } };
+  return { answer: { kind: invocation.kind, messaged, dispatched: [] } };
 };

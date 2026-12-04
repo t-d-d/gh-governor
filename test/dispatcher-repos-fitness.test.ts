@@ -40,6 +40,7 @@ import { DEPENDABOT, UNATTENDED, dispatchMarker } from '../dispatch/webhook/fire
 import { conflictMessage } from '../dispatch/conflicts.mjs';
 import { MESSAGE_RUN_URL as RUN_URL, MESSAGE_SHA as SHA, FACTORY_WORKFLOWS, coverageOver as coverageOf, mergedPull as pull } from './helpers/dispatch-workflows.ts';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const FACTORY = 'acme/factory';
 const ASKME = 't-d-d/askme-mcp';
@@ -136,8 +137,8 @@ const depsOver = (fetch: typeof globalThis.fetch) => {
 
 describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.md)', () => {
   for (const [repo, file, fires] of [
-    [ASKME, ASKME_FILE, [{ kind: 'schedule', repo: ASKME }, { kind: 'dispatch', repo: ASKME, prompt: 'hello' }, { kind: 'message', repo: ASKME, session: 'session_01ABC', text: 'hi', closing: true }]],
-    [FACTORY, FACTORY_FILE, [{ kind: 'schedule', repo: FACTORY, issue: 2 }, { kind: 'review', repo: FACTORY, pr: 3 }, { kind: 'message', repo: FACTORY, session: 'session_01ABC', text: 'hi', closing: true }]],
+    [ASKME, ASKME_FILE, [{ kind: 'schedule', repo: ASKME }, { kind: 'dispatch', repo: ASKME, prompt: 'hello' }, { kind: 'message', authors: [], repo: ASKME, session: 'session_01ABC', text: 'hi', closing: true }]],
+    [FACTORY, FACTORY_FILE, [{ kind: 'schedule', repo: FACTORY, issue: 2 }, { kind: 'review', repo: FACTORY, pr: 3 }, { kind: 'message', authors: [], repo: FACTORY, session: 'session_01ABC', text: 'hi', closing: true }]],
   ] as const) {
     for (const fire of fires) {
       test(`${JSON.stringify(fire)} reads and writes under ${repo} alone`, async () => {
@@ -563,7 +564,7 @@ describe('fitness: the receiver relays no comment governor\'s App posts (ticket-
       hookSecret: async () => SECRET,
       listedHooks: async () => null,
       countFire: async () => 'counted' as const,
-      repoItem: async () => ({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
+      repoItem: async () => hookItem({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
       owners: ['acme'],
       appId: APP_ID,
       enqueue: async (message: Record<string, any>) => { queued.push(message); return 'm'; },

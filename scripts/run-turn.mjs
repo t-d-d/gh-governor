@@ -226,7 +226,8 @@ const UNNAMED = new Set(['probe', 'schedule']);
  */
 export const eventFor = ({ kind, repo, prompt, sessionName, model, session, text }) => {
   if (repo === undefined && !UNNAMED.has(kind)) throw new Error(`--repo is required for --kind ${kind}: every fire but a schedule's or a probe's names its repo`);
-  return parseFire({ kind, repo, prompt, sessionName, model, session, text });
+  // A message sent by hand relays no one's text: no receiver judged it, so it names no author.
+  return parseFire({ kind, repo, prompt, sessionName, model, session, text, ...(kind === 'message' ? { authors: [] } : {}) });
 };
 
 /**

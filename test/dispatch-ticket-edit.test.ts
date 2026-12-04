@@ -17,6 +17,7 @@ import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.m
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -56,10 +57,10 @@ const edited = (labels: string[], { changes = { body: { from: `The old spec.\n\n
   sender,
 });
 
-const item = (claim: string | undefined, off: string[] = []) => async () => ({
+const item = (claim: string, off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
-  ...(claim === undefined ? {} : { claim }),
+  claim,
 });
 
 const handled = async (payload: unknown, repoItem: () => Promise<unknown>) => {
@@ -160,7 +161,6 @@ const context = () => {
         return { ok: true, answered: true, refused: false, sessionUrl: session, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => true,
     now: () => NOW,
     log: () => {},
   };

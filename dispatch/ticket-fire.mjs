@@ -47,13 +47,10 @@
  * edit was a take, and the old owner otherwise, a settle that failed
  * included. With `sessionRules` off, the new owner hears it as before.
  *
- * A `dispatched` ticket fire, governor's dispatch comment queued before
- * the relay dropped governor's comments, still reaches the spec owner and
- * the builder it displaced, as the posting turn now tells them
- * (`builderChangeSends`, dispatch/told.mjs). A `closingPr` fire is a PR
- * that may have come to close a ticket: where a claimed ticket's builder is
- * another session, governor posts that dispatch comment and tells both
- * itself ({@link planClosingPr}).
+ * A `closingPr` fire is a PR that may have come to close a ticket: where a
+ * claimed ticket's builder is another session, governor posts the dispatch
+ * comment naming the PR's owner and tells both itself
+ * ({@link planClosingPr}).
  */
 
 import { carries } from './webhook/label-names.mjs';
@@ -65,7 +62,7 @@ import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionId } from './webhook/subscribe.mjs';
 import { EDIT_BUILDER, editClosedBuilder } from './webhook/mention.mjs';
-import { builderChangeSends, tellBuilderChange } from './told.mjs';
+import { tellBuilderChange } from './told.mjs';
 import { offerIssue } from './offer.mjs';
 import { settleMove } from './take.mjs';
 import { turnsOn } from './repo-config.mjs';
@@ -152,16 +149,7 @@ export const planTicket = async (invocation, ctx) => {
     const lines = [...(role === 'builder' || ownEdit ? [] : [ownerLine(edited, asks)]), ...builderLine(role)];
     return lines.length === 0 ? '' : `\n\n${lines.join('\n')}`;
   };
-  if (event === 'dispatched') {
-    // A dispatch comment's fire queued before the relay dropped governor's
-    // comments: the builder it names never hears it.
-    const builder = invocation.builder ?? null;
-    const displaced = invocation.displaced ?? null;
-    const change = builderChangeSends({ issue, text, owner, builder, displaced });
-    skipped.push(...change.skipped);
-    for (const send of change.sends) sends.push({ session: send.session, text: () => send.text, role: send.role, owns: [] });
-    Object.assign(about, { builder, displaced });
-  } else if (!claimed) {
+  if (!claimed) {
     // The spec owner's message as the receiver queued it before, with no read.
     if (owner !== null && own(owner)) skipped.push(`${sessionId(owner)}'s own post`);
     else if (owner !== null && ownEdit) skipped.push(`${sessionId(owner)}, which made the edit`);
@@ -201,16 +189,13 @@ export const planTicket = async (invocation, ctx) => {
   let took = null;
   /** The unsigned post's author's nudge, or each candidate's, or the body edit's editor's. @type {import('./deliveries.mjs').Delivery[]} */
   let nudged = [];
-  let loginStored = false;
   /** Send one role its message, naming `spec` as the spec owner. */
   const send = async (/** @type {typeof sends[number]} */ { session, text: told, role, owns }, /** @type {string | null} */ spec) => {
     const delivered = await ctx.delivery().deliver({ session }, told(spec), {
       source: GITHUB_SOURCE,
       kind: 'ticket',
       on: [issue],
-      // A displaced builder has nothing left on the ticket: its standing
-      // line asks it to sign off where nothing else of its is open.
-      closing: closing === true || (event === 'dispatched' && role === 'builder'),
+      closing: closing === true,
       owns,
     });
     sent.push(delivered);
@@ -222,57 +207,53 @@ export const planTicket = async (invocation, ctx) => {
   // since its answer decides the take, and the builders once it is settled.
   const first = moved === null ? sends : sends.filter((s) => s.role !== 'builder');
   const after = moved === null ? [] : sends.filter((s) => s.role === 'builder');
+  for (const one of first) await send(one, owner);
+  // The spec owner refused as archived: nobody owns the ticket, so the
+  // session that signed the comment is offered it (dispatch/offer.mjs).
+  // The offer names the ticket by its title, which the fire does not
+  // carry. The roles have heard the comment by now, so a read that fails
+  // leaves the link the number alone, and does not fail the turn and
+  // send them the comment again.
+  if (ownerGone && event === 'comments' && poster !== undefined && asks) {
+    const title = await ctx.readerFor(repo).then((reader) => reader.ticket(issue)).then((row) => row.title, (error) => {
+      ctx.log('dispatch-offer', { repo, issue, session: sessionId(poster), level: 'warn', outcome: 'its title could not be read, so the offer links the number alone', error: messageOf(error) });
+      return undefined;
+    });
+    offered = await offerIssue({ repo, issue, title, session: poster, why: 'archived', builders, deliveries: ctx.delivery(), log: ctx.log });
+  }
+  // The edit moved the owner link: the take confirmed, or the old link
+  // written back (dispatch/take.mjs).
+  /** Whether the edit was a take, so the editor owns the ticket. */
+  let taken = false;
   try {
-    for (const one of first) await send(one, owner);
-    // The spec owner refused as archived: nobody owns the ticket, so the
-    // session that signed the comment is offered it (dispatch/offer.mjs).
-    // The offer names the ticket by its title, which the fire does not
-    // carry. The roles have heard the comment by now, so a read that fails
-    // leaves the link the number alone, and does not fail the turn and
-    // send them the comment again.
-    if (ownerGone && event === 'comments' && poster !== undefined && asks) {
-      const title = await ctx.readerFor(repo).then((reader) => reader.ticket(issue)).then((row) => row.title, (error) => {
-        ctx.log('dispatch-offer', { repo, issue, session: sessionId(poster), level: 'warn', outcome: 'its title could not be read, so the offer links the number alone', error: messageOf(error) });
-        return undefined;
-      });
-      offered = await offerIssue({ repo, issue, title, session: poster, why: 'archived', builders, deliveries: ctx.delivery(), log: ctx.log });
-    }
-    // The edit moved the owner link: the take confirmed, or the old link
-    // written back (dispatch/take.mjs).
-    /** Whether the edit was a take, so the editor owns the ticket. */
-    let taken = false;
-    try {
-      if (moved !== null && editor !== null) {
-        ({ sent: took, taken } = await settleMove({
-          repo, issue, editor, moved, notice, builders,
-          github: await ctx.readerFor(repo),
-          relay: relayOf(config),
-          tellOnce: (session, kind) => ctx.state.recordTold(session, kind),
-          deliveries: ctx.delivery(),
-          log: ctx.log,
-        }));
-      }
-    } finally {
-      // A take names the editor as the spec owner. An edit that is not one,
-      // or a settle that failed or threw, names the old owner, as the body
-      // does once governor has written it back.
-      for (const one of after) await send(one, taken ? editor : owner);
-    }
-    if (post !== null && found !== null) {
-      nudged = await tellAuthor({ repo, on: issue, post, found, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
-    }
-    if (edit !== null && edited !== null) {
-      nudged = [...nudged, ...await tellEditor({ repo, on: issue, edit, edited, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log })];
+    if (moved !== null && editor !== null) {
+      ({ sent: took, taken } = await settleMove({
+        repo, issue, editor, moved, notice, builders,
+        github: await ctx.readerFor(repo),
+        relay: relayOf(config),
+        tellOnce: (session, kind) => ctx.state.recordTold(session, kind),
+        deliveries: ctx.delivery(),
+        log: ctx.log,
+      }));
     }
   } finally {
-    loginStored = await ctx.storeLogin();
+    // A take names the editor as the spec owner. An edit that is not one,
+    // or a settle that failed or threw, names the old owner, as the body
+    // does once governor has written it back.
+    for (const one of after) await send(one, taken ? editor : owner);
+  }
+  if (post !== null && found !== null) {
+    nudged = await tellAuthor({ repo, on: issue, post, found, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
+  }
+  if (edit !== null && edited !== null) {
+    nudged = [...nudged, ...await tellEditor({ repo, on: issue, edit, edited, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log })];
   }
   // The turn's answer: a send that failed, so the turn says so, else one
   // that took it, else the last refusal.
   // A send held at the ceiling is no fault, so one that faulted goes first.
   const answered = [...sent, ...(offered === null ? [] : [offered]), ...(took === null ? [] : [took]), ...nudged];
   const messaged = answered.find((t) => !t.ok && !t.refused && t.capped !== true) ?? answered.find((t) => t.ok) ?? answered.at(-1) ?? null;
-  return { answer: { kind: invocation.kind, messaged, dispatched: [], loginStored } };
+  return { answer: { kind: invocation.kind, messaged, dispatched: [] } };
 };
 
 /**
@@ -323,42 +304,35 @@ export const planClosingPr = async (invocation, ctx) => {
     closure: (/** @type {number} */ n) => reader.closure(n),
     allComments: (/** @type {number} */ n) => reader.allComments(n),
   };
-  // A send may refresh the login, which is stored once, whatever the loop
-  // threw.
-  let loginStored = false;
-  try {
-    for (const issue of tickets) {
-      const ticket = await reader.ticket(issue);
-      const at = { repo, pr, issue, session };
+  for (const issue of tickets) {
+    const ticket = await reader.ticket(issue);
+    const at = { repo, pr, issue, session };
       if (ticket.pull || ticket.state !== 'open' || !carries(ticket.labels, claim)) {
-        ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: 'the ticket is not an open claimed issue' });
-        continue;
-      }
-      const found = await rolesOf({ issue, relay, claim, ticket: { ...ticket, association: ticket.association ?? 'NONE' }, reader: without, ownerOf: (n) => owners.ownerOf(n) });
-      if (found.builders.some((s) => sameSession(s, session))) {
-        ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: `it builds the ticket already, by its ${found.by}` });
-        continue;
-      }
-      const displaced = found.by === 'dispatch comment' || found.by === 'owner link' ? found.builders[0] ?? null : null;
-      await reader.comment(issue, dispatchMarker({ at: new Date(ctx.now()).toISOString(), sessionUrl: session, displaced }));
-      announced.push(issue);
-      ctx.log('dispatch-builder', { ...at, displaced, outcome: 'announced the new builder on the ticket' });
-      // The comment is a record for people: this turn tells the spec owner,
-      // and the builder it displaced, itself.
-      await tellBuilderChange({
-        deliver: (target, text, options) => owners.deliver({ session: target }, text, { source: GITHUB_SOURCE, kind: 'builder-change', ...options }),
-        log: ctx.log,
-        repo,
-        issue,
-        title: ticket.title,
-        url: `https://github.com/${repo}/issues/${issue}`,
-        owner: found.owner,
-        builder: session,
-        displaced,
-      });
+      ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: 'the ticket is not an open claimed issue' });
+      continue;
     }
-  } finally {
-    if (announced.length > 0) loginStored = await ctx.storeLogin();
+    const found = await rolesOf({ issue, relay, claim, ticket: { ...ticket, association: ticket.association ?? 'NONE' }, reader: without, ownerOf: (n) => owners.ownerOf(n) });
+    if (found.builders.some((s) => sameSession(s, session))) {
+      ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: `it builds the ticket already, by its ${found.by}` });
+      continue;
+    }
+    const displaced = found.by === 'dispatch comment' || found.by === 'owner link' ? found.builders[0] ?? null : null;
+    await reader.comment(issue, dispatchMarker({ at: new Date(ctx.now()).toISOString(), sessionUrl: session, displaced }));
+    announced.push(issue);
+    ctx.log('dispatch-builder', { ...at, displaced, outcome: 'announced the new builder on the ticket' });
+    // The comment is a record for people: this turn tells the spec owner,
+    // and the builder it displaced, itself.
+    await tellBuilderChange({
+      deliver: (target, text, options) => owners.deliver({ session: target }, text, { source: GITHUB_SOURCE, kind: 'builder-change', ...options }),
+      log: ctx.log,
+      repo,
+      issue,
+      title: ticket.title,
+      url: `https://github.com/${repo}/issues/${issue}`,
+      owner: found.owner,
+      builder: session,
+      displaced,
+    });
   }
-  return { answer: { kind: invocation.kind, dispatched: [], announced, loginStored } };
+  return { answer: { kind: invocation.kind, dispatched: [], announced } };
 };
