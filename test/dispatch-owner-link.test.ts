@@ -170,7 +170,6 @@ describe('readPost reads a post\'s signer by the same rule', () => {
         const post = `@claude look at this.\n\n${write(OWNER)}\n\n${footer}`;
         assert.equal(readPost(post).signer, OWNER, `${shape}, ${form}`);
         assert.equal(readPost(post).session, true, `${shape}, ${form}`);
-        assert.equal(readPost(post).session, true, `${shape}, ${form}`);
       }
     }
   });

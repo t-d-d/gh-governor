@@ -113,17 +113,6 @@ export const hears = (owner, event, { issue = false } = {}) => {
 };
 
 /**
- * Who hears of `event` on `row`, the owner its body names ({@link hears}).
- *
- * @param {Row | null | undefined} row
- * @param {readonly string[]} relay
- * @param {SubscriptionEvent} event
- * @param {{ issue?: boolean, appId?: number | undefined }} [options]
- * @returns {Array<{ session: string, owner: true }>}
- */
-export const subscribersOf = (row, relay, event, options = {}) => hears(ownerNamed(row, relay, options), event, options);
-
-/**
  * The owner of PR `row`: the session its body names (`linked`), or else
  * the live session on its head branch, as `onBranch` looks it up. A PR on a
  * fork has no head branch here (`''`), and nobody owns one that names

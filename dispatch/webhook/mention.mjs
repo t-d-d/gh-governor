@@ -365,10 +365,10 @@ const summons = (prompt, on, reason, appId, by) => {
  * @param {any} issue
  * @param {readonly string[]} bodies
  * @param {number | undefined} appId
+ * @param {string | null} [owner] the spec owner, where the caller read it already
  * @returns {import('./fire.mjs').SummonedTicket}
  */
-const summonedTicket = (issue, bodies, appId) => {
-  const owner = ownerNamed(issue, bodies, { appId });
+const summonedTicket = (issue, bodies, appId, owner = ownerNamed(issue, bodies, { appId })) => {
   return {
     state: issue?.state === 'closed' ? 'closed' : 'open',
     labels: (issue?.labels ?? []).map((/** @type {{ name?: unknown }} */ l) => l?.name).filter((/** @type {unknown} */ n) => typeof n === 'string' && n !== ''),
@@ -925,7 +925,7 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
       const refused = notASummons({ post, user: by?.user, association: by?.author_association });
       const reason = `${what} ${by?.id} on #${on?.number} mentioned ${MENTION}`;
       summoned = refused === null;
-      parts.push(refused ? { fires: [], reason: refused } : { fires: [summons(prompt(payload), on, reason, appId, { writer: String(by?.author_association), ...(pr ? {} : { ticket: summonedTicket(on, bodies, appId) }) })], reason });
+      parts.push(refused ? { fires: [], reason: refused } : { fires: [summons(prompt(payload), on, reason, appId, { writer: String(by?.author_association), ...(pr ? {} : { ticket: summonedTicket(on, bodies, appId, owner) }) })], reason });
     }
   }
   // A PR naming no session is its head branch's session's, unless a mention summoned one.
@@ -995,8 +995,9 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
       const assigner = typeof payload?.sender?.login === 'string' && LOGIN.test(payload.sender.login) ? payload.sender.login : undefined;
       return { fires: [summons(issuePrompt(payload), issue, reason, appId, { assigner, ticket: summonedTicket(issue, bodies, appId) })], reason };
     }
+    if (action !== 'opened') return null;
     const post = readPost(issue?.body);
-    if (action !== 'opened' || !post.mentions) return null;
+    if (!post.mentions) return null;
     // Opened already assigned to claude: GitHub sends the assignment too,
     // and that delivery is the one summons.
     if ((issue?.assignees ?? []).some((/** @type {User} */ a) => a?.login === 'claude')) {

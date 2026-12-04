@@ -6,7 +6,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { authorOf, hears, ownerNamed, ownerOf, readOwned, subscribersOf } from '../dispatch/webhook/owner.mjs';
+import { authorOf, hears, ownerNamed, ownerOf, readOwned } from '../dispatch/webhook/owner.mjs';
 import { readPost } from '../dispatch/webhook/subscribe.mjs';
 import { RELAY } from '../dispatch/webhook/fire.mjs';
 
@@ -100,7 +100,7 @@ describe('ownerNamed: the session a row\'s body names, where trust.relay lets it
   });
 });
 
-describe('hears and subscribersOf: the owner, of every event but labels, and on an issue but deploys', () => {
+describe('hears: the owner, of every event but labels, and on an issue but deploys', () => {
   test('a PR\'s owner hears every event but labels', () => {
     assert.deepEqual(hears(OWNER, 'comments'), [{ session: OWNER, owner: true }]);
     assert.deepEqual(hears(OWNER, 'deploys'), [{ session: OWNER, owner: true }]);
@@ -111,12 +111,6 @@ describe('hears and subscribersOf: the owner, of every event but labels, and on 
   test('an issue\'s owner hears no deploys', () => {
     assert.deepEqual(hears(OWNER, 'deploys', { issue: true }), []);
     assert.deepEqual(hears(OWNER, 'comments', { issue: true }), [{ session: OWNER, owner: true }]);
-  });
-
-  test('subscribersOf reads the row', () => {
-    const row = { body: `Does it.${PR_FOOTER}\n\n${OWNER}`, author: 't-d-d', association: 'MEMBER' };
-    assert.deepEqual(subscribersOf(row, RELAY, 'ci'), [{ session: OWNER, owner: true }]);
-    assert.deepEqual(subscribersOf({ ...row, association: 'NONE' }, RELAY, 'ci'), []);
   });
 });
 

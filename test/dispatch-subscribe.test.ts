@@ -505,6 +505,24 @@ describe('parsing a body', () => {
     assert.equal(parses, 2);
   });
 
+  test('the receiver reads a summons on an issue and the issue\'s body once each', () => {
+    const payload = {
+      action: 'created',
+      issue: { number: 8, title: 'A ticket', body: 'The spec.', state: 'open', labels: [], user: { login: 't-d-d', type: 'User' }, author_association: 'OWNER', html_url: 'https://github.com/acme/factory/issues/8' },
+      comment: { id: 2, body: '@claude look at this', user: { login: 't-d-d', type: 'User' }, author_association: 'OWNER', created_at: '2026-11-06T12:00:00Z', html_url: 'https://github.com/acme/factory/issues/8#issuecomment-2' },
+    };
+    let fires = 0;
+    const { parses } = counting(() => { fires = mentionFires({ event: 'issue_comment', payload })?.fires.length ?? 0; });
+    assert.equal(fires, 1, 'the summons queues');
+    assert.equal(parses, 2);
+  });
+
+  test('the receiver reads no issue body for a mention on an issue event that is not its opening', () => {
+    const payload = { action: 'edited', issue: { number: 8, body: '@claude look', user: { login: 't-d-d', type: 'User' }, author_association: 'OWNER' } };
+    const { parses } = counting(() => { mentionFires({ event: 'issues', payload }); });
+    assert.equal(parses, 0);
+  });
+
   test('reads only where the quotes are, not the text inside each paragraph', () => {
     const { inlines } = counting(() => withoutQuotes(`> *a* [b](c)\n\n# d\n\ne ${Date.now()}`));
     assert.equal(inlines, 0);

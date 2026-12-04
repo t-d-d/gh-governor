@@ -476,6 +476,9 @@ describe('fitness: a body names a session to route by only through relayedBody (
     const text = source('dispatch/webhook/mention.mjs');
     assert.doesNotMatch(text, /\bsessionNamedIn\(|\brelayedBody\(/);
     for (const [call, , arg] of text.matchAll(READERS)) assert.doesNotMatch(String(arg), /\bon\?\.body|\bpr\?\.body/, call);
+    // The one read of an issue's body outside the gate is the mention check on its opening.
+    assert.equal([...text.matchAll(/readPost\(issue\?\.body\)/g)].length, 1, 'an issue body read outside the owner module');
+    assert.doesNotMatch(text, /readPost\([^)]*\)\.owner/, 'an owner read off a body outside the owner module');
     assert.match(text, /ownerNamed\(on, bodies/);
     assert.match(text, /ownerNamed\(issue, bodies/);
     assert.match(text, /ownerNamed\(pr, bodies/);
@@ -505,7 +508,7 @@ describe('fitness: a PR\'s or an issue\'s owner is found by one lookup (ticket-r
 
   test('no module but the owner module decides who hears of an event', () => {
     for (const path of files.filter((f) => f !== 'dispatch/webhook/owner.mjs')) {
-      assert.doesNotMatch(source(path), /export const (hears|subscribersOf|subscribersFor|ownerOf|authorOf|ticketAuthor) = /, path);
+      assert.doesNotMatch(source(path), /export const (hears|subscribersFor|ownerOf|authorOf|ticketAuthor) = /, path);
     }
   });
 });
