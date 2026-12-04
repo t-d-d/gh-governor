@@ -12,7 +12,8 @@ import { sameSession } from './subscribe.mjs';
  * What a ticket's spec owner is told where a comment calls on it: the
  * spec is its to judge, and a comment it disagrees with gets a reply, not
  * an edit. It does not say the session owns the spec, since the role line
- * above it already says so. Governor's own comment's note (dispatch/told.mjs) says the same.
+ * above it already says so. Governor's own comment's note
+ * (dispatch/told.mjs) says the same.
  */
 export const SPEC_OWNER_DUTY = 'If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
 
