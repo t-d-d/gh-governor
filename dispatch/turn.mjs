@@ -1559,16 +1559,14 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * closing, and asks for the sign-off where nothing else holds it. With it
    * on, the message names the repo's deploy targets, read from its
    * workflows at the merge, or none where that read fails, logged at warn.
-   * A subscriber is told the PR's subscribers to deploys hear them.
    *
    * @param {string} text
    * @param {boolean} closing
    * @param {string | undefined} mergedAt
    * @param {number | undefined} on
-   * @param {boolean} subscribed
    * @returns {Promise<{ text: string, closing: boolean }>}
    */
-  const merging = async (text, closing, mergedAt, on, subscribed) => {
+  const merging = async (text, closing, mergedAt, on) => {
     if (mergedAt === undefined || repo === undefined) return { text, closing };
     const config = configOf(repo);
     if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
@@ -1579,12 +1577,12 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }
-    return { text: `${text}\n\n${deployNote({ deployedLabels: turnsOn(config, 'deployedLabels'), targets, subscribed })}`, closing };
+    return { text: `${text}\n\n${deployNote({ deployedLabels: turnsOn(config, 'deployedLabels'), targets })}`, closing };
   };
 
   if (invocation.kind === 'message') {
     const { on, event, commit, fallback } = invocation;
-    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, on, invocation.subscribed === true);
+    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, on);
     // What governor asks of a session the searches below find, to sign its
     // post or to comment instead of editing, runs only under sessionRules:
     // a session follows rules only where it was told them. The searches
@@ -1599,7 +1597,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     /** The author's nudge, or each candidate's. @type {import('./deliveries.mjs').Delivery[]} */
     let nudged = [];
     /** @type {import('./deliveries.mjs').Delivery} */
-    let told = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
+    let told = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null };
     let loginStored = false;
     /** The offer of the issue to the session that commented, where its owner refused. @type {import('./deliveries.mjs').Delivery | null} */
     let offered = null;
@@ -1650,10 +1648,9 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
           // A merge may lead to a sign-off, after its deploys where they
           // come, so it carries the standing line as a close does.
           standing: closing || invocation.mergedAt !== undefined,
-          dropFrom: event === undefined || on === undefined ? [] : [on],
           commit,
-          // The owner's message, not a subscriber's: an archived owner's
-          // goes to the live session on the PR's head branch.
+          // The PR owner's message, not an issue filer's: an archived
+          // owner's goes to the live session on the PR's head branch.
           owns: on === undefined || invocation.subscribed === true ? [] : [on],
         },
       );
@@ -1690,13 +1687,15 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     // it with a live login, so the refusal is the caller's to read, not a
     // dispatcher failure (dispatch/cli.mjs). Any other answer with ok:false
     // (a revoked login, a 5xx), or a fallback that was tried, stays one.
+    // `event`: what the message told of on an issue or PR, where the
+    // receiver queued it; a session gone since is told enough, and exits 0.
     const archived = told.refused && told.fallback === null;
-    return { kind: 'message', ...told, archived, loginStored, ...(offered === null ? {} : { offered }), ...(took === null ? {} : { took }), ...(nudged.length === 0 ? {} : { nudged }) };
+    return { kind: 'message', ...told, archived, ...(event === undefined || on === undefined ? {} : { event }), loginStored, ...(offered === null ? {} : { offered }), ...(took === null ? {} : { took }), ...(nudged.length === 0 ? {} : { nudged }) };
   }
 
   // A red run on the default branch, or a shipping job that succeeded there: the PR(s)
-  // it is about hear it in the session that wrote them and each subscribed
-  // to it (dispatch/workflow.mjs), and a job's tickets get its label. Whom
+  // it is about hear it in the session that wrote them
+  // (dispatch/workflow.mjs), and a job's tickets get its label. Whom
   // nobody hears of, and why, is a `dispatch-workflow` line, or
   // `dispatch-stale-runs` when the runs list was stale.
   if (invocation.kind === 'workflow' || invocation.kind === 'job') {
@@ -1842,7 +1841,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
             deps.log('dispatch-workflow', { ...about, untold: owed.slice(i).map((n) => ({ session: n.session, prs: n.prs })), reason: `out of time: past ${WORKFLOW_SEND_WINDOW_MS} ms, another delivery might outrun the deadline` });
             break;
           }
-          const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: note.session }, note.text, { source: GITHUB_SOURCE, kind: invocation.kind === 'job' ? 'deploy' : 'ci', fallback: note.fallback, run: runOf(config, switchOf(invocation, workflows) ?? ''), on: [...note.prs, ...(note.about ?? []), ...(note.tickets ?? [])], closing: note.closing, dropFrom: note.subscribed, owns: note.owns ?? note.prs.filter((n) => !note.subscribed.includes(n)) });
+          const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: note.session }, note.text, { source: GITHUB_SOURCE, kind: invocation.kind === 'job' ? 'deploy' : 'ci', fallback: note.fallback, run: runOf(config, switchOf(invocation, workflows) ?? ''), on: [...note.prs, ...(note.about ?? []), ...(note.tickets ?? [])], closing: note.closing, owns: note.owns ?? note.prs });
           // A note held at the ceiling is no fault (dispatch/cli.mjs), and stays owed to a later run.
           deliveries.push({ prs: note.prs, session: note.session, ok, answered, refused, error, fallback, ...(capped ? { capped } : {}) });
           // As dispatch/cli.mjs counts a fault: a refusal with no fallback is a gone session, told enough.

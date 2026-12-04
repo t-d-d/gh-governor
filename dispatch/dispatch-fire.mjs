@@ -133,7 +133,7 @@ export const ownerText = (prompt) => [
  */
 
 /** A delivery that sent nothing, for a lookup that failed. @type {import('./deliveries.mjs').Delivery} */
-const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, dropped: null, skipped: null, relinked: null });
+const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null });
 
 /**
  * What a summons on an issue tells each live role on it, above the roles:

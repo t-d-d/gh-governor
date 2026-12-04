@@ -155,7 +155,6 @@ export const SECTION_PROMPTS = Object.freeze({
   pickup: { prompt: 'pickup' },
   signOff: { prompt: 'signOff' },
   redScheduledRun: { prompt: 'redScheduledRun' },
-  subscribeMessages: { prompt: 'subscribed' },
   conflicts: { prompt: 'conflicts' },
   unblocked: { prompts: { ready: 'unblockedReady', spec: 'unblockedSpec', ownerSpec: 'unblockedOwnerSpec', claimed: 'unblockedClaimed', notPlanned: 'unblockedNotPlanned' } },
   ciMessages: { prompts: { breaker: 'ciBreaker', triage: 'ciTriage', bumpTriage: 'ciBumpTriage' } },
@@ -183,7 +182,7 @@ const SWITCH_DESCRIPTIONS = Object.freeze({
   pickup: 'A session per ready ticket, picked up on its label, on the close of its last open blocker, and on the sweep at the interval `sweepHours` sets. Its labels serve the features that read them, so a file turning on `unblocked`, `prReview` or `issueReviews` has this section, with `"enabled": false` if pickup is to stay off.',
   summons: 'A session per `@claude` remark, and a dispatch started by hand.',
   prMessages: 'Messages into the session a PR names, or the newest live session holding its branch.',
-  subscribeMessages: 'Messages to sessions subscribed by a `governor:subscribe` line, and to an issue\'s filer. On a claimed ticket, a comment, a close and a reopen also reach the sessions building it, and each message names the ticket\'s spec owner and builders. Governor\'s own comments on an issue reach no session through it: the turn that posts one tells the roles itself. A session hears a `deployed:` label only through a subscribe line for `deploys`.',
+  subscribeMessages: 'Messages to an issue\'s filer, the session its body names: a comment on the issue, and its close or reopen. On a claimed ticket, a comment, a close and a reopen also reach the sessions building it, and each message names the ticket\'s spec owner and builders. Governor\'s own comments on an issue reach no session through it: the turn that posts one tells the roles itself. A label reaches no session through it.',
   redScheduledRun: 'A fresh session on a scheduled run on the default branch that went red.',
   unblocked: 'What a blocker\'s close does to a ticket that is not ready to pick up: a comment when the blocker closed as not planned, a message to a claimed ticket\'s session, and the spec work on a not-ready ticket. The session whose link ends the ticket\'s body owns it and is asked to rewrite its own spec; a fresh session rewrites it only where the body names no session or that session is archived, so nobody takes a ticket from its owner.',
   ciMessages: 'A red CI run tells the sessions of the merges it may blame. Needs `workflows.ci`.',
@@ -446,7 +445,7 @@ const trustSchema = z.strictObject({
     .meta({ description: 'Whose issue or PR may become work when a person sets it going, by `author_association`: pickup starts a ready ticket, and a summons starts a session, only where its author is listed. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `relay` and `review` where the file sets them. `BOT` is refused.' }),
   relay: z.array(z.enum(TRUST_VALUES))
     .optional()
-    .meta({ description: 'Whose text may reach a session that is already running, by `author_association`, with `BOT` for any account GitHub marks as a bot: their comments and reviews, and a session link or `governor:subscribe` line in the body of an issue or PR they open. An event such as a label, a close or a push is judged by the author of the issue or PR it is on. Default `OWNER`, `MEMBER`, `COLLABORATOR` and `BOT`, less any of the first three a `trust.review` the file sets leaves out. Governor\'s own App is never judged.' }),
+    .meta({ description: 'Whose text may reach a session that is already running, by `author_association`, with `BOT` for any account GitHub marks as a bot: their comments and reviews, and a session link in the body of an issue or PR they open. An event such as a label, a close or a push is judged by the author of the issue or PR it is on. Default `OWNER`, `MEMBER`, `COLLABORATOR` and `BOT`, less any of the first three a `trust.review` the file sets leaves out. Governor\'s own App is never judged.' }),
   review: z.array(z.enum(TRUST_VALUES))
     .optional()
     .meta({ description: 'Whose pull requests governor\'s PR review reads, by `author_association`, with `BOT` for any account GitHub marks as a bot. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Dependabot\'s pull requests are read by `prReview.dependabot` whatever it says. Default `OWNER`, `MEMBER` and `COLLABORATOR`.' }),
@@ -702,7 +701,11 @@ const sectionSchemas = {
   pickup: pickupSchema,
   summons: plainSection('summons'),
   prMessages: plainSection('prMessages'),
-  subscribeMessages: plainSection('subscribeMessages'),
+  subscribeMessages: z.strictObject({
+    enabled,
+    prompt: z.union([z.string(), promptFile]).optional()
+      .meta({ description: 'Read by nothing. It worded a CI or deploy notice to a session a `governor:subscribe` line named, and governor no longer reads those lines or sends that notice. A file that sets it is still valid.' }),
+  }).transform(({ enabled: on }) => (on === undefined ? {} : { enabled: on })),
   redScheduledRun: plainSection('redScheduledRun'),
   unblocked: plainSection('unblocked'),
   ciMessages: plainSection('ciMessages'),

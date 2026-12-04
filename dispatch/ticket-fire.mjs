@@ -210,9 +210,6 @@ export const planTicket = async (invocation, ctx) => {
       // A displaced builder has nothing left on the ticket: its standing
       // line asks it to sign off where nothing else of its is open.
       closing: closing === true || (event === 'dispatched' && role === 'builder'),
-      // The spec owner hears the ticket as its filer does, so an
-      // archived one with no fallback is dropped from its subscribe line.
-      dropFrom: role === 'builder' ? [] : [issue],
       owns,
     });
     sent.push(delivered);
