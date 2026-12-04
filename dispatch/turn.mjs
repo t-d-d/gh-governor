@@ -454,7 +454,7 @@ const clocked = (deps, clock) => ({
       return await clock.within((signal) => deps.message(message, { signal }), message.session, { maxMs: Math.min(deps.messageTimeoutMs ?? Infinity, deps.launchTimeoutMs ?? Infinity), until });
     } catch (error) {
       if (!(error instanceof OutOfTime)) throw error;
-      const reason = /^no budget left/.test(error.message) ? 'no time left in the turn for the send, so the login is stored before the deadline' : `it ran past its limit: ${error.message}`;
+      const reason = error.started ? `it ran past ${error.limitMs} ms` : 'no time left in the turn for the send, so the login is stored before the deadline';
       deps.log('dispatch-message-timeout', { level: 'error', session: message.session, reason });
       return { status: null, output: `governor stopped the send: ${reason}`, stopped: /** @type {const} */ (true) };
     }

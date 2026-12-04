@@ -3,7 +3,7 @@
  * claims each picked-up ticket, starts its session through the launcher's
  * `start`, moves the launch's record through `started`, and then marks the
  * ticket or releases it. A failed launch that holds its repo skips the
- * repo's later launches, the launch window cuts the rest, and the plan's
+ * repo's later launches, the turn's clock cuts the rest, and the plan's
  * `done` hears what ran and what was left. A claim no marker covers is
  * logged stranded, whatever the loop threw. These tests hand it a plan and
  * fakes, not the turn harness.

@@ -35,10 +35,22 @@ export const RESERVE_MS = 90 * 1000;
 export const latestStart = (costMs) => DEADLINE_MS - RESERVE_MS - costMs;
 
 /**
- * A call the clock stopped: it ran past its limit, or there was no time
- * left to start it.
+ * A call the clock stopped: it ran past its limit (`started`, with the
+ * limit it had), or there was no time left to start it.
  */
-export class OutOfTime extends Error {}
+export class OutOfTime extends Error {
+  /**
+   * @param {string} message
+   * @param {{ started: boolean, limitMs?: number | undefined }} how
+   */
+  constructor(message, { started, limitMs }) {
+    super(message);
+    /** Whether the call had begun before the clock stopped it. */
+    this.started = started;
+    /** The limit a started call ran past. */
+    this.limitMs = limitMs;
+  }
+}
 
 /**
  * What a bounded call is held to. `maxMs`: its own limit. `until`: when the
@@ -80,15 +92,25 @@ export const turnClock = (now) => {
     within: (begin, name, { maxMs, until, onOver } = {}) => {
       const at = now();
       const ms = Math.min(maxMs ?? Infinity, (until ?? Infinity) - at, end - at);
-      if (ms <= 0) return Promise.reject(new OutOfTime(`no budget left to start ${name}: the turn's time is spent`));
+      if (ms <= 0) return Promise.reject(new OutOfTime(`no budget left to start ${name}: the turn's time is spent`, { started: false }));
       const stop = new AbortController();
       return new Promise((resolveCall, rejectCall) => {
+        /** @type {Promise<any>} */
+        let begun;
+        try {
+          begun = begin(stop.signal);
+        } catch (error) {
+          // A call that threw before it returned never started: no limit
+          // is set, so none fires later and pages a call that ran over.
+          rejectCall(error);
+          return;
+        }
         const timer = setTimeout(() => {
           stop.abort();
           onOver?.();
-          rejectCall(new OutOfTime(`the launcher for ${name} ran past ${ms} ms`));
+          rejectCall(new OutOfTime(`the launcher for ${name} ran past ${ms} ms`, { started: true, limitMs: ms }));
         }, ms);
-        begin(stop.signal).then(
+        begun.then(
           (value) => { clearTimeout(timer); resolveCall(value); },
           (error) => { clearTimeout(timer); rejectCall(error); },
         );

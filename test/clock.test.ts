@@ -59,4 +59,27 @@ describe('turnClock', () => {
     assert.equal(await clock.within(async () => 7, 'Quick', { maxMs: 60_000 }), 7);
     await assert.rejects(clock.within(async () => { throw new Error('refused'); }, 'Quick', {}), /refused/);
   });
+
+  test('a call that throws before it returns a promise rejects with its error, and its limit never fires', async () => {
+    const clock = turnClock(() => NOW);
+    let over = 0;
+    let aborted = false;
+    await assert.rejects(clock.within((signal) => { signal.addEventListener('abort', () => { aborted = true; }); throw new Error('spawn failed'); }, 'Broken', { maxMs: 5, onOver: () => { over += 1; } }), /spawn failed/);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    assert.equal(over, 0, 'a call that never started is not paged as one that ran over');
+    assert.equal(aborted, false);
+  });
+
+  test('the clock says whether a call it stopped had started', async () => {
+    let now = NOW;
+    const clock = turnClock(() => now);
+    const over = await clock.within(() => new Promise(() => {}), 'Hung', { maxMs: 2 }).catch((error: unknown) => error);
+    assert.ok(over instanceof OutOfTime);
+    assert.equal(over.started, true);
+    assert.equal(over.limitMs, 2);
+    now = NOW + DEADLINE_MS;
+    const late = await clock.within(async () => 1, 'Late', {}).catch((error: unknown) => error);
+    assert.ok(late instanceof OutOfTime);
+    assert.equal(late.started, false);
+  });
 });

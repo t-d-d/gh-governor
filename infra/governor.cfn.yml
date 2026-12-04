@@ -59,7 +59,7 @@ Parameters:
     Description: >
       How many issues one schedule fire may dispatch. Above two, a fire
       whose launches are slow stops short of it to end inside the task's
-      deadline (dispatch/launch-plan.mjs SCHEDULE_LAUNCH_WINDOW_MS).
+      deadline (the turn's clock, dispatch/clock.mjs).
 
   MessageCeiling:
     Type: String

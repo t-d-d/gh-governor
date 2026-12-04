@@ -18,7 +18,7 @@
  * repo's sweep for the turn.
  *
  * A sweep that leaves a ready ticket unstarted is not recorded, so the next
- * fire sweeps the repo again: a failed launch, the launch window, or the
+ * fire sweeps the repo again: a failed launch, the turn's clock, or the
  * stack's `DispatchCap` cutting it in favour of another repo's older tickets.
  * The cap limits load; it does not set how often a repo is swept.
  */

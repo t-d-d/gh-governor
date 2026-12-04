@@ -33,7 +33,7 @@
 import { z } from 'zod';
 import { parseLogin } from './claude-login.mjs';
 import { messageOf } from './error-message.mjs';
-import { archived, newestFirst, reposOf } from './session-branch.mjs';
+import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs';
 
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';
@@ -332,11 +332,11 @@ export const ARCHIVE_TIMEOUT_MS = 10 * 1000;
 
 /**
  * What a sweep may take, which the turn's clock must still have before it
- * starts one: the window, then the last candidate's SIGNOFF_PAGES reads,
- * lookup and archive, each bounded by ARCHIVE_TIMEOUT_MS. Past that the
- * sweep waits for the next turn.
+ * starts one: the sessions list's pages before the window, the window, then
+ * the last candidate's SIGNOFF_PAGES reads, lookup and archive, each read
+ * bounded by ARCHIVE_TIMEOUT_MS. Past that the sweep waits for the next turn.
  */
-export const SWEEP_COST_MS = SIGNOFF_WINDOW_MS + (SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS;
+export const SWEEP_COST_MS = SIGNOFF_WINDOW_MS + (MAX_PAGES + SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS;
 
 /**
  * The part of the turn's clock (dispatch/clock.mjs) the sweep and the

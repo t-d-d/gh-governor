@@ -21,6 +21,7 @@ import { STALE_RUNS_PAUSES_MS } from '../dispatch/runs.mjs';
 import { RUNS_PER_PAGE } from '../scripts/lib/github-app.mjs';
 import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, messageCeiling, cliEnv, dynamoState, sqsFires, WORKFLOW_SEND_TRIES, dispatchCap, realDeps, run as runNamed } from '../dispatch/turn.mjs';
 import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
+import { MAX_PAGES } from '../scripts/lib/session-branch.mjs';
 import { DEFAULT_SESSION_NAME, DISPATCHER_LABEL, GITHUB_SOURCE, fromDispatcher, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
 import { redRunPrompt } from '../dispatch/workflow.mjs';
 import { ownerSpecMessage, specPrompt } from '../dispatch/unblocked.mjs';
@@ -1022,7 +1023,7 @@ describe('run — schedule', () => {
   });
 
   // Each send is a CLI call: sent between launches, it would spend the
-  // launch window, and a later ticket could fall past it.
+  // time a launch needs, and a later ticket could fall past it.
   test('every launch starts before any spec owner hears of its new builder, each told in launch order', async () => {
     const owners: Record<number, string> = { 7: 'https://claude.ai/code/session_01SPECSEVEN', 9: 'https://claude.ai/code/session_01SPECNINE' };
     const base = harness();
@@ -1092,6 +1093,7 @@ describe('run — schedule', () => {
     assert.equal(stopped.length, 1, JSON.stringify(h.logged));
     assert.equal(stopped[0]!.level, 'error');
     assert.equal(stopped[0]!.session, owners[7]);
+    assert.match(String(stopped[0]!.reason), /^it ran past \d+ ms$/, 'a send that ran over says so, not that the turn had no time to start it');
     assert.ok(h.logged.some((l) => l.event === 'dispatch-told' && l.session === owners[7] && l.level === 'error'), JSON.stringify(h.logged));
   });
 
@@ -3744,7 +3746,7 @@ describe('run — periodics', () => {
     assert.ok(h.logged.some((l) => l.event === 'dispatch-periodic-unrecorded' && l.level === 'error' && l.periodic === RETRO.name), JSON.stringify(h.logged));
   });
 
-  test('a periodic shares the launch window, and one left unlaunched stays due', async () => {
+  test('a periodic shares the turn\'s clock with tickets, and one left unlaunched stays due', async () => {
     let clock = NOW;
     const h = launcherOnly({
       now: () => clock,
@@ -4187,7 +4189,7 @@ describe('run — periodics an event brings due', () => {
     let clock = NOW;
     const h = counting({ merges: merged(20) }, {
       now: () => clock,
-      // The read of the window takes the launch window.
+      // The read of the window takes the time a launch needed.
       reader: () => ({ ...harness().deps.reader(''), branchHead: async () => SHA, openPulls: async () => [], mergedSince: async () => { clock += latestStart(LAUNCH_TIMEOUT_MS) + 1; return merged(20); } }),
     });
     h.periodics.set(key(CODE.name), fired(DAY));
@@ -6819,9 +6821,10 @@ describe('run — sessions that signed off', () => {
     const sweep = sweepOf(await run(MESSAGE, h.deps as never));
     assert.deepEqual(h.archives, []);
     assert.match(String(sweep.skipped), /late/);
-    // A sweep's cost is a window of candidates, and the last one started
-    // inside it: its pages, its lookup and its archive, each bounded by its timeout.
-    assert.equal(SWEEP_COST_MS, SIGNOFF_WINDOW_MS + (SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS);
+    // A sweep's cost is the sessions list's pages, a window of candidates,
+    // and the last one started inside it: its pages, its lookup and its
+    // archive, each bounded by its timeout.
+    assert.equal(SWEEP_COST_MS, SIGNOFF_WINDOW_MS + (MAX_PAGES + SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS);
     assert.ok(latestStart(SWEEP_COST_MS) + SWEEP_COST_MS < DEADLINE_MS);
   });
 });
@@ -9898,7 +9901,7 @@ describe('the bare fire sweeps a repo\'s ready tickets at the interval its file 
     assert.deepEqual(h.sweepWrites, []);
   });
 
-  test('a sweep the launch window cut short records no sweep, so the next fire picks up what it left', async () => {
+  test('a sweep the turn\'s clock cut short records no sweep, so the next fire picks up what it left', async () => {
     let clock = NOW;
     const h = sweeping({ sweepHours: 6 }, {
       now: () => clock,
@@ -10202,7 +10205,7 @@ describe('run — hooks', () => {
     assert.equal(exitCodeFor(result as never), 0);
   });
 
-  test('a refused send that ran past the launch window starts nothing, and fails the turn, so the fire never goes quietly unanswered', async () => {
+  test('a refused send that ran past the last launch start starts nothing, and fails the turn, so the fire never goes quietly unanswered', async () => {
     let clock = NOW;
     const h = harness({
       now: () => clock,

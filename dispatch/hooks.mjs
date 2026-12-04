@@ -131,7 +131,7 @@ const recordHook = async ({ state, log }, repo, { name, read }, record) => {
  * read that fails, of the record or of the session, throws: the fire is
  * refused, never taken for no record or a closed session. Otherwise it
  * plans one session, whose `started` writes the record naming it over the
- * record read, and whose `done` fails the turn when the launch window left
+ * record read, and whose `done` fails the turn when the turn's clock left
  * it unstarted: a hook fire is not tried again, so the alarm it carried is
  * not lost quietly. A record that could not be written fails the turn too,
  * through the plan's `unread`.
