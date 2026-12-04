@@ -394,7 +394,6 @@ const context = ({ edited = null as unknown, config = CONFIG, told = new Set<str
       ownerOf: async () => ({ session: null }),
       deliver: async (to: { session?: string }, text: string, opts: Record<string, unknown>) => { sent.push({ session: String(to.session), text, opts }); return fails.includes(String(to.session)) ? faulted() : accepted(String(to.session)); },
     }),
-    storeLogin: async () => false,
     state: {
       recordTold: async (session: string, kind: string) => {
         const key = `${session.slice(session.lastIndexOf('/') + 1)}#${kind}`;

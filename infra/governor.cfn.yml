@@ -482,7 +482,7 @@ Resources:
   # do not move it. Past it the dispatcher stops and
   # DispatchErrorsAlarm pages, too late. Each turn within
   # LOGIN_EXPIRY_WARNING_MS (scripts/lib/claude-login.mjs, three days) of it
-  # logs `dispatch-login-expiring` (dispatch/turn.mjs). A day's period, not
+  # logs `dispatch-login-expiring` (dispatch/turn-login.mjs). A day's period, not
   # fifteen minutes: turns run every hour or less, so each day of the
   # window holds a line and the alarm stays in ALARM, one page, until a
   # re-mint; the next day's turns publish 0 (DefaultValue) and clear it.

@@ -175,7 +175,6 @@ const context = ({ config = CONFIG } = {}) => {
       ownerOf: async () => ({ session: null }),
       deliver: async (to: { session?: string }, text: string) => { sent.push({ session: String(to.session), text }); return accepted(String(to.session)); },
     }),
-    storeLogin: async () => false,
     state: { recordTold: async () => { throw new Error('nobody is told a correction here'); } },
     now: () => AT + 60_000,
     log: () => {},

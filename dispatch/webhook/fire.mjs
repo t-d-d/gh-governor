@@ -652,18 +652,31 @@ export const build = Object.freeze({
   }),
 });
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
- * The first `limit` UTF-16 units of `text`, one fewer where the cut would
- * fall between the two halves of a surrogate pair, so a code point at the
- * cut is dropped whole rather than left as a lone surrogate. An emoji built
- * of several code points can still be split between them.
+ * The longest run of whole graphemes at the start of `text` that fits in
+ * `limit` UTF-16 units. A grapheme at the cut is dropped whole, so neither a
+ * surrogate pair nor an emoji of several code points, such as a family
+ * joined by zero-width joiners, a flag or a skin tone, is split. A grapheme
+ * longer than `limit` would drop everything from it on, so it is cut on a
+ * code point instead, one unit short where the cut would split a pair.
  *
  * @param {string} text
  * @param {number} limit
  */
 export const upTo = (text, limit) => {
-  const high = text.charCodeAt(limit - 1);
-  return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+  if (text.length <= limit) return text;
+  let end = 0;
+  for (const { index, segment } of GRAPHEMES.segment(text)) {
+    if (index + segment.length > limit) {
+      if (segment.length <= limit) break;
+      const high = text.charCodeAt(limit - 1);
+      return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+    }
+    end = index + segment.length;
+  }
+  return text.slice(0, end);
 };
 
 /** The most characters of a title an `unblocked` fire carries. */
