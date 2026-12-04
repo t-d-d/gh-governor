@@ -289,8 +289,12 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  *   ({@link dispatchCap}), and how many messages one session may be sent
  *   about one subject in an hour ({@link messageCeiling}).
  *
- * @typedef {Deps & { clock: import('./clock.mjs').Clock }} TurnDeps
- *   The deps with the turn's clock, which {@link run} starts.
+ * @typedef {RepoGithub & { fresh: () => Promise<Reader> }} TurnGithub
+ *   One repo's GitHub for the turn ({@link githubFor}).
+ *
+ * @typedef {Omit<Deps, 'github'> & { github: Omit<GithubDeps, 'repo'> & { repo: (repo: string) => TurnGithub }, clock: import('./clock.mjs').Clock }} TurnDeps
+ *   The deps with each repo's GitHub asked for once a turn, and the turn's
+ *   clock, which {@link run} starts.
  */
 
 /**
@@ -343,15 +347,19 @@ export const messageCeiling = (raw) => {
 const clockOf = (deps) => deps.clock;
 
 /**
- * Each repo's GitHub, asked of `github` once a turn, its token and its
- * reader each made once: every read and write the turn makes in a repo
- * goes through the one reader.
+ * Each repo's GitHub, asked of `github` once a turn, its token minted once
+ * and its reader made once: the turn's reads and writes in a repo go
+ * through the one reader. `fresh` makes another reader under the same
+ * token, for work that must not see what the turn's reader already read:
+ * a reader keeps the repo's open list from its first read
+ * (scripts/lib/github-app.mjs), and the sign-off sweep runs after the
+ * replies wait, by when a session may have opened a PR.
  *
  * @param {GithubDeps} github
- * @returns {(repo: string) => RepoGithub}
+ * @returns {(repo: string) => TurnGithub}
  */
 export const githubFor = (github) => {
-  /** @type {Map<string, RepoGithub>} */
+  /** @type {Map<string, TurnGithub>} */
   const repos = new Map();
   return (repo) => {
     let held = repos.get(repo);
@@ -361,7 +369,7 @@ export const githubFor = (github) => {
       let token = null;
       /** @type {Promise<Reader> | null} */
       let reader = null;
-      repos.set(repo, held = { token: () => (token ??= own.token()), reader: () => (reader ??= own.reader()), configFile: own.configFile });
+      repos.set(repo, held = { token: () => (token ??= own.token()), reader: () => (reader ??= own.reader()), fresh: () => own.reader(), configFile: own.configFile });
     }
     return held;
   };
@@ -822,7 +830,8 @@ const releaseArchived = async (deps, login, served, only, teller) => {
       await releaseStopped({
         repo,
         config,
-        reader: await deps.github.repo(repo).reader(),
+        // Read afresh: the sweep has just archived these sessions, after the replies wait.
+        reader: await deps.github.repo(repo).fresh(),
         stopped: async (session) => {
           const state = await read(session);
           return state === null ? null : { ...state, archived: true };
@@ -857,8 +866,20 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * @returns {{ holds: import('../scripts/lib/session-signoff.mjs').Holds, onHeld: import('../scripts/lib/session-signoff.mjs').OnHeld }}
  */
 const heldBy = (deps, served, send, until) => {
-  /** @param {string} repo The served repo's own spelling, so the turn's reader for it is reused. */
-  const readerOf = (repo) => deps.github.repo(repo).reader();
+  /** @type {Map<string, Promise<Reader>>} */
+  const readers = new Map();
+  /**
+   * The sweep's own reader for a repo, made on its first use, under the
+   * turn's token: a PR a session opened after the turn's own reader read
+   * the open list still holds it.
+   *
+   * @param {string} repo The served repo's own spelling, so the turn's token for it is reused.
+   */
+  const readerOf = (repo) => {
+    let reader = readers.get(repo);
+    if (reader === undefined) readers.set(repo, reader = deps.github.repo(repo).fresh());
+    return reader;
+  };
   return {
     holds: async (session, repos) => {
       /** @type {import('../scripts/lib/session-signoff.mjs').HeldBy[]} */

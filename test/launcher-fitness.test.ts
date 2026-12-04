@@ -31,7 +31,10 @@ import { nodes, parseJs } from './helpers/ast.ts';
 /** The modules that plan or start a launch past turn.mjs and cli.mjs, which define none. */
 const PLANNERS = ['dispatch/launch-plan.mjs', 'dispatch/sweep.mjs', 'dispatch/hooks.mjs', 'dispatch/dispatch-fire.mjs', 'dispatch/unblocked-fire.mjs'];
 
-const FILES = ['dispatch/turn.mjs', 'dispatch/cli.mjs', ...PLANNERS];
+/** The modules that define the launch and the record write, read past those definitions as the rest are. */
+const ADAPTERS = ['dispatch/real-deps.mjs', 'dispatch/state-table.mjs'];
+
+const FILES = ['dispatch/turn.mjs', 'dispatch/cli.mjs', ...PLANNERS, ...ADAPTERS];
 
 /** The module-level functions that define the launch and the record write. */
 const DEFINERS = new Set(['realDeps', 'dynamoState']);
@@ -120,7 +123,7 @@ const propertyOf = (literal: ts.Node | undefined, name: string) => {
 const launchOf = (deps: ts.Node | undefined) => propertyOf(propertyOf(deps, 'cli'), 'launch')?.getText();
 
 describe('fitness: every launch goes through the launcher (pr-review.md)', () => {
-  test('turn.mjs, cli.mjs and the planners read a launch and start or record a session only in the launcher() call\'s options', () => {
+  test('turn.mjs, cli.mjs, the planners and the adapters read a launch and start or record a session only in realDeps, dynamoState and the launcher() call\'s options', () => {
     const found = FILES.flatMap((path) => outside(path, TEXT[path]!).found);
     assert.deepEqual(found, []);
   });

@@ -551,8 +551,9 @@ describe('run: the time budgets', () => {
 });
 
 /**
- * A turn asks for each repo's GitHub once (`githubFor`): the heartbeat, the
- * sweep's holds and the fire's own work share one reader and one token.
+ * A turn asks for each repo's GitHub once (`githubFor`): the heartbeat and
+ * the fire's own work share one reader, and every reader the turn makes,
+ * the sign-off sweep's among them, is under one token.
  */
 describe('run: one reader a repo a turn', () => {
   test('the bare schedule fire, which picks up, writes the heartbeat and sweeps, builds the factory\'s reader once under one token', async () => {
@@ -6292,6 +6293,41 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(second.held, ['session_01OWNER']);
     assert.deepEqual(h.messages, [], 'no second message, whatever the session does next');
     assert.deepEqual(h.archives, []);
+  });
+
+  // A reader reads the repo's open list once (scripts/lib/github-app.mjs).
+  // The sweep runs after the turn's own work and the replies wait, so it
+  // reads a reader of its own: a PR opened meanwhile holds its session.
+  test('a PR opened after the turn\'s own work read the open list still holds its session in the sweep', async () => {
+    const h = harness();
+    h.rows.push(sessionRow('cse_01OWNER'));
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    const open: Array<{ number: number; pull: boolean; title: string; html_url: string }> = [];
+    const base = h.deps.reader;
+    let firstRead = false;
+    (h.deps as { reader: unknown }).reader = (token: string) => {
+      // Each reader keeps the open list from its first read, as the real one does.
+      let held: typeof open | null = null;
+      const list = () => {
+        firstRead = true;
+        return (held ??= [...open]);
+      };
+      return {
+        ...base(token),
+        openClaimed: async () => { list(); return []; },
+        openNaming: async (id: string) => (id === 'session_01OWNER' ? list() : (list(), [])),
+      };
+    };
+    const launch = h.deps.launch;
+    (h.deps as { launch: unknown }).launch = async (l: Launch) => {
+      assert.ok(firstRead, 'the turn read the open list before the PR opened');
+      open.push({ number: 587, pull: true, title: 'T587', html_url: `https://github.com/${REPO}/pull/587` });
+      return launch(l);
+    };
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.ok(h.launches.length > 0, 'the fire launched, which opened the PR');
+    assert.deepEqual(h.archives, []);
+    assert.deepEqual(sweep.held, ['session_01OWNER']);
   });
 
   // A repo with deploy messages off sends no deploy message to wait for.

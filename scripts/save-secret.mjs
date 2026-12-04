@@ -103,7 +103,7 @@ const secretString = (args, io) => {
   const writer = text.trim();
   if (!writer) throw new Error(`${file} is empty`);
   // The turn reads any other shape as no writer and ships nothing
-  // (dispatch/turn.mjs, `transcript`).
+  // (dispatch/real-deps.mjs, `transcript`).
   if (!/^[0-9a-f]{32,}$/.test(writer)) throw new Error(`${file} is not a drop-box writer: it holds 32 or more lowercase hex digits`);
   return writer;
 };
