@@ -92,6 +92,65 @@ describe('deployTargets', () => {
     assert.deepEqual(await deployTargets(readerOver({ 'ci.yml': ci }).reader, MERGE), []);
   });
 
+  // A target whose workflow runs only by hand or on a tag may never ship
+  // this merge, so the merge names only those a push to the default branch
+  // starts.
+  test('lists no target whose workflow a push to the default branch does not start', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'hand.yml': `name: Hand\non: workflow_dispatch\n${job('hand')}`,
+      'tag.yml': `name: Tag\non:\n  push:\n    tags: ['v*']\n${job('tag')}`,
+      'other.yml': `name: Other\non:\n  push:\n    branches: [release]\n${job('other')}`,
+      'ignored.yml': `name: Ignored\non:\n  push:\n    branches-ignore: [trunk]\n${job('ignored')}`,
+      'negated.yml': `name: Negated\non:\n  push:\n    branches: ['**', '!trunk']\n${job('negated')}`,
+      'push.yml': `name: Push\non:\n  push:\n    branches: [trunk]\n${job('push')}`,
+      'glob.yml': `name: Glob\non:\n  push:\n    branches: ['tr*']\n${job('glob')}`,
+      'bare.yml': `name: Bare\non: [push, workflow_dispatch]\n${job('bare')}`,
+      'after.yml': `name: After\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n${job('after')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk'), ['push', 'glob', 'bare', 'after']);
+  });
+
+  // A fire queued before it carried the branch names none: a branch filter
+  // then counts, as a push to some branch starts it.
+  test('without the default branch, a branch filter still counts, and a tag-only push does not', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'tag.yml': `name: Tag\non:\n  push:\n    tags: ['v*']\n${job('tag')}`,
+      'other.yml': `name: Other\non:\n  push:\n    branches: [release]\n${job('other')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE), ['other']);
+  });
+
+  // GitHub's filter reads `?` as zero or one of the character before it,
+  // `+` as one or more of it, and `[]` as one character of a set or range.
+  test('reads a branch filter by GitHub\'s pattern syntax', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'optional.yml': `name: Optional\non:\n  push:\n    branches: ['trunks?']\n${job('optional')}`,
+      'anyone.yml': `name: Anyone\non:\n  push:\n    branches: ['trun?']\n${job('anyone')}`,
+      'repeat.yml': `name: Repeat\non:\n  push:\n    branches: ['tr+unk']\n${job('repeat')}`,
+      'set.yml': `name: Set\non:\n  push:\n    branches: ['[st]runk']\n${job('set')}`,
+      'range.yml': `name: Range\non:\n  push:\n    branches: ['[a-m]runk']\n${job('range')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk'), ['optional', 'repeat', 'set']);
+  });
+
+  // A filter of one branch may be written as a string, and a workflow run
+  // after another reads its own branch filter.
+  test('reads a single-branch filter and a workflow_run\'s branch filter', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'scalar.yml': `name: Scalar\non:\n  push:\n    branches: release\n${job('scalar')}`,
+      'scalar-ignored.yml': `name: ScalarIgnored\non:\n  push:\n    branches-ignore: trunk\n${job('scalar-ignored')}`,
+      'after-release.yml': `name: AfterRelease\non:\n  workflow_run:\n    workflows: [CI]\n    branches: [release]\n${job('after-release')}`,
+      'after-ignored.yml': `name: AfterIgnored\non:\n  workflow_run:\n    workflows: [CI]\n    branches-ignore: [trunk]\n${job('after-ignored')}`,
+      'after-trunk.yml': `name: AfterTrunk\non:\n  workflow_run:\n    workflows: [CI]\n    branches: [trunk]\n${job('after-trunk')}`,
+      'scalar-trunk.yml': `name: ScalarTrunk\non:\n  push:\n    branches: trunk\n${job('scalar-trunk')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk'), ['after-trunk', 'scalar-trunk']);
+  });
+
   test('a read that fails throws, so no list read short names the wrong targets', async () => {
     await assert.rejects(deployTargets(readerOver({ 'deliver.yml': deliver }).reader, MERGE), /404/);
   });
