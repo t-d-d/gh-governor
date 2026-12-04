@@ -53,6 +53,7 @@
  * ({@link planClosingPr}).
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { relayOf } from './trust.mjs';
 import { askedOf, rolesOf, rolesText } from './roles.mjs';
@@ -87,7 +88,7 @@ export const planTicket = async (invocation, ctx) => {
   // The searches below run whatever sessionRules says, and the asks only
   // under it, as in the message turn (dispatch/turn.mjs).
   const asks = turnsOn(config, 'sessionRules');
-  const claimed = labels.includes(config.labels.claim) && config.labels.claim !== '';
+  const claimed = carries(labels, config.labels.claim);
   // A session's unsigned comment: its author is searched for first, is not
   // relayed its own post, and the relay drops its UNSIGNED line where the
   // search decided (dispatch/author.mjs). With nothing to ask and no role
@@ -196,9 +197,6 @@ export const planTicket = async (invocation, ctx) => {
       kind: 'ticket',
       on: [issue],
       closing: closing === true,
-      // The spec owner hears the ticket as its filer does, so an
-      // archived one with no fallback is dropped from its subscribe line.
-      dropFrom: role === 'builder' ? [] : [issue],
       owns,
     });
     sent.push(delivered);
@@ -318,7 +316,7 @@ export const planClosingPr = async (invocation, ctx) => {
     for (const issue of tickets) {
       const ticket = await reader.ticket(issue);
       const at = { repo, pr, issue, session };
-      if (ticket.pull || ticket.state !== 'open' || claim === '' || !ticket.labels.includes(claim)) {
+      if (ticket.pull || ticket.state !== 'open' || !carries(ticket.labels, claim)) {
         ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: 'the ticket is not an open claimed issue' });
         continue;
       }

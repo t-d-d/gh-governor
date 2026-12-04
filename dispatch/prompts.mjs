@@ -142,12 +142,6 @@ export const PROMPTS = Object.freeze({
     fills: ['pr'],
     replaces: "a red deploy's ask, for several PRs",
   },
-  // What a subscriber to a PR it did not write is asked to do with a CI or deploy notice.
-  subscribed: {
-    text: 'Act only on what is yours: a check you promised, a change of yours this bears on.',
-    fills: [],
-    replaces: "a CI or deploy notice's ask to a subscriber",
-  },
   // A PR a merge left conflicted, to its session or the fallback's (dispatch/conflicts.mjs).
   conflicts: {
     text: 'Merge {base} into your branch, resolve the conflicts, run the checks and push.',

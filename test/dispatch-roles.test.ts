@@ -74,6 +74,12 @@ describe('rolesOf', () => {
     assert.equal((await rolesOf({ issue: 7, relay: NO_BOT, ticket: bot })).owner, null);
   });
 
+  test('a claim label the ticket carries in another case is the claim: its builders are looked for', async () => {
+    const l = lookups({ open: [12], owners: { 12: BUILDER } });
+    const roles = await rolesOf({ issue: 7, relay: RELAY, claim: 'claimed', ticket: row({ labels: ['Claimed'] }), reader: l.reader, ownerOf: l.ownerOf });
+    assert.deepEqual(roles.builders, [BUILDER]);
+  });
+
   test('an owner the caller read is taken as it is', async () => {
     const roles = await rolesOf({ issue: 7, relay: RELAY, ticket: row(), owner: null });
     assert.equal(roles.owner, null);

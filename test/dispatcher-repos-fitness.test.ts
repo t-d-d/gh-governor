@@ -343,7 +343,6 @@ const KINDS: Record<string, { build: (prompts: Record<string, string>) => Promis
   deployGreenMany: { build: (p) => note(shipped, coverageOf([pull(1), pull(2)], { label: 'deployed: dev' }), p), facts: ['[#1 PR 1](https://github.com/acme/factory/pull/1)', '[#2 PR 2](https://github.com/acme/factory/pull/2)', 'Your changes are deployed to `dev`'] },
   deployRed: { build: (p) => note(red('Deliver'), coverageOf([pull(1)], { label: 'deployed: dev' }), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)'] },
   deployRedMany: { build: (p) => note(red('Deliver'), coverageOf([pull(1), pull(2)], { label: 'deployed: dev' }), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', '[#2 PR 2](https://github.com/acme/factory/pull/2)'] },
-  subscribed: { build: (p) => note(shipped, coverageOf([pull(1)], { label: 'deployed: dev', subscribed: true }), p), facts: ['[#1 PR 1](https://github.com/acme/factory/pull/1)', 'which you subscribe to'] },
   conflicts: {
     build: (p) => { const m = conflictMessage({ pr: { number: 1, title: 'PR 1', html_url: 'u1' }, base: 'main', head: 'c'.repeat(40), merged: { pr: 2, sha: SHA } }, p); assert.ok(m.fallback.prompt.includes(m.text.split('\n\n')[1]!), 'the fallback carries the instruction'); return m.text; },
     facts: ['[#1 PR 1](u1)', 'c'.repeat(40), '#2 merged', SHA],
@@ -401,7 +400,6 @@ const FACTORY_TEXTS: Record<string, [Record<string, string | number>, string]> =
   deployGreenMany: [{ pr: 9, target: 'dev' }, 'Run what their Verification tables promised at `dev deploy`, if anything, and report the results in one comment on PR #9, the newest. If none promised anything there, nothing is owed.'],
   deployRed: [{ pr: 9 }, `${FACTORY_LOGS} If your change caused it, push the fix on a new branch from origin/main with a new PR. If it did not, nothing is owed; say what you found on PR #9.`],
   deployRedMany: [{ pr: 9 }, `${FACTORY_LOGS} If one of your changes caused it, push the fix on a new branch from origin/main with a new PR. If none did, nothing is owed; say what you found in one comment on PR #9, the newest.`],
-  subscribed: [{}, 'Act only on what is yours: a check you promised, a change of yours this bears on.'],
   conflicts: [{ base: 'main' }, 'Merge main into your branch, resolve the conflicts, run the checks and push.'],
 };
 
@@ -437,15 +435,14 @@ describe('fitness: governor\'s own routes answer to trust.auto, and no route kee
 });
 
 /**
- * A session link or a subscribe line in a body routes text into a session
- * only where the repo's trust.relay lets the body's author in. Every place
- * governor reads a session out of a body to route by it goes through the one
- * gate, `relayedBody` (dispatch/webhook/subscribe.mjs), which hands the
+ * A session link in a body routes text into a session only where the
+ * repo's trust.relay lets the body's author in. Every place governor reads
+ * a session out of a body to route by it goes through the one gate, `relayedBody` (dispatch/webhook/subscribe.mjs), which hands the
  * readers an empty body for an author it does not let in.
  */
 describe('fitness: a body names a session to route by only through relayedBody (trust.md)', () => {
   const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const READERS = /\b(sessionNamedIn|subscribersFor|sessionsNamedIn)\(([^)]*)/g;
+  const READERS = /\b(sessionNamedIn|subscribersFor)\(([^)]*)/g;
   /**
    * Reads that route nothing: the PR review's check of whether governor
    * started the session that wrote a PR, which `trust.review` governs, and
@@ -566,16 +563,16 @@ describe('fitness: the receiver relays no comment governor\'s App posts (ticket-
   const onPr = (body: string) => routeEvent({ event: 'issue_comment', payload: { action: 'created', issue: pr, comment: { id: 72, html_url: 'x', ...app, body }, repository: { full_name: FACTORY, default_branch: 'main' }, sender: app.user }, owners: ['acme'], appId: APP_ID });
 
   for (const [what, body] of ON_PRS) {
-    test(`${what} on a PR: no message or summons fire, to its owner or a subscriber`, () => {
+    test(`${what} on a PR: no message or summons fire, to its owner or anyone`, () => {
       const routed = onPr(body);
       assert.deepEqual(routed.fires.map((f) => f.fire.kind), [], routed.reason);
       assert.match(routed.reason, /record for people/);
     });
   }
 
-  test('a person\'s comment on the same PR still reaches its owner and subscriber, so the check above is not empty', () => {
+  test('a person\'s comment on the same PR still reaches its owner, and nobody for its subscribe line, so the check above is not empty', () => {
     const routed = routeEvent({ event: 'issue_comment', payload: { action: 'created', issue: pr, comment: { id: 73, html_url: 'x', user: member, author_association: 'OWNER', body: 'A remark.' }, repository: { full_name: FACTORY, default_branch: 'main' }, sender: member }, owners: ['acme'], appId: APP_ID });
-    assert.deepEqual(routed.fires.map((f) => [f.fire.kind, (f.fire as { session?: string }).session]), [['message', SPEC], ['message', WATCHER]]);
+    assert.deepEqual(routed.fires.map((f) => [f.fire.kind, (f.fire as { session?: string }).session]), [['message', SPEC]]);
   });
 });
 

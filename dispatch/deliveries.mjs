@@ -11,9 +11,8 @@
  * head branch and the PR body is relinked to it, unless the takeover's PR
  * has closed since. A ticket's spec work (`spec`) has its fallback written
  * into the ticket's body as its owner link ({@link nameSpecSession}). No
- * fallback reads or leaves a dispatch marker. With no fallback it
- * drops the refusing subscriber's line; an issue's owner keeps its link,
- * and the refusal is logged at info. A session's
+ * fallback reads or leaves a dispatch marker. With no fallback an
+ * issue's owner keeps its link, and the refusal is logged at info. A session's
  * own push, or a branch owner's own post, is skipped.
  *
  * A PR's owner is found one way wherever a delivery looks for it
@@ -39,7 +38,7 @@
 import { instruction } from './prompts.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
 import { commitSession } from './branch-run.mjs';
-import { markOwnerUnknown, ownerUnknownSince, relayedBody, relinkSession, sameSession, sessionId, sessionNamedIn, unsubscribe } from './webhook/subscribe.mjs';
+import { markOwnerUnknown, ownerUnknownSince, relayedBody, relinkSession, sameSession, sessionId, sessionNamedIn } from './webhook/subscribe.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
@@ -472,7 +471,6 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   on?: number[],
  *   closing?: boolean,
  *   standing?: boolean,
- *   dropFrom?: number[],
  *   commit?: string | undefined,
  *   owns?: number[],
  *   strict?: boolean,
@@ -496,8 +494,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   issue the message is about, left out of the standing. `closing`: a close
  *   or a change deployed. `standing`: the message is about a close, a merge
  *   or a deploy, where the session may sign off, so it ends with the
- *   standing line; by default where it is `closing`. `dropFrom`: those of `on` the session subscribes
- *   to, which a refusal with no fallback drops it from. `commit`: the push
+ *   standing line; by default where it is `closing`. `commit`: the push
  *   the message is of, not told to the session that wrote it. `owns`: the
  *   PRs the session is told of as their owner. Should it answer archived,
  *   the live session on each one's head branch is sent the message instead
@@ -514,7 +511,6 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   sessionUrl: string | null,
  *   error: string | null,
  *   fallback: { outcome: LaunchOutcome | 'forwarded' | 'skipped', sessionUrl: string | null } | null,
- *   dropped: boolean | null,
  *   skipped: string | null,
  *   relinked: boolean | null,
  *   capped?: true,
@@ -527,9 +523,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   launched (dispatched,
  *   unconfirmed, failed). `relinked`: whether a takeover's session was
  *   written into the PR body's link, null where none was tried; false
- *   fails the turn, since the body still names the archived owner. `dropped`: whether a refusal with no
- *   fallback dropped the session from what it subscribes to, null when none
- *   was tried. `skipped`: why nobody was sent to. `error`: why the send
+ *   fails the turn, since the body still names the archived owner. `skipped`: why nobody was sent to. `error`: why the send
  *   failed, or why no owner could be found. `capped`: the send did not go,
  *   since the session's count about a subject of the message is at the
  *   ceiling, or a refusal's hand-off to a live session did not go for the
@@ -901,32 +895,6 @@ export const deliveries = (deps) => {
   };
 
   /**
-   * Drop a subscriber that refused from the body of what it subscribed to:
-   * it is gone, and each later event its line names would be one more
-   * refused send. Only its `governor:subscribe` line goes. An owner's link
-   * stays, an issue's as a PR's: a ticket keeps the link of the last session that owned it,
-   * and its spec work starts a replacement that writes its own. A
-   * write that fails is logged.
-   *
-   * @param {number} on
-   * @param {string} session
-   * @returns {Promise<boolean>} Whether a line was dropped.
-   */
-  const drop = async (on, session) => {
-    try {
-      const github = await deps.reader();
-      const { body } = await github.issue(on);
-      const after = unsubscribe(body, session);
-      if (after !== body) await github.updateIssue(on, { body: after });
-      deps.log('dispatch-unsubscribe', { on, session, dropped: after !== body });
-      return after !== body;
-    } catch (error) {
-      deps.log('dispatch-unsubscribe', { on, session, dropped: false, error: messageOf(error) });
-      return false;
-    }
-  };
-
-  /**
    * Point the PR body's session link at the session a takeover started, so
    * the receiver messages it for every later remark: the body's link is the
    * one record of a PR's session. A launch that printed no link, or a
@@ -977,17 +945,17 @@ export const deliveries = (deps) => {
    * @param {string} session
    * @param {string} text
    * @param {import('./webhook/fire.mjs').Fallback | undefined} withFallback
-   * @param {{ source: MessageSource, kind: string, subjects: number[], run: import('./repo-config.mjs').Run, takeover: boolean, spec: boolean, on: number[], closing: boolean, standing: boolean, dropFrom: number[], owns: number[], strict: boolean, commit: string | undefined }} how
+   * @param {{ source: MessageSource, kind: string, subjects: number[], run: import('./repo-config.mjs').Run, takeover: boolean, spec: boolean, on: number[], closing: boolean, standing: boolean, owns: number[], strict: boolean, commit: string | undefined }} how
    * @returns {Promise<Omit<Delivery, 'skipped'> & { answered: boolean }>}
    */
-  const toSession = async (session, text, withFallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, dropFrom, owns, strict, commit }) => {
+  const toSession = async (session, text, withFallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns, strict, commit }) => {
     /** @type {About} */
     const about = { exclude: on, closing, standing, source, kind, subjects };
     const until = deps.now() + DELIVER_LAUNCHES * (deps.launchTimeoutMs ?? Infinity);
     const sent = await send(session, text, about, until);
-    // Held at the ceiling: no refusal, so nothing starts and nobody is
-    // dropped, and its own line has said so.
-    if (sent.capped) return { ok: false, answered: false, refused: false, sessionUrl: null, error: sent.error, fallback: null, dropped: null, relinked: null, capped: true };
+    // Held at the ceiling: no refusal, so nothing starts, and its own line
+    // has said so.
+    if (sent.capped) return { ok: false, answered: false, refused: false, sessionUrl: null, error: sent.error, fallback: null, relinked: null, capped: true };
     const { ok, sessionUrl, error, answered } = sent;
     const refused = refusedBy(sent);
     // A refusal is an archived session, never a fault: it pages nobody.
@@ -1107,24 +1075,16 @@ export const deliveries = (deps) => {
       }
       deps.log('dispatch-message-fallback', { session, issue: issue ?? null, sessionName, branch: branch === '' ? null : branch, ...fallback, relinked: named, ...(reason === null ? {} : { [fallback?.outcome === 'failed' ? 'error' : 'reason']: reason }) });
     }
-    // A refusal with none: a subscriber gone. Its line goes; the turn is not
-    // a failure, since nothing was owed to a session that is not there.
-    /** @type {boolean | null} */
-    let dropped = null;
-    if (refused && !withFallback && dropFrom.length > 0) {
-      dropped = false;
-      for (const from of dropFrom) dropped = (await drop(from, session)) || dropped;
-    }
     // Handed to a live session the ceiling held: no fault, and nothing started beside it.
-    return { ok, answered, refused, sessionUrl, error, fallback, dropped, relinked, ...(held ? { capped: /** @type {const} */ (true) } : {}) };
+    return { ok, answered, refused, sessionUrl, error, fallback, relinked, ...(held ? { capped: /** @type {const} */ (true) } : {}) };
   };
 
   /** @type {Deliveries['deliver']} */
-  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, spec = false, on = [], closing = false, standing = closing, dropFrom = [], commit, owns = [], strict = false }) => {
+  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, spec = false, on = [], closing = false, standing = closing, commit, owns = [], strict = false }) => {
     // Before anything is read or sent: a message with no source is refused.
     relayLabel(source);
     /** @type {Delivery} */
-    const nobody = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
+    const nobody = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null };
     /** @type {string} */
     let session;
     /** The PRs the session is told of as their owner. */
@@ -1164,7 +1124,7 @@ export const deliveries = (deps) => {
     }
     // What the message is about, each subject the ceiling counts it against.
     const subjects = [...on, ...owning];
-    const told = await toSession(session, text, fallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, dropFrom, owns: owning, strict, commit });
+    const told = await toSession(session, text, fallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns: owning, strict, commit });
     if (told.ok && toName !== null) await nameOwner(toName, session);
     return { ...told, skipped: null };
   };

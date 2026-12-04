@@ -198,6 +198,19 @@ describe('readConfig', () => {
     assert.deepEqual(read.config.prompts, { signOff: 'End with `Signing off.`', deployGreen: 'Check {target} for PR #{pr}.' });
   });
 
+  // Subscribe lines went, and with them the CI and deploy notice this key
+  // worded. A file that still sets it stays valid, and governor reads none of it.
+  test('prompts: subscribeMessages.prompt still passes the check, as text or a file, and governor reads none of it', async () => {
+    for (const prompt of ['Act on what is yours.', { file: 'gone.md' }, 'Names {pr}.']) {
+      const read = readConfig(askme({ subscribeMessages: { prompt } }));
+      assert.ok(read.ok, JSON.stringify(read));
+      assert.deepEqual(read.config.prompts, {}, JSON.stringify(prompt));
+      const resolved = await resolveFiles(read.config, async () => null);
+      assert.ok(resolved.ok, `a missing file it names is not read: ${JSON.stringify(resolved)}`);
+    }
+    assert.ok(!readConfig(askme({ subscribeMessages: { prompts: { a: 'b' } } })).ok, 'only the one key stays');
+  });
+
   test('prompts: a prompt may be the text or a file in the repo, by its path from the root', () => {
     const read = readConfig(askme({ signOff: { prompt: { file: '.github/sign-off.md' } } }));
     assert.ok(read.ok, JSON.stringify(read));
@@ -303,7 +316,6 @@ describe('one section per feature, in .github/governor.json', () => {
       pickup: 'pickup.prompt',
       signOff: 'signOff.prompt',
       redScheduledRun: 'redScheduledRun.prompt',
-      subscribed: 'subscribeMessages.prompt',
       conflicts: 'conflicts.prompt',
       unblockedReady: 'unblocked.prompts.ready',
       unblockedSpec: 'unblocked.prompts.spec',

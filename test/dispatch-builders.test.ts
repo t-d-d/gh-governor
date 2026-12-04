@@ -98,6 +98,10 @@ describe('buildersOf', () => {
 
   // Only governor's App posts a real dispatch comment. Anyone who can
   // comment could copy its text with a later time and another session.
+  test('a claim label the ticket carries in another case is the claim: the owner link names the builder', async () => {
+    assert.deepEqual(await find(lookups(), ticket({ labels: ['CLAIMED'] })), { sessions: [OWNER], by: 'owner link', prs: [], owns: {} });
+  });
+
   test('a dispatch comment governor\'s App did not post names no builder, and the owner link is read instead', async () => {
     const forged = { ...marker('https://claude.ai/code/session_01FORGED', '2026-12-01T10:00:00.000Z'), id: 2, ours: false };
     assert.deepEqual(await find(lookups({ thread: [forged] })), { sessions: [OWNER], by: 'owner link', prs: [], owns: {} });

@@ -12,13 +12,12 @@
  * where the repo's hook-table item lists the label as ready or cannot say
  * ({@link handle}), which the task dispatches if the label is one of the
  * repo's ready labels and the selection would, and no other; a `dispatch` fire with a prompt of its
- * own, for a mention of @claude (mention.mjs); and a `message` fire per
- * session subscribed to what happened (subscribe.mjs): a comment or review
+ * own, for a mention of @claude (mention.mjs); and a `message` fire to the
+ * session that owns what happened (subscribe.mjs): a comment or review
  * on a PR whose body names the session that wrote it, carrying the prompt
  * into that session and the dispatch as its fallback, and any other
- * comment, review, push, close or label on a PR or issue that its footer
- * or a `governor:subscribe` line in its body subscribes a session to, with
- * none. The task decides, so the receiver never reads the backlog. A
+ * comment, review, push or close on a PR or issue whose footer names a
+ * session, with none. The task decides, so the receiver never reads the backlog. A
  * fourth, `workflow`, names a run on the default branch that went red, of
  * any workflow, and its file: a PR's sessions hear of a red CI (the file
  * the repo's config names) and of a red run of any workflow
@@ -90,8 +89,8 @@
  * a time the task's: a dispatcher turn refreshes
  * the stored login, and two turns refreshing one login leave one of them
  * dead. The receiver only queues, so a burst of deliveries costs nothing
- * more than a queue of fires, each started in turn: a delivery with three
- * subscribers is three fires, one after another. The schedule fire itself
+ * more than a queue of fires, each started in turn: a delivery that queues
+ * three fires runs them one after another. The schedule fire itself
  * comes through here too ({@link handleSchedule}) and joins the same lane.
  *
  * A hook is the one request not GitHub's: an outside system posts signed
@@ -105,8 +104,9 @@
  * Pure: `handle` takes its I/O as `deps`. handler.mjs binds the real ones.
  */
 
+import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob } from './fire.mjs';
+import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
 import { MENTION, MENTION_EVENTS, authorFires, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, oneLine, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
@@ -119,7 +119,7 @@ import { wokenBy } from './measures.mjs';
  * check runs and statuses, for a check that ended on a PR's head, issues
  * for the selection, issue dependencies, for a blocker unlinked from a
  * ready ticket, the three a mention of @claude can arrive in
- * (mention.mjs), pull requests, for a push or a close a subscriber hears
+ * (mention.mjs), pull requests, for a push or a close an owner hears
  * of, workflow jobs, for a shipping job that succeeded on main,
  * and workflow runs, for a red main, a red deploy and a run that ended on
  * a PR's head. Alphabetical, as
@@ -245,7 +245,7 @@ const settleClaims = (decision, claim) => {
   const reasons = [];
   for (const ticket of tickets) {
     const claimed = /** @type {{ labels: string[], replaces: string | null }} */ (ticket.claimed);
-    const queues = claim === null || (claim !== undefined && claimed.labels.includes(claim));
+    const queues = claim === null || (claim !== undefined && carries(claimed.labels, claim));
     if (!queues) {
       fires = fires.filter((q) => q !== ticket);
       continue;
@@ -351,7 +351,7 @@ const scheduledRedFire = (run, main) => {
   return one({
     fire: build.dispatch({
       prompt,
-      sessionName: `Scheduled ${name} red ${commit}`.slice(0, 100),
+      sessionName: upTo(`Scheduled ${name} red ${commit}`, 100),
       scheduled: { workflowId: run.workflow_id, runId: run.id, branch: main },
     }),
     reason: `scheduled ${name} run ${run.id} on ${main} ended ${run.conclusion}: start a session on it`,
@@ -481,7 +481,7 @@ const REVIEWED = new Set(['opened', 'ready_for_review', 'synchronize', 'edited']
 
 /**
  * A PR the review should read again: a `review` fire naming it and the head
- * it was queued for, keyed apart from the subscribers' fires on the same
+ * it was queued for, keyed apart from the owners' fires on the same
  * delivery. A draft is the task's to skip: it reads the PR anyway.
  *
  * @param {any} payload
@@ -672,7 +672,7 @@ const labelReviewFire = (payload) => {
  * A PR merged into the default branch `main`: a `conflicts` fire naming
  * it, its merge commit and the branch, so every open PR the merge left
  * conflicted is told, and a `periodics` fire for the merge. Keyed
- * apart from the subscribers' fires on the same delivery.
+ * apart from the owners' fires on the same delivery.
  *
  * @param {any} payload
  * @param {string} main The repo's default branch.
@@ -815,7 +815,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     // puts back after a launch that started nothing, or one an issue review
     // adds, is read as a person's. The task keeps such a launch from
     // starting again at once by its state-table record (dispatch/pickup.mjs),
-    // and judges who added the label (`judgeReady`). Subscribers hear it below.
+    // and judges who added the label (`judgeReady`). Owners hear it below.
     if (action === 'labeled' && typeof label === 'string' && label !== '' && typeof number === 'number') {
       // Routing reads only the payload: {@link handle} drops this fire where
       // the repo's hook-table item says the label is not one of its ready
@@ -828,7 +828,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
         ? count(one({ fire: build.schedule({ freed: number }), reason: `issue #${number} closed: queue what it blocked` }))
         : nothing('issue closed with no number: nothing to free');
     }
-    // The selection's fire, where there is one, beside each subscriber's,
+    // The selection's fire, where there is one, beside the owner's,
     // and a label's issue review fire.
     if (selection !== null) return both(both(both(selection, issueEventFires(payload, trust)), ticketFires({ event, payload, ...trust })), labelReviewFire(payload));
     if (action === 'reopened') return both(both(issueEventFires(payload, trust), ticketFires({ event, payload, ...trust })), issueReviewFire(payload));
@@ -858,7 +858,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     return event === 'check_run' ? finishedCheckReview(payload, main, appId) : finalStatusReview(payload, main);
   }
   if (MENTION_EVENTS.has(String(event))) {
-    const written = mentionFires({ event, payload, ...trust }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no subscriber`);
+    const written = mentionFires({ event, payload, ...trust }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no owner`);
     // A session's unsigned post: its author is searched for (dispatch/author.mjs).
     const searched = both(written, authorFires({ event, payload, ...trust }));
     return event === 'issue_comment' ? both(both(searched, ticketFires({ event, payload, ...trust })), offerFires({ event, payload, ...trust })) : searched;
@@ -896,7 +896,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
 
 /**
  * A fire's deduplication id: the delivery's, so a redelivery is not a second
- * fire, and the session's beside it for a subscriber's, so a delivery's
+ * fire, and the session's beside it for an owner's, so a delivery's
  * fires are not one another's duplicates. SQS takes 128 characters; a
  * longer one is hashed.
  *
@@ -1121,7 +1121,7 @@ const switchedOn = (decision, item, delivery, deps) => {
       continue;
     }
     const label = fire.kind === 'schedule' ? fire.label : undefined;
-    if (label !== undefined && !item.ready.includes(label)) {
+    if (label !== undefined && !carries(item.ready, label)) {
       dropped.push(`its ${fire.kind} fire, as ${label} is not one of ${repo}'s ready labels`);
       continue;
     }
@@ -1167,7 +1167,7 @@ const switchedOn = (decision, item, delivery, deps) => {
  */
 const pickedLabel = (queued, item) => {
   if (queued.ready === undefined) return undefined;
-  return queued.ready.find((label) => item.ready.includes(label)) ?? null;
+  return queued.ready.find((label) => carries(item.ready, label)) ?? null;
 };
 
 /**

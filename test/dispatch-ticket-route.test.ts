@@ -106,6 +106,12 @@ describe('the receiver: a claimed ticket\'s comment, close and reopen queue a ti
     assert.deepEqual(parseFire(ticket), ticket);
   });
 
+  test('a claim label the ticket carries in another case is the claim: the ticket fire is queued', async () => {
+    const { fires } = await handled('issue_comment', commented([CLAIM.toUpperCase(), 'mode: afk']), item(CLAIM));
+    assert.deepEqual(ofKind(fires, 'message'), []);
+    assert.deepEqual(ofKind(fires, 'ticket').map((f) => f.issue), [7]);
+  });
+
   test('a comment on a ticket the item says is unclaimed: the spec owner\'s message as before, and no ticket fire', async () => {
     const { fires } = await handled('issue_comment', commented(['mode: afk']), item(CLAIM));
     assert.deepEqual(ofKind(fires, 'ticket'), []);
