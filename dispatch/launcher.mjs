@@ -120,7 +120,7 @@ export const routineLaunch = (deps) => async (begin, connectors) => {
 
 /**
  * A call under the launch budget, cut to what is left before `until`, as
- * dispatch/turn.mjs's `budgetedBy` builds it. `onOver` runs when the
+ * dispatch/turn.mjs's `clocked` builds it over the turn's clock. `onOver` runs when the
  * budget refuses a call it started.
  *
  * @typedef {<T>(begin: () => Promise<T>, name: string, until?: number, onOver?: () => void) => Promise<T>} Budgeted

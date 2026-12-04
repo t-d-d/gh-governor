@@ -29,8 +29,8 @@ import { shippingJob } from './webhook/fire.mjs';
  * The pauses before each re-read of a runs list that lacks the run being
  * planned. The list has lagged a run's end by three minutes (Deploy run
  * 36701093155), so the re-reads span more than that; a workflow turn waits
- * them out at most once (dispatch/coverage.mjs), and its send window (dispatch/turn.mjs
- * WORKFLOW_SEND_WINDOW_MS) leaves a minute after them to plan.
+ * them out at most once (dispatch/coverage.mjs), and the turn's clock
+ * (dispatch/clock.mjs) still lets a delivery start a minute after them.
  */
 export const STALE_RUNS_PAUSES_MS = [10_000, 30_000, 60_000, 90_000];
 

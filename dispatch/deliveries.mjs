@@ -375,7 +375,7 @@ export const readSend = (sent) => {
   return {
     /** @type {true | undefined} Set only on a send the ceiling held. */
     capped: undefined,
-    /** Set only on a send the turn stopped for time (`limitedSend`, dispatch/turn.mjs). */
+    /** Set only on a send the turn stopped for time (`clocked`, dispatch/turn.mjs). */
     stopped: sent.stopped,
     ok,
     answered: answer !== null,
