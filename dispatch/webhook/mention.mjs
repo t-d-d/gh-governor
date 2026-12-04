@@ -760,15 +760,21 @@ const bodyEditPrompt = ({ issue, sender }) => `The body of ${refLine(issue)} was
 
 /**
  * Whether an `issues` delivery is a body edit that reaches a ticket's
- * roles: the body changed, and not by a bot. A bot's body edit is governor's
- * own (a spec session's link written, a wait line rewritten), and the
- * delivery carries no App id to tell another bot's from it.
+ * roles: the old body (`changes.body.from`) is a string that differs from
+ * the new one, and a bot did not make the edit. A bot's body edit is
+ * governor's own (a spec session's link written, a wait line rewritten),
+ * and the delivery carries no App id to tell another bot's from it. GitHub
+ * has sent a title change with `changes.body` present and no string
+ * `from`: governor cannot read that old body, so it is no body edit, and
+ * an empty old body would read as a person's.
  *
  * @param {any} payload
  */
-const bodyEdited = (payload) => payload?.action === 'edited'
-  && payload?.changes?.body !== undefined
-  && payload?.sender?.type !== 'Bot';
+const bodyEdited = (payload) => {
+  if (payload?.action !== 'edited' || payload?.sender?.type === 'Bot') return false;
+  const from = payload?.changes?.body?.from;
+  return typeof from === 'string' && from !== String(payload?.issue?.body ?? '');
+};
 
 /** How many unchanged words before a body edit's first changed word its words start with. */
 const EDIT_LEAD = 8;
@@ -819,7 +825,8 @@ export const editedOf = (payload) => {
  * it moved nothing: the new body, read through `relayedBody` under
  * `bodies`, names a session, and the old body (`changes.body.from`), read
  * the same way, names another session (`owned`, with it as `from`), is a
- * session's unsigned post (`unsigned`), or is a person's (`person`). The
+ * session's unsigned post (`unsigned`), or is a person's (`person`). An old
+ * body that is not a string moves nothing: it cannot be read. The
  * task decides by the repo's file what it means (dispatch/take.mjs).
  *
  * @param {any} payload
@@ -834,7 +841,9 @@ const movedLink = (payload, bodies, appId) => {
   const to = sessionNamedIn(now);
   if (to === null) return undefined;
   const from = payload?.changes?.body?.from;
-  const old = relayedBody({ body: typeof from === 'string' ? from : '', ...author }, bodies);
+  // An old body governor cannot read cannot show that the link moved.
+  if (typeof from !== 'string') return undefined;
+  const old = relayedBody({ body: from, ...author }, bodies);
   const was = sessionNamedIn(old);
   if (was !== null) return sameSession(was, to) ? undefined : { old: 'owned', from: was };
   return { old: unsignedSessionBody(old) ? 'unsigned' : 'person' };
