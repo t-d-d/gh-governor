@@ -1,13 +1,12 @@
 /**
- * Who a PR or an issue body says hears of it.
+ * The grammar of a body or a remark: which session it names, which signed
+ * it, whether a session wrote it, and whether it mentions @claude.
+ * {@link readPost} reads all of it from one parse of the quotes. Who owns
+ * and who hears a PR or an issue is owner.mjs's, which reads bodies here.
  *
  * A PR or an issue a session wrote ends in the Claude Code footer and that
  * session's link, or in the link alone where the GitHub tool stripped the
- * footer: its owner, told of every event but labels, and on an issue but
- * deploys, as the standing line counts it. A label carries no text, so
- * nothing names the session that set it, and a filer that labels its own
- * issue would be told of it. An owner link stays when its session refuses,
- * an issue's as a PR's. Nobody else hears of a PR or an issue.
+ * footer: the session it names, its owner.
  *
  * A body written before governor stopped reading them may still carry a
  * subscribe line:
@@ -18,30 +17,28 @@
  * below the footer never reads as the owner's link.
  *
  * A session's post ends in the footer. Where the session signed it, with its
- * link under the footer or alone on the line above it ({@link postedBy}), the
- * owner is never messaged with what it wrote itself. Claude Code adds
- * no link to a comment, so a session signs only when told to (`SIGN_POSTS`,
- * fire.mjs). A post with the footer and no link is some session's, and
- * reaches the owner, told it may be its own (mention.mjs).
+ * link under the footer or alone on the line above it ({@link readPost}'s
+ * `signer`), the owner is never messaged with what it wrote itself. Claude
+ * Code adds no link to a comment, so a session signs only when told to
+ * (`SIGN_POSTS`, fire.mjs). A post with the footer and no link is some
+ * session's, and reaches the owner, told it may be its own (mention.mjs).
  *
  * Pure, importing only the fire's vocabulary (fire.mjs) and the copied
  * markdown parser (vendor/commonmark.cjs): the receiver
- * (mention.mjs, route.mjs) and the task (dispatch/deliveries.mjs,
- * dispatch/workflow.mjs, and the standing search in
- * scripts/lib/github-app.mjs; the image copies both files) read bodies with it.
+ * (mention.mjs, owner.mjs) and the task (dispatch/deliveries.mjs,
+ * dispatch/take.mjs, and the standing search in
+ * scripts/lib/github-app.mjs; the image copies these files) read bodies with it.
  */
 
 import { SESSION_LINK as LINK, lets } from './fire.mjs';
 import commonmark from './vendor/commonmark.cjs';
-
-/** @typedef {import('./fire.mjs').SubscriptionEvent} SubscriptionEvent */
 
 /**
  * The body of an issue or PR as governor reads sessions from it to route
  * text into them: the body, where `relay`, the repo's `trust.relay`, lets
  * its author in; else the empty body, which names no session. The one
  * gate between a body and the readers below
- * ({@link sessionNamedIn}, {@link subscribersFor})
+ * ({@link sessionNamedIn}, {@link readPost}), which owner.mjs applies
  * wherever governor routes by them: anyone can open an issue on a public
  * repo, and session links are public on every PR a session wrote, so a
  * stranger's body that names a session would otherwise route owners'
@@ -213,42 +210,20 @@ const quotedSpans = (text) => {
   });
 };
 
-/** How many bodies {@link spansOf} keeps: a remark and the PR or issue it is on, and a few to spare. */
-const KEPT_READS = 4;
-
-/**
- * The bodies read last and their quoted spans, the latest last. The
- * receiver reads a remark and the body of the PR it is on in turn, many
- * times each, so each is parsed once, not once per reader.
- *
- * @type {Map<string, Array<[number, number]>>}
- */
-const lastReads = new Map();
-
-/** {@link quotedSpans}, for a body read lately without a second parse. @param {string} text */
-const spansOf = (text) => {
-  let spans = lastReads.get(text);
-  if (spans === undefined) {
-    spans = quotedSpans(text);
-    if (lastReads.size >= KEPT_READS) lastReads.delete(lastReads.keys().next().value ?? '');
-  }
-  lastReads.delete(text);
-  lastReads.set(text, spans);
-  return spans;
-};
-
 /**
  * `text` with every quoted line replaced by `fill`, character for
  * character, so an index into the result is one into `text`. A line ending
- * is kept.
+ * is kept. `spans`: the quoted spans of `text`, where the caller parsed it
+ * already.
  *
  * @param {string} text
  * @param {string} fill
+ * @param {Array<[number, number]>} [spans]
  */
-const fillQuotes = (text, fill) => {
+const fillQuotes = (text, fill, spans = quotedSpans(text)) => {
   let out = '';
   let at = 0;
-  for (const [start, end] of spansOf(text)) {
+  for (const [start, end] of spans) {
     out += text.slice(at, start) + fill.repeat(end - start);
     at = end;
   }
@@ -266,8 +241,9 @@ export const withoutQuotes = (text) => fillQuotes(text, ' ');
  * link a member cites above a quote is not alone on the last line.
  *
  * @param {string} text
+ * @param {Array<[number, number]>} [spans] the quoted spans of `text`, where the caller parsed it already
  */
-const ownerText = (text) => withoutLines(fillQuotes(text, '>'));
+const ownerText = (text, spans = quotedSpans(text)) => withoutLines(fillQuotes(text, '>', spans));
 
 /** The GitHub tool's footer, naming no session, with nothing after it. */
 const TRAILING_TOOL_FOOTER = /_Generated by \[Claude Code\]\(https:\/\/claude\.ai\/code\)_\s*$/;
@@ -508,7 +484,7 @@ export const relinkSession = (body, sessionUrl) => {
  * (dispatch/take.mjs). With `footer`, a Claude Code footer left signing
  * nothing goes too, with the rules above it: a person's issue the editor
  * signed would otherwise read as a session's unsigned post
- * ({@link unsignedSessionBody}), which any session may take. Throws for a
+ * ({@link readPost}'s `unsignedBody`), which any session may take. Throws for a
  * body {@link pastReadingBound}.
  *
  * @param {unknown} body
@@ -540,18 +516,13 @@ const unlinkOwner = (body) => {
 };
 
 /**
- * Whether `body`, an issue's, is a session's unsigned post: its last line
- * with text on it, past any rule, outside any quote and subscribe line, is
- * the Claude Code footer, and it names no session ({@link sessionNamedIn}). A session
- * filed it without signing it, so the issue has no owner. A body with no
- * footer and no session is a person's, and the person owns it.
+ * Whether `masked`, a body as an owner link is read from it
+ * ({@link ownerText}), ends in a Claude Code footer line: its last line
+ * with text on it, past any rule, outside any quote and subscribe line.
  *
- * @param {unknown} body
- * @returns {boolean}
+ * @param {string} masked
  */
-export const unsignedSessionBody = (body) => {
-  const masked = ownerText(String(body ?? ''));
-  if (ownerLink(masked) !== undefined) return false;
+const endsInFooter = (masked) => {
   const last = masked.split('\n').map((line) => line.trim()).filter((line) => !RULE_OR_BLANK.test(line)).at(-1) ?? '';
   return FOOTER_LINE.test(last);
 };
@@ -567,7 +538,7 @@ const RULE_OR_BLANK = /^[\s*_-]*$/;
  * @returns {string}
  */
 const withoutUnsignedFooter = (text) => {
-  if (!unsignedSessionBody(text)) return text;
+  if (!readPost(text).unsignedBody) return text;
   const lines = ownerText(text).split('\n');
   let last = lines.length - 1;
   while (last > 0 && RULE_OR_BLANK.test((lines[last] ?? '').trim())) last -= 1;
@@ -584,78 +555,91 @@ const withoutUnsignedFooter = (text) => {
 const FOOTER_LINE = /^(?:🤖\s*)?_?Generated (?:by|with) \[Claude Code\]\([^)\s]*\)_?$/u;
 
 /**
- * Whether a session posted `body`: the footer, a session link under the
- * Claude Code attribution, or a post {@link postedBy} reads as signed.
+ * The session that signed `masked`, a post as an owner link is read from it
+ * ({@link ownerText}), or null: its URL under the last Claude Code footer,
+ * or its signature line, read as a body's is ({@link signatureLink}), on a
+ * post that carries a footer line in either shape. The posting tool strips
+ * a footer it finds and appends its own, so a session signs just above it.
+ * A post with no footer is a person's, though a session link ends it: a
+ * person pasting a session's link is still heard by that session. A
+ * session cited in the text, or a post quoted in a reply, is not the
+ * poster.
  *
- * @param {unknown} body
- */
-export const isSessionPost = (body) => footed(String(body ?? '')) || postedBy(body) !== null;
-
-/**
- * Whether `text` carries the footer, or a session link under the Claude
- * Code attribution.
- *
- * @param {string} text
- */
-const footed = (text) => text.includes(SESSION_FOOTER) || footerLink(withoutToolFooters(withoutLines(text))) !== undefined;
-
-/**
- * The session that posted `body`, or null: its URL under the last Claude
- * Code footer, or its signature line, read as a body's is
- * ({@link signatureLink}), on a post that carries a footer line in either
- * shape. The posting tool strips a footer it finds and appends its own, so
- * a session signs just above it. A post with no footer is a person's,
- * though a session link ends it: a person pasting a session's link is
- * still heard by that session. A session cited in the text, or a post
- * quoted in a reply, is not the poster.
- *
- * @param {unknown} body
+ * @param {string} masked
  * @returns {string | null}
  */
-export const postedBy = (body) => {
-  const text = ownerText(String(body ?? ''));
-  const under = footerLink(text);
+const signerOf = (masked) => {
+  const under = footerLink(masked);
   if (under) return under.link;
-  if (!lineSpans(text).some(([start, end]) => FOOTER_LINE.test(text.slice(start, end).trim()))) return null;
-  return signatureLink(text)?.link ?? null;
+  if (!lineSpans(masked).some(([start, end]) => FOOTER_LINE.test(masked.slice(start, end).trim()))) return null;
+  return signatureLink(masked)?.link ?? null;
 };
 
-/**
- * Whether a session posted `body` and did not sign it: the footer outside
- * any quote, and no {@link postedBy}. A person's reply quoting a session's
- * post is the person's.
- *
- * @param {unknown} body
- */
-export const unsignedPost = (body) => withoutLines(withoutQuotes(String(body ?? ''))).includes(SESSION_FOOTER) && postedBy(body) === null;
+/** An @claude mention, not part of an address, a longer name or a path. */
+const MENTION_RE = /(?<![A-Za-z0-9@.-])@claude(?![\w-]|\.\w|\/)/i;
+
+/** Code GitHub links nothing in: a fence (to the end, unclosed), a span (within its paragraph). */
+const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\n[ \t\r]*\n)[\s\S])+?\2/g;
 
 /**
- * Whether a session posted `body` itself: {@link isSessionPost} read
- * outside any quote. A person's reply quoting a session's post is the
- * person's.
+ * @typedef {{
+ *   owner: string | null,
+ *   signer: string | null,
+ *   session: boolean,
+ *   unsigned: boolean,
+ *   unsignedBody: boolean,
+ *   mentions: boolean,
+ * }} Post
+ * What one read of a body or a remark says.
+ * `owner`: the session the body names ({@link sessionNamedIn}): on a PR or
+ *   an issue, its owner, where the body's author is let in
+ *   (owner.mjs reads it so).
+ * `signer`: the session that signed it as a post, or null ({@link signerOf}).
+ * `session`: a session posted it itself, read outside any quote: the
+ *   footer, a session link under the Claude Code attribution, or a
+ *   `signer`. A person's reply quoting a session's post is the person's.
+ * `unsigned`: a session posted it and did not sign it: the footer outside
+ *   any quote, and no `signer`.
+ * `unsignedBody`: as an issue's body, a session's unsigned post: its last
+ *   line with text on it, past any rule, outside any quote and subscribe
+ *   line, is the Claude Code footer, and it names no `owner`. A session
+ *   filed it without signing it, so the issue has no owner. A body with no
+ *   footer and no session is a person's, and the person owns it.
+ * `mentions`: it mentions @claude itself, outside code and outside any
+ *   quote. A reply quoting a post that named @claude does not repeat it.
+ *   Quotes go first: GitHub closes a fence where its quote ends, and a
+ *   code span blanked at the start of a line would leave a `>` that reads
+ *   as one.
+ */
+
+/**
+ * Everything governor reads off a body or a remark, from one parse of its
+ * quotes. Each of the receiver's fire functions reads a remark and the body
+ * it is on once, and passes the reads on.
  *
  * @param {unknown} body
+ * @returns {Post}
  */
-export const ownSessionPost = (body) => footed(withoutQuotes(String(body ?? ''))) || postedBy(body) !== null;
+export const readPost = (body) => {
+  const text = String(body ?? '');
+  const spans = quotedSpans(text);
+  const masked = ownerText(text, spans);
+  const unquoted = fillQuotes(text, ' ', spans);
+  const owner = ownerLink(masked)?.link ?? null;
+  const signer = signerOf(masked);
+  const footer = withoutLines(unquoted).includes(SESSION_FOOTER);
+  return {
+    owner,
+    signer,
+    session: footer || footerLink(withoutToolFooters(withoutLines(unquoted))) !== undefined || signer !== null,
+    unsigned: footer && signer === null,
+    unsignedBody: owner === null && endsInFooter(masked),
+    mentions: MENTION_RE.test(unquoted.replace(CODE_RE, ' ')),
+  };
+};
 
 /** A session's id, off its claude.ai/code URL or as given. @param {string} session */
 export const sessionId = (session) => session.slice(session.lastIndexOf('/') + 1);
 
 /** Whether two names (URL or id) are one session. @param {string} a @param {string} b */
 export const sameSession = (a, b) => sessionId(a) === sessionId(b);
-
-/**
- * Who hears of `event` on the PR or issue whose body is `body`: the owner
- * its footer names, unless the event is `labels`, or `deploys` on an issue
- * (`issue`). A subscribe line names nobody.
- *
- * @param {unknown} body
- * @param {SubscriptionEvent} event
- * @param {{ issue?: boolean }} [on] `issue`: the body is an issue's, not a PR's.
- * @returns {Array<{ session: string, owner: true }>}
- */
-export const subscribersFor = (body, event, { issue = false } = {}) => {
-  const named = sessionNamedIn(body);
-  if (named === null || event === 'labels' || (issue && event === 'deploys')) return [];
-  return [{ session: named, owner: true }];
-};

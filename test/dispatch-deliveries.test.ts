@@ -14,7 +14,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DELIVER_LAUNCHES, DISPATCHER_LABEL, QUOTE_NOTE, TAKEOVER_HOLD_MS, GITHUB_SOURCE, deliveries, fromDispatcher, hookLabel, hookSource, standingLine } from '../dispatch/deliveries.mjs';
-import { markOwnerUnknown, sessionNamedIn, subscribersFor } from '../dispatch/webhook/subscribe.mjs';
+import { markOwnerUnknown, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
+import { hears } from '../dispatch/webhook/owner.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { RELAY, dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
@@ -886,7 +887,7 @@ describe('deliver — a session that refuses with no fallback', () => {
     assert.deepEqual(f.launches, []);
     assert.deepEqual(f.issueEdits, [], 'the body is left as it is');
     assert.equal(told.refused, true);
-    assert.deepEqual(subscribersFor(filed, 'close', { issue: true }), [{ session: FILER, owner: true }], 'the next close tries the owner again');
+    assert.deepEqual(hears(sessionNamedIn(filed), 'close', { issue: true }), [{ session: FILER, owner: true }], 'the next close tries the owner again');
     const refusal = f.logged.find((l) => l.event === 'dispatch-message' && l.session === FILER);
     assert.equal(refusal?.level, 'info', JSON.stringify(f.logged));
   });
@@ -1035,7 +1036,7 @@ describe('deliver — to the owner of a PR', () => {
     await f.deliver({ pr: PR }, 'Why?', { on: [PR], fallback: { prompt: 'p', sessionName: 's', issue: PR }, takeover: true });
     assert.equal(f.launches.length, 1);
     assert.equal(f.edits.length, 1);
-    assert.equal(subscribersFor(f.edits[0]!.body, 'comments')[0]?.session, FRESH);
+    assert.equal(hears(sessionNamedIn(f.edits[0]!.body), 'comments')[0]?.session, FRESH);
     assert.ok(f.edits[0]!.body.startsWith(UNNAMED), 'the body keeps what it said');
   });
 
