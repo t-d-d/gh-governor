@@ -64,7 +64,6 @@ const context = (over: Record<string, unknown> = {}) => {
   const records = new Map<string, HookRecord>();
   const writes: Array<{ repo: string, name: string, read: HookRecord | null, record: HookRecord }> = [];
   const sent: Array<{ session: string, text: string, source: unknown }> = [];
-  const stored: number[] = [];
   const readers: string[] = [];
   const ctx = {
     readerFor: async (repo: string) => {
@@ -84,10 +83,6 @@ const context = (over: Record<string, unknown> = {}) => {
         return { ok: true, answered: true, refused: false, sessionUrl: session, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => {
-      stored.push(1);
-      return true;
-    },
     state: {
       failedLaunches: async () => [],
       hookSession: async (repo: string, name: string) => records.get(`${repo}#${name}`) ?? null,
@@ -107,7 +102,7 @@ const context = (over: Record<string, unknown> = {}) => {
     cap: 2,
     ...over,
   };
-  return { ctx: ctx as never, logged, records, writes, sent, stored, readers };
+  return { ctx: ctx as never, logged, records, writes, sent, readers };
 };
 
 describe('planHook: a hook fire\'s plan', () => {
@@ -170,18 +165,16 @@ describe('planHook: a hook fire\'s plan', () => {
     assert.equal(line?.hook, HOOK.name);
   });
 
-  test('while the last session is open, the fire goes into it as a message, the login is stored, and the answer starts nothing', async () => {
-    const { ctx, records, sent, stored, logged } = context();
+  test('while the last session is open, the fire goes into it as a message, and the answer starts nothing', async () => {
+    const { ctx, records, sent, logged } = context();
     records.set(`${REPO}#${HOOK.name}`, OPEN);
     const plan = await planHook(fire(), ctx) as any;
     assert.deepEqual(Object.keys(plan), ['answer']);
     assert.deepEqual(plan.answer.kind, 'hook');
     assert.deepEqual(plan.answer.dispatched, []);
     assert.equal(plan.answer.messaged.ok, true);
-    assert.equal(plan.answer.loginStored, true);
     assert.deepEqual(sent.map((s) => s.session), [OPEN.session]);
     assert.deepEqual(sent[0]!.source, hookSource(HOOK.name), 'the hook\'s relay line, not GitHub\'s');
-    assert.equal(stored.length, 1);
     assert.ok(logged.some((l) => l.event === 'dispatch-hook' && l.outcome === 'messaged'));
   });
 
@@ -189,10 +182,9 @@ describe('planHook: a hook fire\'s plan', () => {
     const refused = { ok: false, answered: true, refused: true, sessionUrl: OPEN.session, error: 'archived', fallback: null, dropped: null, skipped: null, relinked: null };
     const failed = { ...refused, refused: false, answered: false, error: 'timed out' };
     for (const [told, starts] of [[refused, true], [failed, false]] as const) {
-      const { ctx, records, stored } = context({ delivery: () => ({ deliver: async () => told }) });
+      const { ctx, records } = context({ delivery: () => ({ deliver: async () => told }) });
       records.set(`${REPO}#${HOOK.name}`, OPEN);
       const plan = await planHook(fire(), ctx) as any;
-      assert.equal(stored.length, 1, 'the login is stored either way');
       if (starts) {
         assert.equal(plan.launches.length, 1);
         assert.equal(plan.launches[0].asked.sessionName, HOOK.name);
@@ -367,16 +359,15 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     assert.ok(logged.some((l) => l.event === 'dispatch-unblocked' && l.outcome === 'not started'));
   });
 
-  test('a claimed ticket\'s session gets the message, the login is stored, and the answer starts nothing', async () => {
+  test('a claimed ticket\'s session gets the message, and the answer starts nothing', async () => {
     const marker = dispatchMarker({ at: new Date(NOW - 3 * 24 * 60 * 60 * 1000).toISOString(), sessionUrl: SESSION });
-    const { ctx, sent, stored } = ticketContext({ labels: [CLAIM, 'mode: afk'], comments: [{ body: marker }] });
+    const { ctx, sent } = ticketContext({ labels: [CLAIM, 'mode: afk'], comments: [{ body: marker }] });
     const plan = await planUnblocked(fire(), ctx) as any;
     assert.deepEqual(Object.keys(plan), ['answer']);
     const { messaged, ...rest } = plan.answer;
-    assert.deepEqual(rest, { kind: 'unblocked', row: 'claimed', commented: false, dispatched: [], loginStored: true });
+    assert.deepEqual(rest, { kind: 'unblocked', row: 'claimed', commented: false, dispatched: [] });
     assert.equal(messaged.ok, true);
     assert.deepEqual(sent.map((s) => s.session), [SESSION]);
-    assert.equal(stored.length, 1);
   });
 
   test('a ticket still blocked by another open issue answers with its row, and starts nothing', async () => {
@@ -392,9 +383,9 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     assert.equal(posted.length, 1);
   });
 
-  test('an unreadable line\'s comment tells the spec owner, and the login the send may refresh is stored', async () => {
+  test('an unreadable line\'s comment tells the spec owner', async () => {
     const OWNER = 'https://claude.ai/code/session_01SPECOWNER';
-    const { ctx, sent, stored, posted } = ticketContext();
+    const { ctx, sent, posted } = ticketContext();
     const reader = await (ctx as any).readerFor(REPO);
     const ticket = { ...(await reader.ticket()), body: `Blocked until: soon\n\nThe spec.\n\n${OWNER}`, wait: { unreadable: 'soon' } };
     reader.ticket = async () => ticket;
@@ -403,7 +394,6 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     assert.ok('answer' in plan, JSON.stringify(plan));
     assert.equal(posted.length, 1);
     assert.deepEqual(sent.map((s) => s.session), [OWNER]);
-    assert.ok(stored.length > 0, 'the send ran the CLI, and its refreshed login goes back');
   });
 
   test('a repo turning neither pickup nor unblocked on refuses the fire in its answer', async () => {
