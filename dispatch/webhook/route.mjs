@@ -78,10 +78,11 @@
  * does, and lists no blocked ticket: the merging session has no step left
  * after the merge, and can sign off.
  *
- * Routing reads the payload alone. Once a delivery would queue fires, the
- * receiver reads the repo's switches from the hook table, as the task last
- * read the repo's file (hook-table.mjs), and drops each fire whose switch
- * they say is off before it reaches the lane ({@link handle}, switches.mjs):
+ * For a delivery whose repo's owner is listed, the receiver reads the
+ * repo's item from the hook table once, before routing, as the task last
+ * read the repo's file (hook-table.mjs), routes under it, and drops each
+ * fire whose switch it says is off before it reaches the lane
+ * ({@link handle}, switches.mjs):
  * a fire the task would refuse still costs a whole task. Anything the table
  * cannot say, the fire is queued and the task decides.
  *
@@ -106,10 +107,10 @@
 
 import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
+import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
-import { MENTION, MENTION_EVENTS, authorFires, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, oneLine, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
+import { MENTION, MENTION_EVENTS, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, oneLine, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
 import { droppedBy } from './switches.mjs';
 import { pastReadingBound } from './subscribe.mjs';
 import { wokenBy } from './measures.mjs';
@@ -254,22 +255,6 @@ const settleClaims = (decision, claim) => {
     reasons.push(claim === null ? `${ticket.reason}, as the hook table names no claim label` : ticket.reason);
   }
   return { fires, reason: [decision.reason, ...reasons].filter(Boolean).join('; ') };
-};
-
-/**
- * A delivery's `author` fire kept only where no other fire it queues relays
- * the post (one carrying `unsigned`, mention.mjs): a relay's own turn
- * searches for the post's author before it relays, so the search runs
- * once a turn either way. Settled after the claims and the switches, so a
- * relay the repo's file turns off, or a ticket fire an unclaimed issue
- * drops, leaves the search to the `author` fire.
- *
- * @param {Decision} decision
- * @returns {Decision}
- */
-const settleAuthor = (decision) => {
-  const relayed = decision.fires.some((q) => q.fire.kind !== 'author' && 'unsigned' in q.fire && q.fire.unsigned !== undefined);
-  return relayed ? { ...decision, fires: decision.fires.filter((q) => q.fire.kind !== 'author') } : decision;
 };
 
 /** @param {string} reason @returns {Decision} */
@@ -758,7 +743,7 @@ const heldBy = (issue, repo) => {
  * table says the repo's file leaves `prReview` off, and the task refuses it
  * where the file does.
  *
- * @param {{ event: string | undefined, payload: any, owners: readonly string[], appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], claim?: string | null | undefined, settle?: boolean }} args
+ * @param {{ event: string | undefined, payload: any, owners: readonly string[], appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], claim?: string | null | undefined }} args
  * `owners`: the stack's owner list. `appId`: the dispatcher's own App,
  * whose comment alone is the PR review's, and which every trust list lets
  * in; without it, no comment is. `relay`: whose text may reach a running
@@ -767,18 +752,15 @@ const heldBy = (issue, repo) => {
  * where unset. `claim`: the repo's claim label, by which a claimed
  * ticket's comment, close or reopen queues a ticket fire; null where the
  * hook table cannot say, which queues it; left out, none queues
- * ({@link settleClaims}). `settle`: whether an `author` fire is settled
- * against the relays here ({@link settleAuthor}); the receiver settles it
- * after the switches instead.
+ * ({@link settleClaims}).
  * @returns {Decision}
  */
-export const routeEvent = ({ event, payload, owners, appId, relay, bodies, claim, settle = true }) => {
+export const routeEvent = ({ event, payload, owners, appId, relay, bodies, claim }) => {
   const repo = payload?.repository?.full_name;
   if (typeof repo !== 'string' || !REPO_NAME.test(repo)) return nothing(`${event ?? 'unnamed'} delivery names no repository`);
   const owner = repo.slice(0, repo.indexOf('/'));
   if (!ownerListed(owners, owner)) return nothing(`delivery is for ${repo}, whose owner ${owner} is not on the owner list`);
-  const claimed = settleClaims(routeFor({ event, payload, appId, relay, bodies }), claim);
-  const decision = settle ? settleAuthor(claimed) : claimed;
+  const decision = settleClaims(routeFor({ event, payload, appId, relay, bodies }), claim);
   return { ...decision, fires: decision.fires.map((queued) => ({ ...queued, fire: { ...queued.fire, repo } })) };
 };
 
@@ -859,9 +841,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   }
   if (MENTION_EVENTS.has(String(event))) {
     const written = mentionFires({ event, payload, ...trust }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no owner`);
-    // A session's unsigned post: its author is searched for (dispatch/author.mjs).
-    const searched = both(written, authorFires({ event, payload, ...trust }));
-    return event === 'issue_comment' ? both(both(searched, ticketFires({ event, payload, ...trust })), offerFires({ event, payload, ...trust })) : searched;
+    return event === 'issue_comment' ? both(both(written, ticketFires({ event, payload, ...trust })), offerFires({ event, payload, ...trust })) : written;
   }
   return nothing(`${event ?? 'unnamed'} event: not one the dispatcher acts on`);
 };
@@ -1003,8 +983,7 @@ export const handle = async (request, deps) => {
   const delivery = headers['x-github-delivery'];
   logUnreadBodies(payload, event, delivery, deps);
   logIssueEdited(payload, event, delivery, deps);
-  // An `author` fire is settled after the switches (settleAuthor).
-  const decision = await judged(({ relay, bodies, claim }) => routeEvent({ event, payload, owners: deps.owners, appId: deps.appId, relay, bodies, claim, settle: false }), delivery, deps);
+  const decision = await judged(({ relay, bodies, claim }) => routeEvent({ event, payload, owners: deps.owners, appId: deps.appId, relay, bodies, claim }), listedRepo(payload, deps.owners), delivery, deps);
   if (decision.fires.length === 0) {
     // Never an error: an outsider who installed the App must not page anyone.
     deps.log('webhook-ignored', { level: 'info', delivery: delivery ?? null, github: event, reason: decision.reason });
@@ -1042,43 +1021,52 @@ export const handle = async (request, deps) => {
 export const receiverRelay = (relay) => [...new Set([...SUMMONERS, ...(relay ?? RELAY)])];
 
 /**
- * A delivery routed under the repo's item in the hook table, less the fires
- * the item drops. It is first routed under every trust value, reading
- * every body, and where that queues nothing, reading none: a delivery
- * that queues nothing both ways queues nothing under any list, short of a
- * session's own post on a stranger's PR naming that session, and reads no
- * item. Otherwise the item is read once, the delivery routed again under
- * the item's `trust.relay` ({@link receiverRelay}), a body read under that
- * list alone (the default where it names none), its ticket fires settled
- * by the item's claim label ({@link settleClaims}), and each fire the
- * item's ready labels, review labels, measures or switches drop is dropped
- * ({@link switchedOn}). A
- * read that fails, or an item that is malformed, is logged at error and
- * routes under the defaults and drops nothing by switch or label: the task
- * still refuses a fire its repo's file does not allow, and a 503 would
- * lose the delivery, which GitHub does not send again by itself.
+ * The repo a delivery's payload names, where it is a repo name and its
+ * owner is on the owner list; undefined otherwise, which `routeEvent`
+ * refuses with its reason.
+ *
+ * @param {any} payload
+ * @param {readonly string[]} owners
+ * @returns {string | undefined}
+ */
+const listedRepo = (payload, owners) => {
+  const repo = payload?.repository?.full_name;
+  if (typeof repo !== 'string' || !REPO_NAME.test(repo)) return undefined;
+  return ownerListed(owners, repo.slice(0, repo.indexOf('/'))) ? repo : undefined;
+};
+
+/**
+ * A delivery routed once under its repo's item in the hook table, less the
+ * fires the item drops. For a listed repo (`repo`) the item is read once,
+ * whether or not the delivery queues anything, and the delivery routed
+ * under the item's `trust.relay` ({@link receiverRelay}), a body read under
+ * that list alone (the default where it names none), its ticket fires
+ * settled by the item's claim label ({@link settleClaims}), and each fire
+ * the item's ready labels, review labels, measures or switches drop is
+ * dropped ({@link switchedOn}). A delivery for no listed repo reads no
+ * item, and `routeEvent` refuses it. A read that fails, or an item that is
+ * malformed, is logged at error and routes under the defaults and drops
+ * nothing by switch or label: the task still refuses a fire its repo's
+ * file does not allow, and a 503 would lose the delivery, which GitHub
+ * does not send again by itself.
  *
  * @param {(trust: { relay: readonly string[], bodies: readonly string[], claim: string | null }) => Decision} route
+ * @param {string | undefined} repo
  * @param {string | undefined} delivery
  * @param {Deps} deps
  * @returns {Promise<Decision>}
  */
-const judged = async (route, delivery, deps) => {
-  const widest = route({ relay: TRUST_VALUES, bodies: TRUST_VALUES, claim: null });
-  // A body read under every list can turn a summons into a message the
-  // receiver refuses, so a delivery goes unread only where reading no body
-  // queues nothing either.
-  const repo = (widest.fires[0] ?? route({ relay: TRUST_VALUES, bodies: [], claim: null }).fires[0])?.fire.repo;
-  if (repo === undefined) return widest;
+const judged = async (route, repo, delivery, deps) => {
+  if (repo === undefined) return route({ relay: receiverRelay(null), bodies: RELAY, claim: null });
   /** @type {import('./hook-table.mjs').Known | null} */
   let item;
   try {
     item = await deps.repoItem(repo);
   } catch (error) {
     deps.log('webhook-switches-unread', { level: 'error', delivery: delivery ?? null, repo, error: String(/** @type {any} */ (error)?.message ?? error) });
-    return settleAuthor(route({ relay: receiverRelay(null), bodies: RELAY, claim: null }));
+    return route({ relay: receiverRelay(null), bodies: RELAY, claim: null });
   }
-  return settleAuthor(switchedOn(route({ relay: receiverRelay(item?.relay), bodies: item?.relay ?? RELAY, claim: item?.claim ?? null }), item, delivery, deps));
+  return switchedOn(route({ relay: receiverRelay(item?.relay), bodies: item?.relay ?? RELAY, claim: item?.claim ?? null }), repo, item, delivery, deps);
 };
 
 /**
@@ -1095,14 +1083,14 @@ const judged = async (route, delivery, deps) => {
  * nowhere.
  *
  * @param {Decision} decision
+ * @param {string} repo
  * @param {import('./hook-table.mjs').Known | null} item
  * @param {string | undefined} delivery
  * @param {Deps} deps
  * @returns {Decision}
  */
-const switchedOn = (decision, item, delivery, deps) => {
-  const repo = decision.fires[0]?.fire.repo;
-  if (repo === undefined || item === null) return decision;
+const switchedOn = (decision, repo, item, delivery, deps) => {
+  if (item === null) return decision;
   /** @type {Queued[]} */
   const kept = [];
   /** @type {string[]} */

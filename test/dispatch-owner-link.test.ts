@@ -9,14 +9,14 @@
  * A link alone on its line counts where nothing below it is anything but
  * blank lines, rules and footer lines. Its line may also carry whitespace,
  * angle brackets, a Markdown link to the session URL, emphasis, a trailing
- * full stop, or a fixed label. `postedBy` reads a post's signature by the
+ * full stop, or a fixed label. `readPost` reads a post's signature (`signer`) by the
  * same rule, and the writers, `relinkSession` and `unlinkSession`, replace
  * or remove exactly the link `sessionNamedIn` reads.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { isSessionPost, ownSessionPost, postedBy, relayedBody, relinkSession, sessionNamedIn, unlinkSession, unsignedSessionBody } from '../dispatch/webhook/subscribe.mjs';
+import { readPost, relayedBody, relinkSession, sessionNamedIn, unlinkSession } from '../dispatch/webhook/subscribe.mjs';
 
 const OWNER = 'https://claude.ai/code/session_01OWNERAAA';
 const OTHER = 'https://claude.ai/code/session_01OTHERBBB';
@@ -56,7 +56,7 @@ const PLACED: Record<string, (written: string) => string> = {
   'above both footers, the PR-style one first': (w) => `The spec.\n\n${w}\n\n${PR_FOOTER}\n\n${COMMENT_FOOTER}\n`,
 };
 
-/** Each footer that ends a post, for postedBy. */
+/** Each footer that ends a post, for readPost's signer. */
 const POST_FOOTERS: Record<string, string> = { 'the comment footer': COMMENT_FOOTER, 'the PR-style footer': PR_FOOTER };
 
 describe('a body\'s owner link: each placement, each way of writing it, and the write that pairs with each read', () => {
@@ -90,7 +90,7 @@ describe('a body\'s owner link: each placement, each way of writing it, and the 
   test('on a person\'s issue the editor\'s link above the PR-style footer goes with the footer it signed', () => {
     const out = unlinkSession(`A person's spec.\n\n${OWNER}\n\n${PR_FOOTER}`, { footer: true });
     assert.equal(out, 'A person\'s spec.');
-    assert.equal(unsignedSessionBody(out), false);
+    assert.equal(readPost(out).unsignedBody, false);
   });
 
   test('a relink replaces the owner link, not a longer id it starts in the Markdown link\'s text', () => {
@@ -101,7 +101,7 @@ describe('a body\'s owner link: each placement, each way of writing it, and the 
   test('a last line of many brackets is read in linear time, since a stranger\'s summons is read before its writer is judged', () => {
     const started = Date.now();
     assert.equal(sessionNamedIn(`The spec.\n\n${'['.repeat(60000)}`), null);
-    assert.equal(postedBy(`Fixed.\n\n${'['.repeat(60000)}\n\n${PR_FOOTER}`), null);
+    assert.equal(readPost(`Fixed.\n\n${'['.repeat(60000)}\n\n${PR_FOOTER}`).signer, null);
     assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
   });
 
@@ -142,41 +142,40 @@ describe('a body\'s owner link: what still does not count', () => {
   });
 });
 
-describe('postedBy reads a post\'s signature by the same rule', () => {
+describe('readPost reads a post\'s signer by the same rule', () => {
   for (const [shape, footer] of Object.entries(POST_FOOTERS)) {
     for (const [form, write] of Object.entries(WRITTEN)) {
       test(`just above ${shape}, written as ${form}`, () => {
-        assert.equal(postedBy(`Fixed.\n\n${write(OWNER)}\n\n${footer}`), OWNER);
+        assert.equal(readPost(`Fixed.\n\n${write(OWNER)}\n\n${footer}`).signer, OWNER);
       });
     }
     test(`just under ${shape}, as today`, () => {
-      assert.equal(postedBy(`Fixed.\n\n${footer}\n\n${OWNER}`), OWNER);
+      assert.equal(readPost(`Fixed.\n\n${footer}\n\n${OWNER}`).signer, OWNER);
     });
     test(`between ${shape} and the other footer`, () => {
       const other = footer === PR_FOOTER ? COMMENT_FOOTER : PR_FOOTER;
-      assert.equal(postedBy(`Fixed.\n\n${footer}\n\n${OWNER}\n\n${other}`), OWNER);
+      assert.equal(readPost(`Fixed.\n\n${footer}\n\n${OWNER}\n\n${other}`).signer, OWNER);
     });
     test(`a citation above ${shape}, or a quoted post, is not the poster`, () => {
-      assert.equal(postedBy(`Handed to ${OTHER}\n\n${footer}`), null, 'words before the link');
-      assert.equal(postedBy(`Fixed: ${OTHER}\n\n${footer}`), null, 'a label that is not one of the fixed ones');
-      assert.equal(postedBy(`${OTHER}\n\nFixed.\n\n${footer}`), null, 'a line of text below the link');
-      assert.equal(postedBy(`> Fixed.\n>\n> ${OTHER}\n>\n> ${footer.replace('\n', '\n> ')}\n\nNot fixed.`), null, 'a quoted post');
+      assert.equal(readPost(`Handed to ${OTHER}\n\n${footer}`).signer, null, 'words before the link');
+      assert.equal(readPost(`Fixed: ${OTHER}\n\n${footer}`).signer, null, 'a label that is not one of the fixed ones');
+      assert.equal(readPost(`${OTHER}\n\nFixed.\n\n${footer}`).signer, null, 'a line of text below the link');
+      assert.equal(readPost(`> Fixed.\n>\n> ${OTHER}\n>\n> ${footer.replace('\n', '\n> ')}\n\nNot fixed.`).signer, null, 'a quoted post');
     });
   }
 
-  test('a post postedBy reads as signed is a session\'s own post, so it summons nobody and starts no takeover', () => {
+  test('a post readPost reads as signed is a session\'s own post, so it summons nobody and starts no takeover', () => {
     for (const [shape, footer] of Object.entries(POST_FOOTERS)) {
       for (const [form, write] of Object.entries(WRITTEN)) {
         const post = `@claude look at this.\n\n${write(OWNER)}\n\n${footer}`;
-        assert.equal(postedBy(post), OWNER, `${shape}, ${form}`);
-        assert.equal(ownSessionPost(post), true, `${shape}, ${form}`);
-        assert.equal(isSessionPost(post), true, `${shape}, ${form}`);
+        assert.equal(readPost(post).signer, OWNER, `${shape}, ${form}`);
+        assert.equal(readPost(post).session, true, `${shape}, ${form}`);
       }
     }
   });
 
   test('a post with no Claude Code footer is no session\'s, though a link ends it: a person pasting a session\'s link is still heard by it', () => {
-    assert.equal(postedBy(`@claude this one stalled, can you look?\n\n${OWNER}`), null);
-    assert.equal(postedBy(`Session: ${OWNER}`), null);
+    assert.equal(readPost(`@claude this one stalled, can you look?\n\n${OWNER}`).signer, null);
+    assert.equal(readPost(`Session: ${OWNER}`).signer, null);
   });
 });

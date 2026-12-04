@@ -17,9 +17,10 @@ import { createSign } from 'node:crypto';
 import { carries, carriesAny } from '../../dispatch/webhook/label-names.mjs';
 import { postedByApp } from '../../dispatch/webhook/review-comment.mjs';
 import { closedBy } from '../../dispatch/pr-body.mjs';
-import { relayedBody, sessionId, sessionNamedIn } from '../../dispatch/webhook/subscribe.mjs';
+import { sessionId } from '../../dispatch/webhook/subscribe.mjs';
+import { authorOf as rowAuthor, ownerNamed } from '../../dispatch/webhook/owner.mjs';
 import { waitOf } from './ready-work.mjs';
-import { lets, ticketAuthor } from '../../dispatch/trust.mjs';
+import { lets } from '../../dispatch/trust.mjs';
 import { lastDispatch } from '../../dispatch/webhook/fire.mjs';
 import { messageOf } from './error-message.mjs';
 
@@ -519,7 +520,8 @@ const pagesUntil = async (call, path, query, past, pages = 30) => {
  * them (dispatch/periodics.mjs), oldest first. Pull requests are dropped
  * from an issues list. With `by`, a trust list (dispatch/trust.mjs), only
  * the rows whose author it lets in are kept, judged as the receiver judges
- * them (`ticketAuthor`): an issue `appId`'s App filed is let in as the App.
+ * them (`authorOf`, dispatch/webhook/owner.mjs): an issue `appId`'s App
+ * filed is let in as the App.
  * An issue row carries the labels it has now, by name, for a limit's
  * `labels` (dispatch/webhook/measures.mjs).
  *
@@ -534,7 +536,7 @@ const after = (rows, field, since, by, appId) => {
   const from = Date.parse(since);
   return rows
     .filter((row) => !row.pull_request && typeof row[field] === 'string' && Date.parse(row[field]) > from)
-    .filter((row) => by === undefined || lets(by, ticketAuthor({ author: row.user?.login, association: row.author_association, bot: row.user?.type === 'Bot', app: postedByApp(row, appId) })))
+    .filter((row) => by === undefined || lets(by, rowAuthor(row, appId)))
     .map((row) => ({ number: row.number, title: String(row.title ?? ''), at: row[field], ...(field === 'merged_at' ? {} : { labels: labelNames(row) }) }))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 };
@@ -574,17 +576,13 @@ const after = (rows, field, since, by, appId) => {
 export const githubReader = ({ token, repo, appId, renew, files, fetch = globalThis.fetch, sleep = realSleep, log = noLog, resends = turnResends() }) => {
   /**
    * The author of an issue or PR row, as a trust list judges it
-   * (dispatch/webhook/fire.mjs): `NONE` where GitHub gave no association.
+   * (`authorOf`, dispatch/webhook/owner.mjs): `NONE` where GitHub gave no
+   * association, and '' where it gave no login.
    *
    * @param {any} row
    * @returns {Required<import('../../dispatch/webhook/fire.mjs').Author>}
    */
-  const authorOf = (row) => ({
-    author: String(row?.user?.login ?? ''),
-    association: String(row?.author_association ?? 'NONE'),
-    bot: row?.user?.type === 'Bot',
-    own: postedByApp(row, appId),
-  });
+  const authorOf = (row) => ({ author: '', association: 'NONE', ...rowAuthor(row, appId) });
   /**
    * A pull request's head branch, or '' for one on a fork (or a deleted
    * fork): a fork's branch is not this repository's, and a session holding
@@ -876,7 +874,7 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       const key = relay.join(',');
       let named = openSessions.get(key);
       if (named === undefined) {
-        openSessions.set(key, named = read.then((rows) => rows.map((row) => ({ number: row.number, title: row.title, html_url: row.html_url, pull: row.pull, owner: sessionNamedIn(relayedBody(row, relay)) }))));
+        openSessions.set(key, named = read.then((rows) => rows.map((row) => ({ number: row.number, title: row.title, html_url: row.html_url, pull: row.pull, owner: ownerNamed(row, relay) }))));
       }
       const id = sessionId(session);
       const mine = (await named).filter((row) => row.owner !== null && sessionId(row.owner) === id);

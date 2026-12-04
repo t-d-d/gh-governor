@@ -7,7 +7,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { askedOf, rolesFrom, rolesOf, rolesText } from '../dispatch/roles.mjs';
-import { ticketAuthor } from '../dispatch/trust.mjs';
 import { dispatchMarker, RELAY } from '../dispatch/webhook/fire.mjs';
 
 const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
@@ -83,13 +82,6 @@ describe('rolesOf', () => {
   test('an owner the caller read is taken as it is', async () => {
     const roles = await rolesOf({ issue: 7, relay: RELAY, ticket: row(), owner: null });
     assert.equal(roles.owner, null);
-  });
-});
-
-describe('ticketAuthor', () => {
-  test('reads the reader\'s app flag as governor\'s own App', () => {
-    assert.equal(ticketAuthor({ author: 'x[bot]', app: true }).own, true);
-    assert.equal(ticketAuthor({ author: 'x[bot]' }).own, false);
   });
 });
 

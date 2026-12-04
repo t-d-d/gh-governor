@@ -12,7 +12,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { dispatchMarker } from '../../dispatch/webhook/fire.mjs';
-import { planSchedule, type Seen } from '../../scripts/lib/dispatch-router.mjs';
+import { planSchedule, type Refused, type Seen } from '../../scripts/lib/dispatch-router.mjs';
 import { promptFor, sessionName } from '../../scripts/lib/dispatch-prompt.mjs';
 
 /** The factory's labels: two ready labels, and the claim. */
@@ -261,17 +261,18 @@ describe('planSchedule: ready labels an outsider\'s issue template added', () =>
   const template = FACTORY_LABELS.ready.map((label) => ({ label, actor: 'stranger', bot: false, ours: false }));
   /** A repo that builds strangers' tickets, so the ready-label rule decides. */
   const WIDE = ['OWNER', 'MEMBER', 'COLLABORATOR', 'NONE'];
-  type Outsiders = NonNullable<Parameters<typeof planSchedule>[0]['outsiders']>;
+  /** The outsiders among the tickets the plan did not start. */
+  const outsidersOf = (refused: Refused[]) => refused.flatMap(({ verdict }) => (verdict.verdict === 'refuse' && verdict.why === 'outsider' ? [verdict.outsider] : []));
 
   test('such a ticket takes no place under the cap, and is recorded for the turn to log, with who added each label', async () => {
     const { reader, asked } = fakeReader({
       issues: [issue(1, READY, stranger), issue(2, READY, stranger), issue(3, READY), issue(4, READY)],
       adds: { 1: template, 2: [template[0]!, { label: FACTORY_LABELS.ready[1]!, actor: 'github-actions[bot]', bot: true, ours: false }] },
     });
-    const outsiders: Outsiders = [];
-    const plan = await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, outsiders });
+    const refused: Refused[] = [];
+    const plan = await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, refused });
     assert.deepEqual(plan.map((d) => d.issue), [3, 4]);
-    assert.deepEqual(outsiders, [
+    assert.deepEqual(outsidersOf(refused), [
       { repo: REPO, issue: 1, labels: FACTORY_LABELS.ready, author: 'stranger', association: 'NONE', addedBy: FACTORY_LABELS.ready.map((label) => ({ label, actor: 'stranger', bot: false })) },
       { repo: REPO, issue: 2, labels: FACTORY_LABELS.ready, author: 'stranger', association: 'NONE', addedBy: [{ label: FACTORY_LABELS.ready[0], actor: 'stranger', bot: false }, { label: FACTORY_LABELS.ready[1], actor: 'github-actions[bot]', bot: true }] },
     ]);
@@ -280,9 +281,9 @@ describe('planSchedule: ready labels an outsider\'s issue template added', () =>
 
   test('a ready label no event names is recorded with no one as its adder', async () => {
     const { reader } = fakeReader({ issues: [issue(1, READY, stranger)], adds: { 1: [] } });
-    const outsiders: Outsiders = [];
-    await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, outsiders });
-    assert.deepEqual(outsiders[0]?.addedBy, FACTORY_LABELS.ready.map((label) => ({ label, actor: null, bot: false })));
+    const refused: Refused[] = [];
+    await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, refused });
+    assert.deepEqual(outsidersOf(refused)[0]?.addedBy, FACTORY_LABELS.ready.map((label) => ({ label, actor: null, bot: false })));
   });
 
   test('once someone with triage access adds the labels again, it is planned', async () => {
@@ -296,9 +297,9 @@ describe('planSchedule: ready labels an outsider\'s issue template added', () =>
 
   test('a named issue is judged the same way', async () => {
     const { reader } = fakeReader({ issues: [issue(1, READY, stranger)], adds: { 1: template } });
-    const outsiders: Outsiders = [];
-    assert.deepEqual(await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, only: [1], outsiders }), []);
-    assert.equal(outsiders.length, 1);
+    const refused: Refused[] = [];
+    assert.deepEqual(await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS, by: WIDE }], cap: 2, now: NOW, only: [1], refused }), []);
+    assert.equal(outsidersOf(refused).length, 1);
   });
 });
 
@@ -307,7 +308,8 @@ describe('planSchedule: ready labels an outsider\'s issue template added', () =>
  * repo's `trust.task` lists: OWNER, MEMBER and COLLABORATOR by default.
  */
 describe('planSchedule: who opened the ticket', () => {
-  type Strangers = NonNullable<Parameters<typeof planSchedule>[0]['strangers']>;
+  /** The strangers among the tickets the plan did not start. */
+  const strangersOf = (refused: Refused[]) => refused.flatMap(({ verdict }) => (verdict.verdict === 'refuse' && verdict.why === 'stranger' ? [verdict.stranger] : []));
   const by = (association: string) => ({ author: 'someone', association });
 
   test('by default a ticket opened by anyone but an owner, member or collaborator takes no place under the cap, and reads nothing', async () => {
@@ -316,10 +318,10 @@ describe('planSchedule: who opened the ticket', () => {
       issues: [issue(1, READY, by('NONE')), issue(2, READY, by('CONTRIBUTOR')), issue(3, READY, by('OWNER')), issue(4, READY, by('COLLABORATOR')), issue(5, READY)],
       adds: { 1: triaged, 2: triaged },
     });
-    const strangers: Strangers = [];
-    const plan = await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS }], cap: 3, now: NOW, strangers });
+    const refused: Refused[] = [];
+    const plan = await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS }], cap: 3, now: NOW, refused });
     assert.deepEqual(plan.map((d) => d.issue), [3, 4, 5]);
-    assert.deepEqual(strangers, [{ repo: REPO, issue: 1, association: 'NONE', author: 'someone' }, { repo: REPO, issue: 2, association: 'CONTRIBUTOR', author: 'someone' }]);
+    assert.deepEqual(strangersOf(refused), [{ repo: REPO, issue: 1, association: 'NONE', author: 'someone' }, { repo: REPO, issue: 2, association: 'CONTRIBUTOR', author: 'someone' }]);
     assert.ok(!asked.some((a) => / [12]$/.test(a)), JSON.stringify(asked));
   });
 
@@ -331,9 +333,9 @@ describe('planSchedule: who opened the ticket', () => {
 
   test('a named issue is judged the same way', async () => {
     const { reader } = fakeReader({ issues: [issue(1, READY, by('NONE'))] });
-    const strangers: Strangers = [];
-    assert.deepEqual(await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS }], cap: 2, now: NOW, only: [1], strangers }), []);
-    assert.deepEqual(strangers, [{ repo: REPO, issue: 1, association: 'NONE', author: 'someone' }]);
+    const refused: Refused[] = [];
+    assert.deepEqual(await planSchedule({ sources: [{ reader, repo: REPO, labels: FACTORY_LABELS }], cap: 2, now: NOW, only: [1], refused }), []);
+    assert.deepEqual(strangersOf(refused), [{ repo: REPO, issue: 1, association: 'NONE', author: 'someone' }]);
   });
 });
 

@@ -2730,9 +2730,21 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
       assert.deepEqual(await pushedTo(item(['OWNER'])), []);
     });
 
-    test('a delivery that queues nothing under any list reads no item', async () => {
+    test('a listed repo\'s delivery reads its item once, by the payload\'s repo, whether or not it queues anything', async () => {
+      const readsFor = async (payload: unknown) => {
+        const reads: string[] = [];
+        await handled(payload, async (repo?: unknown) => { reads.push(String(repo)); return hookItem({}); });
+        return reads;
+      };
+      assert.deepEqual(await readsFor({ ...remark(owner), action: 'edited' }), [REPO], 'a delivery that queues nothing');
+      assert.deepEqual(await readsFor(remark(owner)), [REPO], 'a delivery that queues a fire');
+    });
+
+    test('a delivery for an owner off the list, or naming no repo, reads no item', async () => {
       let reads = 0;
-      await handled({ ...remark(owner), action: 'edited' }, async () => { reads += 1; return null; });
+      const counted = async () => { reads += 1; return null; };
+      await handled({ ...remark(owner), repository: { full_name: 'stranger/repo' } }, counted);
+      await handled({ ...remark(owner), repository: undefined }, counted);
       assert.equal(reads, 0);
     });
   });

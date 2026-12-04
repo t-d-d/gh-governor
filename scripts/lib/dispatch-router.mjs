@@ -16,9 +16,8 @@
  */
 
 import { promptFor, sessionName } from './dispatch-prompt.mjs';
-import { authorPicked, byAge, mayPickUp, selectReadyWork, ticketStatus, unreadableOf } from './ready-work.mjs';
-import { judgeReady } from '../../dispatch/start.mjs';
-import { START } from '../../dispatch/trust.mjs';
+import { byAge } from './ready-work.mjs';
+import { readVerdict, rowVerdict } from '../../dispatch/ticket-verdict.mjs';
 
 /**
  * @typedef {{ issue?: number, repo: string, prompt: string, sessionName: string }} Dispatch
@@ -39,13 +38,6 @@ import { START } from '../../dispatch/trust.mjs';
  *   dependency summary or, where it has none and was read, its `blocked_by`
  *   rows, and its `Blocked until:` line, where it has one.
  *
- * @typedef {{ repo: string, issue: number, value: string }} Unreadable
- *   A ticket held by a `Blocked until:` line whose value is no date.
- *
- * @typedef {{ repo: string, issue: number, labels: readonly string[] }} Waiting
- *   A ready ticket its own `Blocked until:` line holds, by a date still to
- *   come or a line governor cannot read, with its labels.
- *
  * @typedef {{ label: string, actor: string | null, bot: boolean }} AddedBy
  *   Who added a ready label last: the login, null where no event names it,
  *   and whether it was a bot.
@@ -60,13 +52,13 @@ import { START } from '../../dispatch/trust.mjs';
  *   not list (`authorPicked`), so the selection skips it, with the author's
  *   login where it was read.
  *
- * @typedef {{ repo: string, issue: number, until: string }} HeldFailed
- *   A ready ticket the selection skipped because its last launch started
- *   nothing, held until `until`.
+ * @typedef {{ repo: string, issue: number, labels: readonly string[], verdict: import('../../dispatch/ticket-verdict.mjs').Verdict }} Refused
+ *   A ready-labelled ticket the selection did not start, with its labels
+ *   and its verdict.
  */
 
 /**
- * @typedef {{ repo: string, reader: Reader, labels: import('./ready-work.mjs').Labels, by?: readonly string[], start?: readonly string[], prompts?: Record<string, string | undefined>, signOff?: boolean, deployMessages?: boolean, failed?: ReadonlyMap<number, string> }} Source
+ * @typedef {{ repo: string, reader: Reader, labels: import('./ready-work.mjs').Labels, by?: readonly string[] | undefined, start?: readonly string[] | undefined, prompts?: Record<string, string | undefined>, signOff?: boolean, deployMessages?: boolean, failed?: ReadonlyMap<number, string> | undefined }} Source
  *   A served repo's tickets: its reader, its config file's ready, claim and
  *   excluded labels, whose tickets pickup starts (`byOf`,
  *   dispatch/pickup.mjs; `PICKUP_BY` where unset), who may ready one
@@ -125,39 +117,18 @@ export const strangerReason = ({ association }) =>
  * unrecorded: the cap limits load, and does not set how often a repo is
  * swept.
  *
- * With `unreadable`, each open, ready-labelled ticket that a `Blocked
- * until:` line governor cannot read holds is recorded there, with the
- * line's value, so the turn can say so on the ticket. A ticket whose date is
- * still to come is held by the selection itself (`mayPickUp`).
+ * With `refused`, each open, ready-labelled ticket the plan looked at and
+ * did not start is recorded there with its labels and its verdict
+ * (`ticketVerdict`, dispatch/ticket-verdict.mjs), so the turn can say why
+ * (`sayVerdict`) and add the repo's wait label to one its own line holds
+ * (dispatch/waits.mjs). The checks the row answers run on every ready
+ * ticket; the reads, only as far as the cap needs. A ticket held or refused
+ * takes no place under the cap. A ticket whose read failed is not recorded.
  *
- * With `waiting`, each open, ready-labelled ticket that its own line holds,
- * by a date still to come or a line governor cannot read, is recorded there
- * with its labels, so the bare fire can add the repo's wait label to it.
- *
- * With `strangers`, each ready ticket whose author's association the
- * source's `by` does not list is recorded there, so the turn can log it.
- * Such a ticket takes no place under the cap, and nothing more is read of it.
- *
- * With `outsiders`, each ticket the selection skips because its outside
- * author's issue template, a bot or no event added a ready label last is
- * recorded there with who added each, so the turn can log it and say so on
- * the ticket. Such a ticket takes no place under the cap.
- *
- * With `unstarted`, each ticket the selection skips because a person the
- * source's `start` leaves out added a ready label last is recorded there,
- * and with `unlooked`, each whose adder could not be looked up this turn.
- * Neither takes a place under the cap.
- *
- * A source's `failed` holds its tickets whose last launch started nothing
- * inside the hour, each with the time its record holds until
- * (`failedLaunchesOf`, dispatch/pickup.mjs). Such a ticket is skipped
- * however its ready labels came back, takes no place under the cap, and is
- * recorded in `heldFailed`, so the turn can log it.
- *
- * @param {{ sources: readonly Source[], cap: number, now: number, only?: readonly number[], seen?: Seen[], unread?: Array<{ repo: string, error: string }>, cut?: Set<string>, unreadable?: Unreadable[], waiting?: Waiting[], outsiders?: Outsider[], strangers?: Stranger[], unstarted?: import('../../dispatch/start.mjs').Unstarted[], unlooked?: import('../../dispatch/start.mjs').Unlooked[], heldFailed?: HeldFailed[] }} args
+ * @param {{ sources: readonly Source[], cap: number, now: number, only?: readonly number[], seen?: Seen[], unread?: Array<{ repo: string, error: string }>, cut?: Set<string>, refused?: Refused[] }} args
  * @returns {Promise<Dispatch[]>}
  */
-export const planSchedule = async ({ sources, cap, now, only, seen = [], unread, cut, unreadable, waiting, outsiders, strangers, unstarted, unlooked, heldFailed }) => {
+export const planSchedule = async ({ sources, cap, now, only, seen = [], unread, cut, refused }) => {
   /** @type {Set<string>} */
   const failed = new Set();
   /**
@@ -205,61 +176,36 @@ export const planSchedule = async ({ sources, cap, now, only, seen = [], unread,
   /** @type {Array<import('./ready-work.mjs').IssueRow & { source: Source }>} */
   const tagged = [];
   for (const source of sources) {
-    const { labels } = source;
     const rows = await guarded(source.repo, () => rowsOf(source));
     if (rows === null) continue;
-    // A ticket held by an unreadable `Blocked until:` line, one the
-    // selection would otherwise consider, is reported for its comment, and
-    // with one whose date is still to come, in `waiting` for the wait label
-    // (dispatch/waits.mjs). Neither asks anything about blockers.
+    // Each row's own verdict first: a ticket the row decides is recorded,
+    // or, closed or unready by its labels, left out, and asks nothing more.
     for (const row of rows) {
-      const status = ticketStatus(row, { labels, now });
-      if (!status.open || status.labels !== 'ready') continue;
-      const value = unreadableOf(row);
-      if (value !== undefined && status.holds.includes('unreadable')) {
-        unreadable?.push({ repo: source.repo, issue: row.number, value });
+      const verdict = rowVerdict(row, source, now, source.repo);
+      if (verdict === null) tagged.push({ ...row, source });
+      else if (verdict.verdict !== 'refuse' || (verdict.why !== 'closed' && verdict.why !== 'labels')) {
+        refused?.push({ repo: source.repo, issue: row.number, labels: row.labels ?? [], verdict });
       }
-      if (status.holds.includes('line') || status.holds.includes('unreadable')) {
-        waiting?.push({ repo: source.repo, issue: row.number, labels: row.labels ?? [] });
-      }
-    }
-    const ready = selectReadyWork(rows, { cap: Number.MAX_SAFE_INTEGER, labels, now });
-    // Pickup starts only tickets whose author the repo's `by` lists. Such a
-    // ticket is judged on its row alone, so it reads nothing more.
-    for (const row of ready) {
-      const until = source.failed?.get(row.number);
-      if (until !== undefined) heldFailed?.push({ repo: source.repo, issue: row.number, until });
-      else if (authorPicked(row, source.by)) tagged.push({ ...row, source });
-      else strangers?.push({ repo: source.repo, issue: row.number, association: row.association ?? 'NONE', ...(row.author === undefined ? {} : { author: row.author }) });
     }
   }
   const candidates = tagged.sort(byAge);
   /**
-   * Whether the selection starts a candidate: not blocked, and its ready
-   * labels counted. A read `read` answers with null starts nothing.
+   * Whether the selection starts a candidate, by the reads' verdict
+   * (`readVerdict`). A read `read` answers with null starts nothing, and
+   * records nothing.
    * @param {(typeof candidates)[number]} candidate
    * @param {typeof guarded} read
    */
   const starts = async (candidate, read) => {
-    const { reader, repo, labels } = candidate.source;
-    // A row carrying its dependency summary was judged by it in the first
-    // pass, so only a row without one asks for its `blocked_by` rows.
-    if (candidate.openBlockers === undefined) {
-      const blocking = await read(repo, () => reader.blockers(candidate.number));
-      const record = records.get(`${repo}#${candidate.number}`);
-      if (record !== undefined && blocking !== null) record.openBlockers = blocking.filter((b) => b.state === 'open').length;
-      if (blocking === null || !mayPickUp(ticketStatus(candidate, { labels, now, blockers: blocking }))) return false;
-    }
-    // A ready label counts only when someone in the repo's trust.start, or
-    // governor's App, added it last, so a ticket readied by anyone else
-    // takes no place under the cap (`judgeReady`). The claim's second read
-    // asks again (dispatch/launch-plan.mjs).
-    const judged = await read(repo, () => judgeReady({ reader, repo, ticket: candidate, ready: labels.ready, start: candidate.source.start ?? START }));
-    if (judged === null) return false;
-    if (judged.counts) return true;
-    if ('outsider' in judged) outsiders?.push(judged.outsider);
-    else if ('unstarted' in judged) unstarted?.push(judged.unstarted);
-    else unlooked?.push(judged.unread);
+    const { source } = candidate;
+    const { reader, repo } = source;
+    const verdict = await read(repo, () => readVerdict({ reader, repo, ticket: candidate, rules: source, now }));
+    if (verdict === null) return false;
+    // A row with no dependency summary had its `blocked_by` rows read.
+    const record = records.get(`${repo}#${candidate.number}`);
+    if (record !== undefined && candidate.openBlockers === undefined) record.openBlockers = verdict.verdict === 'hold' && verdict.why === 'blocker' ? verdict.open : 0;
+    if (verdict.verdict === 'start') return true;
+    refused?.push({ repo, issue: candidate.number, labels: candidate.labels ?? [], verdict });
     return false;
   };
   /** @type {Dispatch[]} */
