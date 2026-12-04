@@ -14,18 +14,18 @@
  * pickup's heartbeat line.
  */
 
-import { planSchedule, strangerReason } from '../scripts/lib/dispatch-router.mjs';
+import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-import { addWaitLabels, clearWaitLabels, reportUnreadable } from './waits.mjs';
+import { addWaitLabels, clearWaitLabels } from './waits.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { duePeriodics, keptFilesOf, logNotStarted, narrowOf, periodicLaunch, windowOf } from './periodics.mjs';
 import { CAP_ZERO_REASON } from './launch-plan.mjs';
 import { CONFIG_PATH, runOf, turnsOn } from './repo-config.mjs';
-import { byOf, failedLaunchesOf, failedReason, sweepDue, sweepHoursOf } from './pickup.mjs';
-import { autoOf, startOf } from './trust.mjs';
+import { failedLaunchesOf, sweepDue, sweepHoursOf } from './pickup.mjs';
+import { autoOf } from './trust.mjs';
 import { tellerFor } from './told.mjs';
 import { STOPPED_EVENT, releaseStopped } from './stopped.mjs';
-import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
+import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
 
 /**
  * A schedule fire's plan. The bare fire's due periodics go ahead of the
@@ -127,7 +127,7 @@ export const planSweep = async (invocation, ctx) => {
       held += 1;
       continue;
     }
-    sources.push({ repo, reader: await ctx.readerFor(repo), labels: config.labels, by: byOf(config), start: startOf(config), prompts: config.prompts, signOff: turnsOn(config, 'signOff'), deployMessages: turnsOn(config, 'deployMessages'), failed });
+    sources.push({ repo, reader: await ctx.readerFor(repo), ...rulesOf(config, failed), prompts: config.prompts, signOff: turnsOn(config, 'signOff'), deployMessages: turnsOn(config, 'deployMessages') });
   }
   // A fire naming its issue plans it alone, through the selection's own
   // checks, from a read of that issue rather than the ready list; the sweep
@@ -135,47 +135,32 @@ export const planSweep = async (invocation, ctx) => {
   const only = invocation.issue === undefined ? undefined : [invocation.issue];
   /** @type {import('../scripts/lib/dispatch-router.mjs').Seen[]} */
   const seen = [];
-  /** @type {import('../scripts/lib/dispatch-router.mjs').Unreadable[]} */
-  const unreadable = [];
-  /** @type {import('../scripts/lib/dispatch-router.mjs').Waiting[]} */
-  const waiting = [];
-  /** @type {import('../scripts/lib/dispatch-router.mjs').Outsider[]} */
-  const outsiders = [];
-  /** @type {import('../scripts/lib/dispatch-router.mjs').Stranger[]} */
-  const strangers = [];
-  /** @type {import('./start.mjs').Unstarted[]} */
-  const unstarted = [];
-  /** @type {import('./start.mjs').Unlooked[]} */
-  const unlooked = [];
-  /** @type {import('../scripts/lib/dispatch-router.mjs').HeldFailed[]} */
-  const heldFailed = [];
+  /** @type {import('../scripts/lib/dispatch-router.mjs').Refused[]} */
+  const refused = [];
   // In the bare fire one repo's refusal leaves the others to go; a fire
   // naming its repo throws on its own.
   const planned = await planSchedule({
     sources,
     cap: ctx.cap,
     now: ctx.now(),
-    unreadable,
-    waiting,
-    outsiders,
-    strangers,
-    unstarted,
-    unlooked,
-    heldFailed,
+    refused,
     ...(only === undefined ? {} : { only, seen }),
     ...(ctx.bare ? { unread, cut } : {}),
   });
-  // A `Blocked until:` line governor cannot read holds its ticket, and is
-  // said once on the ticket whatever the repo's switches say. Each report
-  // catches its own failure, so they run side by side and keep the launch
-  // window for the launches.
-  // Its comment tells the ticket's spec owner, under pickup.
+  // Each ticket the selection did not start gets what its verdict calls
+  // for (`sayVerdict`): an unreadable `Blocked until:` line its one comment,
+  // which tells the ticket's spec owner under pickup; a stranger's ticket,
+  // ready labels no one with a say added, or a person outside trust.start
+  // governor's one refusal comment, whatever the switches say; a failed
+  // launch an info line. Each report catches its own failure, so they run
+  // side by side and keep the launch window for the launches.
   // Beside them, the bare fire adds each repo's wait label to the ready
   // tickets its sweep read that their line holds and that lack it
   // (dispatch/waits.mjs). The repos go side by side; each catches its own
   // failures.
+  const waiting = refused.filter(({ verdict }) => verdict.verdict === 'hold' && (verdict.why === 'line' || verdict.why === 'unreadable'));
   const [, added] = await Promise.all([
-    Promise.all(unreadable.map(async ({ repo, issue, value }) => reportUnreadable({ reader: await ctx.readerFor(repo), repo, issue, value, log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
+    Promise.all(refused.map(async ({ repo, issue, verdict }) => sayVerdict({ verdict, reader: await ctx.readerFor(repo), repo, issue, rules: rulesOf(ctx.configOf(repo)), event: 'dispatch-pickup', log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
     !ctx.bare ? [] : Promise.all(ctx.served.map(async ({ repo, config }) => {
       const label = config.waits?.label;
       const here = waiting.filter((w) => w.repo === repo);
@@ -184,30 +169,10 @@ export const planSweep = async (invocation, ctx) => {
     })),
   ]);
   waitsUnread.push(...added.flat());
-  // A ticket whose author the repo's `trust.task` does not list is not
-  // started, and is said at info: it is the repo's own choice. Where a
-  // person readied it, it gets governor's one refusal comment, whatever the
-  // switches say. Each report catches its own failure.
-  for (const stranger of strangers) {
-    ctx.log('dispatch-pickup', { level: 'info', repo: stranger.repo, issue: stranger.issue, outcome: 'skipped', reason: strangerReason(stranger) });
-  }
-  await Promise.all(strangers.map(async (stranger) => reportUntasked({ reader: await ctx.readerFor(stranger.repo), stranger, what: 'readied', ready: ctx.configOf(stranger.repo).labels.ready, start: startOf(ctx.configOf(stranger.repo)), event: 'dispatch-pickup', log: ctx.log })));
-  // Ready labels no person with a say added start nothing, and are said at
-  // warn, never error: anyone can open an issue, so it must not page
-  // anyone. Each ticket gets one comment, whatever the switches say, since
-  // it reports a fault. Each report catches its own failure.
-  await Promise.all(outsiders.map(async (outsider) => reportUncounted({ reader: await ctx.readerFor(outsider.repo), outsider, log: ctx.log })));
-  // A ready label a person outside the repo's trust.start added last starts
-  // nothing, said at info with the one refusal comment; an adder governor
-  // could not look up counts for nothing this turn, said at warn.
-  await Promise.all(unstarted.map(async (u) => reportUnstarted({ reader: await ctx.readerFor(u.repo), unstarted: u, what: 'readied', event: 'dispatch-pickup', log: ctx.log })));
-  for (const u of unlooked) reportUnlooked({ unlooked: u, event: 'dispatch-pickup', log: ctx.log });
-  // A ticket whose last launch started nothing waits out its hold.
-  for (const { repo, issue, until } of heldFailed) ctx.log('dispatch-pickup', { level: 'info', repo, issue, outcome: 'skipped', reason: failedReason(until) });
   if (only !== undefined && planned.length === 0) {
     const why = ctx.cap === 0 ? { outcome: 'not started', reason: CAP_ZERO_REASON } : { outcome: 'not started: not ready, blocked, or held by its Blocked until: line' };
     // A ticket skipped for its author, its ready labels or its failed launch has its own line above.
-    const said = new Set([...strangers, ...outsiders, ...unstarted, ...unlooked, ...heldFailed].map((t) => `${t.repo}#${t.issue}`));
+    const said = new Set(refused.filter(({ verdict }) => saysOwn(verdict)).map((t) => `${t.repo}#${t.issue}`));
     for (const { repo, issue, ...read } of seen) {
       if (said.has(`${repo}#${issue}`)) continue;
       ctx.log('dispatch-pickup', { level: 'info', repo, issue, ...why, reads: [read] });

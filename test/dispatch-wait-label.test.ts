@@ -190,8 +190,9 @@ describe('planSchedule: the ready tickets the sweep read that their line holds',
   const reader = { readyIssues: async () => rows, ticket: async (n: number) => rows.find((r) => r.number === n)!, blockers: async () => [], labelAdds: async () => [] };
 
   test('lists each ready ticket held by a date still to come or a line it cannot read, with its labels', async () => {
-    const waiting: unknown[] = [];
-    await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS }], cap: 0, now: NOW, waiting: waiting as never });
+    const refused: Array<{ repo: string; issue: number; labels: readonly string[]; verdict: { verdict: string; why?: string } }> = [];
+    await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS }], cap: 0, now: NOW, refused: refused as never });
+    const waiting = refused.filter(({ verdict }) => verdict.why === 'line' || verdict.why === 'unreadable').map(({ repo, issue, labels }) => ({ repo, issue, labels }));
     assert.deepEqual(waiting, [
       { repo: REPO, issue: 1, labels: ['mode: afk'] },
       { repo: REPO, issue: 2, labels: ['mode: afk'] },

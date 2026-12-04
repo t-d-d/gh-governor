@@ -276,10 +276,9 @@ export const ticketStatus = (ticket, { labels, now, blockers }) => {
 };
 
 /**
- * Pickup may start the ticket: open, ready, and nothing holds it. The
- * selection (`selectReadyWork`, and `planSchedule` in
- * scripts/lib/dispatch-router.mjs) and the claim's second read
- * (dispatch/launch-plan.mjs) ask this.
+ * Pickup may start the ticket: open, ready, and nothing holds it.
+ * `selectReadyWork` asks this. The paths that start a ticket take their
+ * verdict from dispatch/ticket-verdict.mjs, which reads `ticketStatus`.
  *
  * @param {TicketStatus} status
  */
@@ -298,9 +297,8 @@ export const authorHasSay = (ticket) => SUMMONERS.has(String(ticket.association 
  * Whether pickup may start a ticket by who opened it: its author's
  * association is one `by` lists, the repo's `trust.task` (`byOf`,
  * dispatch/pickup.mjs), `PICKUP_BY` where unset. An association not read is
- * `NONE`. The selection (`planSchedule`, scripts/lib/dispatch-router.mjs)
- * and the claim's second read (dispatch/launch-plan.mjs) ask this, before
- * they read any label event.
+ * `NONE`. The verdict (`rowVerdict`, dispatch/ticket-verdict.mjs) asks
+ * this, before it reads any label event.
  *
  * @param {{ association?: string }} ticket
  * @param {readonly string[]} [by]

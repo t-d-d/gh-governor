@@ -329,9 +329,10 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     (ctx as any).state.failedLaunches = async () => [{ issue: 7, until }];
     const plan = await planUnblocked(fire(), ctx) as any;
     assert.deepEqual(plan.launches, []);
-    const said = logged.find((l: any) => l.event === 'dispatch-pickup' && l.issue === 7);
-    assert.equal(said?.outcome, 'skipped', JSON.stringify(logged));
-    assert.match(String(said?.reason), new RegExp(until));
+    // The hold is said once, on the unblocked line.
+    const said = logged.filter((l: any) => l.issue === 7 && l.outcome === 'skipped');
+    assert.deepEqual(said.map((l: any) => l.event), ['dispatch-unblocked'], JSON.stringify(logged));
+    assert.match(String(said[0]?.reason), new RegExp(until));
   });
 
   test('a ready ticket held by its failed-launch record is said as held on the unblocked line, not as unselectable', async () => {
