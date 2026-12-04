@@ -112,6 +112,14 @@ type Plan = Parameters<typeof launchPlan>[0];
 const plan = (launches: unknown[], done?: (ran: { dispatched: unknown[], left: unknown[] }) => Promise<void>) => ({ launches, unread: [], ...(done === undefined ? {} : { done }) }) as unknown as Plan;
 
 describe('launchPlan starts every launch a plan holds', () => {
+  test('a ticket carrying its ready labels in another case has each removed by the name it carries', async () => {
+    const carried = READY.map((label) => label.toUpperCase());
+    const { ctx, writes } = context({ labels: () => carried });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    const removed = writes.filter((w) => w.issue === 5 && w.op === 'remove').map((w) => w.label);
+    assert.deepEqual(removed, CONFIG.labels.claimRemoves.map((label) => label.toUpperCase()));
+  });
+
   test('a picked-up ticket is claimed, launched on its repo, recorded, and marked', async () => {
     const { ctx, logged, writes, asked } = context();
     const started: Array<{ outcome: Started, firedAt: string }> = [];

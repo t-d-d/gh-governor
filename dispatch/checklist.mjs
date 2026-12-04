@@ -37,6 +37,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { messageOf } from '../scripts/lib/error-message.mjs';
+import { carriedName, carries, carriesAny } from './webhook/label-names.mjs';
 import { labelRow } from '../scripts/lib/ready-work.mjs';
 import { DEPENDABOT } from './webhook/fire.mjs';
 import { cliResult, usageLimit } from './cli-answer.mjs';
@@ -261,7 +262,7 @@ export const checkLabel = (check) => (typeof check === 'string' ? `\`${check}\``
  * @param {string[]} claimRemoves
  */
 const unclaimed = (ticket, row, claimRemoves) => (claimRemoves.length > 0
-  ? claimRemoves.some((l) => ticket.labels.some((t) => t.toLowerCase() === l.toLowerCase()))
+  ? carriesAny(ticket.labels, claimRemoves)
   : row === 'ready');
 
 /**
@@ -277,10 +278,9 @@ const unclaimed = (ticket, row, claimRemoves) => (claimRemoves.length > 0
  * @returns {string | null}
  */
 const ruleBroken = (ticket, { require, forbid }) => {
-  const carried = new Map(ticket.labels.map((l) => [l.toLowerCase(), l]));
-  const has = (/** @type {string} */ l) => carried.has(l.toLowerCase());
+  const has = (/** @type {string} */ l) => carries(ticket.labels, l);
   for (const rule of forbid) {
-    const hit = rule.labels.map((l) => carried.get(l.toLowerCase())).find((l) => l !== undefined);
+    const hit = rule.labels.map((l) => carriedName(ticket.labels, l)).find((l) => l !== undefined);
     if (hit !== undefined && !rule.unless.some(has)) return `is \`${hit}\`${rule.unless.length > 0 ? ` (it passes only with one of ${named(rule.unless)})` : ''}`;
   }
   for (const rule of require) {
@@ -303,7 +303,7 @@ const ruleBroken = (ticket, { require, forbid }) => {
  * @param {boolean} unattended
  */
 const waivedBy = (tickets, unmet, unless, unattended) => !unattended && unless.length > 0
-  && tickets.length > 0 && tickets.every((t) => !('missing' in t) && !unmet.has(t.number) && t.labels.some((l) => unless.includes(l)));
+  && tickets.length > 0 && tickets.every((t) => !('missing' in t) && !unmet.has(t.number) && carriesAny(t.labels, unless));
 
 const LIVES_AT = /^Constraint now lives at (.+)$/;
 
@@ -318,7 +318,7 @@ const LIVES_AT = /^Constraint now lives at (.+)$/;
  * @returns {Set<string>}
  */
 const decidedConstraints = (ticket, { quote, decides }) => {
-  if (!ticket.labels.some((l) => decides.includes(l))) return new Set();
+  if (!carriesAny(ticket.labels, decides)) return new Set();
   const found = LIVES_AT.exec((ticket.body.split('\n')[0] ?? '').trim());
   if (!found) return new Set();
   const paths = /** @type {string} */ (found[1]).split(',').map((p) => p.trim().replace(/^`|`$/g, '').replace(/^\//, ''));

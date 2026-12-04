@@ -41,18 +41,17 @@ describe('the spec owner\'s message of governor\'s comment', () => {
   });
 
   test('goes to the session the ticket\'s body names, read under trust.relay, once', async () => {
-    const sent: Array<{ session: string, text: string, issue: number, dropFrom: number[] }> = [];
+    const sent: Array<{ session: string, text: string, issue: number }> = [];
     const { log } = logs();
     const tell = specOwnerTeller({
       read: async () => ({ body: `The spec.\n\n${SPEC}${FOOTER}`, author: 't-d-d', association: 'OWNER' }),
       relay: ['OWNER'],
-      deliver: async (session, text, { on, dropFrom }) => { sent.push({ session, text, issue: on[0]!, dropFrom }); return delivered() as never; },
+      deliver: async (session, text, { on }) => { sent.push({ session, text, issue: on[0]! }); return delivered() as never; },
       log,
       repo: REPO,
     });
     await tell(7, 'The comment.');
     assert.deepEqual(sent.map((s) => [s.session, s.issue]), [[SPEC, 7]]);
-    assert.deepEqual(sent[0]!.dropFrom, [7], 'an archived spec owner leaves the ticket\'s subscribe line, as a relayed message did');
     assert.match(sent[0]!.text, /The comment\./);
   });
 

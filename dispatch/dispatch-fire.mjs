@@ -26,6 +26,7 @@
  * session the red before started is on the failure.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { DEFAULT_SESSION_NAME, GITHUB_SOURCE } from './deliveries.mjs';
@@ -133,7 +134,7 @@ export const ownerText = (prompt) => [
  */
 
 /** A delivery that sent nothing, for a lookup that failed. @type {import('./deliveries.mjs').Delivery} */
-const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, dropped: null, skipped: null, relinked: null });
+const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null });
 
 /**
  * What a summons on an issue tells each live role on it, above the roles:
@@ -190,7 +191,7 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
   const remark = turnsOn(config, 'subscribeMessages') ? null : attended(prompt);
   const { claim } = config.labels;
   // Nothing is read on an unclaimed ticket: its spec owner is its only role.
-  const claimed = claim !== '' && ticket.labels.includes(claim);
+  const claimed = carries(ticket.labels, claim);
   /** @type {import('./roles.mjs').TicketRoles} */
   let roles;
   try {

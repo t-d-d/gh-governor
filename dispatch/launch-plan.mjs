@@ -8,6 +8,7 @@
  * plan's `done`, and the stranded-claim lines.
  */
 
+import { carriedName } from './webhook/label-names.mjs';
 import { authorPicked, mayPickUp, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
 import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { byOf, PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from './pickup.mjs';
@@ -249,11 +250,14 @@ export const launchPlan = async (plan, ctx, clock) => {
     const { repo, issue } = ticket;
     const config = configOf(repo);
     const { labels } = config;
+    /** The ticket's labels as it carries them, read below. @type {readonly string[]} */
+    let carried = [];
     try {
       const github = await readerFor(repo);
       const read = await github.ticket(issue);
       ticketRows.set(keyOf(ticket), read);
       const { state, labels: on, wait } = read;
+      carried = on ?? [];
       const at = now();
       const first = ticketStatus(read, { labels, now: at });
       const ready = first.open && first.labels === 'ready';
@@ -328,7 +332,8 @@ export const launchPlan = async (plan, ctx, clock) => {
         labelled.add(repo);
       }
       await github.addLabels(issue, [labels.claim]);
-      for (const label of labels.claimRemoves) await github.removeLabel(issue, label);
+      // GitHub removes a label by the name the ticket carries, in its case.
+      for (const label of labels.claimRemoves) await github.removeLabel(issue, carriedName(carried, label) ?? label);
       return 'claimed';
     } catch (error) {
       log('dispatch-claim', { repo, issue, outcome: 'not claimed', error: messageOf(error) });

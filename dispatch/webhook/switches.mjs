@@ -26,8 +26,8 @@ export const isCi = (run, workflows) => workflows.ci !== undefined && run.path =
 
 /**
  * The switch a fire kind needs, or null for one that needs none (a probe).
- * A message to a PR's owner needs PR messages, one heard by subscription
- * (a `governor:subscribe` line, an issue's filer) subscribe messages, as
+ * A message to a PR's owner needs PR messages, one to an issue's filer
+ * subscribe messages, as
  * does a ticket fire, which reaches an issue's spec owner and builders, and
  * a `closingPr` fire, which announces a PR's session as a ticket's new
  * builder; a

@@ -25,8 +25,8 @@ text as its task works with push access on the operator's login.
 - No route keeps its own rule. A route that reads an author judges it by its
   list, and an association not read is `NONE`. Governor's own App passes
   every list, and `BOT` never stands for it.
-- A session link or a `governor:subscribe` line in a body names a session
-  only where the body's author is in `trust.relay`, through the one gate
+- A session link in a body names a session only where the body's author is
+  in `trust.relay`, through the one gate
   `relayedBody` (dispatch/webhook/subscribe.mjs), wherever governor routes
   by it.
 - The receiver drops a message only where the refusal is silent; the task
@@ -73,4 +73,4 @@ text as its task works with push access on the operator's login.
 - Do not log an uncounted ready label at error: a stranger opening issues
   must not be able to page the operator.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428. A `governor:subscribe` line names no session since #372, which removed the lines.

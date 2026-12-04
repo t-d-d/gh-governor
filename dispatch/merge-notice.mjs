@@ -177,20 +177,17 @@ export const deployTargets = async (reader, ref, branch) => {
 /**
  * The paragraph a merge's message gains in a repo with deploy messages on.
  * `targets`: the repo's deploy targets, or null where governor could not
- * read them; none read names none. `subscribed`: the session hears the PR
- * as a subscriber, and only the PR's subscribers to deploys hear them, so
- * the note says those are told rather than the session.
+ * read them; none read names none.
  *
- * @param {{ deployedLabels: boolean, targets: readonly string[] | null, subscribed?: boolean }} options
+ * @param {{ deployedLabels: boolean, targets: readonly string[] | null }} options
  * @returns {string}
  */
-export const deployNote = ({ deployedLabels, targets, subscribed = false }) => {
+export const deployNote = ({ deployedLabels, targets }) => {
   const known = targets ?? [];
-  const tells = subscribed ? 'tells its subscribers to deploys' : 'tells you';
   if (deployedLabels) {
     const labels = known.length === 0 ? '' : ` ${listed(known.map((t) => `\`${LABEL_PREFIX}${t}\``))}`;
-    return `As its change deploys, governor labels the tickets it closes${labels}, and ${tells} as each label is applied.`;
+    return `As its change deploys, governor labels the tickets it closes${labels}, and tells you as each label is applied.`;
   }
-  if (known.length === 0) return `Governor ${tells} as each deploy of its change finishes.`;
-  return `Its change deploys to ${listed(known)}, and governor ${tells} as each deploy finishes.`;
+  if (known.length === 0) return 'Governor tells you as each deploy of its change finishes.';
+  return `Its change deploys to ${listed(known)}, and governor tells you as each deploy finishes.`;
 };

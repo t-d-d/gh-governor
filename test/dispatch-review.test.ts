@@ -22,7 +22,8 @@ import { bodyDigest, reviewMarker } from '../dispatch/pr-body.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { asksOwner, commentKey, commentText, mergeConflictText } from '../dispatch/webhook/review-comment.mjs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
-import { sessionNamedIn, subscribeLine } from '../dispatch/webhook/subscribe.mjs';
+import { sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
+import { subscribeLine } from './helpers/subscribe-line.ts';
 import { FIRE_BUDGET, fireWeight } from '../dispatch/webhook/fire.mjs';
 import { ownerMessage } from '../dispatch/review.mjs';
 import { APP_ID, BODY, DEPENDABOT_COMMIT, FILES, HEAD, IAM, MERGE_BASE, PASS, REPO, SKILL, cliOutput, dependabotRow, pullRow } from './helpers/dispatch-review-fixtures.ts';
@@ -508,7 +509,7 @@ describe('run — what reaches the owner session', () => {
       assert.doesNotMatch(fires[0]!.text!, /governor:pr-review/, `${name}: the marker is governor's to read`);
       assert.deepEqual(fires[0]!.authors, [], `${name}: governor's own text, judged by no author`);
       assert.equal(h.queued[0]!.message.fire.repo, name === 'a pass the owner merges' ? TAGALONG : REPO);
-      assert.deepEqual(receiverFires(h.comments[0]!.body, body), [], `${name}: the relay sends the comment to nobody, owner or subscriber`);
+      assert.deepEqual(receiverFires(h.comments[0]!.body, body), [], `${name}: the relay sends the comment to nobody, owner or a session a leftover line names`);
     }
   });
 
