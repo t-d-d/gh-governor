@@ -17,8 +17,11 @@
  * sets `waits.label`, the filer adds that label with the line, so GitHub
  * lists every waiting ticket by it, and the hourly fire takes it off each
  * open ticket whose date has passed ({@link clearWaitLabels}), before that
- * fire's sweep. Governor never adds the label, and keeps no state of its own
- * for a wait: the line and the label are the record.
+ * fire's sweep. The same fire adds it to each ready ticket its sweep read
+ * that lacks it and that its line holds, by a date still to come or a line
+ * governor cannot read ({@link addWaitLabels}), so a ticket whose filer
+ * forgot the label still shows it. Governor adds it nowhere else, and keeps
+ * no state of its own for a wait: the line and the label are the record.
  */
 
 import { isWaiting } from '../scripts/lib/ready-work.mjs';
@@ -177,4 +180,52 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
     }
   }
   return { cleared, unread };
+};
+
+/**
+ * The hourly fire's second pass over one repo's wait label: add it to each
+ * ready ticket the sweep read that its line holds (`waiting`,
+ * scripts/lib/dispatch-router.mjs) and that does not carry it already, in
+ * any case, as GitHub matches labels. A ticket whose date has passed is not
+ * held, so it is never here, and the first pass's removal stands. It runs
+ * only on a fire that sweeps the repo, so with pickup's `sweepHours` above
+ * one it runs that much less often, and with pickup off never.
+ *
+ * The adds go side by side, so they keep the launch window for the
+ * launches. A ticket GitHub says is gone (404, or 410 for a deleted one)
+ * needs no label, and is logged at info. Any other add that fails is logged
+ * at error and returned in `unread`, and the repo's next sweep tries again.
+ * The other adds still go.
+ *
+ * @param {{
+ *   reader: { addLabels: (n: number, labels: string[]) => Promise<void> },
+ *   repo: string,
+ *   label: string,
+ *   held: ReadonlyArray<{ issue: number, labels: readonly string[] }>,
+ *   log: (event: string, context?: Record<string, unknown>) => void,
+ * }} args
+ * @returns {Promise<{ added: number[], unread: Array<{ repo: string, error: string }> }>}
+ */
+export const addWaitLabels = async ({ reader, repo, label, held, log }) => {
+  /** @type {Array<{ repo: string, error: string }>} */
+  const unread = [];
+  const lacking = held.filter(({ labels }) => !labels.some((on) => on.toLowerCase() === label.toLowerCase()));
+  const outcomes = await Promise.all(lacking.map(async ({ issue }) => {
+    try {
+      await reader.addLabels(issue, [label]);
+      log(WAIT_LABEL, { repo, issue, label, outcome: 'added: its Blocked until: line holds it' });
+      return issue;
+    } catch (error) {
+      const message = messageOf(error);
+      const status = /** @type {{ status?: number }} */ (error)?.status;
+      if (status === 404 || status === 410) {
+        log(WAIT_LABEL, { level: 'info', repo, issue, label, error: message, outcome: 'not added: the ticket is gone' });
+        return null;
+      }
+      log(WAIT_LABEL, { level: 'error', repo, issue, label, error: message, reason: 'its line holds it and the label could not be added, so the repo\'s next sweep tries again' });
+      unread.push({ repo, error: `wait label #${issue}: ${message}` });
+      return null;
+    }
+  }));
+  return { added: outcomes.filter((n) => n !== null), unread };
 };

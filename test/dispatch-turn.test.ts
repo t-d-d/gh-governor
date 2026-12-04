@@ -3229,7 +3229,8 @@ describe('run: a ticket held by its `Blocked until:` line', () => {
     const h = waitTurn();
     await run({ source: 'aws.events' }, h.deps as never);
     assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(9, 'Issue 9'), sessionName(11, 'Issue 11')]);
-    assert.ok(!labelCalls(h.calls).some((c) => c.startsWith('label #7 ')), JSON.stringify(h.calls));
+    // Nothing claims it. The one write is the wait label its line holds it by.
+    assert.deepEqual(labelCalls(h.calls).filter((c) => c.startsWith('label #7 ')), [`label #7 +${WAIT_LABEL}`]);
     assert.deepEqual(h.comments.filter((c) => c.issue === 7), []);
   });
 
@@ -3325,8 +3326,9 @@ describe('run: a ticket held by its `Blocked until:` line', () => {
 /**
  * The wait label (dispatch/waits.mjs): with the file's `waits.label`, the
  * bare schedule fire takes the label off each open ticket whose `Blocked
- * until:` date has passed, before its sweep reads the backlog, and adds
- * none. A `Blocked until:` line still holds its ticket on every path.
+ * until:` date has passed, before its sweep reads the backlog, and adds it
+ * to each ready ticket the sweep read that its line holds. A `Blocked
+ * until:` line still holds its ticket on every path.
  */
 describe('run: the bare fire clears the wait label at the date', () => {
   const READY = ['workflow: ready for development', 'mode: afk'];
@@ -3359,7 +3361,7 @@ describe('run: the bare fire clears the wait label at the date', () => {
     assert.ok(h.logged.some((l) => l.event === WAIT_LABEL_EVENT && l.issue === 7), JSON.stringify(h.logged));
   });
 
-  test('the label stays on a date still to come, an unreadable line, a relative line and no line, and governor adds it nowhere', async () => {
+  test('the label stays on a date still to come, an unreadable line, a relative line and no line, and none of them, lacking the ready labels, gets a write', async () => {
     const h = labelTurn({ waiting: [
       row(7, 'Blocked until: 2026-10-01', ['enhancement', WAIT_LABEL]),
       row(8, 'Blocked until: next week', ['enhancement', WAIT_LABEL]),
@@ -3390,6 +3392,56 @@ describe('run: the bare fire clears the wait label at the date', () => {
     const h = labelTurn({ waiting: [row(7, 'Blocked until: 2026-09-20', ['enhancement', WAIT_LABEL])] });
     await run({ kind: 'schedule', repo: REPO, issue: 9 }, h.deps as never);
     assert.ok(!h.calls.includes(`list ${WAIT_LABEL}`), JSON.stringify(h.calls));
+  });
+
+  test('a ready ticket the sweep reads whose date is still to come, or whose line it cannot read, gets the label; one carrying it gets no write', async () => {
+    const h = labelTurn({ ready: [
+      row(7, 'Blocked until: 2026-10-01', READY),
+      row(8, 'Blocked until: next week', READY),
+      row(9, 'Blocked until: 2026-10-01', [...READY, WAIT_LABEL]),
+      row(10, 'No line.', READY),
+    ] });
+    await run({ source: 'aws.events' }, h.deps as never);
+    assert.deepEqual(h.calls.filter((c) => c.includes(`+${WAIT_LABEL}`)), [`label #7 +${WAIT_LABEL}`, `label #8 +${WAIT_LABEL}`]);
+    assert.ok(h.logged.some((l) => l.event === WAIT_LABEL_EVENT && l.issue === 7), JSON.stringify(h.logged));
+  });
+
+  test('the fire that takes the label off a ticket whose date has passed does not add it back', async () => {
+    const freed = row(7, 'Blocked until: 2026-09-20', [...READY, WAIT_LABEL]);
+    const h = labelTurn({ waiting: [freed], ready: [{ ...freed, labels: READY }] });
+    await run({ source: 'aws.events' }, h.deps as never);
+    assert.ok(h.calls.includes(`label #7 -${WAIT_LABEL}`), JSON.stringify(h.calls));
+    assert.ok(!h.calls.includes(`label #7 +${WAIT_LABEL}`), JSON.stringify(h.calls));
+  });
+
+  test('with waits off, or with no waits.label, governor adds no label', async () => {
+    for (const waits of [{ enabled: false }, {}]) {
+      const file = JSON.parse(FACTORY_FILE);
+      file.waits = waits;
+      const h = labelTurn({ ready: [row(7, 'Blocked until: 2026-10-01', READY)], file: JSON.stringify(file) });
+      await run({ source: 'aws.events' }, h.deps as never);
+      assert.ok(!h.calls.some((c) => c.startsWith('label #7 +')), JSON.stringify(h.calls));
+    }
+  });
+
+  test('a fire for one ticket adds no label: only the bare fire does', async () => {
+    const h = labelTurn({ ready: [row(9, 'Blocked until: 2026-10-01', READY)] });
+    await run({ kind: 'schedule', repo: REPO, issue: 9 }, h.deps as never);
+    assert.ok(!h.calls.some((c) => c.includes(`+${WAIT_LABEL}`)), JSON.stringify(h.calls));
+  });
+
+  test('an add that fails is logged at error and reported with the fire\'s unread wait labels, and the rest of the fire runs', async () => {
+    const base = labelTurn({ ready: [row(7, 'Blocked until: 2026-10-01', READY), row(8, 'The work.', READY)] });
+    const reader = base.deps.reader;
+    const h = base;
+    h.deps.reader = (token: string) => ({ ...reader(token), addLabels: async (n: number, labels: string[]) => {
+      if (labels.includes(WAIT_LABEL)) throw new Error('HTTP 500');
+      h.calls.push(`label #${n} +${labels.join(', ')}`);
+    } });
+    const result = await run({ source: 'aws.events' }, h.deps as never) as { unread?: Array<{ error: string }> };
+    assert.ok(result.unread?.some((u) => /wait label #7: HTTP 500/.test(u.error)), JSON.stringify(result));
+    assert.ok(h.logged.some((l) => l.event === WAIT_LABEL_EVENT && l.issue === 7 && l.level === 'error'), JSON.stringify(h.logged));
+    assert.equal(h.launches.length, 1, 'the sweep still starts the ticket nothing holds');
   });
 
   test('every launch in a repo with the label is told to add it with the line', async () => {

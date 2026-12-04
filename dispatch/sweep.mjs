@@ -5,7 +5,8 @@
  *
  * The bare fire first takes each repo's wait label off the tickets whose
  * `Blocked until:` date has passed (dispatch/waits.mjs), so its sweep sees
- * them freed. It then sweeps each served repo turning pickup on whose
+ * them freed, and adds it to each ready ticket the sweep read that its line
+ * still holds. It sweeps each served repo turning pickup on whose
  * interval has passed since its last sweep (dispatch/pickup.mjs), and reads
  * each repo's due periodics (dispatch/periodics.mjs). The periodics launch
  * first, oldest due first, then the ready tickets. Once every launch has
@@ -15,7 +16,7 @@
 
 import { planSchedule, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-import { clearWaitLabels, reportUnreadable } from './waits.mjs';
+import { addWaitLabels, clearWaitLabels, reportUnreadable } from './waits.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { duePeriodics, keptFilesOf, logNotStarted, narrowOf, periodicLaunch, windowOf } from './periodics.mjs';
 import { CAP_ZERO_REASON } from './launch-plan.mjs';
@@ -48,7 +49,7 @@ export const planSweep = async (invocation, ctx) => {
   const unread = [];
   /** The periodics whose record the bare fire could not read, baseline, or write after a launch. @type {Array<{ repo: string, error: string }>} */
   const periodicsUnread = [];
-  /** The wait labels the bare fire could not list or take off. @type {Array<{ repo: string, error: string }>} */
+  /** The wait labels the bare fire could not list, take off or add. @type {Array<{ repo: string, error: string }>} */
   const waitsUnread = [];
   /** The served repos whose last sweep the bare fire could not read, or whose sweep it could not record. @type {Array<{ repo: string, error: string }>} */
   const sweepsUnread = [];
@@ -136,6 +137,8 @@ export const planSweep = async (invocation, ctx) => {
   const seen = [];
   /** @type {import('../scripts/lib/dispatch-router.mjs').Unreadable[]} */
   const unreadable = [];
+  /** @type {import('../scripts/lib/dispatch-router.mjs').Waiting[]} */
+  const waiting = [];
   /** @type {import('../scripts/lib/dispatch-router.mjs').Outsider[]} */
   const outsiders = [];
   /** @type {import('../scripts/lib/dispatch-router.mjs').Stranger[]} */
@@ -153,6 +156,7 @@ export const planSweep = async (invocation, ctx) => {
     cap: ctx.cap,
     now: ctx.now(),
     unreadable,
+    waiting,
     outsiders,
     strangers,
     unstarted,
@@ -166,7 +170,20 @@ export const planSweep = async (invocation, ctx) => {
   // catches its own failure, so they run side by side and keep the launch
   // window for the launches.
   // Its comment tells the ticket's spec owner, under pickup.
-  await Promise.all(unreadable.map(async ({ repo, issue, value }) => reportUnreadable({ reader: await ctx.readerFor(repo), repo, issue, value, log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) })));
+  // Beside them, the bare fire adds each repo's wait label to the ready
+  // tickets its sweep read that their line holds and that lack it
+  // (dispatch/waits.mjs). The repos go side by side; each catches its own
+  // failures.
+  const [, added] = await Promise.all([
+    Promise.all(unreadable.map(async ({ repo, issue, value }) => reportUnreadable({ reader: await ctx.readerFor(repo), repo, issue, value, log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
+    !ctx.bare ? [] : Promise.all(ctx.served.map(async ({ repo, config }) => {
+      const label = config.waits?.label;
+      const here = waiting.filter((w) => w.repo === repo);
+      if (!turnsOn(config, 'waits') || label === undefined || here.length === 0) return [];
+      return (await addWaitLabels({ reader: await ctx.readerFor(repo), repo, label, held: here, log: ctx.log })).unread;
+    })),
+  ]);
+  waitsUnread.push(...added.flat());
   // A ticket whose author the repo's `trust.task` does not list is not
   // started, and is said at info: it is the repo's own choice. Where a
   // person readied it, it gets governor's one refusal comment, whatever the
