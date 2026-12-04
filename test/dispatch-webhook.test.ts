@@ -872,6 +872,24 @@ describe('routeEvent — subscribers', () => {
       assert.equal(closed!.mergedAt, undefined);
     });
 
+    // A stacked PR merged into a branch other than the default starts no
+    // deploy, so no deploy message will come: the merge is closing, as a
+    // close is, and carries no ref for the task to read deploy targets at.
+    test('a merge into a branch other than the default is closing and carries no merge ref; one into the default carries the branch', () => {
+      const pr = { ...pullRequest, body: unnamed };
+      const SHA = 'c'.repeat(40);
+      const repository = { full_name: REPO, default_branch: 'trunk' };
+      const [stacked] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'claude/below' } }, sender: member, repository }) as Array<ByBranch & { mergedAt?: string, mergedInto?: string }>;
+      assert.equal(stacked!.closing, true);
+      assert.equal(stacked!.mergedAt, undefined);
+      assert.equal(stacked!.mergedInto, undefined);
+      assert.match(stacked!.text, /was merged/);
+      const [landed] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'trunk' } }, sender: member, repository }) as Array<ByBranch & { mergedAt?: string, mergedInto?: string }>;
+      assert.equal(landed!.closing, undefined);
+      assert.equal(landed!.mergedAt, SHA);
+      assert.equal(landed!.mergedInto, 'trunk');
+    });
+
     test('a mention on it still summons a fresh session, and queues no lookup beside it', () => {
       const { all } = messages('issue_comment', commentEvent({ issue: prIssue(unnamed) }));
       assert.deepEqual(all.map((f) => f.fire.kind), ['dispatch']);
