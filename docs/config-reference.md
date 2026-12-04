@@ -251,12 +251,12 @@ A session on a hook's prompt when a signed request fires one of the hooks `sessi
 
 ## `waits`
 
-Every session governor starts is told how to make a ticket wait with a `Blocked until:` line. With `label` set, the hourly fire also takes that label off each open ticket whose date has passed, before its sweep. The hold itself needs no switch: every pickup path holds a ticket whose date is still to come, whatever this section says.
+Every session governor starts is told how to make a ticket wait with a `Blocked until:` line. With `label` set, the hourly fire also takes that label off each open ticket whose date has passed, before its sweep, and adds it to each ready ticket its sweep reads that its line still holds. The hold itself needs no switch: every pickup path holds a ticket whose date is still to come, whatever this section says.
 
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `waits.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `waits.label` | string |  | A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come, whose line governor cannot read, or that has no line. Governor never adds it. It cannot be a ready label or the claim label. Put it on a ticket only where the date is its one wait. Without it, governor removes no label. |
+| `waits.label` | string |  | A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come, whose line governor cannot read, or that has no line. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label or the claim label. Put it on a ticket only where the date is its one wait. Without it, governor removes no label. |
 
 ## `signOff`
 

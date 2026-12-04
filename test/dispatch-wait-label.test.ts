@@ -3,15 +3,17 @@
  * label off each open ticket whose `Blocked until:` date has passed. It
  * leaves it on a ticket whose date is still to come, whose line governor
  * cannot read, or that has no line, since a repo may use the same label for
- * waits a routine clears. Governor never adds the label.
+ * waits a routine clears. The same fire adds the label to each ready ticket
+ * its sweep read that its line holds and that lacks the label.
  *
  * Where the turn runs the pass, before its sweep, is test/dispatch-turn.test.ts.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { WAIT_LABEL, WAIT_PROMPT, clearWaitLabels, waitPrompt } from '../dispatch/waits.mjs';
+import { WAIT_LABEL, WAIT_PROMPT, addWaitLabels, clearWaitLabels, waitPrompt } from '../dispatch/waits.mjs';
 import { waitOf } from '../scripts/lib/ready-work.mjs';
+import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 
 const REPO = 'acme/factory';
 const LABEL = 'waiting';
@@ -100,6 +102,76 @@ describe('clearWaitLabels: the hourly fire\'s pass over a repo\'s wait label', (
     await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
     assert.deepEqual(logged.map((l) => l.event), [WAIT_LABEL]);
     assert.equal(logged[0]?.context?.issue, 7);
+  });
+});
+
+describe('addWaitLabels: the hourly fire adds the label to a ready ticket its line holds', () => {
+  /** A reader recording each add. */
+  const adder = (fail: number[] = []) => {
+    const added: Array<{ issue: number; labels: string[] }> = [];
+    const reader = {
+      addLabels: async (issue: number, labels: string[]) => {
+        if (fail.includes(issue)) throw new Error('HTTP 500');
+        added.push({ issue, labels });
+      },
+    };
+    return { reader, added };
+  };
+
+  test('adds the label to each held ticket that lacks it, and writes nothing to one that carries it in any case', async () => {
+    logged.length = 0;
+    const { reader, added } = adder();
+    const result = await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [
+      { issue: 7, labels: ['mode: afk'] },
+      { issue: 8, labels: ['mode: afk', LABEL] },
+      { issue: 9, labels: ['mode: afk', LABEL.toUpperCase()] },
+    ], log });
+    assert.deepEqual(added, [{ issue: 7, labels: [LABEL] }]);
+    assert.deepEqual(result, { added: [7], unread: [] });
+    assert.deepEqual(logged.map((l) => [l.event, l.context?.issue]), [[WAIT_LABEL, 7]]);
+  });
+
+  test('an add that fails is logged at error and returned as unread, and the others still go', async () => {
+    logged.length = 0;
+    const { reader, added } = adder([7]);
+    const result = await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [{ issue: 7, labels: [] }, { issue: 8, labels: [] }], log });
+    assert.deepEqual(added.map((a) => a.issue), [8]);
+    assert.deepEqual(result.added, [8]);
+    assert.equal(result.unread.length, 1);
+    assert.match(result.unread[0]!.error, /wait label #7: HTTP 500/);
+    assert.equal(logged.find((l) => l.context?.issue === 7)?.context?.level, 'error');
+  });
+
+  test('nothing held, nothing written', async () => {
+    const { reader, added } = adder();
+    assert.deepEqual(await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [], log }), { added: [], unread: [] });
+    assert.deepEqual(added, []);
+  });
+});
+
+describe('planSchedule: the ready tickets the sweep read that their line holds', () => {
+  const LABELS = { ready: ['mode: afk'], claim: 'claimed', claimRemoves: ['mode: afk'], exclude: ['type: prd'] };
+  const ticket = (number: number, body: string, labels = ['mode: afk']) => ({ number, title: `Issue ${number}`, body, state: 'open', labels, created_at: `2026-09-${10 + number}T00:00:00Z`, openBlockers: 0, pull: false, association: 'MEMBER', ...waitOf(body) });
+  const rows = [
+    ticket(1, 'Blocked until: 2026-10-01'),
+    ticket(2, 'Blocked until: next week'),
+    ticket(3, 'Blocked until: 2026-09-20'),
+    ticket(4, 'No line.'),
+    ticket(5, 'Blocked until: 2026-10-01', ['enhancement']),
+    ticket(6, 'Blocked until: 2026-10-01', ['mode: afk', 'claimed']),
+    ticket(7, 'Blocked until: 2026-10-01', ['mode: afk', 'type: prd']),
+    ticket(8, 'Blocked until: 2026-09-25 13:00', ['mode: afk', LABEL]),
+  ];
+  const reader = { readyIssues: async () => rows, ticket: async (n: number) => rows.find((r) => r.number === n)!, blockers: async () => [], labelAdds: async () => [] };
+
+  test('lists each ready ticket held by a date still to come or a line it cannot read, with its labels', async () => {
+    const waiting: unknown[] = [];
+    await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS }], cap: 0, now: NOW, waiting: waiting as never });
+    assert.deepEqual(waiting, [
+      { repo: REPO, issue: 1, labels: ['mode: afk'] },
+      { repo: REPO, issue: 2, labels: ['mode: afk'] },
+      { repo: REPO, issue: 8, labels: ['mode: afk', LABEL] },
+    ]);
   });
 });
 
