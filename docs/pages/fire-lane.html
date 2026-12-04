@@ -347,7 +347,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         <g class="node" id="n-login" data-key="login">
           <rect class="box" x="720" y="30" width="170" height="44" rx="6"/>
           <text class="ntitle" x="805" y="49" text-anchor="middle">claude.ai login</text>
-          <text class="nsub" x="805" y="64" text-anchor="middle">Secrets Manager</text>
+          <text class="nsub" x="805" y="64" text-anchor="middle">Parameter Store</text>
         </g>
 
         <g class="node status-none" id="n-task" data-key="task">
@@ -518,7 +518,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'Once it is up, the task long-polls the lane. It takes M1, deletes it at once and logs fire-taken with the message id and kind. Nothing else ever reads this queue.', focus: ['task', 'queue'],
           pre: (s) => { take(s); }, moves: [{ e: 'e-take', k: 'fire', t: 'M1' }],
           apply: (s) => { s.task.stage = 'login'; s.task.fire = 'M1'; } },
-        { c: 'M1 runs as its own turn, which starts by restoring the claude.ai login from its secret in Secrets Manager.', focus: ['task', 'login'],
+        { c: 'M1 runs as its own turn, which starts by restoring the claude.ai login from its parameter in Parameter Store.', focus: ['task', 'login'],
           moves: [{ e: 'e-restore', k: 'login' }], apply: (s) => { working(s, 'M1'); } },
         { c: 'The turn sends the message into the session. The CLI refreshed the login during the turn, so the task stores the refresh back before it receives again.', focus: ['out', 'login'],
           moves: [{ e: 'e-out', k: 'signal', t: 'msg' }, { e: 'e-store', k: 'login', d: 450 }],

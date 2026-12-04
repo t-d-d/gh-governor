@@ -1,7 +1,7 @@
 /**
  * Hooks: an outside system fires a session in a served repo by posting
  * signed text to the receiver (dispatch/webhook/hook.mjs, route.mjs). The
- * key is derived from one stack secret, so governor stores no key and no
+ * key is derived from one secret, so governor stores no key and no
  * request carries one; the signature covers a timestamp and the raw body,
  * so a stranger's post and a stale replay both get 401, and the queue's
  * deduplication drops a replay inside its window.

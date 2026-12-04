@@ -49,7 +49,7 @@ Governor reads the repo's file on its own schedule and on GitHub events, and kee
 
 A `202` means queued, not started. The task then refuses a fire whose repo turns `hooks` off or lists no hook of that name, logged at warn, and one signed with a key version other than the hook's `keyVersion`, which pages as `governor-hook-key-stale`. Otherwise, if the hook's last session is still open, the fire goes into it as a message: governor's relay line naming the hook, then which hook fired and when, the caller's text quoted as the caller's data. It carries no standing line, since a hook's fire is not a close, a merge or a deploy. So one session covers a burst of alarms. Once that session has signed off and been archived, or archived by hand, the next fire starts a new session in the repo's environment. A fire for one hook never reaches another hook's session.
 
-**Minting a key.** Each hook's key is derived from the stack's secret `governor/hook-secret`, the repo, the hook's name and its key version, so governor stores no key. The owner runs the key script once per hook, after the pull request that adds the hook has merged. It needs an AWS identity that may read that secret and the stack's outputs, and the `gh` CLI logged in as an admin of the repo:
+**Minting a key.** Each hook's key is derived from governor's hook secret, the SecureString parameter `/governor/hook-secret`, the repo, the hook's name and its key version, so governor stores no key. The owner runs the key script once per hook, after the pull request that adds the hook has merged. It needs an AWS identity that may read that parameter and the stack's outputs, and the `gh` CLI logged in as an admin of the repo:
 
 ```bash
 node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --env prod [--profile <p>] [--stack governor]
@@ -86,7 +86,7 @@ gh variable set GOVERNOR_HOOK_URL --repo acme/factory --env <environment> --body
 
 For a repo whose deploy uses no environment, leave out `--env <environment>` in both, and they save on the repo itself.
 
-Rotating `governor/hook-secret` replaces every hook's key at once.
+Rotating `/governor/hook-secret` replaces every hook's key at once. The save script never replaces it, so to rotate it, delete the parameter with `aws ssm delete-parameter --name /governor/hook-secret`, run `node scripts/save-secret.mjs hook-secret` again, and mint every hook's key again.
 
 **Revoking a key.** Raise the hook's `keyVersion` in the file in a pull request and merge it. Until governor next reads the file, the task refuses each fire signed with the old key. After that read, the receiver answers each one `401` before it reaches the queue. Either way each one logs `hook-key-stale` and pages as `governor-hook-key-stale`. Then mint the new version's key and give it to the caller. The repo's other hooks keep working throughout. To retire a hook, remove it from the file: once governor has read the file, the receiver answers its caller `401` and logs it at warn, which pages nobody.
 

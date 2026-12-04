@@ -86,18 +86,18 @@ Parameters:
     Default: ''
     Description: >
       Optional. The URL the PR review's transcripts are PUT under, with the
-      writer credential the operator saves in governor/session-log-writer.
+      writer credential the operator saves in /governor/session-log-writer.
       Empty ships no transcript.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Resources
 # ─────────────────────────────────────────────────────────────────────────────
 Resources:
-  # The secrets the operator writes (governor/claude-login,
-  # governor/github-app, governor/session-log-writer) live in the bootstrap
-  # stack, infra/bootstrap.cfn.yml, so they exist before this stack's first
-  # deploy and outlive a delete of it. This stack names them; Secrets Manager
-  # ends each ARN with six random characters after the name.
+  # The secrets are SecureString parameters under /governor/, which the
+  # operator writes before this stack's first deploy
+  # (scripts/lib/parameter-store.mjs). No stack creates one, since
+  # CloudFormation writes only a String, which stores its value unencrypted.
+  # So they outlive a delete of this stack, and this stack names them.
 
   # ── The alerts ─────────────────────────────────────────────────────────────
   # Every alarm publishes here, and the topic emails AlertEmail once the
@@ -202,19 +202,22 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # Each is a SecureString under the account's default key,
+              # aws/ssm, whose own policy lets anyone in the account decrypt
+              # through Parameter Store, so the role needs no kms:Decrypt.
               - Sid: ReadTheSecrets
                 Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameter
                 Resource:
-                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:governor/claude-login-??????'
-                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:governor/github-app-??????'
-                  - !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:governor/session-log-writer-??????'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/claude-login'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/github-app'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/session-log-writer'
               # The CLI rotates the refresh token when it refreshes; the
               # rotated login has to go back or the next turn holds a dead one.
               - Sid: WriteBackTheLogin
                 Effect: Allow
-                Action: secretsmanager:PutSecretValue
-                Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:governor/claude-login-??????'
+                Action: ssm:PutParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/claude-login'
               # The task is the lane's only reader (dispatch/lane.mjs): it
               # takes each fire and deletes it before the fire's turn.
               - Sid: TakeTheFires
@@ -337,18 +340,18 @@ Resources:
           # the lane (dispatch/lane.mjs), and only a probe sets it
           # (scripts/run-turn.mjs).
           Environment:
-            - Name: CLAUDE_LOGIN_SECRET_ID
-              Value: governor/claude-login
-            - Name: GITHUB_APP_SECRET_ID
-              Value: governor/github-app
+            - Name: CLAUDE_LOGIN_PARAMETER
+              Value: /governor/claude-login
+            - Name: GITHUB_APP_PARAMETER
+              Value: /governor/github-app
             - Name: DISPATCH_OWNERS
               Value: !Ref DispatchOwners
             - Name: DISPATCH_CAP
               Value: !Ref DispatchCap
             - Name: MESSAGE_CEILING
               Value: !Ref MessageCeiling
-            - Name: SESSION_LOG_SECRET_ID
-              Value: governor/session-log-writer
+            - Name: SESSION_LOG_PARAMETER
+              Value: /governor/session-log-writer
             # Where the review's transcripts go; empty ships none.
             - Name: SESSION_LOG_URL
               Value: !Ref DropBoxUrl
@@ -942,34 +945,46 @@ Resources:
   # itself: it calls the starter below once it has queued a request's fires.
   # The Function URL is unsigned by necessity, since GitHub cannot sign
   # SigV4; what keeps anyone else from queueing fires is the HMAC over every
-  # body, keyed by the secret below, which the deploy workflow writes into
-  # the App's webhook after every apply (scripts/point-app-webhook.mjs).
+  # body, keyed by the parameter /governor/webhook-secret, which the operator
+  # writes once and the deploy workflow writes into the App's webhook after
+  # every apply (scripts/point-app-webhook.mjs).
+  #
+  # The key was generated here, in Secrets Manager, until the operator copied
+  # it to its parameter (scripts/move-secrets.mjs). Nothing this stack runs
+  # reads the secret below. It stays one deploy longer, unchanged, because a
+  # red probe rolls this stack back to a template whose receiver reads it,
+  # and a secret dropped here would come back from that rollback with a new
+  # value. The next deploy drops it.
   WebhookSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: governor/webhook-secret
       Description: >-
-        The HMAC key the webhook receiver verifies GitHub deliveries with;
-        the same value goes into the repository webhook's Secret field.
-        Generated here, read by the receiver, never written by anything.
+        The HMAC key the webhook receiver verified GitHub deliveries with,
+        before it moved to the parameter /governor/webhook-secret. Read by
+        nothing but a rollback to the stack before the move.
       GenerateSecretString:
         PasswordLength: 48
         ExcludePunctuation: true
 
-  # Every hook key's root. A served repo's file lists its hooks, each with a
-  # key version, and a hook's key is the HMAC of its repo, name and version
-  # under this secret (dispatch/webhook/hook.mjs), so governor stores no key.
-  # The owner mints one with scripts/hook-key.mjs. Generated here, read by the
-  # receiver and by the owner's own AWS identity; rotating it revokes every
-  # hook's key at once.
+  # Every hook key's root is the parameter /governor/hook-secret. A served
+  # repo's file lists its hooks, each with a key version, and a hook's key is
+  # the HMAC of its repo, name and version under that value
+  # (dispatch/webhook/hook.mjs), so governor stores no key. The owner mints
+  # one with scripts/hook-key.mjs. The operator writes the parameter once,
+  # and the receiver and the owner's own AWS identity read it; rotating it
+  # revokes every hook's key at once.
+  #
+  # The secret below held the value before it moved, and stays one deploy
+  # longer for the same reason the webhook key's does.
   HookSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: governor/hook-secret
       Description: >-
-        The root every hook key is derived from. Generated here, read by the
-        webhook receiver to verify a hook request, and by the owner's key
-        script to mint a key. Never written by anything.
+        The root every hook key was derived from, before it moved to the
+        parameter /governor/hook-secret. Read by nothing but a rollback to
+        the stack before the move.
       GenerateSecretString:
         PasswordLength: 48
         ExcludePunctuation: true
@@ -1001,10 +1016,10 @@ Resources:
             Statement:
               - Sid: ReadTheKeys
                 Effect: Allow
-                Action: secretsmanager:GetSecretValue
+                Action: ssm:GetParameter
                 Resource:
-                  - !Ref WebhookSecret
-                  - !Ref HookSecret
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/webhook-secret'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/hook-secret'
               - Sid: QueueAFire
                 Effect: Allow
                 Action: sqs:SendMessage
@@ -1052,8 +1067,8 @@ Resources:
         LogGroup: !Ref WebhookLogGroup
       Environment:
         Variables:
-          WEBHOOK_SECRET_ID: !Ref WebhookSecret
-          HOOK_SECRET_ID: !Ref HookSecret
+          WEBHOOK_SECRET_PARAMETER: /governor/webhook-secret
+          HOOK_SECRET_PARAMETER: /governor/hook-secret
           HOOK_TABLE: !Ref DispatchHookTable
           DISPATCH_OWNERS: !Ref DispatchOwners
           FIRES_QUEUE_URL: !Ref DispatchFiresQueue
@@ -1401,6 +1416,3 @@ Outputs:
     Description: The App webhook's Payload URL, which the deploy writes (scripts/point-app-webhook.mjs).
     Value: !GetAtt WebhookUrl.FunctionUrl
 
-  WebhookSecretArn:
-    Description: Holds the webhook's Secret; the deploy workflow reads it and writes it into the repository webhook.
-    Value: !Ref WebhookSecret

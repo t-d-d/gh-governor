@@ -50,7 +50,7 @@ const fakes = (o: {
     io: {
       aws: (argv: string[]) => {
         aws.push({ argv });
-        if (argv[0] === 'secretsmanager') return `${SECRET}\n`;
+        if (argv[0] === 'ssm' && argv[1] === 'get-parameter') return `${SECRET}\n`;
         if (argv[0] === 'sts' && argv[1] === 'get-caller-identity') {
           if (o.failSts) throw new Error(o.failSts);
           return `${o.account ?? '123456789012'}\n`;
@@ -138,8 +138,8 @@ describe('scripts/hook-key.mjs', () => {
       reads.push({ id, profile });
       return `${SECRET}\n`;
     });
-    assert.equal(HOOK_SECRET_ID, 'governor/hook-secret');
-    assert.deepEqual(reads, [{ id: 'governor/hook-secret', profile: 'ops' }]);
+    assert.equal(HOOK_SECRET_ID, '/governor/hook-secret');
+    assert.deepEqual(reads, [{ id: '/governor/hook-secret', profile: 'ops' }]);
     assert.equal(line, `v3.${hookKey(SECRET, 'acme/factory', 'operator-prod', 3)}`);
     assert.match(line, /^v3\.[0-9a-f]{64}$/);
   });
@@ -345,7 +345,7 @@ describe('scripts/hook-key.mjs', () => {
       );
       assert.deepEqual(f.gh.filter((c) => c.argv[0] !== 'api'), []);
       assert.deepEqual(f.out, []);
-      assert.equal(f.aws.some((c) => c.argv[0] === 'secretsmanager'), false, 'the hook secret is not read for a run that writes nothing');
+      assert.equal(f.aws.some((c) => c.argv[1] === 'get-parameter'), false, 'the hook secret is not read for a run that writes nothing');
     });
 
     test('matches the environment\'s name in any case, as GitHub does', () => {
@@ -499,7 +499,7 @@ describe('scripts/hook-key.mjs', () => {
       run(parseArgs([...PS, '--profile', 'ops', '--target-region', 'eu-west-1']), f.io);
       for (const { argv } of f.aws) {
         const profile = argv[argv.indexOf('--profile') + 1];
-        if (argv[0] === 'cloudformation' || argv[0] === 'secretsmanager') {
+        if (argv[0] === 'cloudformation' || argv[1] === 'get-parameter') {
           assert.equal(profile, 'ops', argv.join(' '));
           assert.equal(argv.includes('--region'), false, argv.join(' '));
         } else {
@@ -507,7 +507,7 @@ describe('scripts/hook-key.mjs', () => {
           assert.equal(argv[argv.indexOf('--region') + 1], 'eu-west-1', argv.join(' '));
         }
       }
-      assert.equal(f.aws.filter((c) => c.argv[0] === 'ssm').length, 2);
+      assert.equal(f.aws.filter((c) => c.argv[1] === 'put-parameter').length, 2);
     });
 
     test('the key is in no aws argument, its file is this user\'s alone, and every file is gone after the run', () => {
@@ -551,7 +551,7 @@ describe('scripts/hook-key.mjs', () => {
         (e: Error) => e.message.includes('123456789012') && e.message.includes(OTHER_ACCOUNT),
       );
       assert.deepEqual(f.puts, []);
-      assert.equal(f.aws.some((c) => c.argv[0] === 'secretsmanager'), false);
+      assert.equal(f.aws.some((c) => c.argv[1] === 'get-parameter'), false);
     });
 
     test('with --target-account naming the account it reaches, writes', () => {
@@ -564,7 +564,7 @@ describe('scripts/hook-key.mjs', () => {
       const f = fakes({ failSts: 'aws sts get-caller-identity failed: The SSO session has expired' });
       assert.throws(() => run(parseArgs(PS), f.io), /acme.*SSO session has expired/);
       assert.deepEqual(f.puts, []);
-      assert.equal(f.aws.some((c) => c.argv[0] === 'secretsmanager'), false);
+      assert.equal(f.aws.some((c) => c.argv[1] === 'get-parameter'), false);
     });
 
     test('a URL write that fails after the key says which parameter was written and which was not', () => {

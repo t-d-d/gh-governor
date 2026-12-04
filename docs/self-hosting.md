@@ -13,10 +13,10 @@ What governor runs on, the steps to deploy your own, and, once it runs, how to r
 
 - **One task on AWS.** The turns run in one ECS Fargate task, arm64, half a vCPU and a gigabyte. It needs a pseudo-terminal to start a cloud session, which Lambda cannot give. The task takes each fire off the queue and runs it as its own turn, one at a time, and exits once the queue has been empty for a minute. Only one task runs at a time.
 - **A webhook receiver.** The App's webhook posts every installation's events to one Lambda Function URL. The receiver checks the signature, routes the event from its payload, queues a fire on a FIFO queue, and calls a starter Lambda. The starter starts the task when a fire waits and none runs, never two at once. It also hears every task's stop, and runs every minute as a backstop.
-- **One claude.ai login.** The task creates sessions with a stored claude.ai login, kept in Secrets Manager. Each turn refreshes it and writes it back. The login's refresh expiry is fixed when it is minted, about two weeks on, so it must be minted again before then; an alarm warns three days ahead.
+- **One claude.ai login.** The task creates sessions with a stored claude.ai login, kept in Parameter Store. Each turn refreshes it and writes it back. The login's refresh expiry is fixed when it is minted, about two weeks on, so it must be minted again before then; an alarm warns three days ahead.
 - **An hourly schedule.** EventBridge fires the receiver every hour. That fire sweeps every served repo: it starts due periodics, picks up ready tickets in each repo whose pickup interval has passed, writes heartbeats, and archives signed-off sessions.
 
-Governor runs from one CloudFormation stack, `governor` ([infra/governor.cfn.yml](../infra/governor.cfn.yml)). A second stack, `governor-bootstrap` ([infra/bootstrap.cfn.yml](../infra/bootstrap.cfn.yml)), holds the deploy's role and the secrets the operator writes. [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) applies both on a green push to `main`. A fire costs a fraction of a cent, and no GitHub Actions minutes.
+Governor runs from one CloudFormation stack, `governor` ([infra/governor.cfn.yml](../infra/governor.cfn.yml)). A second stack, `governor-bootstrap` ([infra/bootstrap.cfn.yml](../infra/bootstrap.cfn.yml)), holds the deploy's role. The secrets are SecureString parameters in Parameter Store, which the operator writes and no stack creates. [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) applies both on a green push to `main`. A fire costs a fraction of a cent, and no GitHub Actions minutes.
 
 ## Fork and deploy
 
@@ -85,7 +85,7 @@ Under your account's or organisation's **Settings → Developer settings → Git
        GitHubRepo=<repo> GitHubRepoId=<repo id>
    ```
 
-   It creates GitHub's OIDC provider, so the account must not have one already. It also creates the deploy role, `governor-github-deploy`, and the three secrets step 4 fills, each holding a placeholder. Every deploy applies the stack again after this.
+   It creates GitHub's OIDC provider, so the account must not have one already. It also creates the deploy role, `governor-github-deploy`. Every deploy applies the stack again after this.
 5. Read the deploy role's ARN, for step 5:
 
    ```
@@ -97,12 +97,15 @@ Only a run on your repo's `main` can assume the role. The trust names the repo b
 
 ### 4. Save the secrets and the alert address
 
-From a machine with the AWS CLI signed in as an identity that may write the secrets and the parameter (`--profile` names an AWS CLI profile; leave it out in CloudShell), in a checkout of your repo. The commands pass no region, so the profile's region must be the deploy's: set `AWS_REGION` to it in the shell first if it is not.
+Each secret is a SecureString parameter under `/governor/`, encrypted with the account's default key. No stack creates them, since CloudFormation writes only a String parameter, which stores its value unencrypted. So you write each one here, once, and the deploy stops and names any of the first three below that is missing.
 
-1. The App key: `node scripts/save-secret.mjs github-app --app-id <id> --file <app.pem> --profile <p>`. The deploy and the task read the App key from Secrets Manager, never from a GitHub secret. `<id>` is the App ID step 1.6 noted, and `<app.pem>` the file step 1.7 saved. If you reuse an App instead of creating one in step 1, you have neither: the App ID is on the App's settings page, and for the key, generate a new one under the App's **Private keys** or use a copy of its key you already hold.
-2. The claude.ai login: `node scripts/mint-claude-login.mjs --profile <p>`. It signs in under a throwaway directory, so the login your machine already holds is untouched. Sign in with the subscription account the sessions will run under. It prints the login's expiry; mint again before that date.
-3. The address the alarms email, in Parameter Store: `aws ssm put-parameter --name /governor/alert-email --type String --value <address> --profile <p>`. The stack reads it there on every deploy, so it never passes through GitHub. To change it, put the new address with `--overwrite`, deploy, and confirm the subscription AWS emails to the new address.
-4. Optional, with a drop box: the drop-box writer, `node scripts/save-secret.mjs session-log-writer --file <writer.txt> --profile <p>`. The file holds 32 or more lowercase hex digits.
+From a machine with the AWS CLI signed in as an identity that may write those parameters (`--profile` names an AWS CLI profile; leave it out in CloudShell), in a checkout of your repo. The commands pass no region, so the profile's region must be the deploy's: set `AWS_REGION` to it in the shell first if it is not.
+
+1. The App key: `node scripts/save-secret.mjs github-app --app-id <id> --file <app.pem> --profile <p>`. It goes to `/governor/github-app`. The deploy and the task read the App key from Parameter Store, never from a GitHub secret. `<id>` is the App ID step 1.6 noted, and `<app.pem>` the file step 1.7 saved. If you reuse an App instead of creating one in step 1, you have neither: the App ID is on the App's settings page, and for the key, generate a new one under the App's **Private keys** or use a copy of its key you already hold.
+2. The webhook key and the hook secret: `node scripts/save-secret.mjs webhook-secret --profile <p>`, then `node scripts/save-secret.mjs hook-secret --profile <p>`. The script makes each value, 48 random characters, writes it to `/governor/webhook-secret` or `/governor/hook-secret`, and never shows it. The deploy writes the webhook key into the App's webhook, and every hook's key is derived from the hook secret. A second run leaves a value that exists as it is. To make one by hand instead, write 32 or more random characters to a file with no newline at its end, then run `aws ssm put-parameter --name /governor/webhook-secret --type SecureString --value file://<file> --profile <p>`, and delete the file.
+3. The claude.ai login: `node scripts/mint-claude-login.mjs --profile <p>`. It goes to `/governor/claude-login`. It signs in under a throwaway directory, so the login your machine already holds is untouched. Sign in with the subscription account the sessions will run under. It prints the login's expiry; mint again before that date.
+4. The address the alarms email, a plain String parameter: `aws ssm put-parameter --name /governor/alert-email --type String --value <address> --profile <p>`. The stack reads it there on every deploy, so it never passes through GitHub. To change it, put the new address with `--overwrite`, deploy, and confirm the subscription AWS emails to the new address.
+5. Optional, with a drop box: the drop-box writer, `node scripts/save-secret.mjs session-log-writer --file <writer.txt> --profile <p>`. The file holds 32 or more lowercase hex digits. It goes to `/governor/session-log-writer`.
 
 ### 5. Set the repository variables and secrets
 
@@ -126,7 +129,7 @@ Run the **Deploy** workflow on `main` from the Actions tab, or merge to `main`. 
 
 On later deploys, a red probe rolls the whole main stack back to what it ran before the deploy: its template, the receiver's code, the task image and every parameter. The deploy points the App's webhook at the receiver's URL again, in case the rollback moved it, then probes again and stays red. A rollback that fails to apply or to probe emails the alert address, since governor is then down. So does one that cannot point the App's webhook, since GitHub's deliveries may then fail. The receiver's code comes back from the previous deploy's package in the `governor-build-…` bucket, so keep that bucket's objects: a rollback whose package is gone fails and says so. The first deploy has nothing to roll back to, and the bootstrap stack is never rolled back.
 
-If the first deploy fails while it creates the main stack, the stack is left in `ROLLBACK_COMPLETE`, and every later deploy refuses until it is gone. Delete it with `aws cloudformation delete-stack --stack-name governor`, and run the deploy again. The secrets are in the bootstrap stack, so the delete loses nothing you saved.
+If the first deploy fails while it creates the main stack, the stack is left in `ROLLBACK_COMPLETE`, and every later deploy refuses until it is gone. Delete it with `aws cloudformation delete-stack --stack-name governor`, and run the deploy again. No stack holds the parameters you wrote in step 4, so the delete loses none of them.
 
 Confirm the alerts subscription from the email AWS sends to the alert address. Until you do, the alarms send nothing.
 
@@ -158,16 +161,25 @@ A message wakes an idle session within seconds. An archived session refuses it.
 
 When governor is down, open a session by hand from the claude.ai app or with `claude --cloud`.
 
+## Moving an older install out of Secrets Manager
+
+Governor once kept the five secrets in Secrets Manager, under `governor/`. An install from then moves them before it deploys a version that reads Parameter Store. The deploy stops, and changes nothing, if the webhook key, the hook secret or the App key has no parameter.
+
+1. From a checkout of the version you are about to deploy, run `node scripts/move-secrets.mjs --profile <p>`. It copies each value as it stands and shows none. It leaves any parameter that already holds a value, so the hook secret and the webhook key are never replaced, and every hook's key and the App's webhook keep working.
+2. Just before the deploy, run `node scripts/move-secrets.mjs --profile <p> --login-again`. Until the deploy, the task still refreshes the login in Secrets Manager, and a refresh ends the login before it, so the first copy may be dead by now. Never run this after the deploy: the task then refreshes the parameter, and the secret holds a dead login.
+3. Deploy. If the probe is red, the deploy rolls back to the version that reads Secrets Manager, where the secrets still stand. If that version refreshed the login in between, mint the login again once a deploy is green.
+4. Once governor runs from the parameters, delete the secrets, which are charged until then. This deploy leaves all five in place: the bootstrap stack keeps its three when it drops them from its template, and the main stack still defines the webhook key and the hook secret, unread, so that a rollback finds them unchanged. A later version drops those two. Delete `governor/claude-login`, `governor/github-app` and `governor/session-log-writer` with `aws secretsmanager delete-secret --secret-id <name> --profile <p>`.
+
 ## Minting the login
 
-On a laptop or in CloudShell, with `claude` and the AWS CLI signed in as an identity that may write `governor/claude-login`:
+On a laptop or in CloudShell, with `claude` and the AWS CLI signed in as an identity that may write the parameter `/governor/claude-login`:
 
 ```bash
 node scripts/mint-claude-login.mjs --profile <p>   # laptop
 node scripts/mint-claude-login.mjs                 # CloudShell
 ```
 
-It first checks that the AWS identity can reach the secret, and stops if not. It signs in under a throwaway config directory, so the login the machine already holds is never read or written. Pick the subscription option and sign in as the account the sessions run under. It refuses a setup-token, writes the secret, and prints the scopes and both expiries.
+It first checks that the AWS identity can reach the parameter, and stops if not. It signs in under a throwaway config directory, so the login the machine already holds is never read or written. Pick the subscription option and sign in as the account the sessions run under. It refuses a setup-token, writes the parameter, and prints the scopes and both expiries. A standard parameter holds 4 KB. The script and the task both write the login with the tier `Intelligent-Tiering`, so AWS stores a larger login as an advanced parameter, which costs $0.05 a month and never goes back to standard.
 
 Never sign that login out: a sign-out revokes the stored copy too. Each refresh moves the access token's expiry but not the refresh expiry, which is fixed about two weeks after the mint. Past it, governor stops, so mint again before then. `governor-login-expiring` pages three days ahead.
 
@@ -175,7 +187,7 @@ Never sign that login out: a sign-out revokes the stored copy too. Each refresh 
 
 Every alarm in [infra/governor.cfn.yml](../infra/governor.cfn.yml) emails the alert address through the `governor-alerts` topic, once the subscription is confirmed. Each email carries the alarm's description, which says what fired, which log to read, and what to do.
 
-Where `.github/governor.json` lists an `operator` hook, each alarm also fires it in the deploying repo, so a session starts there, reads the alarm and the log it names, and files an issue or raises a pull request. The deploy applies the [alarm hook](hooks.md#a-caller-on-aws) to `governor-alerts` as a stack of its own, `governor-alarm-hook`, with the hook's key derived from `governor/hook-secret` at the `keyVersion` in `.github/governor.json`. Nobody mints that key: to rotate it, raise `keyVersion` and merge. Governor refuses the old key as soon as it reads the merged file, and the alarm hook holds the new one only once that merge's deploy reaches its step. An alarm in between fires with the old key, is refused, and pages `governor-hook-key-stale`. So does every alarm after a deploy that went red before that step, until a deploy gets there. The step reads only the file, so a fork whose deployment does not serve the fork itself takes the `operator` hook out of its file; its deploy then skips the step, and its alarms only email. A rollback of the main stack leaves the alarm hook as it is, so a rollback that moves the receiver's URL leaves the hook firing at the old one until the next green deploy.
+Where `.github/governor.json` lists an `operator` hook, each alarm also fires it in the deploying repo, so a session starts there, reads the alarm and the log it names, and files an issue or raises a pull request. The deploy applies the [alarm hook](hooks.md#a-caller-on-aws) to `governor-alerts` as a stack of its own, `governor-alarm-hook`, with the hook's key derived from `/governor/hook-secret` at the `keyVersion` in `.github/governor.json`. Nobody mints that key: to rotate it, raise `keyVersion` and merge. Governor refuses the old key as soon as it reads the merged file, and the alarm hook holds the new one only once that merge's deploy reaches its step. An alarm in between fires with the old key, is refused, and pages `governor-hook-key-stale`. So does every alarm after a deploy that went red before that step, until a deploy gets there. The step reads only the file, so a fork whose deployment does not serve the fork itself takes the `operator` hook out of its file; its deploy then skips the step, and its alarms only email. A rollback of the main stack leaves the alarm hook as it is, so a rollback that moves the receiver's URL leaves the hook firing at the old one until the next green deploy.
 
 The email stays subscribed beside the hook. Some alarms mean governor cannot start a session, and the hook's fire then waits until governor is back, so the email is what reaches you in time.
 

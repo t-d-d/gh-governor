@@ -215,7 +215,7 @@ describe('app-permissions — what the deploy hands the check', () => {
     assert.equal(read.env?.[APP_SLUG_VAR], '${{ vars.APP_SLUG }}');
     assert.equal(read.env?.['GOVERNOR_OWNERS'], '${{ vars.GOVERNOR_OWNERS }}');
     const lines: string[] = (read.run ?? '').split('\n');
-    assert.ok(lines.some((l) => /get-secret-value --secret-id governor\/github-app/.test(l)), 'the key is the one the deploy points the webhook with');
+    assert.ok(lines.some((l) => /ssm get-parameter --name \/governor\/github-app --with-decryption/.test(l)), 'the key is the one the deploy points the webhook with');
     const mask = lines.findIndex((l) => /echo "::add-mask::\$\{line\}"/.test(l));
     assert.ok(mask >= 0 && mask < lines.findIndex((l) => /conformance\.mjs/.test(l)), 'the key is masked before the script runs');
     assert.ok(lines.some((l) => /^\s*export\b.*\bAPP_ID\b.*\bAPP_PRIVATE_KEY\b/.test(l)), 'the key reaches the script through the environment');

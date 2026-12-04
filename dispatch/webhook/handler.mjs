@@ -1,6 +1,6 @@
 /**
- * The webhook receiver Lambda: dispatch/webhook/route.mjs bound to Secrets
- * Manager and SQS. Packaged from this directory by `aws cloudformation
+ * The webhook receiver Lambda: dispatch/webhook/route.mjs bound to Parameter
+ * Store and SQS. Packaged from this directory by `aws cloudformation
  * package` in .github/workflows/deploy.yml (infra/governor.cfn.yml,
  * WebhookFunction); the AWS SDK is the runtime's own.
  *
@@ -10,7 +10,7 @@
  * starter asynchronously (poke.mjs), which starts a task if none runs.
  */
 
-import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
@@ -20,7 +20,16 @@ import { LANE, ownersOf } from './fire.mjs';
 import { appIdOf, cachedSecret, handle, handleSchedule } from './route.mjs';
 
 const env = process.env;
-const secrets = new SecretsManagerClient({});
+const ssm = new SSMClient({});
+/**
+ * A SecureString parameter's value, under the account's default key.
+ *
+ * @param {string | undefined} name
+ */
+const parameter = async (name) => {
+  const read = await ssm.send(new GetParameterCommand({ Name: String(name), WithDecryption: true }));
+  return String(read.Parameter?.Value ?? '');
+};
 const sqs = new SQSClient({});
 const lambda = new LambdaClient({});
 // No table named: every hook request's read fails, answered 503 and logged
@@ -33,15 +42,9 @@ const hooks = env.HOOK_TABLE
 
 /** @type {import('./route.mjs').Deps} */
 const deps = {
-  secret: cachedSecret(async () => {
-    const read = await secrets.send(new GetSecretValueCommand({ SecretId: String(env.WEBHOOK_SECRET_ID) }));
-    return String(read.SecretString ?? '');
-  }),
+  secret: cachedSecret(() => parameter(env.WEBHOOK_SECRET_PARAMETER)),
   // Every hook key's root (hook.mjs): read only when a hook request comes.
-  hookSecret: cachedSecret(async () => {
-    const read = await secrets.send(new GetSecretValueCommand({ SecretId: String(env.HOOK_SECRET_ID) }));
-    return String(read.SecretString ?? '');
-  }),
+  hookSecret: cachedSecret(() => parameter(env.HOOK_SECRET_PARAMETER)),
   // The hooks each repo's file listed when the task last read it: read
   // after a hook request's signature, before it queues.
   listedHooks: hooks.listed,

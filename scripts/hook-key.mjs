@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Mint one hook's key and set up its caller: read the stack's hook secret and
- * its `WebhookUrl` output with the operator's AWS identity, derive the key for
+ * Mint one hook's key and set up its caller: read governor's hook secret and
+ * the stack's `WebhookUrl` output with the operator's AWS identity, derive the key for
  * a repo, a hook and a key version (dispatch/webhook/hook.mjs), and build the
  * hook's full URL.
  *
@@ -46,10 +46,11 @@ import { HOOK_NAME, REPO_NAME } from '../dispatch/webhook/fire.mjs';
 import { hookKey } from '../dispatch/webhook/hook.mjs';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
+import { PARAMETERS, getArgv } from './lib/parameter-store.mjs';
 import { URL_OUTPUT, readWebhookUrl, urlUnder } from './lib/conformance-webhook-url.mjs';
 
-/** The secret the stack generates (infra/governor.cfn.yml, HookSecret). */
-export const HOOK_SECRET_ID = 'governor/hook-secret';
+/** The hook secret's parameter, which the operator writes once (scripts/save-secret.mjs). */
+export const HOOK_SECRET_ID = PARAMETERS['hook-secret'];
 /** The stack read when `--stack` is unset, as in scripts/run-turn.mjs. */
 export const DEFAULT_STACK = 'governor';
 export const DEFAULT_KEY_NAME = 'GOVERNOR_HOOK_KEY';
@@ -349,7 +350,7 @@ export const run = (args, io) => {
   const account = args.parameterStore === undefined ? undefined : targetAccount(args, io, target);
   if (account !== undefined) io.err(`Writing to account ${account}, with profile ${args.targetProfile}${args.targetRegion ? ` in ${args.targetRegion}` : ''}.`);
   const key = keyLine({ repo: args.repo, hook: args.hook, version, ...(args.profile ? { profile: args.profile } : {}) }, (secretId, profile) => io.aws([
-    'secretsmanager', 'get-secret-value', '--secret-id', secretId, '--query', 'SecretString', '--output', 'text',
+    ...getArgv(secretId),
     ...(profile ? ['--profile', profile] : []),
   ]));
 

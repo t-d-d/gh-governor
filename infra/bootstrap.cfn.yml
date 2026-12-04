@@ -1,8 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   Governor's bootstrap: GitHub's OIDC provider, the role a run on main
-  assumes to deploy, and the secrets the operator writes before the first
-  deploy. Stack governor-bootstrap, in the main stack's region.
+  assumes to deploy. Stack governor-bootstrap, in the main stack's region.
 
 # Applied once by hand as an administrator, since nothing can assume a role
 # that does not exist yet (docs/self-hosting.md, Fork and deploy). Every deploy applies it
@@ -68,64 +67,6 @@ Resources:
       # The trust above, the owner's merges and the gate guard it.
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AdministratorAccess
-
-  # ── The secrets the operator writes ────────────────────────────────────────
-  # They live here, not in the main stack, so they exist before its first
-  # deploy, and a failed first create of the main stack is cleared by deleting
-  # it without losing them. Each is created holding a random placeholder that
-  # nothing reads as a value: CloudFormation owns the secret's existence,
-  # never its contents. The operator writes each once: the login with
-  # scripts/mint-claude-login.mjs, the App key and the drop-box writer with
-  # scripts/save-secret.mjs. Retained, so a template change that drops or
-  # replaces one leaves the stored value in place. A failed first create
-  # deletes them, since they then hold only placeholders, so its retry does
-  # not find the three names already taken.
-  ClaudeLoginSecret:
-    Type: AWS::SecretsManager::Secret
-    DeletionPolicy: RetainExceptOnCreate
-    UpdateReplacePolicy: Retain
-    Properties:
-      Name: governor/claude-login
-      Description: >-
-        A stored claude.ai login (the CLI's .credentials.json, beside its
-        account and org UUIDs), minted by scripts/mint-claude-login.mjs. The
-        task refreshes it and writes it back; nothing else reads it.
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: placeholder
-        ExcludePunctuation: true
-
-  GitHubAppSecret:
-    Type: AWS::SecretsManager::Secret
-    DeletionPolicy: RetainExceptOnCreate
-    UpdateReplacePolicy: Retain
-    Properties:
-      Name: governor/github-app
-      Description: >-
-        {"appId", "privateKey"} of the GitHub App, written by the operator
-        with scripts/save-secret.mjs. The task mints installation tokens from
-        it, and the deploy its JWT to point the App's webhook.
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: placeholder
-        ExcludePunctuation: true
-
-  # The PR review's transcripts go to the drop box the main stack's
-  # DropBoxUrl names, under this writer credential. The turn reads a
-  # placeholder as no writer, and ships nothing.
-  SessionLogWriterSecret:
-    Type: AWS::SecretsManager::Secret
-    DeletionPolicy: RetainExceptOnCreate
-    UpdateReplacePolicy: Retain
-    Properties:
-      Name: governor/session-log-writer
-      Description: >-
-        The drop-box writer credential the PR review's transcripts are sent
-        with, written by the operator with scripts/save-secret.mjs.
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: placeholder
-        ExcludePunctuation: true
 
 Outputs:
   DeployRoleArn:
