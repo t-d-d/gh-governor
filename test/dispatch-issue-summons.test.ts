@@ -230,7 +230,7 @@ describe('a summons on an issue under a repo whose subscribe messages are off', 
     assert.deepEqual(to(sent), [SPEC]);
     assert.match(sent[0]!.text, /does this need the empty case too\?/);
     assert.doesNotMatch(sent[0]!.text, /reaches you as any comment/);
-    assert.match(sent[0]!.text, /\nYou are its spec owner\.\nYou own its spec\. If the comment calls for a change you agree with, edit the body\./);
+    assert.match(sent[0]!.text, /\nYou are its spec owner\.\nIf the comment calls for a change you agree with, edit the body\./);
     assert.doesNotMatch(sent[0]!.text, /Nothing is asked of you/);
   });
 

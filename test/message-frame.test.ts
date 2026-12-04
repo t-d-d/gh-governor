@@ -109,6 +109,13 @@ describe('the role lines', () => {
     assert.doesNotMatch(both, /Nothing is asked/);
   });
 
+  test('a spec owner, or a session holding both roles, reads that it owns the spec once', () => {
+    const once = (text: string) => assert.equal(text.match(/spec owner|own its spec/g)?.length, 1, text);
+    once(rolesText(rolesFrom({ issue: 7, owner: SPEC }), { role: 'spec owner', merged: false }, { duty: true }));
+    once(rolesText(rolesFrom({ issue: 7, owner: SPEC, builders: [SPEC] }), { role: 'spec owner and builder', merged: false, session: SPEC }, { duty: true }));
+    once(specOwnerNote(7, 'A comment.'));
+  });
+
   test('no line says the spec owner must edit the body', () => {
     const duty = rolesText(roles, { role: 'spec owner', merged: false, session: SPEC }, { duty: true });
     assert.doesNotMatch(duty, /edit the body to say so|is yours to make in its body/);
@@ -202,7 +209,7 @@ describe('a relay about an issue to its spec owner', () => {
     const { fires } = mentionFires({ event: 'issue_comment', payload: { action: 'created', issue: issue(), comment } })!;
     const text = String((fires[0]?.fire as { text?: string }).text);
     assert.doesNotMatch(text, /subscribe/i, text);
-    assert.match(text, /You are its spec owner\.\nYou own its spec\./);
+    assert.match(text, /You are its spec owner\.\nIf the comment calls for a change you agree with, edit the body\./);
     assert.match(text, new RegExp(`\\[Comment\\]\\(${URL}#issuecomment-1\\) by bob \\(MEMBER\\):`));
   });
 

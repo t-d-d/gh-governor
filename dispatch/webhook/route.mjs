@@ -952,6 +952,23 @@ const logUnreadBodies = (payload, event, delivery, deps) => {
 };
 
 /**
+ * An `issues` `edited` delivery logged at info with the keys of its
+ * `changes`, and nothing of their content, so a delivery that misleads the
+ * routing can be read from the log afterwards.
+ *
+ * @param {any} payload
+ * @param {string | undefined} event
+ * @param {string | undefined} delivery
+ * @param {Deps} deps
+ */
+const logIssueEdited = (payload, event, delivery, deps) => {
+  if (event !== 'issues' || payload?.action !== 'edited') return;
+  const changes = payload?.changes;
+  const keys = changes !== null && typeof changes === 'object' ? Object.keys(changes).slice(0, 20).map((k) => k.slice(0, 40)) : [];
+  deps.log('issue-edited', { level: 'info', delivery: delivery ?? null, issue: Number.isInteger(payload?.issue?.number) ? payload.issue.number : null, changes: keys });
+};
+
+/**
  * One request: a hook's, on a `/hooks/` path ({@link handleHook}; 404 for
  * one under it that names no repo and hook), or else one delivery. A
  * delivery's status is what GitHub records against it: 401 for a
@@ -985,6 +1002,7 @@ export const handle = async (request, deps) => {
   const event = headers['x-github-event'];
   const delivery = headers['x-github-delivery'];
   logUnreadBodies(payload, event, delivery, deps);
+  logIssueEdited(payload, event, delivery, deps);
   // An `author` fire is settled after the switches (settleAuthor).
   const decision = await judged(({ relay, bodies, claim }) => routeEvent({ event, payload, owners: deps.owners, appId: deps.appId, relay, bodies, claim, settle: false }), delivery, deps);
   if (decision.fires.length === 0) {
