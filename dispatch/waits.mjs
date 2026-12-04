@@ -191,7 +191,7 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
  * only on a fire that sweeps the repo, so with pickup's `sweepHours` above
  * one it runs that much less often, and with pickup off never.
  *
- * The adds go side by side, so they keep the launch window for the
+ * The adds go side by side, so they leave the turn's time to the
  * launches. A ticket GitHub says is gone (404, or 410 for a deleted one)
  * needs no label, and is logged at info. Any other add that fails is logged
  * at error and returned in `unread`, and the repo's next sweep tries again.

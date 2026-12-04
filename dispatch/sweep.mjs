@@ -57,7 +57,7 @@ export const planSweep = async (invocation, ctx) => {
   const swept = new Map();
   /** The repos the bare fire sweeps with a ready ticket the cap cut: like a repo in `leftOver`, its sweep is not recorded. @type {Set<string>} */
   const cut = new Set();
-  /** The repos whose planned tickets a failed launch, the launch window or a skip left for the next fire. @type {Set<string>} */
+  /** The repos whose planned tickets a failed launch, the turn's clock or a skip left for the next fire. @type {Set<string>} */
   const leftOver = new Set();
   /** The served repos turning pickup on that the bare fire left out of this sweep: not due, or their last sweep unread. */
   let held = 0;
@@ -200,7 +200,7 @@ export const planSweep = async (invocation, ctx) => {
   }
   // The bare fire's due periodics go ahead of the tickets, oldest due
   // first. They do not count against the cap, but a cap of 0 starts
-  // nothing; they share the launch window, and one left unlaunched has
+  // nothing; they share the turn's clock, and one left unlaunched has
   // no new record, so it stays due for the next fire.
   if (ctx.bare) {
     /** @type {Array<import('./periodics.mjs').Due & { repo: string }>} */
@@ -245,7 +245,7 @@ export const planSweep = async (invocation, ctx) => {
       // A repo's sweep is recorded once its backlog was read and not every
       // claim or launch failed, as pickup's heartbeat line is: a sweep that
       // started nothing it planned is tried again at the next fire. A sweep
-      // that left planned tickets to a failed launch, the launch window or a
+      // that left planned tickets to a failed launch, the turn's clock or a
       // skip is not recorded either, so the next fire picks them up, not the
       // next interval, and nor is one with a ready ticket the cap cut: the cap
       // limits load, and does not set how often a repo is swept.

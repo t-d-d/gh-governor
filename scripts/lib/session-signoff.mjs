@@ -33,7 +33,7 @@
 import { z } from 'zod';
 import { parseLogin } from './claude-login.mjs';
 import { messageOf } from './error-message.mjs';
-import { archived, newestFirst, reposOf } from './session-branch.mjs';
+import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs';
 
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';
@@ -299,17 +299,9 @@ const resultAt = (answer) => {
 export const SIGNOFF_WINDOW_MS = 60 * 1000;
 
 /**
- * How far into a turn the sweep may still start. Past it, the sweep waits
- * for the next turn: this, plus the window, plus the last candidate's
- * SIGNOFF_PAGES reads, lookup and archive, each bounded by
- * ARCHIVE_TIMEOUT_MS, stays under dispatch/cli.mjs's DEADLINE_MS.
- */
-export const SIGNOFF_LATEST_START_MS = 10 * 60 * 1000;
-
-/**
  * How long a turn that messaged sessions waits, on a quiet lane, for their
  * replies before it sweeps, and how often it looks. The wait is cut short to
- * end one look before SIGNOFF_LATEST_START_MS, so a late turn waits less,
+ * end one look before the sweep's latest start, so a late turn waits less,
  * and the reads of its last look still leave the sweep to run.
  */
 export const SIGNOFF_REPLY_WAIT_MS = 3 * 60 * 1000;
@@ -337,6 +329,21 @@ export const SIGNOFF_PAGES = 5;
 
 /** How long one archive call may take (realDeps' timeout on the request). */
 export const ARCHIVE_TIMEOUT_MS = 10 * 1000;
+
+/**
+ * What a sweep may take, which the turn's clock must still have before it
+ * starts one: the sessions list's pages before the window, the window, then
+ * the last candidate's SIGNOFF_PAGES reads, lookup and archive, each read
+ * bounded by ARCHIVE_TIMEOUT_MS. Past that the sweep waits for the next turn.
+ */
+export const SWEEP_COST_MS = SIGNOFF_WINDOW_MS + (MAX_PAGES + SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS;
+
+/**
+ * The part of the turn's clock (dispatch/clock.mjs) the sweep and the
+ * reply wait ask.
+ *
+ * @typedef {Pick<import('../../dispatch/clock.mjs').Clock, 'canStart' | 'latest'>} SweepClock
+ */
 
 /** An access token this close to its expiry is treated as expired. */
 const EXPIRY_MARGIN_MS = 60 * 1000;
@@ -455,7 +462,7 @@ export const accessToken = (login, now) => {
  * @param {{
  *   archive: Archive,
  *   login: string | null,
- *   started: number,
+ *   clock: SweepClock,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   woken?: ReadonlyMap<string, number>,
@@ -469,7 +476,7 @@ export const accessToken = (login, now) => {
  * }} args
  * @returns {Promise<Sweep>}
  */
-export const sweepSignoffs = async ({ archive, login, started, now, log, woken = new Map(), repos, holds, onHeld, list, known = async () => [], lookup, events }) => {
+export const sweepSignoffs = async ({ archive, login, clock, now, log, woken = new Map(), repos, holds, onHeld, list, known = async () => [], lookup, events }) => {
   /** @type {Sweep} */
   const sweep = { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null };
   /** @param {string} reason */
@@ -478,7 +485,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
     return { ...sweep, skipped: reason };
   };
   if (repos.length === 0) return skip('no served repo turns sign-off on');
-  if (now() - started > SIGNOFF_LATEST_START_MS) return skip(`too late in the turn: past ${SIGNOFF_LATEST_START_MS} ms`);
+  if (!clock.canStart(SWEEP_COST_MS)) return skip(`too late in the turn: a sweep may take ${SWEEP_COST_MS} ms, more than the turn has left`);
   const usable = accessToken(login, now());
   if ('reason' in usable) return skip(usable.reason);
   const { token } = usable;
@@ -617,7 +624,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
  * is queued. The task deleted its own fire as it took it
  * (dispatch/lane.mjs), so any count on the lane is a fire waiting for this
  * task's next turn: a busy lane is never slowed.
- * The wait ends one look before SIGNOFF_LATEST_START_MS, so the sweep after
+ * The wait ends one look before the sweep's latest start, so the sweep after
  * it still runs, and it does not start with a login the sweep could not use
  * (`accessToken`). A lane or an events read that fails ends it too. Nothing
  * here throws.
@@ -626,7 +633,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
  *   fires: Fires | undefined,
  *   woken: ReadonlyMap<string, number>,
  *   login: string | null,
- *   started: number,
+ *   clock: SweepClock,
  *   now: () => number,
  *   sleep: (ms: number) => Promise<void>,
  *   log: (event: string, context?: Record<string, unknown>) => void,
@@ -634,7 +641,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
  * }} args
  * @returns {Promise<void>}
  */
-export const awaitReplies = async ({ fires, woken, login, started, now, sleep, log, events }) => {
+export const awaitReplies = async ({ fires, woken, login, clock, now, sleep, log, events }) => {
   if (woken.size === 0 || fires === undefined) return;
   const usable = accessToken(login, now());
   if ('reason' in usable) {
@@ -643,7 +650,7 @@ export const awaitReplies = async ({ fires, woken, login, started, now, sleep, l
   }
   const { token } = usable;
   const from = now();
-  const until = Math.min(from + SIGNOFF_REPLY_WAIT_MS, started + SIGNOFF_LATEST_START_MS - SIGNOFF_REPLY_POLL_MS);
+  const until = Math.min(from + SIGNOFF_REPLY_WAIT_MS, clock.latest(SWEEP_COST_MS) - SIGNOFF_REPLY_POLL_MS);
   /** @type {string[]} */
   let pending = [...woken.keys()];
   for (let polls = 0; ; polls += 1) {

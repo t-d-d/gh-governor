@@ -636,9 +636,9 @@ describe('switchOf', () => {
     assert.equal(switchOf({ kind: 'conflicts', pr: 1, sha: 'a'.repeat(40), base: 'main' }), 'conflicts');
     assert.equal(switchOf({ kind: 'dispatch', prompt: 'p', scheduled: { workflowId: 1, runId: 2, branch: 'main' } }), 'redScheduledRun');
     assert.equal(switchOf({ kind: 'dispatch', prompt: 'p' }), 'summons');
-    assert.equal(switchOf({ kind: 'message', session: 'session_1', text: 't' }), 'prMessages');
-    assert.equal(switchOf({ kind: 'message', byBranch: true, on: 3, text: 't' }), 'prMessages');
-    assert.equal(switchOf({ kind: 'message', session: 'session_1', text: 't', subscribed: true }), 'subscribeMessages');
+    assert.equal(switchOf({ kind: 'message', authors: [], session: 'session_1', text: 't' }), 'prMessages');
+    assert.equal(switchOf({ kind: 'message', authors: [], byBranch: true, on: 3, text: 't' }), 'prMessages');
+    assert.equal(switchOf({ kind: 'message', authors: [], session: 'session_1', text: 't', subscribed: true }), 'subscribeMessages');
   });
 
   // A close starts nothing: it queues a fire per ticket it blocked, which

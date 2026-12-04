@@ -3,7 +3,7 @@
  * (dispatch/sweep.mjs), `planHook` (dispatch/hooks.mjs), `planPeriodics` (dispatch/periodics-fire.mjs), `planUnblocked`
  * (dispatch/unblocked-fire.mjs) and `planDispatch` (dispatch/dispatch-fire.mjs)
  * each hand `turnFor` (dispatch/turn.mjs) a `Plan`, and `launchPlan` starts
- * it: the claims, the launch window, each launch through the launcher's
+ * it: the claims, the turn's clock, each launch through the launcher's
  * `start`, the record each launch moves, the markers and releases, the
  * plan's `done`, and the stranded-claim lines.
  */
@@ -19,6 +19,7 @@ import { GITHUB_SOURCE, outputTail, nameSpecSession } from './deliveries.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { LAUNCH_FAILED_EVENT, sayLaunchFailed } from './launch-failed.mjs';
 import { liveBuilder, sayHeld } from './held.mjs';
+import { LAUNCH_TIMEOUT_MS } from './clock.mjs';
 
 /**
  * @typedef {import('./launcher.mjs').LaunchResult} LaunchResult
@@ -74,18 +75,6 @@ export const ticketOf = (key) => {
 };
 
 /**
- * How long into a schedule turn a launch may still start: one more launch at
- * the launcher's budget (`LAUNCH_TIMEOUT_MS`, dispatch/turn.mjs), its marker and the heartbeat still end inside the task's
- * deadline (dispatch/cli.mjs), so the refreshed login is stored. Two launches
- * at the full budget both start; a DispatchCap above two runs out of window.
- * The spec owners' messages of their new builders go after the heartbeat,
- * once the loop ends, and this window does not count them: each send has
- * its own limit (`MESSAGE_TIMEOUT_MS`, dispatch/turn.mjs), and none runs
- * past `SENDS_LATEST_MS`, so the login is still stored before the deadline.
- */
-export const SCHEDULE_LAUNCH_WINDOW_MS = 7 * 60 * 1000;
-
-/**
  * A periodic whose connectors the account has not connected started
  * nothing: an alarmed error naming the repo, the periodic and each
  * connector. Its record stays, so the next fire tries again, and the
@@ -130,17 +119,20 @@ export const routineFault = (deps, repo, periodic, launched) => {
  * is put (dispatch/pickup.mjs), and its thread is told so once
  * (dispatch/launch-failed.mjs). A launch the routines API
  * refused moves no record. A failed launch that holds its repo skips the
- * repo's later launches. Past the launch window, counted from `started`,
- * nothing more starts. The plan's `done` hears what ran and what was left.
+ * repo's later launches. Once the turn's clock has no time for one more
+ * launch at the launcher's budget, nothing more starts: two at the full
+ * budget both start, and a DispatchCap above two may run out of time. The
+ * spec owners' messages of their new builders go after the loop, each under
+ * the clock as every send is. The plan's `done` hears what ran and what was left.
  * Whatever the loop throws, each claim no marker covers is logged stranded
  * and `claims` is cleared.
  *
  * @param {Pick<LaunchablePlan, 'launches' | 'done'>} plan
  * @param {Pick<TurnContext, 'readerFor' | 'configOf' | 'start' | 'stopped' | 'claims' | 'now' | 'log' | 'delivery'> & { state: Pick<TurnContext['state'], 'recordFailedLaunch'> }} ctx
- * @param {number} started When the turn started, before its planner ran.
+ * @param {Pick<import('./clock.mjs').Clock, 'canStart'>} clock The turn's clock.
  * @returns {Promise<Array<Dispatched & { planned: PlannedLaunch }>>} The launches that ran, a failed claim's included.
  */
-export const launchPlan = async (plan, ctx, started) => {
+export const launchPlan = async (plan, ctx, clock) => {
   const { readerFor, configOf, start, claims, now, log, state } = ctx;
   const { launches } = plan;
   // The dispatcher claims a ticket before its launch: a session that
@@ -318,14 +310,14 @@ export const launchPlan = async (plan, ctx, started) => {
 
   /** The repos whose launch started nothing: the rest of their tickets and periodics wait for the next fire. @type {Set<string>} */
   const skipped = new Set();
-  /** The planned launches that ran, a failed claim's included, and those the window or a repo skip left. @type {Array<Dispatched & { planned: PlannedLaunch }>} */
+  /** The planned launches that ran, a failed claim's included, and those the clock or a repo skip left. @type {Array<Dispatched & { planned: PlannedLaunch }>} */
   const ran = [];
   /** @type {PlannedLaunch[]} */
   const left = [];
   try {
     for (const [i, entry] of launches.entries()) {
-      if (now() - started > SCHEDULE_LAUNCH_WINDOW_MS) {
-        log('dispatch-launch', { undispatched: launches.slice(i).map((e) => ({ repo: e.repo, issue: e.issue })), reason: `out of time: past ${SCHEDULE_LAUNCH_WINDOW_MS} ms, another launch might outrun the deadline; each is left unmarked for the next fire` });
+      if (!clock.canStart(LAUNCH_TIMEOUT_MS)) {
+        log('dispatch-launch', { undispatched: launches.slice(i).map((e) => ({ repo: e.repo, issue: e.issue })), reason: `out of time: another launch, at up to ${LAUNCH_TIMEOUT_MS} ms, might outrun the deadline; each is left unmarked for the next fire` });
         left.push(...launches.slice(i));
         break;
       }
@@ -364,7 +356,7 @@ export const launchPlan = async (plan, ctx, started) => {
         // The comment is a record for people: this turn tells the spec
         // owner of its new builder, unless the plan's own message does.
         // The message waits for the loop's end, since each send is a CLI
-        // call that would spend the launch window between launches.
+        // call that would spend the turn's time between launches.
         const row = ticketRows.get(keyOf(ticket));
         if (!entry.told && row !== undefined) {
           const { owner } = await rolesOf({ issue: ticket.issue, relay: relayOf(configOf(ticket.repo)), ticket: row });
@@ -399,8 +391,8 @@ export const launchPlan = async (plan, ctx, started) => {
     // the messages below, so a send that hangs holds back no line.
     for (const key of claims) log(CLAIM_STRANDED, { ...ticketOf(key), reason: 'claimed, and no dispatch marker names its session: the launch was unconfirmed, ran past its budget, or the turn threw' });
     claims.clear();
-    // Every launch has run, so the spec owners' messages spend no launch
-    // window. They go even where the loop threw: each launch they name
+    // Every launch has run, so the spec owners' messages take no time a
+    // launch needed. They go even where the loop threw: each launch they name
     // started. A send never throws (`sendAll`, dispatch/told.mjs).
     for (const tell of tells) await tell();
   }

@@ -29,6 +29,7 @@ import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -83,7 +84,7 @@ const edited = ({ labels = ['mode: afk'], from = OWNED, body = TAKEN, sender = m
 });
 
 /** The hook-table item the task writes: every switch on but `off`, and the claim label. */
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CLAIM,
@@ -154,17 +155,17 @@ describe('the receiver: a body edit that moves the owner link carries both owner
 
 describe('a fire\'s moved, parsed', () => {
   test('a message fire\'s and a ticket fire\'s moved round-trip', () => {
-    const message = { ...build.message({ session: EDITOR, text: 'edited', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } }), repo: REPO };
+    const message = { ...build.message({ authors: [], session: EDITOR, text: 'edited', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } }), repo: REPO };
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(message))), message);
-    const ticket = { ...build.ticket({ issue: 7, text: 'edited', event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, moved: { old: 'person' } }), repo: REPO };
+    const ticket = { ...build.ticket({ authors: [], issue: 7, text: 'edited', event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, moved: { old: 'person' } }), repo: REPO };
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(ticket))), ticket);
   });
 
   test('a moved that names no old owner where a session owned it, names one where none did, or is on no edit is refused', () => {
-    assert.throws(() => parseFire({ kind: 'message', repo: REPO, session: EDITOR, text: 'x', moved: { old: 'owned' } }), /moved/);
-    assert.throws(() => parseFire({ kind: 'message', repo: REPO, session: EDITOR, text: 'x', moved: { old: 'person', from: OWNER } }), /moved/);
-    assert.throws(() => parseFire({ kind: 'message', repo: REPO, session: EDITOR, text: 'x', moved: { old: 'stolen' } }), /moved/);
-    assert.throws(() => parseFire({ kind: 'ticket', repo: REPO, issue: 7, text: 'x', event: 'comments', state: 'open', labels: [], moved: { old: 'person' } }), /moved/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'owned' } }), /moved/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'person', from: OWNER } }), /moved/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'stolen' } }), /moved/);
+    assert.throws(() => parseFire({ kind: 'ticket', authors: [], repo: REPO, issue: 7, text: 'x', event: 'comments', state: 'open', labels: [], moved: { old: 'person' } }), /moved/);
   });
 });
 

@@ -22,6 +22,7 @@
 
 import { isCliEntry } from '../scripts/lib/cli-entry.mjs';
 import { SQSClient } from '@aws-sdk/client-sqs';
+import { DEADLINE_MS } from './clock.mjs';
 import { work, sqsLane } from './lane.mjs';
 import { CLAIM_STRANDED, clearTurnState, realDeps, run, ticketOf } from './turn.mjs';
 import { taskMemory } from './task-memory.mjs';
@@ -29,12 +30,8 @@ import { SESSION_UNRECORDED, unrecordedLine } from './launcher.mjs';
 import { errorText } from './webhook/error-text.mjs';
 import { FIRE_VARIABLE } from './webhook/fire.mjs';
 
-/**
- * Two sessions at four minutes each, the reads around them, and the image
- * pull; a workflow turn's send window and one delivery's budget after it
- * (dispatch/turn.mjs) are the longest of these.
- */
-export const DEADLINE_MS = 18 * 60 * 1000;
+/** The turn's deadline lives with its clock (dispatch/clock.mjs). */
+export { DEADLINE_MS };
 
 /**
  * What the process exits with, 0 when:
