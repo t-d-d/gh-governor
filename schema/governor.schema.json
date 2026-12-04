@@ -1222,6 +1222,18 @@
                       }
                     ]
                   },
+                  "monthDay": {
+                    "description": "A day of the month, a whole number from 1 to 28, in UTC. The limit is reached once a calendar month, at 00:00 on that day, or at `dayHour` on it where that is set. The periodic is due on the first sweep at or after that time, whatever its counts counted, once that time is later than its last fire.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 28
+                  },
+                  "dayHour": {
+                    "description": "An hour of the day, a whole number from 0 to 23, in UTC. Alone, the limit is reached once a day at that hour; beside `monthDay`, once a calendar month, on that day at that hour. The periodic is due on the first sweep at or after that time, whatever its counts counted, once that time is later than its last fire.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 23
+                  },
                   "merges": {
                     "description": "Pull requests merged into the default branch since the last fire. A whole number of at least one, or { \"count\": <number>, \"paths\": [...] }: the number alone, or the object without its filters, counts every one.",
                     "anyOf": [
@@ -1326,7 +1338,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "The periodic's limits: it comes due when any one is reached. At least one limit: at most one of `days` and `hours`, and any of `merges`, `issuesOpened` and `issuesClosed`. Each is a whole number of at least one, or { \"count\": <number> }. A day or hour limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached."
+                "description": "The periodic's limits: it comes due when any one is reached. At least one limit: at most one of `days` and `hours`, or one or both of `monthDay` and `dayHour` in their place, and any of `merges`, `issuesOpened` and `issuesClosed`. `monthDay` is a whole number from 1 to 28 and `dayHour` one from 0 to 23, both in UTC; every other limit is a whole number of at least one, or { \"count\": <number> }. A day, hour or calendar limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached."
               },
               "gapHours": {
                 "description": "The fewest whole hours between two of the periodic's runs, at least one. A limit reached inside the gap fires on the first event or sweep after it.",

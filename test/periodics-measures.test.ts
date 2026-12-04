@@ -60,7 +60,7 @@ describe('fitness: a measure is one entry in the measures table, and nothing els
     }
   });
 
-  test('the committed schema\'s when takes the table\'s measures and the time limits, and nothing else', () => {
+  test('the committed schema\'s when takes the table\'s measures and the time and calendar limits, and nothing else', () => {
     const schema = readFileSync('schema/governor.schema.json', 'utf8');
     const whens: string[][] = [];
     JSON.parse(schema, (key, value) => {
@@ -69,7 +69,7 @@ describe('fitness: a measure is one entry in the measures table, and nothing els
       return value;
     });
     assert.ok(whens.length > 0, 'the schema has a periodic\'s when');
-    for (const keys of whens) assert.deepEqual(keys, ['days', 'hours', ...measureNames()].sort());
+    for (const keys of whens) assert.deepEqual(keys, ['days', 'hours', 'monthDay', 'dayHour', ...measureNames()].sort());
   });
 
   test('the fire\'s parser takes the table\'s measures as counted, and refuses any other', () => {

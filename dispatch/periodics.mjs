@@ -2,14 +2,16 @@
  * Periodics: recurring sessions a repo lists in its config file
  * (dispatch/repo-config.mjs), each with a name, a prompt, at least one
  * limit and optionally a minimum gap. A limit is a time limit in days or
- * hours, or a count of events. The file holds its limits in `when`;
- * `toConfig` reads them into the time limit and the counts this module
- * takes. Below, "day limit" means the time limit in either unit.
+ * hours, a calendar limit (a day of the month, an hour of the day, or
+ * both, in UTC), or a count of events. The file holds its limits in `when`;
+ * `toConfig` reads them into the time or calendar limit and the counts this
+ * module takes. Below, "day limit" means the time or calendar limit.
  *
  * The bare schedule fire reads each periodic's record from the state table
  * ({@link duePeriodics}): the time of its last fire and the session it
- * started. One whose day limit has passed since, or will within the hour
- * ({@link SWEEP_GRACE_MS}), is due, and so is one whose count of an event
+ * started. One whose time limit has passed since, or will within the hour
+ * ({@link SWEEP_GRACE_MS}), is due, as is one whose calendar limit names a
+ * time that has come since, and so is one whose count of an event
  * since then has reached its number. The turn starts a session on its
  * prompt, ahead of the tickets (`planSweep`, dispatch/sweep.mjs),
  * with lines governor writes under it ({@link periodicPrompt}). The turn
@@ -45,14 +47,15 @@
  * be read refuses the periodic for the turn, and is never taken for an idle
  * one.
  *
- * A day limit is a plain timer: it runs from the last fire, whatever the
- * counts counted, and starts a session even where every window is empty.
+ * A day limit is a plain timer: it runs from the last fire, or for a
+ * calendar limit waits for its next time after it, whatever the counts counted, and starts a session even where every window is empty.
  * The lines under the prompt then say none, and the repo's prompt decides
  * what the session does. A periodic with no day limit comes due only when
  * a count is reached.
  *
  * With no record, for a new periodic or a lost item, the turn writes now as
  * the baseline and starts nothing: the first run comes one day limit later,
+ * or at the calendar limit's next time,
  * or once a count since the baseline is reached, and a lost record costs at most one late run, never a burst. The baseline
  * writes the periodic's heartbeat line where it has none, so the repo can
  * see governor has read it, and each sweep sends that line again until the
@@ -432,17 +435,54 @@ export const filteredMeasures = (config) => {
 };
 
 /**
- * A periodic's time limit: how long after its last fire it comes due, and
- * the limit as its heartbeat line names it, in the unit its file gives;
- * null for a periodic with counts alone.
+ * The latest time a calendar limit names that has come by `now`, in UTC: on
+ * day `monthDay` of this month or the one before, or today or yesterday,
+ * at `dayHour`, or 00:00 where that is unset.
+ *
+ * @param {{ monthDay?: number, dayHour?: number }} limit
+ * @param {number} now
+ */
+export const latestCalendarTime = ({ monthDay, dayHour }, now) => {
+  const d = new Date(now);
+  const hour = dayHour ?? 0;
+  if (monthDay === undefined) {
+    const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hour);
+    return today <= now ? today : today - DAY_MS;
+  }
+  const thisMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), monthDay, hour);
+  return thisMonth <= now ? thisMonth : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, monthDay, hour);
+};
+
+/**
+ * A periodic's day limit, its time or calendar limit: whether it is reached
+ * on a sweep at `now` after a last fire at `at`, and when it comes or came
+ * due; with the limit as its heartbeat line names it, in the form its file
+ * gives. Null for a periodic with counts alone.
+ *
+ * A time limit comes due that long after the last fire, and a sweep up to
+ * {@link SWEEP_GRACE_MS} short of it reaches it. A calendar limit is
+ * reached once the latest time it names that has come by `now` is later
+ * than the last fire, with no grace: the time is fixed, so nothing slips.
  *
  * @param {import('./repo-config.mjs').Periodic} periodic
- * @returns {{ ms: number, by: import('./heartbeat.mjs').Limit } | null}
+ * @returns {{ reached: (at: number, now: number) => boolean, due: (at: number, now: number) => number, by: import('./heartbeat.mjs').Limit } | null}
  */
-const timeLimitOf = ({ days, hours }) => {
-  if (hours !== undefined) return { ms: hours * HOUR_MS, by: { hours } };
-  if (days !== undefined) return { ms: days * DAY_MS, by: { days } };
-  return null;
+const timeLimitOf = ({ days, hours, monthDay, dayHour }) => {
+  /** @param {number} ms @param {import('./heartbeat.mjs').Limit} by */
+  const span = (ms, by) => ({ reached: (/** @type {number} */ at, /** @type {number} */ now) => now - at >= ms - SWEEP_GRACE_MS, due: (/** @type {number} */ at) => at + ms, by });
+  if (hours !== undefined) return span(hours * HOUR_MS, { hours });
+  if (days !== undefined) return span(days * DAY_MS, { days });
+  if (monthDay === undefined && dayHour === undefined) return null;
+  const limit = { ...(monthDay === undefined ? {} : { monthDay }), ...(dayHour === undefined ? {} : { dayHour }) };
+  return {
+    reached: (at, now) => latestCalendarTime(limit, now) > at,
+    // Not reached, it comes due no sooner than now.
+    due: (at, now) => {
+      const latest = latestCalendarTime(limit, now);
+      return latest > at ? latest : now;
+    },
+    by: /** @type {import('./heartbeat.mjs').Limit} */ (limit),
+  };
 };
 
 /**
@@ -598,10 +638,10 @@ export const duePeriodics = async ({ repo, periodics, state, now, log, window = 
       continue;
     }
     const at = Date.parse(read.at);
-    const dayDue = time !== null && event === undefined && now - at >= time.ms - SWEEP_GRACE_MS;
+    const dayDue = time !== null && event === undefined && time.reached(at, now);
     if (counts.length === 0) {
       if (time === null) throw new Error(`periodic ${name} names no limit: the schema refuses a when with none`);
-      if (dayDue && !(await held(name, read))) due.push({ periodic, read, due: at + time.ms, by: time.by });
+      if (dayDue && !(await held(name, read))) due.push({ periodic, read, due: time.due(at, now), by: time.by });
       continue;
     }
     /** @type {Windows} */
@@ -629,7 +669,7 @@ export const duePeriodics = async ({ repo, periodics, state, now, log, window = 
     if (await held(name, read)) continue;
     // Reached by a count, or else by the day limit, even on empty windows:
     // the lines under the prompt then say none.
-    const limit = time === null ? now : at + time.ms;
+    const limit = time === null ? now : time.due(at, now);
     const brought = by === undefined ? /** @type {{ by: import('./heartbeat.mjs').Limit }} */ (time).by : { count: by[0], number: by[1] };
     due.push({ periodic, read, due: reached ? Math.min(limit, now) : limit, by: brought, windows, ...(Object.keys(details).length === 0 ? {} : { details }), asOf: new Date(now).toISOString() });
   }

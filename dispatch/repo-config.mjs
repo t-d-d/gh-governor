@@ -457,6 +457,9 @@ const trustSchema = z.strictObject({
  * keyed by; `prompt`, what it runs; `when`, its limits, any one of which
  * brings it due. Its time limit, `days` or `hours`, where it has one, is
  * how long after its last fire it comes due, whatever its counts counted.
+ * Its calendar limit, `monthDay`, `dayHour` or both, in UTC, where it has
+ * one instead, is a time that comes round once a month or once a day: the
+ * periodic is due once the latest such time is later than its last fire.
  * Each of merges into the default branch, issues opened and issues closed
  * it names brings it due sooner, once that many have happened since its
  * last fire. A limit is a number, or `{ count }`.
@@ -473,14 +476,22 @@ export const CONNECTOR_NAME = /^[A-Za-z0-9_-]+$/;
 const LIMIT_DESCRIPTIONS = Object.freeze({
   days: 'The day limit: whole days since the last fire. The periodic is due on the sweep nearest that many days after its last fire, whatever its counts counted.',
   hours: 'The hour limit: whole hours since the last fire. The periodic is due on the sweep nearest that many hours after its last fire, whatever its counts counted.',
+  monthDay: 'A day of the month, a whole number from 1 to 28, in UTC. The limit is reached once a calendar month, at 00:00 on that day, or at `dayHour` on it where that is set. The periodic is due on the first sweep at or after that time, whatever its counts counted, once that time is later than its last fire.',
+  dayHour: 'An hour of the day, a whole number from 0 to 23, in UTC. Alone, the limit is reached once a day at that hour; beside `monthDay`, once a calendar month, on that day at that hour. The periodic is due on the first sweep at or after that time, whatever its counts counted, once that time is later than its last fire.',
   ...Object.fromEntries(MEASURES.map((m) => [m.name, m.describe])),
 });
 
 /** The time limits a periodic's `when` may hold, at most one of them. */
 const TIME_LIMITS = /** @type {const} */ (['days', 'hours']);
 
-/** The limits a periodic's `when` may hold: its time limit, then the measures (dispatch/webhook/measures.mjs). */
-const LIMITS = [...TIME_LIMITS, ...measureNames()];
+/**
+ * The calendar limits a periodic's `when` may hold, one or both, each a
+ * whole number in its range, in UTC. Neither sits beside a time limit.
+ */
+const CALENDAR_LIMITS = /** @type {const} */ ({ monthDay: { min: 1, max: 28 }, dayHour: { min: 0, max: 23 } });
+
+/** The limits a periodic's `when` may hold: its time limit, its calendar limits, then the measures (dispatch/webhook/measures.mjs). */
+const LIMITS = [...TIME_LIMITS, ...Object.keys(CALENDAR_LIMITS), ...measureNames()];
 
 /** @param {readonly string[]} names @param {string} last @param {(name: string) => string} [shown] */
 const listed = (names, last, shown = (n) => n) => (names.length < 2 ? names.map(shown).join('') : `${names.slice(0, -1).map(shown).join(', ')} ${last} ${shown(String(names.at(-1)))}`);
@@ -504,6 +515,10 @@ const filtersOf = (key) => Object.entries(MEASURES.find((m) => m.name === key)?.
  * @param {string} key
  */
 const limitSchema = (key) => {
+  if (key in CALENDAR_LIMITS) {
+    const { min, max } = CALENDAR_LIMITS[/** @type {keyof typeof CALENDAR_LIMITS} */ (key)];
+    return z.number({ error: `a whole number from ${min} to ${max}` }).int().min(min).max(max).optional().meta({ description: LIMIT_DESCRIPTIONS[key] });
+  }
   const filters = filtersOf(key);
   const shape = filters.length === 0 ? '{ "count": <number> }' : `{ "count": <number>, ${filters.map(([name]) => `"${name}": [...]`).join(', ')} }`;
   return z.union([
@@ -523,9 +538,11 @@ const whenSchema = z.strictObject(Object.fromEntries(LIMITS.map((key) => [key, l
   .superRefine((when, ctx) => {
     const times = TIME_LIMITS.filter((key) => when[key] !== undefined);
     if (times.length > 1) ctx.addIssue({ code: 'custom', path: ['hours'], message: 'when names one time limit: days and hours are one clock in two units, so set one of them' });
+    const calendar = Object.keys(CALENDAR_LIMITS).filter((key) => when[key] !== undefined);
+    if (times.length > 0 && calendar.length > 0) ctx.addIssue({ code: 'custom', path: [String(calendar[0])], message: `when names ${calendar.join(' and ')} or a time limit, days or hours, never both: they are two clocks` });
     if (LIMITS.every((key) => when[key] === undefined)) ctx.addIssue({ code: 'custom', message: `when names at least one limit: ${listed(LIMITS, 'or')}` });
   })
-  .meta({ description: `The periodic's limits: it comes due when any one is reached. At least one limit: at most one of \`days\` and \`hours\`, and any of ${MEASURE_LIST}. Each is a whole number of at least one, or { "count": <number> }. A day or hour limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached.` });
+  .meta({ description: `The periodic's limits: it comes due when any one is reached. At least one limit: at most one of \`days\` and \`hours\`, or one or both of \`monthDay\` and \`dayHour\` in their place, and any of ${MEASURE_LIST}. \`monthDay\` is a whole number from 1 to 28 and \`dayHour\` one from 0 to 23, both in UTC; every other limit is a whole number of at least one, or { "count": <number> }. A day, hour or calendar limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached.` });
 
 const periodicSchema = z.strictObject({
   prompt: z.union([z.string().trim().min(1), promptFile]).meta({ description: 'What the periodic\'s session runs: the text, or { "file": "<path>" }. Governor adds a line under it giving the last fire\'s time, and lists what each count in `when` counted since then.' }),
@@ -773,7 +790,8 @@ const countOf = (limit) => (typeof limit === 'number' ? limit : limit.count);
 
 /**
  * A periodic as the file holds it, read into the shape the features take:
- * its time limit as `days` or `hours`, and its other limits as `counts`,
+ * its time limit as `days` or `hours`, its calendar limit as `monthDay` and
+ * `dayHour`, and its other limits as `counts`,
  * each a number whichever form the file gives it.
  *
  * @param {string} name
@@ -793,6 +811,7 @@ const periodicOf = (name, { when, ...rest }) => {
   }
   const periodic = /** @type {Omit<Periodic, 'prompt'> & { prompt: string | PromptFile }} */ ({ name, ...rest });
   for (const key of TIME_LIMITS) if (when[key] !== undefined) periodic[key] = countOf(when[key]);
+  for (const key of /** @type {Array<keyof typeof CALENDAR_LIMITS>} */ (Object.keys(CALENDAR_LIMITS))) if (when[key] !== undefined) periodic[key] = when[key];
   if (Object.keys(counts).length > 0) periodic.counts = counts;
   if (Object.keys(filters).length > 0) periodic.filters = filters;
   return periodic;
@@ -999,10 +1018,11 @@ export const configSchema = fileSchema.transform(toConfig)
  * @typedef {{ model?: string, effort?: string }} RunSetting The model and effort one place sets, each only where it sets one.
  * @typedef {{ model: string, effort?: string }} Run The model a session or a review's run uses, and its effort where one is set.
  * @typedef {RunSetting & { sections: Record<string, RunSetting> }} Runs The file's own `model` and `effort`, and each section's.
- * @typedef {{ name: string, prompt: string, days?: number, hours?: number, counts?: Partial<Record<import('./webhook/fire.mjs').Count, number>>, filters?: Partial<Record<import('./webhook/fire.mjs').Count, Record<string, string[]>>>, gapHours?: number, connectors?: string[] } & RunSetting} Periodic
+ * @typedef {{ name: string, prompt: string, days?: number, hours?: number, monthDay?: number, dayHour?: number, counts?: Partial<Record<import('./webhook/fire.mjs').Count, number>>, filters?: Partial<Record<import('./webhook/fire.mjs').Count, Record<string, string[]>>>, gapHours?: number, connectors?: string[] } & RunSetting} Periodic
  *   A recurring session, its prompt read: its file's `when` read into its
  *   time limit, at most one of `days` and `hours` (the schema refuses
- *   both), and its counts; at least one of them all. `filters`: what a
+ *   both), or its calendar limit, one or both of `monthDay` and `dayHour`
+ *   (never beside a time limit), and its counts; at least one of them all. `filters`: what a
  *   count's object form set beside `count`, only for a count that set one.
  * @typedef {{ name: string, prompt: string, keyVersion: number, perHour?: number } & RunSetting} Hook A hook an outside system fires, its prompt read.
  * @typedef {{ success: string[], failure: string[], neutral: string[] }} Conclusions The labels each conclusion of an issue review adds.

@@ -28,7 +28,7 @@
  */
 
 import { pathToFileURL } from 'node:url';
-import { STATES, readHeartbeat } from '../dispatch/heartbeat.mjs';
+import { STATES, limitText as namedLimit, readHeartbeat } from '../dispatch/heartbeat.mjs';
 import { sweepHoursOf } from '../dispatch/pickup.mjs';
 import { CONFIG_PATH, readConfig, turnsOn } from '../dispatch/repo-config.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -42,16 +42,18 @@ const DAY_MS = 24 * HOUR_MS;
  */
 
 /**
- * @typedef {{ issue: number, pickupHours: number | null, periodics: Array<{ name: string } & ({ days: number } | { hours: number })> }} CheckConfig
+ * @typedef {{ days: number } | { hours: number } | import('../dispatch/heartbeat.mjs').CalendarLimit} CheckLimit
+ * @typedef {{ issue: number, pickupHours: number | null, periodics: Array<{ name: string } & CheckLimit> }} CheckConfig
  *   `pickupHours`: pickup's sweep interval, null where pickup is off.
- *   `periodics`: each periodic with a time limit. One with counts alone has
- *   nothing to be overdue against, so it is left out.
+ *   `periodics`: each periodic with a time or calendar limit. One with
+ *   counts alone has nothing to be overdue against, so it is left out.
  */
 
 /**
  * What the check needs of a config file, read by governor's `readConfig`:
  * the heartbeat issue, pickup's interval where pickup is on, and each
- * periodic's time limit, in days or in hours as its `when` gives it, where
+ * periodic's time limit, in days or in hours as its `when` gives it, or its
+ * calendar limit, `monthDay`, `dayHour` or both, where
  * the periodics are on and it has one. A file governor refuses,
  * or one that leaves the heartbeat off, is a fault.
  *
@@ -69,7 +71,10 @@ export const checkConfigOf = (text) => {
       issue: config.heartbeat.issue,
       pickupHours: turnsOn(config, 'pickup') ? sweepHoursOf(config) : null,
       periodics: turnsOn(config, 'periodics')
-        ? config.periodics.flatMap(({ name, days, hours }) => /** @type {CheckConfig['periodics']} */ (hours !== undefined ? [{ name, hours }] : days !== undefined ? [{ name, days }] : []))
+        ? config.periodics.flatMap(({ name, days, hours, monthDay, dayHour }) => /** @type {CheckConfig['periodics']} */ (hours !== undefined ? [{ name, hours }]
+          : days !== undefined ? [{ name, days }]
+            : monthDay !== undefined || dayHour !== undefined ? [{ name, ...(monthDay === undefined ? {} : { monthDay }), ...(dayHour === undefined ? {} : { dayHour }) }]
+              : []))
         : [],
     },
   };
@@ -85,7 +90,7 @@ export const checkConfigOf = (text) => {
 const countsAloneOf = (text) => {
   const read = readConfig(text);
   if (!read.ok || !turnsOn(read.config, 'periodics')) return [];
-  return read.config.periodics.filter(({ days, hours }) => days === undefined && hours === undefined).map(({ name }) => name);
+  return read.config.periodics.filter(({ days, hours, monthDay, dayHour }) => [days, hours, monthDay, dayHour].every((limit) => limit === undefined)).map(({ name }) => name);
 };
 
 /** @param {number} n @param {string} one @param {string} many */
@@ -93,6 +98,33 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** @param {number} ms */
 const hoursText = (ms) => plural(Math.round((ms / HOUR_MS) * 10) / 10, 'hour', 'hours');
+
+/**
+ * One calendar month after `from`, in UTC, on the same day or the month's
+ * last where the next month is shorter.
+ *
+ * @param {number} from
+ */
+const monthAfter = (from) => {
+  const d = new Date(from);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)).getUTCDate();
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+};
+
+/**
+ * How long after `from` a periodic's next fire is late, before the
+ * tolerance: its time limit; one calendar month for a limit naming
+ * `monthDay`; one day for `dayHour` alone.
+ *
+ * @param {CheckLimit} limit
+ * @param {number} from
+ */
+const spanOf = (limit, from) => {
+  if ('hours' in limit) return limit.hours * HOUR_MS;
+  if ('days' in limit) return limit.days * DAY_MS;
+  if ('monthDay' in limit) return monthAfter(from) - from;
+  return DAY_MS;
+};
 
 /** The marker on each issue the check keeps, by what it reports. */
 const markerOf = (/** @type {string} */ key) => `<!-- governor:heartbeat-check ${key} -->`;
@@ -138,20 +170,20 @@ export const judge = async ({ config, beat, now, toleranceHours, configChanged }
   /**
    * @param {string} key
    * @param {string | undefined} at
-   * @param {number} limit
+   * @param {(from: number) => number} limitAfter How long after a time the line may stand, before the tolerance.
    * @param {(late: string) => Overdue} overdue
    * @param {(changed: string, late: string) => Overdue} missing
    */
-  const judgeLine = async (key, at, limit, overdue, missing) => {
+  const judgeLine = async (key, at, limitAfter, overdue, missing) => {
     if (at !== undefined) {
       const late = now - Date.parse(at);
-      out.push(Number.isFinite(late) && late <= limit + tolerance ? { key, fresh: at } : overdue(hoursText(late)));
+      out.push(Number.isFinite(late) && late <= limitAfter(Date.parse(at)) + tolerance ? { key, fresh: at } : overdue(hoursText(late)));
       return;
     }
     changedOnce ??= configChanged();
     const changed = await changedOnce;
     const late = now - changed;
-    if (late > limit + tolerance) out.push(missing(new Date(changed).toISOString(), hoursText(late)));
+    if (late > limitAfter(changed) + tolerance) out.push(missing(new Date(changed).toISOString(), hoursText(late)));
     else out.push({ key, fresh: 'no line yet' });
   };
   const tolText = hoursText(tolerance);
@@ -159,7 +191,7 @@ export const judge = async ({ config, beat, now, toleranceHours, configChanged }
     const limit = config.pickupHours * HOUR_MS;
     const limitText = `its interval of ${hoursText(limit)} plus the tolerance of ${tolText}`;
     const title = 'Heartbeat: pickup\'s sweep is overdue';
-    await judgeLine(PICKUP_KEY, beat.pickup?.at, limit,
+    await judgeLine(PICKUP_KEY, beat.pickup?.at, () => limit,
       (late) => ({ key: PICKUP_KEY, title, body: `${markerOf(PICKUP_KEY)}\nGovernor's heartbeat issue ${issue} says pickup last swept the ready tickets at ${beat.pickup?.at}, ${late} ago. That is older than ${limitText}.\n\n${tail}\n` }),
       (changed, late) => ({ key: PICKUP_KEY, title, body: `${markerOf(PICKUP_KEY)}\nGovernor's heartbeat issue ${issue} has no line for pickup, and ${CONFIG_PATH} last changed at ${changed}, ${late} ago. That is older than ${limitText}.\n\n${tail}\n` }));
   }
@@ -167,11 +199,10 @@ export const judge = async ({ config, beat, now, toleranceHours, configChanged }
     const { name } = periodic;
     const key = periodicKey(name);
     const line = beat.periodics.find((p) => p.name === name);
-    const limit = 'hours' in periodic ? periodic.hours * HOUR_MS : periodic.days * DAY_MS;
-    const named = 'hours' in periodic ? `its hour limit of ${plural(periodic.hours, 'hour', 'hours')}` : `its day limit of ${plural(periodic.days, 'day', 'days')}`;
-    const limitText = `${named} plus the tolerance of ${tolText}`;
+    const { name: _, ...limit } = periodic;
+    const limitText = `${namedLimit(limit)} plus the tolerance of ${tolText}`;
     const title = `Heartbeat: periodic ${JSON.stringify(name)} is overdue`;
-    await judgeLine(key, line?.at, limit,
+    await judgeLine(key, line?.at, (from) => spanOf(limit, from),
       (late) => {
         const l = /** @type {PeriodicLine} */ (line);
         // A line from the baseline: governor has read the periodic and never
