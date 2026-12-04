@@ -901,16 +901,14 @@ const heldBy = (deps, served, tokenFor, send, until) => {
 
 /**
  * Why the file's `trust.relay` refuses a message fire, or null: the kinds
- * the receiver judged it by (`authors`) that `relay` does not list. A fire
- * queued before the receiver judged by them names none, and was judged by
- * the defaults (dispatch/webhook/fire.mjs).
+ * the receiver judged it by (`authors`) that `relay` does not list.
  *
  * @param {import('./webhook/fire.mjs').MessageFire | import('./webhook/fire.mjs').TicketFire | import('./webhook/fire.mjs').OfferFire | import('./webhook/fire.mjs').PrEditFire | import('./webhook/fire.mjs').AuthorFire} fire
  * @param {readonly string[]} relay
  * @returns {string | null}
  */
 const unrelayed = (fire, relay) => {
-  const outside = (fire.authors ?? []).filter((kind) => !relay.includes(kind));
+  const outside = fire.authors.filter((kind) => !relay.includes(kind));
   return outside.length === 0 ? null : `the message was judged by ${outside.join(' and ')}, whom the repo's trust.relay (${relay.join(', ') || 'nobody'}) does not let in`;
 };
 

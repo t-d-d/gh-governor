@@ -974,7 +974,7 @@ describe('run — schedule', () => {
     const byHand = harness();
     await run({ kind: 'dispatch', prompt: 'hello' }, byHand.deps as never);
     const takeover = harness({ message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) }) });
-    await run({ kind: 'message', session: 'session_01OLD', text: 'hi', fallback: { prompt: 'take the PR over' } }, takeover.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi', fallback: { prompt: 'take the PR over' } }, takeover.deps as never);
     const prompts = [...pickup.launches, ...byHand.launches, ...takeover.launches].map((l) => l.prompt);
     assert.equal(prompts.length, 4);
     for (const prompt of prompts) assert.ok(prompt.endsWith(`\n\n${SESSION_RULES}\n\n${waitPrompt(WAIT_LABEL)}`), prompt);
@@ -1816,7 +1816,7 @@ describe('run: ready labels under a narrowed trust.start', () => {
 describe('run — the login\'s account', () => {
   test('restores the credentials verbatim and hands the account to the CLI calls', async () => {
     const { deps, calls, accounts, logged } = harness();
-    await run({ kind: 'message', session: 'session_01ABC', text: 'hi' }, deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, deps as never);
     assert.deepEqual(accounts, [ACCOUNT]);
     assert.ok(calls.indexOf('workspace.useAccount') < calls.indexOf('message session_01ABC'), calls.join(', '));
     assert.ok(!logged.some((l) => l.event === 'dispatch-login-lacks-ids'));
@@ -1839,7 +1839,7 @@ describe('run — the login\'s account', () => {
       h.setLoginOnDisk(REFRESHED);
       return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC', url: 'https://claude.ai/code/session_01ABC' }) };
     };
-    await run({ kind: 'message', session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
     assert.equal(h.messages.length, 1);
     assert.deepEqual(h.accounts, [null]);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-lacks-ids'), JSON.stringify(h.logged));
@@ -1868,7 +1868,7 @@ describe('run — a login near its refresh expiry', () => {
   const expiringLines = async (refreshIn: number | undefined) => {
     const h = harness();
     h.deps.secret.get = async () => secretExpiring(refreshIn);
-    await run({ kind: 'message', session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
     return h.logged.filter((l) => l.event === 'dispatch-login-expiring');
   };
 
@@ -4355,7 +4355,7 @@ describe('run — periodics an event brings due', () => {
 describe('run: the ceiling on one session\'s messages about one subject in an hour', () => {
   test('a message counts against its session and subject under the stack\'s ceiling; past it nothing is sent, and the turn does not fail', async () => {
     const h = harness({ messageCeiling: 2 });
-    const fire = { kind: 'message', session: 'session_01ABC', text: 'a remark', on: 7, event: 'comments', subscribed: true };
+    const fire = { kind: 'message', authors: [], session: 'session_01ABC', text: 'a remark', on: 7, event: 'comments', subscribed: true };
     const results = [];
     for (let i = 0; i < 3; i += 1) results.push(await run(fire, h.deps as never));
     assert.equal(h.messages.length, 2);
@@ -4373,16 +4373,16 @@ describe('run: the ceiling on one session\'s messages about one subject in an ho
 
   test('messages about another subject still go', async () => {
     const h = harness({ messageCeiling: 1 });
-    await run({ kind: 'message', session: 'session_01ABC', text: 'one', on: 7 }, h.deps as never);
-    await run({ kind: 'message', session: 'session_01ABC', text: 'two', on: 7 }, h.deps as never);
-    await run({ kind: 'message', session: 'session_01ABC', text: 'three', on: 9 }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'one', on: 7 }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'two', on: 7 }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'three', on: 9 }, h.deps as never);
     assert.equal(h.messages.length, 2);
     assert.match(h.messages[1]!.text, /three/);
   });
 
   test('with no ceiling given, the default is 20', async () => {
     const h = harness();
-    await run({ kind: 'message', session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
     assert.equal(h.countsAsked[0]?.ceiling, MESSAGE_CEILING);
     assert.equal(MESSAGE_CEILING, 20);
     assert.equal(h.countsAsked[0]?.subject, null);
@@ -4410,7 +4410,7 @@ describe('messageCeiling', () => {
 describe('run: an issue\'s owner refuses as archived, and the session that commented is offered the issue', () => {
   const OWNER = 'https://claude.ai/code/session_01OLD';
   const COMMENTER = 'https://claude.ai/code/session_01COMMENTER';
-  const fire = { kind: 'message', session: OWNER, text: 'a remark', on: 7, event: 'comments', subscribed: true, offer: COMMENTER };
+  const fire = { kind: 'message', authors: [], session: OWNER, text: 'a remark', on: 7, event: 'comments', subscribed: true, offer: COMMENTER };
   /** The CLI: the owner answers archived, every other session takes it, unless `fails` names it. */
   const cli = (fails: string | null = null) => async (message: { session: string; text: string }) => {
     if (message.session === OWNER) return { status: 1, output: JSON.stringify({ ok: false, session_id: 'session_01OLD', error: 'cloud session session_01OLD is archived and cannot accept new messages' }) };
@@ -4464,7 +4464,7 @@ describe('run: an issue\'s owner refuses as archived, and the session that comme
 
   test('an offer fire is refused in a repo whose file does not turn sessionRules on', async () => {
     const h = harness({ configFile: async (repo: string) => (repo === REPO ? RULES_OFF_FILE : null) });
-    const result = await run({ kind: 'offer', issue: 7, session: COMMENTER }, h.deps as never) as Record<string, any>;
+    const result = await run({ kind: 'offer', authors: [], issue: 7, session: COMMENTER }, h.deps as never) as Record<string, any>;
     assert.match(String(result.refusal), /sessionRules/);
     assert.deepEqual(h.messages, []);
   });
@@ -4503,7 +4503,7 @@ describe('run: an issue owner\'s message of a body edit that moved its owner lin
   const OWNER = 'https://claude.ai/code/session_01OLD';
   const EDITOR = 'https://claude.ai/code/session_01EDITOR';
   const TAKEN = `The spec, changed.\n\n${EDITOR}`;
-  const fire = { kind: 'message', session: EDITOR, text: 'The body of issue #7 was edited.', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } };
+  const fire = { kind: 'message', authors: [], session: EDITOR, text: 'The body of issue #7 was edited.', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } };
   /** A harness whose issue 7 reads `body`, whose CLI answers `archived` sessions archived. */
   const edited = ({ body = TAKEN, archived = [] as string[], configFile = undefined as unknown } = {}) => {
     const sent: Array<{ session: string; text: string }> = [];
@@ -4576,7 +4576,7 @@ describe('run: an issue owner\'s message of a body edit that moved its owner lin
 describe('run — a message into a session', () => {
   test('restores the login, sends the text to the session, and reports the CLI\'s answer', async () => {
     const { deps, calls, messages, launches, comments, logged } = harness();
-    const result = await run({ kind: 'message', session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
     assert.ok(calls.indexOf('workspace.writeLogin') < calls.indexOf('message session_01ABC'), calls.join(', '));
     assert.deepEqual(messages, [{ session: 'session_01ABC', text: fromDispatcher('the reviewer asked for a test', GITHUB_SOURCE) }]);
     assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
@@ -4588,7 +4588,7 @@ describe('run — a message into a session', () => {
 
   test('a session the CLI refuses is reported with its reason, not thrown', async () => {
     const { deps, logged } = harness({ message: async () => ({ status: 1, output: JSON.stringify({ ok: false, session_id: 'session_01OLD', error: 'cloud session session_01OLD is archived and cannot accept new messages' }) }) });
-    const result = await run({ kind: 'message', session: 'session_01OLD', text: 'hi' }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi' }, deps as never);
     assert.equal(result.kind, 'message');
     assert.equal((result as { ok: boolean }).ok, false);
     assert.match(String((result as { error: string | null }).error), /archived/);
@@ -4603,7 +4603,7 @@ describe('run — a message into a session', () => {
         return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC', url: 'https://claude.ai/code/session_01ABC' }) };
       },
     });
-    await run({ kind: 'message', session: 'session_01ABC', text: 'hi' }, deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, deps as never);
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
 });
@@ -4617,7 +4617,7 @@ describe('run — a message into a session', () => {
 describe('run — the merge message', () => {
   const PR = 925;
   const MERGED = 'Your pull request was merged.\n\nPR #925: Order work with native blockers only (https://github.com/acme/factory/pull/925), by owner';
-  const fire = { kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: MERGED, on: PR, event: 'close' };
+  const fire = { kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: MERGED, on: PR, event: 'close' };
 
   test('goes as the receiver wrote it, reading nothing of what the PR\'s closed issues blocked', async () => {
     const asked: string[] = [];
@@ -4836,7 +4836,7 @@ describe('run — a message with a fallback', () => {
       message: async () => ({ status: 1, output: JSON.stringify({ ok: false, session_id: 'session_01OLD', error: 'cloud session session_01OLD is archived and cannot accept new messages' }) }),
       launch: async () => ({ status: 1, output: 'launcher crashed' }),
     });
-    const result = await run({ kind: 'message', session: 'session_01OLD', text: fallback.prompt, fallback }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'session_01OLD', text: fallback.prompt, fallback }, deps as never);
     const r = result as { archived: boolean; fallback: { outcome: string } | null };
     assert.equal(r.fallback?.outcome, 'failed');
     assert.equal(r.archived, false, 'the fallback is the dispatcher\'s, and it started nothing');
@@ -4846,7 +4846,7 @@ describe('run — a message with a fallback', () => {
   // record of the session, is rewritten to it, and nothing is posted.
   test('a refused message on a PR launches the fallback, points its body at the fresh session and posts no comment', async () => {
     const { deps, launches, comments, edits } = harness({ message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) }) });
-    const result = await run({ kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
     assert.deepEqual(launches.map((l) => [l.prompt, l.sessionName]), [[signed(fromDispatcher(fallback.prompt, GITHUB_SOURCE)), fallback.sessionName]]);
     assert.deepEqual(comments, [], 'no dispatch comment');
     assert.deepEqual(edits, [{ pr: 724, body: PR_BODY.replace('session_01OLD', 'session_01ABC') }]);
@@ -4856,7 +4856,7 @@ describe('run — a message with a fallback', () => {
 
   test('the session that takes a PR over runs on prMessages\' model and effort, then the file\'s', async () => {
     const archived = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) });
-    const message = { kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } };
+    const message = { kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } };
     const own = harness({ message: archived, configFile: factoryFiles(tunedFile({ prMessages: { model: 'takeover-model', effort: 'high' } })) });
     await run(message, own.deps as never);
     assert.deepEqual(own.launches.map(ranOn), [{ model: 'takeover-model', effort: 'high' }]);
@@ -4871,7 +4871,7 @@ describe('run — a message with a fallback', () => {
       message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) }),
       reader: () => ({ ...base.deps.reader(''), updatePull: async () => { throw new Error('PATCH /repos/acme/factory/pulls/724 failed: 403 Forbidden'); } }),
     });
-    const result = await run({ kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
     assert.equal(launches.length, 1);
     assert.deepEqual(comments, []);
     assert.equal((result as { relinked: unknown }).relinked, false);
@@ -4895,7 +4895,7 @@ describe('run — a message with a fallback', () => {
         updatePull: async (_n: number, change: { body: string }) => { body = change.body; },
       }),
     });
-    const fire = { kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } };
+    const fire = { kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } };
     const first = await run(fire, deps as never);
     assert.equal(launches.length, 1);
     assert.deepEqual((first as { fallback: unknown }).fallback, { outcome: 'unconfirmed', sessionUrl: null });
@@ -4918,14 +4918,14 @@ describe('run — a message with a fallback', () => {
       message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) }),
       reader: () => ({ ...base.deps.reader(''), pull: async (n: number) => ({ number: n, body: PR_BODY, head: 'claude/branch-724', defaultBranch: 'main', open: true }) }),
     });
-    await run({ kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
+    await run({ kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'hi', fallback: { ...fallback, issue: 724 } }, deps as never);
     assert.equal(launches.length, 1);
     assert.equal(launches[0]!.branch, 'claude/branch-724', 'the session starts on the PR\'s head branch, so it opens no new branch or PR');
   });
 
   test('a send failing for any reason but an archived session starts no fallback: the owner may be live', async () => {
     const { deps, launches, comments } = harness({ message: async () => ({ status: 1, output: JSON.stringify({ ok: false, session_id: 'session_01OLD', error: 'Unable to get organization UUID' }) }) });
-    const result = await run({ kind: 'message', session: 'session_01OLD', text: fallback.prompt, fallback: { ...fallback, issue: 724 } }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'session_01OLD', text: fallback.prompt, fallback: { ...fallback, issue: 724 } }, deps as never);
     assert.deepEqual(launches, []);
     assert.deepEqual(comments, []);
     const r = result as { fallback: unknown; archived: boolean };
@@ -4956,7 +4956,7 @@ describe('run — a message with a fallback', () => {
         return new Promise<never>(() => {});
       },
     });
-    await assert.rejects(run({ kind: 'message', session: 'session_01OLD', text: 'hi', fallback: { ...onPr, sessionName: 'LATE' } }, deps as never), /LATE.*40 ms/);
+    await assert.rejects(run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi', fallback: { ...onPr, sessionName: 'LATE' } }, deps as never), /LATE.*40 ms/);
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
 
@@ -4975,7 +4975,7 @@ describe('run — a message with a fallback', () => {
         return archived(m);
       },
     });
-    await assert.rejects(run({ kind: 'message', session: 'session_01OLD', text: 'hi', fallback: { ...onPr, sessionName: 'LATE' } }, deps as never), /no budget left to start LATE/);
+    await assert.rejects(run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi', fallback: { ...onPr, sessionName: 'LATE' } }, deps as never), /no budget left to start LATE/);
     assert.deepEqual(launches, []);
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
@@ -4989,7 +4989,7 @@ describe('run — a message with a fallback', () => {
       message: async () => ({ status: 1, output: JSON.stringify({ ok: false, error: 'cloud session session_01OLD is archived and cannot accept new messages' }) }),
       launch: async () => { setLoginOnDisk(REFRESHED); return { status: 1, output: 'nothing started' }; },
     });
-    const result = await run({ kind: 'message', session: 'session_01OLD', text: 'hi', fallback }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi', fallback }, deps as never);
     assert.deepEqual((result as { fallback: unknown }).fallback, { outcome: 'failed', sessionUrl: null });
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
@@ -5934,7 +5934,7 @@ describe('run — the dispatcher labels what it sends', () => {
 
   test('a message opens with the label, once, above the text it was given', async () => {
     const { deps, messages } = harness();
-    await run({ kind: 'message', session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
     assert.equal(firstLine(messages[0]!.text), DISPATCHER_LABEL);
     assert.equal(messages[0]!.text, fromDispatcher('the reviewer asked for a test', GITHUB_SOURCE));
     assert.equal(messages[0]!.text.split(DISPATCHER_LABEL).length, 2, 'once');
@@ -5946,7 +5946,7 @@ describe('run — the dispatcher labels what it sends', () => {
 
   test('a fallback\'s prompt carries it too, once', async () => {
     const fresh = harness({ message: archived });
-    await run({ kind: 'message', session: 'session_01OLD', text: 'hi', fallback: { prompt: 'take the PR over' } }, fresh.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01OLD', text: 'hi', fallback: { prompt: 'take the PR over' } }, fresh.deps as never);
     assert.equal(fresh.launches[0]?.prompt, signed(fromDispatcher('take the PR over', GITHUB_SOURCE)));
   });
 
@@ -5971,10 +5971,10 @@ describe('run — a session\'s standing', () => {
     const { deps, messages, searches } = harness();
     const seen: string[] = [];
     (deps as { reader: unknown }).reader = () => ({ ...harness().deps.reader(''), openNaming: async (id: string) => { seen.push(id); return [open(724), open(730), open(717, false)]; } });
-    await run({ kind: 'message', session: OWNER, text: 'A comment on your pull request.', on: 724, event: 'comments' }, deps as never);
+    await run({ kind: 'message', authors: [], session: OWNER, text: 'A comment on your pull request.', on: 724, event: 'comments' }, deps as never);
     assert.deepEqual(seen, [], 'a comment\'s message reads no standing');
     assert.equal(messages[0]!.text, fromDispatcher('A comment on your pull request.', GITHUB_SOURCE));
-    await run({ kind: 'message', session: OWNER, text: 'Your pull request was closed.', on: 724, event: 'close', closing: true }, deps as never);
+    await run({ kind: 'message', authors: [], session: OWNER, text: 'Your pull request was closed.', on: 724, event: 'close', closing: true }, deps as never);
     assert.deepEqual(seen, ['session_01OWNERAAA']);
     assert.deepEqual(searches, []);
     const text = messages[1]!.text;
@@ -6000,7 +6000,7 @@ describe('run — a session that refuses', () => {
       message: archived,
       reader: () => ({ ...harness().deps.reader(''), issue: async (n: number) => ({ number: n, body, pull: true }), updateIssue: async (n: number, change: { body: string }) => { issueEdits.push({ issue: n, ...change }); } }),
     });
-    const result = await run({ kind: 'message', session: REVIEWER, text: 'A comment on an issue you filed.', on: 724, event: 'comments', subscribed: true }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: REVIEWER, text: 'A comment on an issue you filed.', on: 724, event: 'comments', subscribed: true }, deps as never);
     assert.deepEqual(launches, []);
     assert.deepEqual(issueEdits, []);
     assert.equal(exitCodeFor(result as never), 0);
@@ -6010,7 +6010,7 @@ describe('run — a session that refuses', () => {
 
   test('an owner refusing a push or a close still exits 0', async () => {
     const { deps, issueEdits } = harness({ message: archived });
-    const result = await run({ kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'Your pull request was merged.', on: 724, event: 'close' }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: 'https://claude.ai/code/session_01OLD', text: 'Your pull request was merged.', on: 724, event: 'close' }, deps as never);
     assert.deepEqual(issueEdits, []);
     assert.equal(exitCodeFor(result as never), 0);
   });
@@ -6023,7 +6023,7 @@ describe('run — a session that refuses', () => {
       message: orgLookup,
       reader: () => ({ ...harness().deps.reader(''), issue: async (n: number) => ({ number: n, body, pull: true }), updateIssue: async (n: number, change: { body: string }) => { issueEdits.push({ issue: n, ...change }); } }),
     });
-    const result = await run({ kind: 'message', session: REVIEWER, text: 'x', on: 724, event: 'comments' }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: REVIEWER, text: 'x', on: 724, event: 'comments' }, deps as never);
     assert.deepEqual(issueEdits, []);
     assert.deepEqual(launches, []);
     assert.equal(exitCodeFor(result as never), 1);
@@ -6032,7 +6032,7 @@ describe('run — a session that refuses', () => {
   test('a send that fails twice is sent twice, no more, and fails the turn', async () => {
     let sends = 0;
     const { deps } = harness({ message: async (m: { session: string }) => { sends += 1; return orgLookup(m); } });
-    const result = await run({ kind: 'message', session: REVIEWER, text: 'x', on: 724, event: 'comments' }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: REVIEWER, text: 'x', on: 724, event: 'comments' }, deps as never);
     assert.equal(sends, 2);
     assert.equal(exitCodeFor(result as never), 1);
   });
@@ -6052,7 +6052,7 @@ describe('run — a push by the session itself', () => {
     const { deps, messages, logged } = harness({
       reader: () => ({ ...harness().deps.reader(''), commit: async (sha: string) => ({ sha, message: `Fix the thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: ${SESSION}` }) }),
     });
-    const result = await run({ kind: 'message', session: SESSION, text: 'A push to your pull request.', on: 724, event: 'pushes', commit: SHA }, deps as never);
+    const result = await run({ kind: 'message', authors: [], session: SESSION, text: 'A push to your pull request.', on: 724, event: 'pushes', commit: SHA }, deps as never);
     assert.deepEqual(messages, []);
     assert.match(String((result as { skipped: string | null }).skipped), /own push/);
     assert.equal(exitCodeFor(result as never), 0);
@@ -6410,7 +6410,7 @@ describe('run — a merge to main leaves PRs conflicted', () => {
  * test/session-signoff.test.ts; these pin the turn's wiring.
  */
 describe('run — sessions that signed off', () => {
-  const MESSAGE = { kind: 'message', session: 'session_01ABC', text: 'A comment.' };
+  const MESSAGE = { kind: 'message', authors: [], session: 'session_01ABC', text: 'A comment.' };
   type Sweep = { archived: string[]; held: string[]; kept: Array<{ session: string; error: string }>; unsigned: number; deferred: number; skipped: string | null };
   const sweepOf = (result: unknown) => (result as { signoffs: Sweep }).signoffs;
 
@@ -6838,7 +6838,7 @@ describe('run — sessions that signed off', () => {
  * at the next unrelated turn. A busy lane is not slowed.
  */
 describe('run — waiting for the replies to its messages', () => {
-  const MESSAGE = { kind: 'message', session: 'https://claude.ai/code/session_01ABC', text: 'Deployed to prod.' };
+  const MESSAGE = { kind: 'message', authors: [], session: 'https://claude.ai/code/session_01ABC', text: 'Deployed to prod.' };
   type Sweep = { archived: string[]; deferred: number; skipped: string | null };
   const sweepOf = (result: unknown) => (result as { signoffs: Sweep }).signoffs;
   /** One turn's events, its result written at `at`. */
@@ -8827,7 +8827,7 @@ describe('run — every served repo', () => {
     for (const [fire, archived] of [
       [{ source: 'aws.events' }, ['session_01POD', 'session_01ASK']],
       [{ kind: 'schedule', repo: ASKME }, ['session_01ASK']],
-      [{ kind: 'message', session: 'session_01ABC', text: 'hi' }, ['session_01POD']],
+      [{ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, ['session_01POD']],
     ] as const) {
       const h = twoRepos({ askmeIssues: [] });
       h.rows.push(sessionRow('cse_01POD'), sessionRow('cse_01ASK', { repo: ASKME }), sessionRow('cse_01GONE', { repo: 't-d-d/unserved' }));
@@ -8850,7 +8850,7 @@ describe('run — every served repo', () => {
   test('a fire naming no repo is refused, and starts nothing', async () => {
     const h = twoRepos();
     await assert.rejects(runNamed({ kind: 'schedule', issue: 9 }, h.deps as never), /names its repo/);
-    await assert.rejects(runNamed({ kind: 'message', session: 'session_01ABC', text: 'hi' }, h.deps as never), /names its repo/);
+    await assert.rejects(runNamed({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never), /names its repo/);
     assert.deepEqual(h.launches, []);
     assert.deepEqual(h.messages, []);
   });
@@ -8896,7 +8896,7 @@ describe('run — every served repo', () => {
 
   /** askme-mcp's file with `features` on, and nothing else: its pickup labels kept, pickup off unless named. */
   const askmeWith = (features: Record<string, boolean>) => JSON.stringify(switched({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed', enabled: false } }, features));
-  const owners = { kind: 'message', repo: ASKME, session: 'session_01ABC', text: 'A comment on your pull request.', on: 12, event: 'comments' };
+  const owners = { kind: 'message', authors: [], repo: ASKME, session: 'session_01ABC', text: 'A comment on your pull request.', on: 12, event: 'comments' };
   const subscriber = { ...owners, session: 'session_01SUB', subscribed: true };
   const summons = { kind: 'dispatch', repo: ASKME, prompt: '@claude look', sessionName: '@claude #3 A question' };
 
@@ -9049,11 +9049,11 @@ describe('run — every served repo', () => {
 
     test('an assignment is its assigner\'s summons: the owner\'s starts, a collaborator\'s is refused once', async () => {
       const owner = withLookups(ownerOnly);
-      await run({ ...on, assigner: 't-d-d' }, owner.deps as never);
+      await run({ ...on, assigner: 't-d-d', ticket: { state: 'open', labels: [] } }, owner.deps as never);
       assert.equal(owner.launches.length, 1);
       assert.deepEqual(owner.looked, []);
       const pat = withLookups(ownerOnly);
-      await run({ ...on, assigner: 'pat' }, pat.deps as never);
+      await run({ ...on, assigner: 'pat', ticket: { state: 'open', labels: [] } }, pat.deps as never);
       assert.deepEqual(pat.launches, []);
       const told = pat.comments.filter((c) => c.issue === 3);
       assert.equal(told.length, 1);
@@ -9063,14 +9063,14 @@ describe('run — every served repo', () => {
 
     test('at the default start an assigner is not looked up', async () => {
       const h = withLookups(askmeWith({ summons: true }));
-      await run({ ...on, assigner: 'pat' }, h.deps as never);
+      await run({ ...on, assigner: 'pat', ticket: { state: 'open', labels: [] } }, h.deps as never);
       assert.equal(h.launches.length, 1);
       assert.deepEqual(h.looked, []);
     });
 
     test('an assigner that cannot be looked up starts nothing that turn, logged at warn, with no comment', async () => {
       const h = withLookups(ownerOnly, { ownerType: new Error('HTTP 502') });
-      await run({ ...on, assigner: 'pat' }, h.deps as never);
+      await run({ ...on, assigner: 'pat', ticket: { state: 'open', labels: [] } }, h.deps as never);
       assert.deepEqual(h.launches, []);
       assert.deepEqual(h.comments.filter((c) => c.issue === 3), []);
       const line = h.logged.find((l) => l.event === 'dispatch-launch' && l.level === 'warn');
@@ -9699,7 +9699,7 @@ describe('fitness: every fire is recorded on the governor heartbeat, and only by
     assert.deepEqual(h.read(), { pickup: { at: EARLIER, started: 1 }, periodics: [{ name: CODE.name, at: AT, by: { count: 'merges', number: 20 }, session: NEW, state: 'open' }] });
   });
 
-  for (const fire of [{ kind: 'schedule', issue: 7 }, { kind: 'schedule', freed: 5 }, MERGE, { kind: 'message', session: 'session_01ABC', text: 'A comment.' }]) {
+  for (const fire of [{ kind: 'schedule', issue: 7 }, { kind: 'schedule', freed: 5 }, MERGE, { kind: 'message', authors: [], session: 'session_01ABC', text: 'A comment.' }]) {
     test(`${JSON.stringify(fire)} with no periodic fire and no sign-off writes nothing`, async () => {
       const h = beating();
       await run(fire, h.deps as never);
@@ -9712,7 +9712,7 @@ describe('fitness: every fire is recorded on the governor heartbeat, and only by
     const h = beating({ body });
     h.rows.push(sessionRow('cse_01DONE'));
     h.pages.set('cse_01DONE', cloudSignedOff);
-    await run({ kind: 'message', session: 'session_01ABC', text: 'A comment.' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'A comment.' }, h.deps as never);
     assert.deepEqual(h.archives.map((a) => a.session), ['session_01DONE']);
     assert.deepEqual(h.read(), { pickup: { at: EARLIER, started: 1 }, periodics: [{ name: CODE.name, at: EARLIER, by: { count: 'merges', number: 20 }, session: 'https://claude.ai/code/session_01DONE', state: 'signed off' }] });
   });
@@ -9721,7 +9721,7 @@ describe('fitness: every fire is recorded on the governor heartbeat, and only by
     const h = beating();
     h.rows.push(sessionRow('cse_01DONE'));
     h.pages.set('cse_01DONE', cloudSignedOff);
-    await run({ kind: 'message', session: 'session_01ABC', text: 'A comment.' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'A comment.' }, h.deps as never);
     assert.deepEqual(h.archives.map((a) => a.session), ['session_01DONE']);
     assert.deepEqual(h.writes, []);
   });
@@ -10482,7 +10482,7 @@ describe('run: the hook table', () => {
   // owner hears of it on the next CI run or comment, not the next schedule fire.
   test('a message turn whose write failed exits 1, though the session took the message', async () => {
     const h = harness({ hookTable: { publish: async () => { throw new Error('AccessDeniedException'); } } });
-    const result = await run({ kind: 'message', session: 'session_01ABC', text: 'a comment on your pull request' }, h.deps as never) as Record<string, any>;
+    const result = await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'a comment on your pull request' }, h.deps as never) as Record<string, any>;
     assert.equal(result.ok, true);
     assert.deepEqual(result.unread, [{ repo: REPO, error: 'hook table: AccessDeniedException' }]);
     assert.equal(exitCodeFor(result as never), 1);

@@ -27,6 +27,7 @@ import { planPrEdit } from '../dispatch/take.mjs';
 import { planClosingPr } from '../dispatch/ticket-fire.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -77,7 +78,7 @@ const edited = ({ from = OWNED, body = TAKEN } = {}) => ({
 });
 
 /** The hook-table item the task writes: every switch on but `off`. */
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CLAIM,
@@ -142,7 +143,7 @@ describe('a prEdit fire marked closing', () => {
   test('round-trips, and its mark is true or absent', () => {
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(fire))), fire);
     assert.throws(() => parseFire({ ...fire, closing: 'yes' }), /closing/);
-    assert.equal('closing' in build.prEdit({ pr: 12, from: OWNER, to: EDITOR }), false);
+    assert.equal('closing' in build.prEdit({ authors: [], pr: 12, from: OWNER, to: EDITOR }), false);
   });
 });
 

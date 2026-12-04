@@ -120,7 +120,7 @@ describe('eventFor', () => {
     assert.throws(() => eventFor(parseArgs(['--kind', 'dispatch', '--repo', 'acme/factory'])), /prompt/);
     assert.deepEqual(
       eventFor(parseArgs(['--kind', 'message', '--session', 'https://claude.ai/code/session_01ABC', '--text', 'the reviewer asked for a test', '--repo', 't-d-d/askme-mcp'])),
-      { kind: 'message', session: 'https://claude.ai/code/session_01ABC', text: 'the reviewer asked for a test', repo: 't-d-d/askme-mcp' },
+      { kind: 'message', session: 'https://claude.ai/code/session_01ABC', text: 'the reviewer asked for a test', authors: [], repo: 't-d-d/askme-mcp' },
     );
     assert.throws(() => eventFor(parseArgs(['--kind', 'message', '--session', 'session_01ABC', '--repo', 'acme/factory'])), /text/);
     assert.throws(() => eventFor(parseArgs(['--kind', 'nope'])), /kind/);
