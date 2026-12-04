@@ -6461,6 +6461,33 @@ describe('run — sessions that signed off', () => {
     assert.doesNotMatch(text, /deploy/, text);
   });
 
+  // A session can name two served repos with different switches. Only the
+  // repos whose open PRs hold it decide whether it waits for a deploy.
+  test('a session held only by PRs in a repo with deploy messages off is told it stays open until its PR merges or closes, whatever another repo it names turns on', async () => {
+    const OTHER = 't-d-d/askme-mcp';
+    const otherFile = JSON.stringify({ environment: 'env_01ASK', signOff: { heldMessage: true } });
+    const base = harness();
+    const h = harness({
+      installations: async () => [{ account: 'acme', repos: [REPO] }, { account: 't-d-d', repos: [OTHER] }],
+      configFile: async (repo: string) => (repo === REPO ? FACTORY_FILE : repo === OTHER ? otherFile : null),
+      githubToken: async (repo: string) => `ghs_${repo}`,
+      reader: (token: string, _appId: number, repo: string) => ({
+        ...base.deps.reader(token),
+        openNaming: async (id: string) => (id === 'session_01OWNER' && repo === OTHER ? [{ number: 587, pull: true, title: 'T587', html_url: `https://github.com/${OTHER}/pull/587` }] : []),
+      }),
+    });
+    h.rows.push({ ...sessionRow('cse_01OWNER'), config: { sources: [REPO, OTHER].map((repo) => ({ type: 'git_repository', url: `https://github.com/${repo}`, revision: 'main' })) } });
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.deepEqual(sweep.held, ['session_01OWNER']);
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
+    const text = h.messages[0]!.text;
+    assert.match(text, /#587/);
+    assert.match(text, /stays open until governor asks you to sign off, once the pull request merges or closes\./);
+    assert.doesNotMatch(text, /deploy/, text);
+    assert.deepEqual(h.countsAsked.map((c) => c.subject), [`${OTHER}#587`], 'the PR counts under its own repo');
+  });
+
   test('the held message counts against the session and its PRs, and is not sent where a pair is at the ceiling', async () => {
     const h = harness();
     h.rows.push(sessionRow('cse_01OWNER'));

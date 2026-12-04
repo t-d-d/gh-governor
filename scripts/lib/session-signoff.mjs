@@ -52,7 +52,7 @@ export const untilAsked = (deployMessages) => `stays open until governor asks yo
 /**
  * The one message a session gets the first time the sweep holds it: its
  * reply signed off, but an open PR names it. It says the session waits for
- * a deploy only where a repo it names turns deploy messages on.
+ * a deploy only where a holding PR's repo turns deploy messages on.
  *
  * @param {readonly number[]} prs
  * @param {{ deployMessages?: boolean }} [options]
@@ -375,12 +375,16 @@ const CSE_ID = /^cse_([A-Za-z0-9]+)$/;
  *   The dispatcher's fire lane: how many fires are on it, queued or in
  *   flight. A read that fails throws.
  *
- * @typedef {(session: string, repos: readonly string[]) => Promise<number[]>} Holds
- *   The open PRs in `repos` whose body names `session` (`session_…`), by
- *   number, from the open list the standing line reads (`openNaming`). A
- *   read that fails throws.
+ * @typedef {{ repo: string, number: number }} HeldBy
+ *   An open PR that holds a session: its repo, as the served list spells
+ *   it, and its number.
  *
- * @typedef {(session: string, prs: readonly number[], repos: readonly string[]) => Promise<Record<string, unknown>>} OnHeld
+ * @typedef {(session: string, repos: readonly string[]) => Promise<HeldBy[]>} Holds
+ *   The open PRs in `repos` whose body names `session` (`session_…`), each
+ *   with its repo, from the open list the standing line reads
+ *   (`openNaming`). A read that fails throws.
+ *
+ * @typedef {(session: string, prs: readonly HeldBy[], repos: readonly string[]) => Promise<Record<string, unknown>>} OnHeld
  *   What governor does about a hold, beyond logging it: its answer joins
  *   the hold's line, so it names no session text. One that throws is
  *   logged as `told: false` with its error.
@@ -560,7 +564,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
       log('dispatch-signoff', { session, decision: 'not signed off' });
       continue;
     }
-    /** @type {number[]} */
+    /** @type {HeldBy[]} */
     let prs;
     try {
       prs = await holds(session, named);
@@ -581,7 +585,7 @@ export const sweepSignoffs = async ({ archive, login, started, now, log, woken =
           told = { told: false, error: messageOf(error) };
         }
       }
-      log('dispatch-signoff', { session, decision: 'held', archived: false, prs, ...told });
+      log('dispatch-signoff', { session, decision: 'held', archived: false, prs: prs.map((pr) => pr.number), ...told });
       continue;
     }
     const outcome = await archiveOne(session, id, { archive, lookup, token, log, own: recordedUnder.has(id) });
