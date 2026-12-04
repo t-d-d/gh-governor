@@ -6,10 +6,11 @@
  * record for every launch, so a launch that goes around it starts a session
  * nobody records.
  *
- * In dispatch/turn.mjs and dispatch/cli.mjs, only the module-level
- * `realDeps` and `dynamoState`, which define the CLI launch and the record
- * write, and the `cli`, `routine` and `recordSession` options of the one
- * `launcher()` call, may read a `launch`, call `recordSession`, start a
+ * The CLI launch and the record write are defined by the module-level
+ * `realDeps` (dispatch/real-deps.mjs) and `dynamoState`
+ * (dispatch/state-table.mjs). In dispatch/turn.mjs and dispatch/cli.mjs,
+ * only the `cli`, `routine` and `recordSession` options of the one
+ * `launcher()` call may read a `launch`, call `recordSession`, start a
  * routine with `routineLaunch` or reach the launch script through
  * `launcherPath`. The deps `run` hands `turnFor` and the event periodics
  * carry the launcher's `start` as their `launch`, so no module past them
@@ -116,7 +117,7 @@ const launchOf = (deps: ts.Node | undefined) => {
 };
 
 describe('fitness: every launch goes through the launcher (pr-review.md)', () => {
-  test('turn.mjs, cli.mjs and the planners read a launch and start or record a session only in realDeps, dynamoState and the launcher() call\'s options', () => {
+  test('turn.mjs, cli.mjs and the planners read a launch and start or record a session only in the launcher() call\'s options', () => {
     const found = FILES.flatMap((path) => outside(path, TEXT[path]!).found);
     assert.deepEqual(found, []);
   });
@@ -134,10 +135,12 @@ describe('fitness: every launch goes through the launcher (pr-review.md)', () =>
     }
   });
 
-  test('turn.mjs builds its launcher in one launcher() call, and defines realDeps and dynamoState', () => {
+  test('turn.mjs builds its launcher in one launcher() call, and realDeps and dynamoState are defined in modules of their own', () => {
     assert.equal(outside('dispatch/turn.mjs', TURN).launchers, 1);
-    const declared = nodes(TURN_FILE).filter(isDefiner).map((n) => n.name.getText());
-    assert.deepEqual(declared.sort(), ['dynamoState', 'realDeps']);
+    assert.deepEqual(nodes(TURN_FILE).filter(isDefiner).map((n) => n.name.getText()), []);
+    for (const [path, name] of [['dispatch/real-deps.mjs', 'realDeps'], ['dispatch/state-table.mjs', 'dynamoState']] as const) {
+      assert.deepEqual(nodes(parseJs(path, readFileSync(path, 'utf8'))).filter(isDefiner).map((n) => n.name.getText()), [name], path);
+    }
   });
 
   test('run hands turnFor the launcher\'s start as its launch, and every periodic starts through turnFor\'s launch plan', () => {

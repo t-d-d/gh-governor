@@ -243,8 +243,8 @@ describe('fitness: a review runs no served repo\'s code (pr-review.md)', () => {
   });
 
   test('the review turn\'s one process is the CLI\'s model run, with no tools', () => {
-    const turn = source('dispatch/turn.mjs');
-    const review = nodes(turn).find((n): n is ts.PropertyAssignment => ts.isPropertyAssignment(n) && n.name.getText() === 'review' && ts.isArrowFunction(n.initializer));
+    const real = source('dispatch/real-deps.mjs');
+    const review = nodes(real).find((n): n is ts.PropertyAssignment => ts.isPropertyAssignment(n) && n.name.getText() === 'review' && ts.isArrowFunction(n.initializer));
     assert.ok(review, 'realDeps has a review run');
     const spawns = nodes(review).filter((n): n is ts.CallExpression => ts.isCallExpression(n) && /^(spawn|spawnSync|exec|execFile|execSync|execFileSync|fork)$/.test(n.expression.getText()));
     assert.equal(spawns.length, 1, spawns.map((s) => s.getText()).join('\n'));

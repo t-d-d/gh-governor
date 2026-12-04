@@ -8,7 +8,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { routinesApi } from '../dispatch/turn.mjs';
+import { routinesApi } from '../dispatch/real-deps.mjs';
 import { ROUTINE_SCHEDULE, ROUTINE_ANSWER, ROUTINE_PAGES, ROUTINE_SESSION_TRIES, RoutinesApiError, answerShape, connectionsFor, connectorUuid, launchRoutine, observed, routineName } from '../dispatch/routines.mjs';
 
 const REPO = 'acme/factory';

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { TOKEN_LEFT_MS, taskMemory } from '../dispatch/task-memory.mjs';
-import { taskGithub } from '../dispatch/turn.mjs';
+import { taskGithub } from '../dispatch/real-deps.mjs';
 import { DEADLINE_MS } from '../dispatch/cli.mjs';
 import { repoServed } from '../dispatch/repos.mjs';
 import { CONFIG_PATH } from '../dispatch/repo-config.mjs';

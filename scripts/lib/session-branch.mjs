@@ -9,7 +9,7 @@
  * PR's owner by the PR's head branch.
  *
  * The API is the one the CLI lists and teleports with, under the stored
- * login's bearer token (dispatch/turn.mjs `realDeps().sessions`); it is not a
+ * login's bearer token (dispatch/real-deps.mjs `realDeps().sessions`); it is not a
  * documented one. A list row, as the API listed a local session on
  * 2026-09-27, carries `id`, `session_status`
  * (`SESSION_STATUS_ARCHIVED` once archived), `environment_kind` (`bridge`

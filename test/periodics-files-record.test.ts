@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { duePeriodics, keptFilesOf, narrowOf, windowOf } from '../dispatch/periodics.mjs';
 import { FILES_LISTED } from '../dispatch/checklist.mjs';
-import { FILES_RECORD_MAX_BYTES, FILES_TTL_S, STATE_TTL_ATTRIBUTE, dynamoState } from '../dispatch/turn.mjs';
+import { FILES_RECORD_MAX_BYTES, FILES_TTL_S, STATE_TTL_ATTRIBUTE, dynamoState } from '../dispatch/state-table.mjs';
 
 const REPO = 'acme/factory';
 const NOW = Date.parse('2026-10-27T12:00:00Z');

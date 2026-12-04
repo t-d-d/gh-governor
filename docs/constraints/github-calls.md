@@ -1,5 +1,5 @@
 # GitHub calls
-Relevance: Sending a call to GitHub, or resending one that failed: scripts/lib/github-app.mjs, dispatch/turn.mjs
+Relevance: Sending a call to GitHub, or resending one that failed: scripts/lib/github-app.mjs, dispatch/{turn,real-deps}.mjs
 Decision: Governor resends a GitHub call only where it is safe to repeat and the answer shows nothing changed, and a turn stops resending once one call spent its sends.
 
 Why: A write resent after it landed acts twice: two comments, two claims, two
@@ -25,7 +25,7 @@ deadline and leaves its work half done.
 - Once one call has spent its sends on server errors or dropped connections,
   every later GitHub call in the same turn is sent once. A turn makes one
   switch (`turnResends`) and hands it to every GitHub client it builds
-  (`realDeps`, dispatch/turn.mjs).
+  (`realDeps`, dispatch/real-deps.mjs).
 
 ## Examples
 
@@ -40,4 +40,4 @@ deadline and leaves its work half done.
 - Do not build a GitHub client in a turn without the turn's switch: it would
   keep resending after the turn has stopped.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Governor resends a safe call on a server error or a short rate limit, as it did a dropped connection, since #575. Once one call has spent its sends, every later call in the turn is sent once, since #576. A call GitHub answers 401 is sent once more under a renewed token, since #773, which keeps a repo's token for the life of a task.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Governor resends a safe call on a server error or a short rate limit, as it did a dropped connection, since #575. Once one call has spent its sends, every later call in the turn is sent once, since #576. A call GitHub answers 401 is sent once more under a renewed token, since #773, which keeps a repo's token for the life of a task. `realDeps` moved to dispatch/real-deps.mjs in #718, a change of path.

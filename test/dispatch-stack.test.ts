@@ -29,7 +29,7 @@ import { appliesStack, runsCommand, runsScript, usesAction, withId } from './hel
 import { importClosure, relativeImports } from './helpers/imports.ts';
 import { OUTPUT_KEYS, START_BUDGET_MS } from '../scripts/run-turn.mjs';
 import { DEADLINE_MS } from '../dispatch/cli.mjs';
-import { STATE_TTL_ATTRIBUTE } from '../dispatch/turn.mjs';
+import { STATE_TTL_ATTRIBUTE } from '../dispatch/state-table.mjs';
 import { SESSION_LATE, SESSION_UNRECORDED } from '../dispatch/launcher.mjs';
 import { MESSAGE_CAPPED, MESSAGE_HELD } from '../dispatch/deliveries.mjs';
 import { MESSAGE_CEILING } from '../dispatch/turn.mjs';
