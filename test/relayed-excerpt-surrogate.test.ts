@@ -93,3 +93,22 @@ describe('a relayed body is cut between graphemes, not inside an emoji of severa
     assert.ok(messageFor(body).includes(`${lead}${FAMILY}\n`), 'the family is kept whole');
   });
 });
+
+describe('a relayed body whose grapheme is longer than the cap still keeps text', () => {
+  test('a grapheme longer than the cap is cut on a code point, not dropped whole', () => {
+    // One base letter under thousands of combining marks is a single grapheme.
+    const body = `a${'\u0301'.repeat(EXCERPT_CHARS * 2)}`;
+    const message = messageFor(body);
+    assert.doesNotMatch(message, LONE);
+    assert.ok(message.includes(`> ${body.slice(0, EXCERPT_CHARS)}\n> [… ${body.length - EXCERPT_CHARS} more characters at the URL above]`), 'the excerpt keeps the cap\'s worth of text');
+  });
+
+  test('a grapheme longer than the cap cut on a code point leaves no lone surrogate', () => {
+    // A letter under a thousand tag characters, each two units, is a single
+    // grapheme, and the cut at EXCERPT_CHARS units falls inside a tag.
+    const body = `a${'\u{E0061}'.repeat(EXCERPT_CHARS)}`;
+    const message = messageFor(body);
+    assert.doesNotMatch(message, LONE);
+    assert.match(message, new RegExp(`> \\[… ${body.length - (EXCERPT_CHARS - 1)} more characters at the URL above\\]`));
+  });
+});

@@ -214,11 +214,15 @@ const cut = (text, limit) => {
   return `${kept}\n[… ${text.length - kept.length} more characters at the URL above]`;
 };
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /**
  * The longest run of whole graphemes at the start of `text` that fits in
  * `limit` UTF-16 units. A grapheme at the cut is dropped whole, so neither a
  * surrogate pair nor an emoji of several code points, such as a family
- * joined by zero-width joiners, a flag or a skin tone, is split.
+ * joined by zero-width joiners, a flag or a skin tone, is split. A grapheme
+ * longer than `limit` would drop everything from it on, so it is cut on a
+ * code point instead, one unit short where the cut would split a pair.
  *
  * @param {string} text
  * @param {number} limit
@@ -226,13 +230,15 @@ const cut = (text, limit) => {
 const upTo = (text, limit) => {
   let end = 0;
   for (const { index, segment } of GRAPHEMES.segment(text)) {
-    if (index + segment.length > limit) break;
+    if (index + segment.length > limit) {
+      if (segment.length <= limit) break;
+      const high = text.charCodeAt(limit - 1);
+      return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+    }
     end = index + segment.length;
   }
   return text.slice(0, end);
 };
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /**
  * A remark's leading quote, its `>` lines and the blank lines among them,
