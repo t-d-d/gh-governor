@@ -11,9 +11,10 @@ import { sameSession } from './subscribe.mjs';
 /**
  * What a ticket's spec owner is told where a comment calls on it: the
  * spec is its to judge, and a comment it disagrees with gets a reply, not
- * an edit. Governor's own comment's note (dispatch/told.mjs) says the same.
+ * an edit. It does not say the session owns the spec, since the role line
+ * above it already says so. Governor's own comment's note (dispatch/told.mjs) says the same.
  */
-export const SPEC_OWNER_DUTY = 'You own its spec. If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
+export const SPEC_OWNER_DUTY = 'If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
 
 /** Items joined as a sentence lists them: `a, b and c`. @param {readonly string[]} items */
 export const listed = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
