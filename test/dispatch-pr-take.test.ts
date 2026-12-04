@@ -26,6 +26,7 @@ import { correctionText, planPrEdit, prEditText } from '../dispatch/take.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -71,7 +72,7 @@ const edited = ({ from = OWNED as string | null, body = TAKEN, sender = member a
 });
 
 /** The hook-table item the task writes: every switch on but `off`. */
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CONFIG.labels.claim,
@@ -146,7 +147,7 @@ describe('a prEdit fire', () => {
   });
 
   test('other fires need the one switch they always did', () => {
-    assert.deepEqual(switchesOf({ kind: 'offer', issue: 7, session: EDITOR }), ['sessionRules']);
+    assert.deepEqual(switchesOf({ kind: 'offer', authors: [], issue: 7, session: EDITOR }), ['sessionRules']);
     assert.deepEqual(switchesOf({ kind: 'unblocked', issue: 3, blocker: { repo: 'acme/tools', number: 4, title: 't' } } as never), []);
   });
 });
