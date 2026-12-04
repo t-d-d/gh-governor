@@ -1184,7 +1184,9 @@ const handleHook = async ({ repo, hook }, header, raw, deps) => {
     deps.log('hook-refused', { ...about, reason: 'no Governor-Signature header of the form v=<version>,t=<unix seconds>,sha256=<hex>' });
     return { statusCode: 401, body: 'Governor-Signature is missing or malformed' };
   }
-  if (!verifyHook(await deps.hookSecret(), { repo, hook }, signature, raw)) {
+  // Trimmed as scripts/hook-key.mjs trims it, so a secret stored with a
+  // newline at its end gives the keys the key script minted from it.
+  if (!verifyHook((await deps.hookSecret()).trim(), { repo, hook }, signature, raw)) {
     deps.log('hook-refused', { ...about, keyVersion: signature.version, reason: 'the signature does not match the key for this repo, hook and version' });
     return { statusCode: 401, body: 'signature does not match' };
   }

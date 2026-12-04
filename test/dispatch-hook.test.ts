@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_DEDUP_WINDOW_MS, HOOK_TEXT_LIMIT, spellDuration, hookKey, hookPath, hookSignature, readSignature } from '../dispatch/webhook/hook.mjs';
 import { handle } from '../dispatch/webhook/route.mjs';
+import { keyLine } from '../scripts/hook-key.mjs';
 import { hookTable, type Counted } from '../dispatch/webhook/hook-table.mjs';
 import { HOOK_KEY_STALE } from '../dispatch/hooks.mjs';
 import { HOOK_PER_HOUR_MAX, FIRE_BUDGET, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
@@ -304,6 +305,23 @@ describe('handle — a hook fire', () => {
  * never reaches the queue. A repo with no item yet is queued: the task
  * decides.
  */
+describe('handle: a hook secret stored with a newline at its end', () => {
+  // An operator may write /governor/hook-secret by hand from a file that ends
+  // in a newline. The key script trims the value it reads, so the receiver
+  // trims it too, or every key minted from it is refused.
+  test('a key the key script derives is accepted by the receiver', async () => {
+    const stored = `${HOOK_SECRET}\n`;
+    const line = keyLine({ repo: REPO, hook: HOOK, version: 1 }, () => stored);
+    const [, key] = /^v1\.([0-9a-f]{64})$/.exec(line) ?? [];
+    assert.ok(key, line);
+    const { deps, queued } = harness({ hookSecret: async () => stored });
+    const request = { ...fire(TEXT), headers: { 'Governor-Signature': hookSignature({ key, version: 1, t: T, body: TEXT }) } };
+    const response = await handle(request, deps);
+    assert.equal(response.statusCode, 202, response.body);
+    assert.equal(queued.length, 1);
+  });
+});
+
 describe('handle: the hook table', () => {
   const listed = (hooks: Record<string, number>) => async () => new Map(Object.entries(hooks).map(([name, keyVersion]) => [name, { keyVersion, perHour: 20 }]));
 
