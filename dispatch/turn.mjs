@@ -116,8 +116,7 @@ import { planUnblocked } from './unblocked-fire.mjs';
 import { planClosingPr, planTicket } from './ticket-fire.mjs';
 import { offerAfterRefusal, planOffer } from './offer.mjs';
 import { planPrEdit, takeAfterNotice } from './take.mjs';
-import { planAuthor, relayedText, searchAuthor, tellAuthor, wroteIt } from './author.mjs';
-import { editedText, searchCloser, searchEditor, tellEditor } from './editor.mjs';
+import { editedText, searchEditor, tellEditor } from './editor.mjs';
 import { planSweep } from './sweep.mjs';
 import { planPeriodics } from './periodics-fire.mjs';
 import { hookTable } from './webhook/hook-table.mjs';
@@ -662,7 +661,7 @@ const turnOf = async (event, deps, built) => {
       closingInstead = { kind: 'closingPr', pr: invocation.pr, repo };
     }
     const name = offFor(closingInstead ?? invocation);
-    const relayed = closingInstead === null && (invocation.kind === 'message' || invocation.kind === 'ticket' || invocation.kind === 'offer' || invocation.kind === 'prEdit' || invocation.kind === 'author');
+    const relayed = closingInstead === null && (invocation.kind === 'message' || invocation.kind === 'ticket' || invocation.kind === 'offer' || invocation.kind === 'prEdit');
     const unheard = relayed ? unrelayed(invocation, relayOf(one.config)) : null;
     // An unblocked fire's switch is its ticket's state's (dispatch/unblocked.mjs):
     // with both off, no row acts, and its turn refuses (dispatch/unblocked-fire.mjs).
@@ -676,7 +675,7 @@ const turnOf = async (event, deps, built) => {
       // may lag the file, and dropped only an author outside the three. A
       // refusal here is as silent: no comment, no page.
       refusal = unheard;
-      deps.log('dispatch-refused', { level: 'info', repo, kind: invocation.kind, session: 'session' in invocation ? invocation.session : null, on: invocation.kind === 'message' ? invocation.on ?? null : invocation.kind === 'prEdit' ? invocation.pr : invocation.kind === 'author' ? invocation.on : invocation.issue, reason: refusal });
+      deps.log('dispatch-refused', { level: 'info', repo, kind: invocation.kind, session: 'session' in invocation ? invocation.session : null, on: invocation.kind === 'message' ? invocation.on ?? null : invocation.kind === 'prEdit' ? invocation.pr : invocation.issue, reason: refusal });
     } else if (invocation.kind === 'hook') {
       // The receiver read no file: a hook it lists no more, or a key version
       // it has moved past, is refused here (dispatch/hooks.mjs).
@@ -903,7 +902,7 @@ const heldBy = (deps, served, tokenFor, send, until) => {
  * Why the file's `trust.relay` refuses a message fire, or null: the kinds
  * the receiver judged it by (`authors`) that `relay` does not list.
  *
- * @param {import('./webhook/fire.mjs').MessageFire | import('./webhook/fire.mjs').TicketFire | import('./webhook/fire.mjs').OfferFire | import('./webhook/fire.mjs').PrEditFire | import('./webhook/fire.mjs').AuthorFire} fire
+ * @param {import('./webhook/fire.mjs').MessageFire | import('./webhook/fire.mjs').TicketFire | import('./webhook/fire.mjs').OfferFire | import('./webhook/fire.mjs').PrEditFire} fire
  * @param {readonly string[]} relay
  * @returns {string | null}
  */
@@ -1181,9 +1180,7 @@ const sessionStopped = (deps, login) => {
  *   log: Deps['log'],
  *   sleep: Deps['sleep'],
  *   cap: number,
- *   findAuthor: import('./author.mjs').FindAuthor,
  *   findEditor: import('./editor.mjs').FindEditor,
- *   findCloser: import('./editor.mjs').FindCloser,
  * }} TurnContext
  *   `readerFor`: a repo's reader, one a turn. `configOf`: a served repo's
  *   config. `prompts`: the fire's repo's, none for the bare schedule fire.
@@ -1193,12 +1190,9 @@ const sessionStopped = (deps, login) => {
  *   periodic's is in the middle of a turn; both under the login's token,
  *   refreshed at most once a turn ({@link lastRun}). `claims`: the tickets the turn claimed that
  *   no marker covers yet ({@link Deps}). `beats`: where the bare fire adds
- *   its heartbeat lines, for `run` to write. `findAuthor`: the search of
- *   the login's live sessions for a session's unsigned post in the fire's
- *   repo (dispatch/author.mjs). `findEditor`: the search for who made a
- *   body edit on an issue in the fire's repo, its owner first
- *   (dispatch/editor.mjs). `findCloser`: whether a session made a close
- *   in the fire's repo itself, by its own events (dispatch/editor.mjs).
+ *   its heartbeat lines, for `run` to write. `findEditor`: the search for
+ *   who made a body edit on an issue in the fire's repo, its owner first
+ *   (dispatch/editor.mjs).
  */
 
 /**
@@ -1371,29 +1365,13 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * where the refresh fails.
    */
   const sessionSearch = async () => {
-    const token = await login.token('search the sessions for a post\'s author');
+    const token = await login.token('search the sessions for a body edit\'s editor');
     return {
       list: () => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
       /** @param {string} id @param {string | undefined} [cursor] */
       events: (id, cursor) => deps.sessions.events(id, token, cursor),
       repo: fireRepo(),
     };
-  };
-  /**
-   * The search for the author of a session's unsigned post in the fire's
-   * repo (dispatch/author.mjs). An author fire sends nothing else. A
-   * refresh that fails, or a list that cannot be read, is no search.
-   *
-   * @type {import('./author.mjs').FindAuthor}
-   */
-  const findAuthor = async (on, post) => {
-    let search;
-    try {
-      search = await sessionSearch();
-    } catch (error) {
-      return { searched: false, reason: messageOf(error) };
-    }
-    return searchAuthor({ ...search, on, post });
   };
   /**
    * The search for who made a body edit on an issue in the fire's repo,
@@ -1411,26 +1389,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     }
     return searchEditor({ ...search, owner, on, edit });
   };
-  /**
-   * Whether a session made a close in the fire's repo itself, by its own
-   * events (dispatch/editor.mjs). A refresh that fails reads no events: the
-   * session hears the close as before.
-   *
-   * @type {import('./editor.mjs').FindCloser}
-   */
-  const findCloser = async (on, at, session) => {
-    let search;
-    try {
-      search = await sessionSearch();
-    } catch (error) {
-      deps.log('dispatch-closer', { level: 'warn', repo: fireRepo(), on, session: sessionId(session), outcome: 'not searched', reason: `${messageOf(error)}: the session hears the close` });
-      return { by: 'unknown', reason: messageOf(error) };
-    }
-    const found = await searchCloser({ events: search.events, repo: search.repo, session, on, at });
-    if (found.by === 'unknown') deps.log('dispatch-closer', { level: 'warn', repo: search.repo, on, session: sessionId(session), outcome: 'not searched', reason: `${found.reason}: the session hears the close` });
-    return found;
-  };
-
   /**
    * A merge's message by the repo's switches (dispatch/merge-notice.mjs).
    * With `deployMessages` off no deploy message will come, so the merge is
@@ -1465,18 +1423,14 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   if (invocation.kind === 'message') {
     const { on, event, commit, fallback } = invocation;
     const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, invocation.mergedInto, on);
-    // What governor asks of a session the searches below find, to sign its
-    // post or to comment instead of editing, runs only under sessionRules:
-    // a session follows rules only where it was told them. The searches
-    // themselves run whatever the switch says.
+    // What governor asks of a session the body edit search below finds, to
+    // comment instead of editing, runs only under sessionRules: a session
+    // follows rules only where it was told them. The search itself runs
+    // whatever the switch says. An unsigned post is relayed with its
+    // UNSIGNED line, and a close to the session that may have made it:
+    // nobody is searched for either.
     const asks = repo !== undefined && turnsOn(configOf(repo), 'sessionRules');
-    // A session's unsigned post: its author is searched for before the
-    // relay, which then drops its UNSIGNED line where the search decided,
-    // and is not relayed its own post (dispatch/author.mjs).
-    const post = invocation.unsigned !== undefined && on !== undefined && repo !== undefined ? invocation.unsigned : null;
-    /** @type {import('./author.mjs').Found | null} */
-    let found = null;
-    /** The author's nudge, or each candidate's. @type {import('./deliveries.mjs').Delivery[]} */
+    /** The body edit's editor's nudge, or each candidate's. @type {import('./deliveries.mjs').Delivery[]} */
     let nudged = [];
     /** @type {import('./deliveries.mjs').Delivery} */
     let told = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null };
@@ -1494,27 +1448,14 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const edit = invocation.edited !== undefined && moved === null && 'session' in invocation && on !== undefined && repo !== undefined ? invocation.edited : null;
     /** @type {import('./editor.mjs').EditFound | null} */
     let edited = null;
-    // A close: whether the session made it is read from its own events, and
-    // it is not told of its own close (dispatch/editor.mjs). The live
-    // session on a PR's head branch is not known until the send, so it
-    // hears the close as before.
-    const close = invocation.closedAt !== undefined && 'session' in invocation && on !== undefined && repo !== undefined ? invocation.closedAt : null;
-    /** @type {import('./editor.mjs').CloseFound | null} */
-    let closed = null;
-    if (post !== null && on !== undefined) found = await findAuthor(on, post);
     if (edit !== null && on !== undefined && 'session' in invocation) edited = await findEditor(on, edit, invocation.session);
-    if (close !== null && on !== undefined && 'session' in invocation) closed = await findCloser(on, close, invocation.session);
     if (moved !== null && moved.from === undefined) {
       told = { ...told, skipped: 'the old body named no owner to tell of the edit' };
-    } else if ('session' in invocation && wroteIt(found, invocation.session)) {
-      told = { ...told, skipped: asks ? 'the session wrote the post, unsigned: it is told to sign it instead' : 'the session wrote the post, unsigned: it is not relayed its own post' };
     } else if (edited?.by === 'owner') {
       told = { ...told, skipped: 'the session made the edit itself: it is not told of its own edit' };
-    } else if (closed?.by === 'self') {
-      told = { ...told, skipped: 'the session closed it itself: it is not told of its own close' };
     } else told = await delivery().deliver(
       'byBranch' in invocation ? { pr: invocation.on, ...(invocation.poster === undefined ? {} : { poster: invocation.poster }) } : { session: moved?.from ?? invocation.session },
-      editedText(relayedText(text, found, asks), edited, asks),
+      editedText(text, edited, asks),
       {
         source: GITHUB_SOURCE,
         kind: 'relay',
@@ -1554,11 +1495,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
         log: deps.log,
       });
     }
-    if (post !== null && found !== null && on !== undefined && repo !== undefined) {
-      nudged = await tellAuthor({ repo, on, post, found, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log });
-    }
     if (edit !== null && edited !== null && on !== undefined && repo !== undefined) {
-      nudged = [...nudged, ...await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log })];
+      nudged = await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log });
     }
     // The session is gone and nothing else was tried: the dispatcher reached
     // it with a live login, so the refusal is the caller's to read, not a
@@ -1975,9 +1913,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     log: deps.log,
     sleep: deps.sleep,
     cap: deps.cap,
-    findAuthor,
     findEditor,
-    findCloser,
   };
   /** The plan a kind's planner returned. @type {Plan | undefined} */
   let planned;
@@ -1997,8 +1933,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     planned = await planOffer(invocation, ctx);
   } else if (invocation.kind === 'prEdit') {
     planned = await planPrEdit(invocation, ctx, { closing: planClosingPr });
-  } else if (invocation.kind === 'author') {
-    planned = await planAuthor(invocation, ctx);
   } else if (invocation.kind === 'dispatch') {
     planned = await planDispatch(invocation, ctx);
   }

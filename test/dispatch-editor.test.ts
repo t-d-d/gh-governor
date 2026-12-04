@@ -6,8 +6,8 @@
  * owner's own events around the edit's time, from the payload:
  *
  * - found: the owner made it, and is not told of its own edit;
- * - not found: the other candidates are searched as an unsigned post's
- *   author is. One match is told once to post its change as a comment, and
+ * - not found: the other candidates, the login's live sessions in the
+ *   repo, are searched the same way. One match is told once to post its change as a comment, and
  *   the owner is told another session edited its issue. Undecided
  *   candidates are told it may be theirs. Where no other session is found,
  *   the owner is told the edit was not found among its calls and may still
@@ -25,8 +25,7 @@ import { handle } from '../dispatch/webhook/route.mjs';
 import { parseFire, postWords } from '../dispatch/webhook/fire.mjs';
 import { EDIT_BUILDER, EDIT_SPEC_OWNER, editClosedBuilder, editWords } from '../dispatch/webhook/mention.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
-import { AUTHOR_AFTER_MS, AUTHOR_BEFORE_MS } from '../dispatch/author.mjs';
-import { editMaybeText, editNudgeText, editedBody, editedText, ownerLine, searchEditor, tellEditor } from '../dispatch/editor.mjs';
+import { EDIT_AFTER_MS, EDIT_BEFORE_MS, candidatesOf, editMaybeText, editNudgeText, editedBody, editedText, ownerLine, searchEditor, shellCommands, tellEditor } from '../dispatch/editor.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
@@ -184,7 +183,7 @@ const call = (when: number, name: string, input: Record<string, unknown>, id = `
 });
 const editCall = (when: number, body = NEW_BODY) => call(when, 'mcp__github__issue_write', { method: 'update', owner: 'acme', repo: 'factory', issue_number: 7, body });
 const commentCall = (when: number) => call(when, 'mcp__github__add_issue_comment', { owner: 'acme', repo: 'factory', issue_number: 7, body: NEW_BODY });
-const row = (id: string, { updated = AT } = {}) => ({ id: `cse_${id}`, session_status: 'SESSION_STATUS_IDLE', updated_at: new Date(updated).toISOString(), config: { sources: [{ url: `https://github.com/${REPO}` }] } });
+const row = (id: string, { updated = AT, repo = REPO, status = 'SESSION_STATUS_IDLE' } = {}) => ({ id: `cse_${id}`, session_status: status, updated_at: new Date(updated).toISOString(), config: { sources: [{ url: `https://github.com/${repo}` }] } });
 
 /** A sessions API: `rows` listed, each session's events newest first in one page, unless `fails` names it. */
 const api = (rows: unknown[], events: Record<string, unknown[]>, { fails = [] as string[], listFails = false } = {}) => {
@@ -213,7 +212,7 @@ describe('searchEditor', () => {
   });
 
   test('the owner\'s window is the edit\'s: a call outside it is not the owner\'s edit', async () => {
-    const sessions = api([row('01OWNER')], { cse_01OWNER: [editCall(AT - AUTHOR_BEFORE_MS - 1000), editCall(AT + AUTHOR_AFTER_MS + 1000)] });
+    const sessions = api([row('01OWNER')], { cse_01OWNER: [editCall(AT - EDIT_BEFORE_MS - 1000), editCall(AT + EDIT_AFTER_MS + 1000)] });
     assert.equal((await search(sessions)).by, 'other');
   });
 
@@ -226,14 +225,40 @@ describe('searchEditor', () => {
 
   test('not the owner\'s: another candidate made it, and the owner is no candidate', async () => {
     const sessions = api([row('01OWNER'), row('01WRITER'), row('01OTHER')], { cse_01OWNER: [commentCall(AT)], cse_01WRITER: [editCall(AT - 1000)], cse_01OTHER: [commentCall(AT)] });
-    assert.deepEqual(await search(sessions), { by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 2, unread: 0 } });
+    assert.deepEqual(await search(sessions), { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 2, unread: 0 } });
   });
 
   test('not the owner\'s: two candidates edited, or one cannot be read, is undecided; none is ruled out', async () => {
     const two = api([row('01OWNER'), row('01WRITER'), row('01OTHER')], { cse_01OWNER: [], cse_01WRITER: [editCall(AT)], cse_01OTHER: [editCall(AT)] });
-    assert.deepEqual(await search(two), { by: 'other', found: { searched: true, author: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } });
+    assert.deepEqual(await search(two), { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } });
     const none = api([row('01OWNER'), row('01WRITER')], { cse_01OWNER: [], cse_01WRITER: [commentCall(AT)] });
-    assert.deepEqual(await search(none), { by: 'other', found: { searched: true, author: null, maybe: [], candidates: 1, unread: 0 } });
+    assert.deepEqual(await search(none), { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } });
+    const unread = api([row('01OWNER'), row('01WRITER'), row('01OTHER')], { cse_01OWNER: [], cse_01WRITER: [editCall(AT)] }, { fails: ['cse_01OTHER'] });
+    assert.deepEqual(await search(unread), { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 1 } });
+  });
+
+  test('not the owner\'s: a sessions list that cannot be read is no search', async () => {
+    const found = await search(api([], { cse_01OWNER: [] }, { listFails: true }));
+    assert.equal(found.by, 'other');
+    assert.equal(found.by === 'other' && found.found.searched, false);
+  });
+
+  test('a call whose input carries no body text is matched by its target alone', async () => {
+    const sessions = api([row('01OWNER')], { cse_01OWNER: [call(AT, 'Bash', { command: 'gh api -X PATCH repos/acme/factory/issues/7 -F body=@/tmp/b.md' })] });
+    assert.deepEqual(await search(sessions), { by: 'owner' });
+  });
+
+  test('a body sent as JSON on stdin, its newlines escaped, still holds the edit\'s words', async () => {
+    const json = JSON.stringify({ body: NEW_BODY });
+    const sessions = api([row('01OWNER')], { cse_01OWNER: [call(AT, 'Bash', { command: `gh api -X PATCH repos/acme/factory/issues/7 --input - <<'EOF'\n${json}\nEOF` })] });
+    assert.deepEqual(await search(sessions), { by: 'owner' });
+  });
+
+  test('another candidate\'s window is the edit\'s, however late the search runs', async () => {
+    const outside = api([row('01OWNER'), row('01WRITER', { updated: LATE })], { cse_01OWNER: [], cse_01WRITER: [editCall(AT - EDIT_BEFORE_MS - 1000), editCall(AT + EDIT_AFTER_MS + 1000)] });
+    assert.deepEqual(await search(outside), { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } });
+    const inside = api([row('01OWNER'), row('01WRITER', { updated: LATE })], { cse_01OWNER: [], cse_01WRITER: [editCall(AT + EDIT_AFTER_MS - 1000)] });
+    assert.deepEqual(await search(inside), { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } });
   });
 });
 
@@ -242,9 +267,9 @@ describe('ownerLine and editedText', () => {
   test('the owner hears today\'s line where nothing was searched, that another session made the edit where one was found, and otherwise that it may still be its own', () => {
     assert.equal(ownerLine(null), EDIT_SPEC_OWNER);
     assert.equal(ownerLine({ by: 'unknown', reason: 'x' }), EDIT_SPEC_OWNER);
-    const author = ownerLine({ by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 1, unread: 0 } });
-    const maybe = ownerLine({ by: 'other', found: { searched: true, author: null, maybe: [WRITER], candidates: 1, unread: 0 } });
-    const person = ownerLine({ by: 'other', found: { searched: true, author: null, maybe: [], candidates: 1, unread: 0 } });
+    const author = ownerLine({ by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } });
+    const maybe = ownerLine({ by: 'other', found: { searched: true, editor: null, maybe: [WRITER], candidates: 1, unread: 0 } });
+    const person = ownerLine({ by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } });
     const unlisted = ownerLine({ by: 'other', found: { searched: false, reason: 'x' } });
     assert.match(author, /another session made the edit, not this one/i);
     assert.doesNotMatch(author, /may (?:still )?be your own/);
@@ -263,14 +288,14 @@ describe('ownerLine and editedText', () => {
       assert.doesNotMatch(line, /—/);
     }
     // With sessionRules off nobody is asked to comment instead, so the owner is not told governor asks it.
-    const plain = ownerLine({ by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 1, unread: 0 } }, false);
+    const plain = ownerLine({ by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, false);
     assert.match(plain, /another session made the edit/i);
     assert.doesNotMatch(plain, /governor tells it/i);
     assert.match(author, /governor tells it/i);
-    assert.equal(ownerLine({ by: 'other', found: { searched: true, author: null, maybe: [], candidates: 1, unread: 0 } }, false), person);
-    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 1, unread: 0 } }, false), `The body of issue #7 was edited.\n\n${plain}`);
+    assert.equal(ownerLine({ by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } }, false), person);
+    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, false), `The body of issue #7 was edited.\n\n${plain}`);
     assert.equal(editedText(TEXT, null), TEXT);
-    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, author: null, maybe: [], candidates: 0, unread: 0 } }), `The body of issue #7 was edited.\n\n${person}`);
+    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 0, unread: 0 } }), `The body of issue #7 was edited.\n\n${person}`);
   });
 });
 
@@ -299,7 +324,7 @@ describe('tellEditor', () => {
 
   test('the editor is told once to post its change as a comment, naming the rule it broke', async () => {
     const t = teller();
-    const edited = { by: 'other' as const, found: { searched: true as const, author: WRITER, maybe: [], candidates: 2, unread: 0 } };
+    const edited = { by: 'other' as const, found: { searched: true as const, editor: WRITER, maybe: [], candidates: 2, unread: 0 } };
     await tellEditor({ repo: REPO, on: 7, edit: EDIT, edited, tellOnce: t.tellOnce, deliveries: t.deliveries as never, log: t.log });
     assert.deepEqual(t.sent.map((s) => [s.session, s.text]), [[WRITER, editNudgeText(7, ISSUE_URL)]]);
     assert.ok(t.told.has('session_01WRITER#edit-unsigned'));
@@ -313,7 +338,7 @@ describe('tellEditor', () => {
 
   test('undecided: each candidate not ruled out is told the edit may be its own', async () => {
     const t = teller();
-    await tellEditor({ repo: REPO, on: 7, edit: EDIT, edited: { by: 'other', found: { searched: true, author: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } }, tellOnce: t.tellOnce, deliveries: t.deliveries as never, log: t.log });
+    await tellEditor({ repo: REPO, on: 7, edit: EDIT, edited: { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } }, tellOnce: t.tellOnce, deliveries: t.deliveries as never, log: t.log });
     assert.deepEqual(t.sent.map((s) => [s.session, s.text]), [[WRITER, editMaybeText(7, ISSUE_URL)], [OTHER, editMaybeText(7, ISSUE_URL)]]);
     assert.ok(t.told.has('session_01OTHER#edit-unsigned-maybe'));
     assert.match(editMaybeText(7, ISSUE_URL), /may be yours/);
@@ -324,7 +349,7 @@ describe('tellEditor', () => {
     for (const edited of [
       { by: 'owner' as const },
       { by: 'unknown' as const, reason: 'x' },
-      { by: 'other' as const, found: { searched: true as const, author: null, maybe: [], candidates: 1, unread: 0 } },
+      { by: 'other' as const, found: { searched: true as const, editor: null, maybe: [], candidates: 1, unread: 0 } },
       { by: 'other' as const, found: { searched: false as const, reason: 'x' } },
     ]) await tellEditor({ repo: REPO, on: 7, edit: EDIT, edited, tellOnce: t.tellOnce, deliveries: t.deliveries as never, log: t.log });
     assert.deepEqual(t.sent, []);
@@ -333,8 +358,8 @@ describe('tellEditor', () => {
   test('with the asks off, nobody is told, whatever was found', async () => {
     const t = teller();
     for (const edited of [
-      { by: 'other' as const, found: { searched: true as const, author: WRITER, maybe: [], candidates: 1, unread: 0 } },
-      { by: 'other' as const, found: { searched: true as const, author: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } },
+      { by: 'other' as const, found: { searched: true as const, editor: WRITER, maybe: [], candidates: 1, unread: 0 } },
+      { by: 'other' as const, found: { searched: true as const, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } },
     ]) assert.deepEqual(await tellEditor({ repo: REPO, on: 7, edit: EDIT, edited, asks: false, tellOnce: t.tellOnce, deliveries: t.deliveries as never, log: t.log }), []);
     assert.deepEqual(t.sent, []);
     assert.deepEqual([...t.told], []);
@@ -380,7 +405,6 @@ const context = ({ edited = null as unknown, config = CONFIG, told = new Set<str
     },
     now: () => LATE,
     log: () => {},
-    findAuthor: async () => { throw new Error('no post is searched here'); },
     findEditor: async (_on: number, _edit: unknown, owner: string) => { searched += 1; assert.equal(owner, OWNER); return edited; },
   };
   return { ctx: ctx as never, sent, searched: () => searched };
@@ -407,7 +431,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
 
   test('another candidate made it: it is nudged once, and the owner told another session edited its issue', async () => {
     const told = new Set<string>();
-    const edited = { by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 2, unread: 0 } };
+    const edited = { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 2, unread: 0 } };
     const first = context({ edited, told });
     await planTicket(fire(), first.ctx);
     assert.deepEqual(first.sent.map((s) => s.session), [OWNER, BUILDER, WRITER]);
@@ -420,7 +444,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   });
 
   test('undecided: the candidates are told it may be theirs, and the owner that it may still be its own', async () => {
-    const { ctx, sent } = context({ edited: { by: 'other', found: { searched: true, author: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } } });
+    const { ctx, sent } = context({ edited: { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } } });
     await planTicket(fire(), ctx);
     assert.deepEqual(sent.map((s) => s.session), [OWNER, BUILDER, WRITER, OTHER]);
     assert.match(ownerOf(sent)!.text, /may still be your own/);
@@ -429,7 +453,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   });
 
   test('all ruled out: the owner is told the edit may still be its own, or a person\'s, and nobody is nudged', async () => {
-    const { ctx, sent } = context({ edited: { by: 'other', found: { searched: true, author: null, maybe: [], candidates: 2, unread: 0 } } });
+    const { ctx, sent } = context({ edited: { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 2, unread: 0 } } });
     await planTicket(fire(), ctx);
     assert.deepEqual(sent.map((s) => s.session), [OWNER, BUILDER]);
     assert.match(ownerOf(sent)!.text, /may still be your own, or a person's/);
@@ -444,7 +468,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   });
 
   test('the builder hears every edit, the same words as before', async () => {
-    for (const edited of [{ by: 'owner' }, { by: 'unknown', reason: 'x' }, { by: 'other', found: { searched: true, author: BUILDER, maybe: [], candidates: 1, unread: 0 } }]) {
+    for (const edited of [{ by: 'owner' }, { by: 'unknown', reason: 'x' }, { by: 'other', found: { searched: true, editor: BUILDER, maybe: [], candidates: 1, unread: 0 } }]) {
       const { ctx, sent } = context({ edited });
       await planTicket(fire(), ctx);
       const builder = sent.filter((s) => s.session === BUILDER);
@@ -478,7 +502,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
 
   test('with sessionRules off, another session\'s edit is told to the owner, and nobody is asked to comment instead', async () => {
     const told = new Set<string>();
-    const { ctx, sent } = context({ config: RULES_OFF, told, edited: { by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 2, unread: 0 } } });
+    const { ctx, sent } = context({ config: RULES_OFF, told, edited: { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 2, unread: 0 } } });
     const plan = await planTicket(fire(), ctx) as any;
     assert.deepEqual(sent.map((s) => s.session), [OWNER, BUILDER]);
     assert.match(ownerOf(sent)!.text, /another session made the edit/i);
@@ -488,7 +512,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   });
 
   test('with sessionRules off, undecided candidates are not told the edit may be theirs', async () => {
-    const { ctx, sent } = context({ config: RULES_OFF, edited: { by: 'other', found: { searched: true, author: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } } });
+    const { ctx, sent } = context({ config: RULES_OFF, edited: { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } } });
     await planTicket(fire(), ctx);
     assert.deepEqual(sent.map((s) => s.session), [OWNER, BUILDER]);
     assert.match(ownerOf(sent)!.text, /could not tell whether another session made it\. It may still be your own/);
@@ -503,7 +527,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   });
 
   test('a nudge that faults fails the turn', async () => {
-    const { ctx } = context({ edited: { by: 'other', found: { searched: true, author: WRITER, maybe: [], candidates: 1, unread: 0 } }, fails: [WRITER] });
+    const { ctx } = context({ edited: { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, fails: [WRITER] });
     const plan = await planTicket(fire(), ctx) as any;
     assert.equal(exitCodeFor(plan.answer), 1);
   });
@@ -578,5 +602,55 @@ describe('planTicket: a body edit on a closed ticket', () => {
     const builder = sent.find((s) => s.session === BUILDER)!;
     assert.ok(builder.text.includes(EDIT_BUILDER), builder.text);
     assert.ok(!builder.text.includes(CLOSED), builder.text);
+  });
+});
+
+describe('shellCommands: the commands of a shell line', () => {
+  test('a line splits on ;, &&, || and newlines', () => {
+    assert.deepEqual(shellCommands('a 1; b 2 && c 3 || d 4\ne 5'), ['a 1', 'b 2', 'c 3', 'd 4', 'e 5']);
+  });
+
+  test('quotes, a backslash, a substitution and a redirect keep their marks', () => {
+    assert.deepEqual(shellCommands(`gh issue comment 7 --body "one; two && three" 2>&1; echo 'x || y'`), ['gh issue comment 7 --body "one; two && three" 2>&1', "echo 'x || y'"]);
+    assert.deepEqual(shellCommands('echo a\\; b'), ['echo a\\; b']);
+    assert.deepEqual(shellCommands('gh pr comment 7 --body "$(cat a; cat b)" && true'), ['gh pr comment 7 --body "$(cat a; cat b)"', 'true']);
+    assert.deepEqual(shellCommands('x=$(date; whoami) && y'), ['x=$(date; whoami)', 'y']);
+  });
+
+  test('a here document stays with the command that opened it', () => {
+    const doc = 'cat > b.md <<"END" && gh api x\nOne; two\nEND';
+    assert.deepEqual(shellCommands(`${doc}\nnext`), ['cat > b.md <<"END"\nOne; two\nEND', 'gh api x', 'next']);
+  });
+
+  test('a comment is no command, and its quotes open nothing', () => {
+    assert.deepEqual(shellCommands("# it's the first\na 1 # and b's; c\nb 2"), ['a 1', 'b 2']);
+    assert.deepEqual(shellCommands('echo a#b ${#x} $#; c'), ['echo a#b ${#x} $#', 'c']);
+  });
+
+  test('a here document whose delimiter is quoted in part ends at the unquoted word', () => {
+    assert.deepEqual(shellCommands("cat <<E'O'F\nbody; x\nEOF\nnext"), ["cat <<E'O'F\nbody; x\nEOF", 'next']);
+    assert.deepEqual(shellCommands('cat <<\\EOF\nbody\nEOF\nnext'), ['cat <<\\EOF\nbody\nEOF', 'next']);
+  });
+
+  test('a backquoted substitution is one part of its command', () => {
+    assert.deepEqual(shellCommands('x=`date; whoami` && y'), ['x=`date; whoami`', 'y']);
+  });
+
+  test('a pipe at the end of a line runs on to the next', () => {
+    assert.deepEqual(shellCommands('echo a |\n  b; c'), ['echo a |\n  b', 'c']);
+  });
+});
+
+describe('candidatesOf', () => {
+  test('live sessions in the repo, updated at or after ten minutes before the edit', () => {
+    const rows = [
+      row('01OWNER'),
+      row('01OLD', { updated: AT - EDIT_BEFORE_MS - 1 }),
+      row('01EDGE', { updated: AT - EDIT_BEFORE_MS }),
+      row('01GONE', { status: 'SESSION_STATUS_ARCHIVED' }),
+      row('01ELSEWHERE', { repo: 'acme/tools' }),
+      { id: 'cse_01NOTIME', session_status: 'SESSION_STATUS_IDLE', config: { sources: [{ url: `https://github.com/${REPO}` }] } },
+    ];
+    assert.deepEqual(candidatesOf(rows, REPO, AT).map((c) => c.session), [OWNER, 'https://claude.ai/code/session_01EDGE']);
   });
 });

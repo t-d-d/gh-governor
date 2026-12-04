@@ -9,10 +9,9 @@
  * message was before, and nothing is read from GitHub. On a claimed ticket
  * the spec owner and each builder the one lookup finds
  * (dispatch/builders.mjs) are sent it, each told who holds both roles and
- * which it holds. A session never hears its own signed post, nor an
- * unsigned one the search found it wrote, whatever `sessionRules` says
- * (dispatch/author.mjs). A builder
- * whose PR's merge closed the ticket hears the close through its PR, and
+ * which it holds. A session never hears its own signed post. An unsigned
+ * post reaches every role with its `UNSIGNED` line, since governor cannot
+ * tell which session wrote it. A builder whose PR's merge closed the ticket hears the close through its PR, and
  * not again from the ticket. A comment governor's App posted is no ticket
  * fire: the turn that posted it tells the roles itself (dispatch/told.mjs).
  *
@@ -27,12 +26,10 @@
  * an edit its events show, is told where another session made one or
  * where the edit was not found and may still be its own, and keeps the old
  * line only where its events could not be read. Only under `sessionRules` is a
- * session the searches find asked to sign its post or to comment instead
- * of editing. The builder hears every edit.
+ * session the search finds asked to comment instead of editing. The
+ * builder hears every edit.
  *
- * A close carries its time, and each role about to hear it has its own
- * events read first: a role that made the close is not told of it, and one
- * whose events cannot be read hears it as before (dispatch/editor.mjs).
+ * A close reaches every role, the one that made it included.
  *
  * Where the spec owner refuses a comment as archived, nobody owns the
  * ticket, so with `sessionRules` on the session that signed the comment is
@@ -66,7 +63,6 @@ import { tellBuilderChange } from './told.mjs';
 import { offerIssue } from './offer.mjs';
 import { settleMove } from './take.mjs';
 import { turnsOn } from './repo-config.mjs';
-import { relayedText, tellAuthor, wroteIt } from './author.mjs';
 import { ownerLine, tellEditor } from './editor.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
@@ -85,17 +81,14 @@ export const planTicket = async (invocation, ctx) => {
   const repo = fireRepoOf(invocation);
   const { issue, event, state, labels, poster, closing } = invocation;
   const config = ctx.configOf(repo);
-  // The searches below run whatever sessionRules says, and the asks only
-  // under it, as in the message turn (dispatch/turn.mjs).
+  // The body edit search below runs whatever sessionRules says, and its
+  // asks only under it, as in the message turn (dispatch/turn.mjs). A
+  // session's unsigned comment reaches every role with its UNSIGNED line,
+  // and a close every role, the one that made it included: nobody is
+  // searched for either.
   const asks = turnsOn(config, 'sessionRules');
   const claimed = carries(labels, config.labels.claim);
-  // A session's unsigned comment: its author is searched for first, is not
-  // relayed its own post, and the relay drops its UNSIGNED line where the
-  // search decided (dispatch/author.mjs). With nothing to ask and no role
-  // that could hear the comment, the search would decide nothing.
-  const post = event === 'comments' && invocation.unsigned !== undefined && (asks || claimed || (invocation.owner ?? null) !== null) ? invocation.unsigned : null;
-  const found = post === null ? null : await ctx.findAuthor(issue, post);
-  const text = relayedText(invocation.text, found, asks);
+  const { text } = invocation;
   // A body edit that moved the owner link: under sessionRules the old
   // owner is the spec owner, and the session the new body names made the edit.
   const moved = event === 'edit' && invocation.moved !== undefined && asks ? invocation.moved : null;
@@ -106,19 +99,6 @@ export const planTicket = async (invocation, ctx) => {
   const edit = event === 'edit' && moved === null && owner !== null && invocation.edited !== undefined ? invocation.edited : null;
   const edited = edit === null || owner === null ? null : await ctx.findEditor(issue, edit, owner);
   const ownEdit = edited?.by === 'owner';
-  // A close: each role about to hear it has its own events read, and is not
-  // told of a close it made itself (dispatch/editor.mjs). Each session is
-  // read at most once.
-  const closedAt = event === 'close' ? invocation.closedAt ?? null : null;
-  /** @type {Map<string, Promise<boolean>>} */
-  const closers = new Map();
-  const closedItself = (/** @type {string} */ session) => {
-    if (closedAt === null) return Promise.resolve(false);
-    const id = sessionId(session);
-    let read = closers.get(id);
-    if (read === undefined) closers.set(id, read = ctx.findCloser(issue, closedAt, session).then((found) => found.by === 'self'));
-    return read;
-  };
   const about = { repo, issue, change: event, state, claimed };
   // A close asks nothing; a reopen's and a body edit's own lines say what
   // each role does with it.
@@ -134,7 +114,7 @@ export const planTicket = async (invocation, ctx) => {
   const skipped = [];
   /** The ticket's builders, none on an unclaimed ticket. @type {string[]} */
   let builders = [];
-  const own = (/** @type {string} */ session) => (poster !== undefined && sameSession(session, poster)) || (editor !== null && sameSession(session, editor)) || wroteIt(found, session);
+  const own = (/** @type {string} */ session) => (poster !== undefined && sameSession(session, poster)) || (editor !== null && sameSession(session, editor));
   // What a body edit tells each role, under what happened. The spec owner
   // hears nothing of its own edit. A closed ticket's builder is asked to
   // comment, not to build: a follow-up is the spec owner's to file, so a
@@ -153,7 +133,6 @@ export const planTicket = async (invocation, ctx) => {
     // The spec owner's message as the receiver queued it before, with no read.
     if (owner !== null && own(owner)) skipped.push(`${sessionId(owner)}'s own post`);
     else if (owner !== null && ownEdit) skipped.push(`${sessionId(owner)}, which made the edit`);
-    else if (owner !== null && await closedItself(owner)) skipped.push(`${sessionId(owner)}, which closed it`);
     else if (owner !== null) sends.push({ session: owner, text: () => `${text}${editLines('spec owner')}\n\n${rolesText({ issue, owner, builders: [] }, { role: 'spec owner', merged: false }, asked)}`, role: null, owns: [] });
   } else {
     const relay = relayOf(config);
@@ -168,12 +147,11 @@ export const planTicket = async (invocation, ctx) => {
       if (role === 'builder' && throughPr) skipped.push(`${sessionId(session)}, which heard the merge that closed it through its PR`);
       else if (own(session)) skipped.push(`${sessionId(session)}'s own post`);
       else if (role === 'spec owner' && ownEdit) skipped.push(`${sessionId(session)}, which made the edit`);
-      else if (await closedItself(session)) skipped.push(`${sessionId(session)}, which closed it`);
       else sends.push({ session, text: (spec) => `${text}${editLines(role)}\n\n${rolesText({ ...roles, owner: spec }, holder, asked)}`, role, owns });
     }
     Object.assign(about, { builders, builder: roles.by });
   }
-  if (sends.length === 0 && editor === null && (found === null || !asks) && (edited?.by !== 'other' || !asks)) {
+  if (sends.length === 0 && editor === null && (edited?.by !== 'other' || !asks)) {
     ctx.log('dispatch-ticket', { ...about, outcome: 'nobody told', ...(skipped.length === 0 ? { reason: 'no role on the ticket is held by a session' } : { skipped }) });
     return { answer: { kind: invocation.kind, messaged: null, dispatched: [] } };
   }
@@ -187,7 +165,7 @@ export const planTicket = async (invocation, ctx) => {
   let notice = null;
   /** The take's confirmation or the correction, where one was sent. @type {import('./deliveries.mjs').Delivery | null} */
   let took = null;
-  /** The unsigned post's author's nudge, or each candidate's, or the body edit's editor's. @type {import('./deliveries.mjs').Delivery[]} */
+  /** The body edit's editor's nudge, or each candidate's. @type {import('./deliveries.mjs').Delivery[]} */
   let nudged = [];
   /** Send one role its message, naming `spec` as the spec owner. */
   const send = async (/** @type {typeof sends[number]} */ { session, text: told, role, owns }, /** @type {string | null} */ spec) => {
@@ -242,11 +220,8 @@ export const planTicket = async (invocation, ctx) => {
     // does once governor has written it back.
     for (const one of after) await send(one, taken ? editor : owner);
   }
-  if (post !== null && found !== null) {
-    nudged = await tellAuthor({ repo, on: issue, post, found, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
-  }
   if (edit !== null && edited !== null) {
-    nudged = [...nudged, ...await tellEditor({ repo, on: issue, edit, edited, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log })];
+    nudged = await tellEditor({ repo, on: issue, edit, edited, asks, tellOnce: (session, kind) => ctx.state.recordTold(session, kind), deliveries: ctx.delivery(), log: ctx.log });
   }
   // The turn's answer: a send that failed, so the turn says so, else one
   // that took it, else the last refusal.

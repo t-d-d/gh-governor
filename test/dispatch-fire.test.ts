@@ -637,7 +637,6 @@ describe('a fire in a shape older than the lane keeps', () => {
       { kind: 'message', session: SESSION, text: 'hi', authors: [] },
       ticket,
       { kind: 'offer', issue: 7, session: SESSION, authors: [] },
-      { kind: 'author', on: 7, post: { at: '2026-09-25T12:00:00Z', url: 'https://github.com/acme/factory/issues/7#issuecomment-1', words: 'Done' }, authors: [] },
       { kind: 'prEdit', pr: 7, from: SESSION, to: 'https://claude.ai/code/session_01DEF', authors: [] },
     ];
     for (const fire of fires) {
