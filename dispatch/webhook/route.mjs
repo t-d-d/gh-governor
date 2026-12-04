@@ -106,7 +106,7 @@
  */
 
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob } from './fire.mjs';
+import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, TRUST_VALUES, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
 import { MENTION, MENTION_EVENTS, authorFires, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, oneLine, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
@@ -351,7 +351,7 @@ const scheduledRedFire = (run, main) => {
   return one({
     fire: build.dispatch({
       prompt,
-      sessionName: `Scheduled ${name} red ${commit}`.slice(0, 100),
+      sessionName: upTo(`Scheduled ${name} red ${commit}`, 100),
       scheduled: { workflowId: run.workflow_id, runId: run.id, branch: main },
     }),
     reason: `scheduled ${name} run ${run.id} on ${main} ended ${run.conclusion}: start a session on it`,

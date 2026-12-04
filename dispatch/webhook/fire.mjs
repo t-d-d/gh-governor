@@ -667,13 +667,27 @@ export const build = Object.freeze({
   }),
 });
 
+/**
+ * The first `limit` UTF-16 units of `text`, one fewer where the cut would
+ * fall between the two halves of a surrogate pair, so a code point at the
+ * cut is dropped whole rather than left as a lone surrogate. An emoji built
+ * of several code points can still be split between them.
+ *
+ * @param {string} text
+ * @param {number} limit
+ */
+export const upTo = (text, limit) => {
+  const high = text.charCodeAt(limit - 1);
+  return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+};
+
 /** The most characters of a title an `unblocked` fire carries. */
 export const TITLE_LIMIT = 200;
 
 /** @param {unknown} title */
 const shortTitle = (title) => {
   const flat = String(title ?? '').replace(/\s+/g, ' ').trim();
-  return flat.length <= TITLE_LIMIT ? flat : `${flat.slice(0, TITLE_LIMIT - 1)}\u2026`;
+  return flat.length <= TITLE_LIMIT ? flat : `${upTo(flat, TITLE_LIMIT - 1)}\u2026`;
 };
 
 // ── The lane message and the container override ─────────────────────────
@@ -1096,7 +1110,7 @@ export const POST_WORDS_CHARS = 400;
  * @param {number} [count]
  * @returns {string}
  */
-export const postWords = (text, count = POST_WORDS) => wordsOf(text).slice(0, count).join(' ').slice(0, POST_WORDS_CHARS);
+export const postWords = (text, count = POST_WORDS) => upTo(wordsOf(text).slice(0, count).join(' '), POST_WORDS_CHARS);
 
 /** How many of a post's first words a fire carries. */
 export const POST_WORDS = 16;

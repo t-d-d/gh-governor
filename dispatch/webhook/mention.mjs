@@ -80,7 +80,7 @@
  */
 
 import { SPEC_OWNER_DUTY, askedOf, rolesText, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, isTime, fireWeight, lets, postWords, wordsOf, POST_WORDS, POST_WORDS_CHARS } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, isTime, fireWeight, lets, postWords, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { ownSessionPost, postedBy, relayedBody, sameSession, sessionId, sessionNamedIn, subscribersFor, unsignedPost, unsignedSessionBody, withoutQuotes } from './subscribe.mjs';
@@ -215,20 +215,6 @@ const cut = (text, limit) => {
 };
 
 /**
- * The first `limit` UTF-16 units of `text`, one fewer where the cut would
- * fall between the two halves of a surrogate pair, so a code point at the
- * cut is dropped whole rather than left as a lone surrogate. An emoji built
- * of several code points can still be split between them.
- *
- * @param {string} text
- * @param {number} limit
- */
-const upTo = (text, limit) => {
-  const high = text.charCodeAt(limit - 1);
-  return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
-};
-
-/**
  * A remark's leading quote, its `>` lines and the blank lines among them,
  * and the rest. A remark that does not open with a quote has none.
  *
@@ -355,7 +341,7 @@ const notAnUpdate = ({ written, relay, appId }) => {
  * @param {unknown} number
  * @param {unknown} title
  */
-const sessionName = (number, title) => oneLine(`${MENTION} #${number} ${title}`).slice(0, 100);
+const sessionName = (number, title) => upTo(oneLine(`${MENTION} #${number} ${title}`), 100);
 
 /**
  * The fire a summons queues: a `dispatch` with the prompt for what `on`
@@ -791,7 +777,7 @@ export const editWords = (from, to) => {
   while (i < old.length && i < now.length && old[i] === now[i]) i += 1;
   if (i === old.length && i === now.length) return '';
   const start = Math.max(0, i - EDIT_LEAD);
-  return now.slice(start, start + POST_WORDS).join(' ').slice(0, POST_WORDS_CHARS);
+  return upTo(now.slice(start, start + POST_WORDS).join(' '), POST_WORDS_CHARS);
 };
 
 /**
