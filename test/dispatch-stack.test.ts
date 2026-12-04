@@ -297,26 +297,18 @@ describe('infra/governor.cfn.yml — the grants', () => {
     assert.deepEqual(resourcesOfType(template, 'AWS::SSM::Parameter'), []);
   });
 
-  // The webhook key and the hook secret were generated here, in Secrets
-  // Manager, and the stack this deploy rolls back to still reads them there.
-  // So the two secrets stay one deploy longer, read by nothing this stack
-  // runs, and unchanged, since a changed resource would be made again with
-  // a new value. A later deploy drops them.
   describe('fitness: nothing reads Secrets Manager, and no role may (public-repo.md)', () => {
-    test('the only secrets left are the two the previous stack read, as it made them', () => {
-      const secrets = resourcesOfType(template, 'AWS::SecretsManager::Secret');
-      assert.deepEqual(secrets.map(([id]) => id).sort(), ['HookSecret', 'WebhookSecret']);
-      for (const [id, secret] of secrets) {
-        assert.deepEqual(secret.Properties?.GenerateSecretString, { PasswordLength: 48, ExcludePunctuation: true }, id);
-        assert.equal(secret.Properties?.Name, id === 'HookSecret' ? 'governor/hook-secret' : 'governor/webhook-secret');
+    test('no stack defines a Secrets Manager secret', () => {
+      for (const file of ['infra/governor.cfn.yml', 'infra/bootstrap.cfn.yml']) {
+        const stack = loadTemplate(resolve(ROOT, file), substitutions);
+        assert.deepEqual(resourcesOfType(stack, 'AWS::SecretsManager::Secret').map(([id]) => id), [], `${file} defines a secret`);
       }
     });
 
-    test('no role\'s policy in either stack names a Secrets Manager action, and nothing refers to the two secrets', () => {
+    test('no role\'s policy in either stack names a Secrets Manager action', () => {
       for (const file of ['infra/governor.cfn.yml', 'infra/bootstrap.cfn.yml']) {
         const text = readFileSync(resolve(ROOT, file), 'utf8').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
         assert.doesNotMatch(text, /secretsmanager:/, `${file} allows a Secrets Manager action`);
-        assert.doesNotMatch(text, /(!Ref|!GetAtt|\$\{)\s*(Webhook|Hook)Secret\b/, `${file} still reads one of the two secrets`);
       }
     });
 

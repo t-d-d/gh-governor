@@ -949,24 +949,6 @@ Resources:
   # writes once and the deploy workflow writes into the App's webhook after
   # every apply (scripts/point-app-webhook.mjs).
   #
-  # The key was generated here, in Secrets Manager, until the operator copied
-  # it to its parameter (scripts/move-secrets.mjs). Nothing this stack runs
-  # reads the secret below. It stays one deploy longer, unchanged, because a
-  # red probe rolls this stack back to a template whose receiver reads it,
-  # and a secret dropped here would come back from that rollback with a new
-  # value. The next deploy drops it.
-  WebhookSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: governor/webhook-secret
-      Description: >-
-        The HMAC key the webhook receiver verified GitHub deliveries with,
-        before it moved to the parameter /governor/webhook-secret. Read by
-        nothing but a rollback to the stack before the move.
-      GenerateSecretString:
-        PasswordLength: 48
-        ExcludePunctuation: true
-
   # Every hook key's root is the parameter /governor/hook-secret. A served
   # repo's file lists its hooks, each with a key version, and a hook's key is
   # the HMAC of its repo, name and version under that value
@@ -974,20 +956,6 @@ Resources:
   # one with scripts/hook-key.mjs. The operator writes the parameter once,
   # and the receiver and the owner's own AWS identity read it; rotating it
   # revokes every hook's key at once.
-  #
-  # The secret below held the value before it moved, and stays one deploy
-  # longer for the same reason the webhook key's does.
-  HookSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: governor/hook-secret
-      Description: >-
-        The root every hook key was derived from, before it moved to the
-        parameter /governor/hook-secret. Read by nothing but a rollback to
-        the stack before the move.
-      GenerateSecretString:
-        PasswordLength: 48
-        ExcludePunctuation: true
 
   WebhookLogGroup:
     Type: AWS::Logs::LogGroup
