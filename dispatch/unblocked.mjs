@@ -356,7 +356,7 @@ export const unblockedNotice = (fire, ask, title) => {
  * repo's, where pickup reads the ticket as ready by its labels, and
  * none otherwise. A claimed ticket's session is told instead, and keeps its
  * labels; an excluded one is never picked up, so it keeps them too.
-
+ *
  * Each is named as the ticket carries it, in its case, since GitHub removes
  * a label by that name.
  *
