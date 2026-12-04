@@ -429,7 +429,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
- *   launchTimeoutMs?: number | undefined,
+ *   launchTimeoutMs: number,
  * }} DeliveryDeps
  *   `prompts`: the turn's repo's config file's prompts. `signOff`: whether
  *   its file turns sign-off on; off, a close asks no session to sign off,
@@ -453,7 +453,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   finder by branch, under the turn's login; a login it cannot use throws,
  *   saying what it was `asking`. `launchTimeoutMs`: one launch budget; a
  *   delivery's send and fallback share {@link DELIVER_LAUNCHES} of
- *   them, and with none, no end.
+ *   them.
  *
  * @typedef {{ session: string } | { pr: number, poster?: string }} Recipient
  *   A session, or the owner of PR `pr` whose body named no session when the
@@ -951,7 +951,7 @@ export const deliveries = (deps) => {
   const toSession = async (session, text, withFallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns, strict, commit }) => {
     /** @type {About} */
     const about = { exclude: on, closing, standing, source, kind, subjects };
-    const until = deps.now() + DELIVER_LAUNCHES * (deps.launchTimeoutMs ?? Infinity);
+    const until = deps.now() + DELIVER_LAUNCHES * deps.launchTimeoutMs;
     const sent = await send(session, text, about, until);
     // Held at the ceiling: no refusal, so nothing starts, and its own line
     // has said so.

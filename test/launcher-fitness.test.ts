@@ -108,13 +108,16 @@ const launcherOption = (name: string) => (n: ts.Node) => (ts.isPropertyAssignmen
 
 const intoTurnFor = (statement: string) => into('dispatch/turn.mjs', TURN, variable('turnFor'), statement);
 
-/** The text of the `launch` that an object literal of deps ends up with, after every spread before it. */
-const launchOf = (deps: ts.Node | undefined) => {
-  if (deps === undefined || !ts.isObjectLiteralExpression(deps)) return undefined;
-  const last = (is: (p: ts.ObjectLiteralElementLike) => boolean) => deps.properties.reduce((found, p, i) => (is(p) ? i : found), -1);
-  const at = last((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'launch');
-  return at > last(ts.isSpreadAssignment) ? (deps.properties[at] as ts.PropertyAssignment).initializer.getText() : undefined;
+/** The initializer of the property `name` an object literal ends up with, after every spread before it. */
+const propertyOf = (literal: ts.Node | undefined, name: string) => {
+  if (literal === undefined || !ts.isObjectLiteralExpression(literal)) return undefined;
+  const last = (is: (p: ts.ObjectLiteralElementLike) => boolean) => literal.properties.reduce((found, p, i) => (is(p) ? i : found), -1);
+  const at = last((p) => ts.isPropertyAssignment(p) && p.name.getText() === name);
+  return at > last(ts.isSpreadAssignment) ? (literal.properties[at] as ts.PropertyAssignment).initializer : undefined;
 };
+
+/** The text of the `cli.launch` that an object literal of deps ends up with, after every spread before each. */
+const launchOf = (deps: ts.Node | undefined) => propertyOf(propertyOf(deps, 'cli'), 'launch')?.getText();
 
 describe('fitness: every launch goes through the launcher (pr-review.md)', () => {
   test('turn.mjs, cli.mjs and the planners read a launch and start or record a session only in the launcher() call\'s options', () => {

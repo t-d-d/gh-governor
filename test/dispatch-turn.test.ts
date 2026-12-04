@@ -39,6 +39,7 @@ import { LOGIN_EXPIRY_WARNING_MS, storedLogin } from '../scripts/lib/claude-logi
 import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/heartbeat.mjs';
 import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
 import { factoryFile } from './helpers/factory.ts';
+import { turnDeps } from './helpers/turn-deps.ts';
 import { HOOK_KEY_STALE, hookPrompt } from '../dispatch/hooks.mjs';
 import { WAIT_LABEL as WAIT_LABEL_EVENT, WAIT_UNREADABLE, WAIT_UNREADABLE_MARKER, waitPrompt } from '../dispatch/waits.mjs';
 import { waitOf } from '../scripts/lib/ready-work.mjs';
@@ -231,7 +232,10 @@ const harness = (over: Record<string, unknown> = {}) => {
     // session rules block, is its own too; any other path reads as the file.
     configFile: factoryFiles(FACTORY_FILE),
     cap: 2,
+    messageCeiling: MESSAGE_CEILING,
     now: () => NOW,
+    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
     sleep: async (ms: number) => {
       slept.push(ms);
     },
@@ -499,7 +503,7 @@ const asFactory = (event: unknown) => {
   return bare || 'repo' in e ? event : { ...e, repo: REPO };
 };
 
-const run = (event: unknown, deps: Parameters<typeof runNamed>[1]) => runNamed(asFactory(event), deps);
+const run = (event: unknown, deps: Record<string, unknown>) => runNamed(asFactory(event), turnDeps(deps) as never);
 
 type Turn = { dispatched: Array<{ issue: number | null; outcome: string; sessionUrl: string | null }>; heartbeat: boolean };
 
@@ -526,6 +530,40 @@ describe('run — probe', () => {
     const result = await run({ kind: 'probe' }, deps as never);
     assert.deepEqual(result, { kind: 'probe', ok: true, detail: 'pty forked' });
     assert.deepEqual(calls, ['probe']);
+  });
+});
+
+/**
+ * Every turn runs under its time budgets: a turn handed none would start
+ * launches and sends with no limit but the deadline, a path production
+ * never takes.
+ */
+describe('run: the time budgets', () => {
+  for (const budget of ['launchTimeoutMs', 'messageTimeoutMs'] as const) {
+    test(`a turn whose deps hold no ${budget} refuses before it reads anything`, async () => {
+      const { deps, calls } = harness();
+      const grouped = turnDeps(deps) as unknown as { time: Record<string, unknown> };
+      const time = { ...grouped.time, [budget]: undefined };
+      await assert.rejects(runNamed({ kind: 'dispatch', repo: REPO, prompt: 'hello', sessionName: 'TEST' }, { ...grouped, time } as never), new RegExp(budget));
+      assert.deepEqual(calls, []);
+    });
+  }
+});
+
+/**
+ * A turn asks for each repo's GitHub once (`githubFor`): the heartbeat, the
+ * sweep's holds and the fire's own work share one reader and one token.
+ */
+describe('run: one reader a repo a turn', () => {
+  test('the bare schedule fire, which picks up, writes the heartbeat and sweeps, builds the factory\'s reader once under one token', async () => {
+    const h = harness();
+    const reader = h.deps.reader;
+    const built: string[] = [];
+    h.deps.reader = (token: string, ...rest: unknown[]) => { built.push(token); return (reader as (...args: unknown[]) => unknown)(token, ...rest) as never; };
+    turn(await run({ source: 'aws.events' }, h.deps as never));
+    assert.ok(h.calls.includes('heartbeat'), 'the turn wrote the heartbeat through the reader');
+    assert.deepEqual(built, ['ghs_t']);
+    assert.equal(h.calls.filter((c) => c === 'githubToken').length, 1);
   });
 });
 
@@ -8047,8 +8085,8 @@ describe('run — every served repo', () => {
   // falls back to a default repo.
   test('a fire naming no repo is refused, and starts nothing', async () => {
     const h = twoRepos();
-    await assert.rejects(runNamed({ kind: 'schedule', issue: 9 }, h.deps as never), /names its repo/);
-    await assert.rejects(runNamed({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never), /names its repo/);
+    await assert.rejects(runNamed({ kind: 'schedule', issue: 9 }, turnDeps(h.deps) as never), /names its repo/);
+    await assert.rejects(runNamed({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, turnDeps(h.deps) as never), /names its repo/);
     assert.deepEqual(h.launches, []);
     assert.deepEqual(h.messages, []);
   });

@@ -19,7 +19,7 @@ const harness = (over: Record<string, unknown> = {}) => {
   const args = {
     env: { DISPATCH_EVENT: '{"kind":"probe"}' },
     run: async (_event: unknown, _deps: unknown) => ({ kind: 'probe', ok: true, detail: 'pty-ok' }),
-    deps: () => ({ real: true }),
+    deps: () => ({ real: true, github: {} }),
     log: (event: string, context: Record<string, unknown> = {}) => {
       logged.push({ event, ...context });
     },
@@ -202,9 +202,9 @@ describe('main', () => {
       },
     });
     await main(args as never);
-    const [, given] = seen as [unknown, { threw: unknown }];
-    assert.equal(typeof given.threw, 'function', 'the turn hands a thrown error to the deadline');
-    assert.deepEqual(seen, [{ kind: 'probe' }, { real: true, claims: new Set(), unrecorded: new Set(), threw: given.threw }], 'the real dependencies, with the claims, pending records and thrown error the deadline reads');
+    const [, given] = seen as [unknown, { task: { threw: unknown } }];
+    assert.equal(typeof given.task.threw, 'function', 'the turn hands a thrown error to the deadline');
+    assert.deepEqual(seen, [{ kind: 'probe' }, { real: true, github: {}, task: { claims: new Set(), unrecorded: new Set(), threw: given.task.threw } }], 'the real dependencies, with the claims, pending records and thrown error the deadline reads');
     assert.deepEqual(logged, [{ event: 'dispatch-result', kind: 'probe', ok: true, detail: 'pty-ok' }]);
     assert.deepEqual(exits, [0]);
   });
@@ -285,8 +285,8 @@ describe('main', () => {
   // cuts the record off, so the entrypoint's catch logs it as the deadline does.
   test('a turn that threw logs each session record still pending, naming the session', async () => {
     const { args, logged, exits } = harness({
-      run: async (_event: unknown, deps: { unrecorded: Set<{ repo: string; sessionName: string; sessionUrl: string }> }) => {
-        deps.unrecorded.add({ repo: 'acme/factory', sessionName: 'Issue 7', sessionUrl: 'https://claude.ai/code/session_01ABC' });
+      run: async (_event: unknown, deps: { task: { unrecorded: Set<{ repo: string; sessionName: string; sessionUrl: string }> } }) => {
+        deps.task.unrecorded.add({ repo: 'acme/factory', sessionName: 'Issue 7', sessionUrl: 'https://claude.ai/code/session_01ABC' });
         throw new Error('the heartbeat write threw');
       },
     });
@@ -338,8 +338,8 @@ describe('main', () => {
   // ticket under development with no marker naming its session, are logged here.
   test('the deadline logs each claim the turn still held open, naming the ticket', async () => {
     const { args, logged, exits, timers } = harness({
-      run: async (_event: unknown, deps: { claims: Set<string> }) => {
-        deps.claims.add('t-d-d/askme-mcp#717');
+      run: async (_event: unknown, deps: { task: { claims: Set<string> } }) => {
+        deps.task.claims.add('t-d-d/askme-mcp#717');
         return new Promise(() => {});
       },
     });
@@ -355,8 +355,8 @@ describe('main', () => {
   // the deadline ends the turn never lands, so the deadline logs it.
   test('the deadline logs each session record still pending, naming the session', async () => {
     const { args, logged, exits, timers } = harness({
-      run: async (_event: unknown, deps: { unrecorded: Set<{ repo: string; sessionName: string; sessionUrl: string }> }) => {
-        deps.unrecorded.add({ repo: 'acme/factory', sessionName: 'Issue 7', sessionUrl: 'https://claude.ai/code/session_01ABC' });
+      run: async (_event: unknown, deps: { task: { unrecorded: Set<{ repo: string; sessionName: string; sessionUrl: string }> } }) => {
+        deps.task.unrecorded.add({ repo: 'acme/factory', sessionName: 'Issue 7', sessionUrl: 'https://claude.ai/code/session_01ABC' });
         return new Promise(() => {});
       },
     });
@@ -376,8 +376,8 @@ describe('main', () => {
   // what was thrown, with its stack, or the cause is lost.
   test('the deadline logs the error a turn threw while a record write held it', async () => {
     const { args, logged, exits, timers } = harness({
-      run: async (_event: unknown, deps: { threw: (error: unknown) => void }) => {
-        deps.threw(new Error('the heartbeat write threw'));
+      run: async (_event: unknown, deps: { task: { threw: (error: unknown) => void } }) => {
+        deps.task.threw(new Error('the heartbeat write threw'));
         return new Promise(() => {});
       },
     });
@@ -414,11 +414,11 @@ describe('main: the session records a turn leaves at its end', () => {
   for (const row of rows) {
     test(`at the ${row.end}, only the record still pending is logged: none that landed or failed`, async () => {
       const { args, logged, exits, timers } = harness({
-        run: async (_event: unknown, deps: { unrecorded: Set<Pending> }) => {
-          for (const p of [LANDED, FAILED, PENDING]) deps.unrecorded.add(p);
+        run: async (_event: unknown, deps: { task: { unrecorded: Set<Pending> } }) => {
+          for (const p of [LANDED, FAILED, PENDING]) deps.task.unrecorded.add(p);
           // The turn removes a record once it lands or fails.
-          deps.unrecorded.delete(LANDED);
-          deps.unrecorded.delete(FAILED);
+          deps.task.unrecorded.delete(LANDED);
+          deps.task.unrecorded.delete(FAILED);
           if (row.end === 'throw') throw new Error('the heartbeat write threw');
           return new Promise(() => {});
         },
@@ -441,9 +441,9 @@ describe('main: the session records a turn leaves at its end', () => {
 
     test(`at the ${row.end}, a turn with no record pending logs no session`, async () => {
       const { args, logged, exits, timers } = harness({
-        run: async (_event: unknown, deps: { unrecorded: Set<Pending> }) => {
-          deps.unrecorded.add(LANDED);
-          deps.unrecorded.delete(LANDED);
+        run: async (_event: unknown, deps: { task: { unrecorded: Set<Pending> } }) => {
+          deps.task.unrecorded.add(LANDED);
+          deps.task.unrecorded.delete(LANDED);
           if (row.end === 'throw') throw new Error('the heartbeat write threw');
           return new Promise(() => {});
         },
@@ -487,20 +487,20 @@ describe('main: the lane', () => {
   };
 
   test('runs each fire it takes as its own turn, with its own claims, and names the message on its result line', async () => {
-    const seen: Array<{ event: unknown; deps: { claims: Set<string> } }> = [];
+    const seen: Array<{ event: unknown; deps: { task: { claims: Set<string> } } }> = [];
     const { lane } = laneOf([{ kind: 'schedule' }, { kind: 'review', repo: 'acme/factory', pr: 12 }]);
     const { args, logged, exits, timers, cancelled } = harness({
       env: {},
       lane,
-      run: async (event: unknown, deps: { claims: Set<string> }) => {
-        deps.claims.add(`acme/factory#${seen.length + 1}`);
+      run: async (event: unknown, deps: { task: { claims: Set<string> } }) => {
+        deps.task.claims.add(`acme/factory#${seen.length + 1}`);
         seen.push({ event, deps });
         return dispatched();
       },
     });
     await main(args as never);
     assert.deepEqual(seen.map((s) => s.event), [{ kind: 'schedule' }, { kind: 'review', repo: 'acme/factory', pr: 12 }]);
-    assert.notEqual(seen[0]!.deps.claims, seen[1]!.deps.claims, 'a claim one turn held is not the next turn\'s');
+    assert.notEqual(seen[0]!.deps.task.claims, seen[1]!.deps.task.claims, 'a claim one turn held is not the next turn\'s');
     const results = logged.filter((l) => l.event === 'dispatch-result');
     assert.deepEqual(results.map((r) => [r.messageId, r.exitCode]), [['m1', 0], ['m2', 0]]);
     assert.deepEqual(timers.map((t) => t.ms), [DEADLINE_MS, DEADLINE_MS], 'the deadline bounds each turn, not the task');
@@ -518,7 +518,7 @@ describe('main: the lane', () => {
       deps: () => {
         built += 1;
         const turn = built;
-        return { fileReads: () => ({ notModified: turn === 1 ? 0 : 4, read: turn === 1 ? 4 : 0 }) };
+        return { github: { fileReads: () => ({ notModified: turn === 1 ? 0 : 4, read: turn === 1 ? 4 : 0 }) } };
       },
       run: async () => dispatched(),
     });

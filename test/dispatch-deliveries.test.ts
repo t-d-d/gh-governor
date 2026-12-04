@@ -12,6 +12,7 @@
  */
 
 import { test, describe } from 'node:test';
+import { LAUNCH_TIMEOUT_MS } from '../dispatch/clock.mjs';
 import assert from 'node:assert/strict';
 import { DELIVER_LAUNCHES, DISPATCHER_LABEL, QUOTE_NOTE, TAKEOVER_HOLD_MS, GITHUB_SOURCE, deliveries, fromDispatcher, hookLabel, hookSource, standingLine } from '../dispatch/deliveries.mjs';
 import { markOwnerUnknown, sessionNamedIn, subscribersFor } from '../dispatch/webhook/subscribe.mjs';
@@ -128,7 +129,7 @@ const fakes = (over: {
       counted.push(m);
       return over.count ? over.count(m) : { raised: true };
     },
-    ...(over.launchTimeoutMs === undefined ? {} : { launchTimeoutMs: over.launchTimeoutMs }),
+    launchTimeoutMs: over.launchTimeoutMs ?? LAUNCH_TIMEOUT_MS,
   });
   // Every send names its source; these tests relay GitHub activity unless one says otherwise.
   const deliver = (to: { session: string } | { pr: number; poster?: string }, text: string, options: Record<string, unknown> = {}) =>
@@ -626,9 +627,9 @@ describe('deliver — with a fallback', () => {
     const f = fakes({ now: () => clock, launchTimeoutMs: 100, send: async (m) => { clock += 80; return archived(m); } });
     await f.deliver({ session: 'session_01OLD' }, 'hi', { fallback: onPr, takeover: true });
     assert.deepEqual(f.untils, [NOW + DELIVER_LAUNCHES * 100, NOW + DELIVER_LAUNCHES * 100]);
-    const unbounded = fakes({ send: archived });
-    await unbounded.deliver({ session: 'session_01OLD' }, 'hi', { fallback: onPr });
-    assert.deepEqual(unbounded.untils, [Infinity, Infinity], 'no launch budget: no end');
+    const real = fakes({ send: archived });
+    await real.deliver({ session: 'session_01OLD' }, 'hi', { fallback: onPr });
+    assert.deepEqual(real.untils, [NOW + DELIVER_LAUNCHES * LAUNCH_TIMEOUT_MS, NOW + DELIVER_LAUNCHES * LAUNCH_TIMEOUT_MS], 'the real launch budget sets the end');
   });
 });
 

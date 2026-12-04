@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { CONFIG_PATH, readConfig, resolveFiles, turnsOn } from '../dispatch/repo-config.mjs';
 import { bodyDigest } from '../dispatch/pr-body.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
-import { run as runTurn } from '../dispatch/turn.mjs';
+import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
+import { turnDeps } from './helpers/turn-deps.ts';
 import { cliResult } from '../dispatch/cli-answer.mjs';
 import {
   DEFAULT_ISSUE_PROMPT, LINKED_BODY_LIMIT, LINKED_LIMIT, OPEN_LISTED, ISSUE_ANSWER_SCHEMA, ISSUE_FRAME,
@@ -1213,6 +1214,9 @@ describe('run: an issueReview fire through the turn', () => {
       installations: async () => [{ account: 'acme', repos: [REPO] }],
       configFile: async (_r: string, _t: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? config : '# A checklist.'),
       cap: 2,
+      messageCeiling: MESSAGE_CEILING,
+      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+      messageTimeoutMs: MESSAGE_TIMEOUT_MS,
       now: () => Date.parse('2026-11-04T12:00:00Z'),
       log: () => {},
       secret: { get: async () => LOGIN, put: async () => {} },
@@ -1241,7 +1245,7 @@ describe('run: an issueReview fire through the turn', () => {
       archive: async () => ({ ok: true }),
       state: {},
     };
-    const result = await runTurn({ kind: 'issueReview', issue: 501, repo: REPO }, deps as never);
+    const result = await runTurn({ kind: 'issueReview', issue: 501, repo: REPO }, turnDeps(deps) as never);
     return { result: result as unknown as { kind: string, refusal?: string, reviews?: Array<{ outcome: string }> }, comments, runs, added };
   };
 

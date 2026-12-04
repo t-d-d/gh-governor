@@ -93,7 +93,7 @@ describe('dispatch/turn.mjs holds no AWS or HTTP adapter', () => {
  * ("error: unknown option '- add a test'"). A fake `claude` on PATH
  * answers with what it was handed.
  */
-describe('realDeps().message', () => {
+describe('realDeps().cli.message', () => {
   test('sends the text on stdin, with --cloud <session> and the JSON answer asked for', async () => {
     await withFakeClaude([
       "let stdin = '';",
@@ -101,7 +101,7 @@ describe('realDeps().message', () => {
       "process.stdin.on('data', (chunk) => { stdin += chunk; });",
       "process.stdin.on('end', () => { process.stdout.write(`${JSON.stringify({ ok: true, argv: process.argv.slice(2), stdin })}\\n`); });",
     ], async () => {
-      const { status, output } = await realDeps().message({ session: 'session_01ABC', text: '- add a test\n- run it\n' });
+      const { status, output } = await realDeps().cli.message({ session: 'session_01ABC', text: '- add a test\n- run it\n' });
       assert.equal(status, 0, output);
       const answer = JSON.parse(output.trim().split('\n').pop() ?? '');
       assert.deepEqual(answer.argv, ['-p', '--cloud', 'session_01ABC', '--output-format', 'json']);
@@ -130,7 +130,7 @@ describe('fitness: pr-review.md, the review runner replaces Claude Code\'s syste
       "process.stdin.on('end', () => { process.stdout.write(`${JSON.stringify({ argv, system, stdin })}\\n`); });",
     ], async () => {
       const schema = { type: 'object' };
-      const { status, output } = await realDeps().review({ system: 'You review pull requests.\n', prompt: 'PR #7', schema });
+      const { status, output } = await realDeps().cli.review({ system: 'You review pull requests.\n', prompt: 'PR #7', schema });
       assert.equal(status, 0, output);
       const answer = JSON.parse(output.trim().split('\n').pop() ?? '');
       assert.ok(!answer.argv.includes('--append-system-prompt-file'), `appended to Claude Code's prompt: ${answer.argv.join(' ')}`);
@@ -165,10 +165,10 @@ describe('realDeps: the model and effort a launch or a review names reach the CL
   test('a review\'s run passes its model, and --effort only where it names one', async () => {
     await withFakeClaude(ARGV, async () => {
       const request = { system: 'You review.\n', prompt: 'PR #7', schema: { type: 'object' } };
-      const named = argvOf((await realDeps().review({ ...request, model: 'claude-haiku-5-5', effort: 'low' })).output);
+      const named = argvOf((await realDeps().cli.review({ ...request, model: 'claude-haiku-5-5', effort: 'low' })).output);
       assert.equal(named[named.indexOf('--model') + 1], 'claude-haiku-5-5');
       assert.equal(named[named.indexOf('--effort') + 1], 'low');
-      const bare = argvOf((await realDeps().review({ ...request, model: 'claude-haiku-5-5' })).output);
+      const bare = argvOf((await realDeps().cli.review({ ...request, model: 'claude-haiku-5-5' })).output);
       assert.equal(bare[bare.indexOf('--model') + 1], 'claude-haiku-5-5');
       assert.ok(!bare.includes('--effort'), bare.join(' '));
       assert.equal(bare[bare.indexOf('--tools') + 1], '', 'still no tools');
@@ -184,12 +184,12 @@ describe('realDeps: the model and effort a launch or a review names reach the CL
     try {
       await withFakeClaude(ARGV, async () => {
         const launch = { prompt: 'Do the thing.', sessionName: '#7 t', repo: 'acme/factory', environment: 'env_01FACTORY' };
-        const named = await realDeps().launch({ ...launch, model: 'claude-sonnet-5-5', effort: 'xhigh' });
+        const named = await realDeps().cli.launch({ ...launch, model: 'claude-sonnet-5-5', effort: 'xhigh' });
         assert.equal(named.status, 0, named.output);
         const argv = argvOf(named.output);
         assert.equal(argv[argv.indexOf('--model') + 1], 'claude-sonnet-5-5');
         assert.equal(argv[argv.indexOf('--effort') + 1], 'xhigh');
-        const bare = await realDeps().launch({ ...launch, model: 'claude-sonnet-5-5' });
+        const bare = await realDeps().cli.launch({ ...launch, model: 'claude-sonnet-5-5' });
         assert.equal(bare.status, 0, bare.output);
         assert.ok(!argvOf(bare.output).includes('--effort'), argvOf(bare.output).join(' '));
       });
@@ -203,7 +203,7 @@ describe('realDeps: the model and effort a launch or a review names reach the CL
 
 // A login refresh prepares the workspace before the turn knows to
 // name its repo; the turn's own prepare still makes the fire's repo its origin.
-describe('realDeps().workspace.prepare', () => {
+describe('realDeps().cli.workspace.prepare', () => {
   test('the fire\'s repo is the origin, even after a prepare naming none', () => {
     const dir = mkdtempSync(join(tmpdir(), 'governor-test-'));
     const saved = { HOME: process.env.HOME, DISPATCH_WORKDIR: process.env.DISPATCH_WORKDIR };
@@ -211,7 +211,7 @@ describe('realDeps().workspace.prepare', () => {
     process.env.DISPATCH_WORKDIR = join(dir, 'repo');
     const origin = () => spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: join(dir, 'repo'), encoding: 'utf8' }).stdout.trim();
     try {
-      const { workspace } = realDeps();
+      const { workspace } = realDeps().cli;
       workspace.prepare();
       assert.equal(origin(), '', 'the bare schedule fire\'s workspace has no origin');
       workspace.prepare('acme/widget');
@@ -246,9 +246,9 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
     const saved = process.env.DISPATCH_FIRES_QUEUE_URL;
     delete process.env.DISPATCH_FIRES_QUEUE_URL;
     try {
-      assert.equal(realDeps().fires, undefined);
+      assert.equal(realDeps().lane.fires, undefined);
       process.env.DISPATCH_FIRES_QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/1/governor-fires.fifo';
-      assert.ok(realDeps().fires);
+      assert.ok(realDeps().lane.fires);
     } finally {
       if (saved === undefined) delete process.env.DISPATCH_FIRES_QUEUE_URL; else process.env.DISPATCH_FIRES_QUEUE_URL = saved;
     }
@@ -262,7 +262,7 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
       return new Response('{"ok":true}', { status: 200 });
     }) as typeof fetch;
     try {
-      assert.deepEqual(await realDeps().archive({ session: 'session_01DONE', token: 'sk-ant-oat01-a' }), { status: 200, body: '{"ok":true}' });
+      assert.deepEqual(await realDeps().anthropic.archive({ session: 'session_01DONE', token: 'sk-ant-oat01-a' }), { status: 200, body: '{"ok":true}' });
     } finally {
       globalThis.fetch = saved;
     }
@@ -275,7 +275,7 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
   });
 
   test('refuses an id that is not a session id rather than building a URL from it', async () => {
-    await assert.rejects(realDeps().archive({ session: '../x', token: 't' }), /not a session id/);
+    await assert.rejects(realDeps().anthropic.archive({ session: '../x', token: 't' }), /not a session id/);
   });
 
   test('a session\'s events are read under the bearer token, and a refusal names its status, never its body', async () => {
@@ -287,11 +287,11 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
       return url.includes('cse_01DOWN') ? new Response('{"result":"Signing off."}', { status: 500 }) : new Response('{"data":[]}', { status: 200 });
     }) as typeof fetch;
     try {
-      assert.deepEqual(await realDeps().sessions.events('cse_01UP', 'sk-ant-oat01-a'), { data: [] });
-      await realDeps().sessions.events('cse_01UP', 'sk-ant-oat01-a', 'a1b2-c3/d');
-      await assert.rejects(realDeps().sessions.events('cse_01DOWN', 'sk-ant-oat01-a'), (error: Error) => /: 500$/.test(error.message) && !/Signing off/.test(error.message));
-      await assert.rejects(realDeps().sessions.events('cse_01BAD', 'sk-ant-oat01-a'), (error: Error) => !/Signing off/.test(error.message));
-      await assert.rejects(realDeps().sessions.events('../x', 't'), /not a session id/);
+      assert.deepEqual(await realDeps().anthropic.sessions.events('cse_01UP', 'sk-ant-oat01-a'), { data: [] });
+      await realDeps().anthropic.sessions.events('cse_01UP', 'sk-ant-oat01-a', 'a1b2-c3/d');
+      await assert.rejects(realDeps().anthropic.sessions.events('cse_01DOWN', 'sk-ant-oat01-a'), (error: Error) => /: 500$/.test(error.message) && !/Signing off/.test(error.message));
+      await assert.rejects(realDeps().anthropic.sessions.events('cse_01BAD', 'sk-ant-oat01-a'), (error: Error) => !/Signing off/.test(error.message));
+      await assert.rejects(realDeps().anthropic.sessions.events('../x', 't'), /not a session id/);
     } finally {
       globalThis.fetch = saved;
     }
@@ -309,7 +309,7 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
       return url.endsWith('cse_01GONE') ? new Response('{"error":"not found"}', { status: 404 }) : url.endsWith('cse_01DOWN') ? new Response('upstream', { status: 503 }) : new Response('{"data":[]}', { status: 200 });
     }) as typeof fetch;
     try {
-      const { sessions } = realDeps();
+      const { sessions } = realDeps().anthropic;
       assert.deepEqual(await sessions.list('sk-ant-oat01-a'), { data: [] });
       assert.deepEqual(await sessions.list('sk-ant-oat01-a', 'cse_01LAST'), { data: [] }, 'the next page, after the last row of this one');
       assert.deepEqual(await sessions.get('cse_01LOCAL', 'sk-ant-oat01-a'), { data: [] });

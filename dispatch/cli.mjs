@@ -200,7 +200,7 @@ const oneTurn = async (eventOf, tag, { run: turn, deps, log, exit, schedule, can
   let built = null;
   try {
     built = deps();
-    const result = await turn(eventOf(), { ...built, claims, unrecorded, threw: (error) => { thrown = { error }; } });
+    const result = await turn(eventOf(), { ...built, task: { claims, unrecorded, threw: (error) => { thrown = { error }; } } });
     const code = exitCodeFor(result);
     // A message into an archived session exits 1 for its caller, but the
     // dispatcher did not fail: the send counts as taken for the alarm, so
@@ -219,7 +219,7 @@ const oneTurn = async (eventOf, tag, { run: turn, deps, log, exit, schedule, can
   } finally {
     cancel(deadline);
     // What the task's held files saved: a 304 costs a round trip and no call.
-    const reads = built?.fileReads?.();
+    const reads = built?.github.fileReads?.();
     if (reads !== undefined) log('dispatch-file-reads', reads);
   }
 };

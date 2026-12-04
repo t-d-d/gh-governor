@@ -119,7 +119,7 @@ export const sqsFires = (client, url) => ({
  *
  * @param {Pick<SQSClient, 'send'>} client
  * @param {string} url
- * @returns {NonNullable<Deps['enqueue']>}
+ * @returns {NonNullable<import('./turn.mjs').LaneDeps['enqueue']>}
  */
 export const sqsEnqueue = (client, url) => async (message, dedupId) => {
   const sent = await client.send(new SendMessageCommand({ QueueUrl: url, MessageBody: JSON.stringify(message), MessageGroupId: LANE, MessageDeduplicationId: dedupId }));
@@ -378,236 +378,269 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
   /** @param {number} ms @returns {Promise<void>} */
   const sleep = (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); });
 
+  /** The App's id, as its secret holds it. */
+  const appId = async () => {
+    const id = Number((await app()).appId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
+    return id;
+  };
+
+  /**
+   * One repo's GitHub for the turn: its token, minted once, and the
+   * reader and file reads under it.
+   *
+   * @param {string} repo
+   * @returns {import('./turn.mjs').RepoGithub}
+   */
+  const repoGithub = (repo) => {
+    /** @type {Promise<string> | null} */
+    let token = null;
+    const tokenOf = () => (token ??= github.githubToken(repo));
+    return {
+      token: tokenOf,
+      reader: async () => github.reader(await tokenOf(), await appId(), repo),
+      configFile: async (path) => github.configFile(repo, await tokenOf(), path),
+    };
+  };
+
   return {
-    owners,
-    installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
-    configFile: github.configFile,
-    fileReads: github.fileReads,
-    environments: (token, organization) => environmentList({ fetch, sleep, log }, token, organization),
-    cap: dispatchCap(env.DISPATCH_CAP),
-    messageCeiling: messageCeiling(env.MESSAGE_CEILING),
-    now: () => Date.now(),
-    log,
-    secret: {
-      get: () => parameters.get(String(env.CLAUDE_LOGIN_PARAMETER)),
-      put: (text) => parameters.putLogin(String(env.CLAUDE_LOGIN_PARAMETER), text),
+    github: {
+      owners,
+      installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
+      repo: repoGithub,
+      fileReads: github.fileReads,
     },
-    githubToken: github.githubToken,
-    appId: async () => {
-      const id = Number((await app()).appId);
-      if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
-      return id;
-    },
-    reader: github.reader,
-    workspace: {
-      // The turn's own directory, where a message and a review run, a
-      // checkout-less repo of the fire's; the bare schedule
-      // fire's has no origin, and each launch runs in its own repo's
-      // (`workspaceFor`). A login refresh prepares it first, naming no
-      // repo, so the origin is added whenever one is named and none is set.
-      prepare: (served) => {
-        mkdirSync(join(home, '.claude'), { recursive: true });
-        if (!existsSync(join(cwd, '.git'))) {
-          mkdirSync(cwd, { recursive: true });
-          spawnSync('git', ['init', '-q', '-b', 'main'], { cwd, stdio: 'ignore' });
-        }
-        if (served !== undefined) spawnSync('git', ['remote', 'add', 'origin', `https://github.com/${served}.git`], { cwd, stdio: 'ignore' });
-        trust(cwd);
+    anthropic: {
+      sessions: {
+        list: (token, after) => sessionsCall(`${ARCHIVE_API}?limit=100${after === undefined ? '' : `&after_id=${encodeURIComponent(after)}`}`, token),
+        get: (id, token) => {
+          if (!/^(?:cse|session)_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
+          return sessionsCall(`${ARCHIVE_API}/${id}`, token);
+        },
+        // The newest hundred events, or the hundred older than the page whose
+        // `next_cursor` is `cursor`, as the CLI pages them: the endpoint
+        // ignores `before_id`. A refusal names its status alone: the
+        // body may quote the session, and the sweep logs what this throws.
+        events: async (id, token, cursor) => {
+          if (!/^cse_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
+          const page = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+          const response = await fetch(`${ARCHIVE_API}/${id}/events?limit=100&sort_order=desc${page}`, {
+            headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01' },
+            signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
+          });
+          const text = await response.text();
+          if (!response.ok) throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}`);
+          try {
+            return JSON.parse(text);
+          } catch {
+            // JSON.parse's own message quotes the body.
+            throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}, not JSON`);
+          }
+        },
       },
-      writeLogin: (text) => {
-        writeFileSync(credentials, text, { mode: 0o600 });
-        chmodSync(credentials, 0o600);
-      },
-      readLogin: () => (existsSync(credentials) ? readFileSync(credentials, 'utf8') : null),
-      useAccount: (stored) => {
-        account = stored;
-      },
-    },
-    launch: async ({ prompt, sessionName, model, effort, repo: launched, environment, branch }) => {
-      const dir = mkdtempSync(join(tmpdir(), 'governor-'));
-      try {
-        const promptFile = join(dir, 'prompt.txt');
-        writeFileSync(promptFile, `${prompt}\n`);
-        const result = await collect(spawn('python3', [launcherPath(), promptFile], {
-          cwd: workspaceFor(launched, environment),
-          // Always set, empty for none, so the launch never takes an effort the task's own environment carries.
-          env: cliEnv({ ...env, CLAUDE_MODEL: model, DISPATCH_EFFORT: effort ?? '', CLAUDE_SESSION_NAME: sessionName, CLAUDE_ON_BRANCH: branch ?? '' }, home, account),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }));
-        log('dispatch-launcher-output', { sessionName, status: result.status, tail: outputTail(result.output) });
-        return result;
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    routines: routinesApi,
-    uuid: () => randomUUID(),
-    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-    // No pseudo-terminal: with --print the CLI sends the text to the session
-    // and prints one JSON line, {ok, session_id, url} or {ok: false, error}.
-    // The text goes on stdin, which the CLI reads as the prompt: as an
-    // argument, one beginning with `-` (a markdown list) is an unknown option.
-    // A send that runs out of time aborts `signal`, which stops the child.
-    message: async ({ session, text }, limits) => {
-      const child = spawn('claude', ['-p', '--cloud', session, '--output-format', 'json'], {
-        cwd,
-        env: cliEnv(env, home, account),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        ...(limits?.signal === undefined ? {} : { signal: limits.signal }),
-      });
-      // A CLI that refuses before reading stdin closes the pipe on us; the
-      // answer is what it printed and its status, not the write that failed.
-      child.stdin.on('error', () => {});
-      child.stdin.end(text);
-      const result = await collect(child);
-      log('dispatch-message-output', { session, status: result.status, tail: outputTail(result.output) });
-      return result;
-    },
-    // The smallest call that reaches the API, so the CLI refreshes an
-    // expired login first: no tools, the smallest model, one word.
-    refreshLogin: async () => {
-      const child = spawn('claude', ['-p', '--output-format', 'json', '--model', 'haiku', '--tools', ''], {
-        cwd,
-        env: cliEnv(env, home, account),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end('Reply with OK.');
-      return collect(child);
-    },
-    // The checklist's run: the repo's checklist as the system prompt, the PR
-    // on stdin, no tools (the PR's text is someone else's, and the answer is
-    // a judgement over it), the answer held to the schema. The only process
-    // a review starts: it runs none of the served repo's code.
-    // Every review's frame and checklist go in place of Claude Code's own
-    // system prompt, which is written for a coding agent with tools.
-    // The model and effort are the repo's config file's for the review
-    // (`runOf`, dispatch/repo-config.mjs): with no effort the flag is left
-    // off, and the run takes its model's own default.
-    review: async ({ system, prompt, schema, model = BUILT_IN_RUN.model, effort }) => {
-      const dir = mkdtempSync(join(tmpdir(), 'governor-review-'));
-      try {
-        const systemFile = join(dir, 'system.md');
-        writeFileSync(systemFile, system);
-        const child = spawn('claude', [
-          '-p', '--output-format', 'json', '--model', model, ...(effort === undefined ? [] : ['--effort', effort]),
-          '--system-prompt-file', systemFile, '--json-schema', JSON.stringify(schema), '--tools', '',
-        ], { cwd, env: cliEnv(env, home, account), stdio: ['pipe', 'pipe', 'pipe'] });
-        child.stdin.on('error', () => {});
-        child.stdin.end(prompt);
-        const result = await collect(child);
-        log('dispatch-review-output', { status: result.status, tail: outputTail(result.output) });
-        return result;
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    // The run's transcript, to the drop box the stack names, under governor's
-    // own writer, named for the review so a reader tells it from a session's:
-    // the PR review's by its PR, an issue review's by the key it gives.
-    transcript: async (run) => {
-      const { sessionId } = run;
-      const url = env.SESSION_LOG_URL;
-      if (!url || !env.SESSION_LOG_PARAMETER) return { skipped: 'no drop box configured' };
-      const secret = (await parameters.getOptional(env.SESSION_LOG_PARAMETER)).trim();
-      if (!/^[0-9a-f]{32,}$/.test(secret)) return { skipped: 'the writer secret is not set' };
-      const projects = join(home, '.claude', 'projects');
-      const file = existsSync(projects)
-        ? readdirSync(projects).map((d) => join(projects, d, `${sessionId}.jsonl`)).find((f) => existsSync(f))
-        : undefined;
-      if (file === undefined) return { skipped: `no transcript for ${sessionId}` };
-      const name = 'key' in run ? run.key : `pr-review-${run.pr}-${sessionId}`;
-      const key = `${new Date().toISOString().slice(0, 10)}/${name}.jsonl.gz`;
-      const response = await fetch(`${url.replace(/\/+$/, '')}/${key}`, {
-        method: 'PUT',
-        headers: { referer: secret, 'content-type': 'application/gzip', ...('pr' in run ? { 'x-amz-meta-pr': String(run.pr) } : {}) },
-        body: gzipSync(redactTranscript(readFileSync(file, 'utf8'), secret)),
-      });
-      if (!response.ok) throw new Error(`PUT ${key} failed: ${response.status} ${response.statusText}`);
-      return { key };
-    },
-    sleep,
-    fires: env.DISPATCH_FIRES_QUEUE_URL ? sqsFires(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
-    enqueue: env.DISPATCH_FIRES_QUEUE_URL ? sqsEnqueue(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
-    // No table named: every read and write fails, so a workflow turn refuses, and a conflicts turn tells nobody, no periodic starts, no repo is swept, and every PR review fails, rather than guess.
-    state: env.DISPATCH_STATE_TABLE
-      ? dynamoState(new DynamoDBClient({}), env.DISPATCH_STATE_TABLE)
-      : {
-        cursor: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        advance: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        delivered: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        verdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordVerdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        periodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordPeriodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        mergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordMergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        sweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordSweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        failedLaunches: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordFailedLaunch: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        hookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordHookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        record: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordConflict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordHeld: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordTold: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        startedSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        countMessage: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-      },
-    // No table named: every write fails and is logged at error, and the
-    // turn goes on, its own checks on a hook fire unchanged.
-    hookTable: env.DISPATCH_HOOK_TABLE
-      ? hookTable(new DynamoDBClient({}), env.DISPATCH_HOOK_TABLE)
-      : { publish: async () => { throw new Error('DISPATCH_HOOK_TABLE is unset'); } },
-    sessions: {
-      list: (token, after) => sessionsCall(`${ARCHIVE_API}?limit=100${after === undefined ? '' : `&after_id=${encodeURIComponent(after)}`}`, token),
-      get: (id, token) => {
-        if (!/^(?:cse|session)_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
-        return sessionsCall(`${ARCHIVE_API}/${id}`, token);
-      },
-      // The newest hundred events, or the hundred older than the page whose
-      // `next_cursor` is `cursor`, as the CLI pages them: the endpoint
-      // ignores `before_id`. A refusal names its status alone: the
-      // body may quote the session, and the sweep logs what this throws.
-      events: async (id, token, cursor) => {
-        if (!/^cse_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
-        const page = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-        const response = await fetch(`${ARCHIVE_API}/${id}/events?limit=100&sort_order=desc${page}`, {
-          headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01' },
+      archive: async ({ session, token }) => {
+        const id = /^session_([A-Za-z0-9]+)$/.exec(session)?.[1];
+        if (id === undefined) throw new Error(`not a session id: ${session}`);
+        const response = await fetch(`${ARCHIVE_API}/cse_${id}/archive`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' },
+          body: '{}',
           signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
         });
-        const text = await response.text();
-        if (!response.ok) throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}`);
+        return { status: response.status, body: await response.text() };
+      },
+      routines: routinesApi,
+      environments: (token, organization) => environmentList({ fetch, sleep, log }, token, organization),
+      uuid: () => randomUUID(),
+    },
+    cli: {
+      workspace: {
+        // The turn's own directory, where a message and a review run, a
+        // checkout-less repo of the fire's; the bare schedule
+        // fire's has no origin, and each launch runs in its own repo's
+        // (`workspaceFor`). A login refresh prepares it first, naming no
+        // repo, so the origin is added whenever one is named and none is set.
+        prepare: (served) => {
+          mkdirSync(join(home, '.claude'), { recursive: true });
+          if (!existsSync(join(cwd, '.git'))) {
+            mkdirSync(cwd, { recursive: true });
+            spawnSync('git', ['init', '-q', '-b', 'main'], { cwd, stdio: 'ignore' });
+          }
+          if (served !== undefined) spawnSync('git', ['remote', 'add', 'origin', `https://github.com/${served}.git`], { cwd, stdio: 'ignore' });
+          trust(cwd);
+        },
+        writeLogin: (text) => {
+          writeFileSync(credentials, text, { mode: 0o600 });
+          chmodSync(credentials, 0o600);
+        },
+        readLogin: () => (existsSync(credentials) ? readFileSync(credentials, 'utf8') : null),
+        useAccount: (stored) => {
+          account = stored;
+        },
+      },
+      secret: {
+        get: () => parameters.get(String(env.CLAUDE_LOGIN_PARAMETER)),
+        put: (text) => parameters.putLogin(String(env.CLAUDE_LOGIN_PARAMETER), text),
+      },
+      launch: async ({ prompt, sessionName, model, effort, repo: launched, environment, branch }) => {
+        const dir = mkdtempSync(join(tmpdir(), 'governor-'));
         try {
-          return JSON.parse(text);
-        } catch {
-          // JSON.parse's own message quotes the body.
-          throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}, not JSON`);
+          const promptFile = join(dir, 'prompt.txt');
+          writeFileSync(promptFile, `${prompt}\n`);
+          const result = await collect(spawn('python3', [launcherPath(), promptFile], {
+            cwd: workspaceFor(launched, environment),
+            // Always set, empty for none, so the launch never takes an effort the task's own environment carries.
+            env: cliEnv({ ...env, CLAUDE_MODEL: model, DISPATCH_EFFORT: effort ?? '', CLAUDE_SESSION_NAME: sessionName, CLAUDE_ON_BRANCH: branch ?? '' }, home, account),
+            stdio: ['ignore', 'pipe', 'pipe'],
+          }));
+          log('dispatch-launcher-output', { sessionName, status: result.status, tail: outputTail(result.output) });
+          return result;
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
         }
       },
+      // No pseudo-terminal: with --print the CLI sends the text to the session
+      // and prints one JSON line, {ok, session_id, url} or {ok: false, error}.
+      // The text goes on stdin, which the CLI reads as the prompt: as an
+      // argument, one beginning with `-` (a markdown list) is an unknown option.
+      // A send that runs out of time aborts `signal`, which stops the child.
+      message: async ({ session, text }, limits) => {
+        const child = spawn('claude', ['-p', '--cloud', session, '--output-format', 'json'], {
+          cwd,
+          env: cliEnv(env, home, account),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          ...(limits?.signal === undefined ? {} : { signal: limits.signal }),
+        });
+        // A CLI that refuses before reading stdin closes the pipe on us; the
+        // answer is what it printed and its status, not the write that failed.
+        child.stdin.on('error', () => {});
+        child.stdin.end(text);
+        const result = await collect(child);
+        log('dispatch-message-output', { session, status: result.status, tail: outputTail(result.output) });
+        return result;
+      },
+      // The checklist's run: the repo's checklist as the system prompt, the PR
+      // on stdin, no tools (the PR's text is someone else's, and the answer is
+      // a judgement over it), the answer held to the schema. The only process
+      // a review starts: it runs none of the served repo's code.
+      // Every review's frame and checklist go in place of Claude Code's own
+      // system prompt, which is written for a coding agent with tools.
+      // The model and effort are the repo's config file's for the review
+      // (`runOf`, dispatch/repo-config.mjs): with no effort the flag is left
+      // off, and the run takes its model's own default.
+      review: async ({ system, prompt, schema, model = BUILT_IN_RUN.model, effort }) => {
+        const dir = mkdtempSync(join(tmpdir(), 'governor-review-'));
+        try {
+          const systemFile = join(dir, 'system.md');
+          writeFileSync(systemFile, system);
+          const child = spawn('claude', [
+            '-p', '--output-format', 'json', '--model', model, ...(effort === undefined ? [] : ['--effort', effort]),
+            '--system-prompt-file', systemFile, '--json-schema', JSON.stringify(schema), '--tools', '',
+          ], { cwd, env: cliEnv(env, home, account), stdio: ['pipe', 'pipe', 'pipe'] });
+          child.stdin.on('error', () => {});
+          child.stdin.end(prompt);
+          const result = await collect(child);
+          log('dispatch-review-output', { status: result.status, tail: outputTail(result.output) });
+          return result;
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+      // The smallest call that reaches the API, so the CLI refreshes an
+      // expired login first: no tools, the smallest model, one word.
+      refreshLogin: async () => {
+        const child = spawn('claude', ['-p', '--output-format', 'json', '--model', 'haiku', '--tools', ''], {
+          cwd,
+          env: cliEnv(env, home, account),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        child.stdin.on('error', () => {});
+        child.stdin.end('Reply with OK.');
+        return collect(child);
+      },
+      probe: async () => {
+        const pty = spawnSync('python3', ['-c', PROBE], { encoding: 'utf8' });
+        const cli = spawnSync('claude', ['--version'], { encoding: 'utf8', env: cliEnv(env, home, account) });
+        const ok = pty.status === 0 && /pty-ok/.test(pty.stdout) && cli.status === 0;
+        return {
+          ok,
+          detail: `pty: ${pty.status === 0 ? pty.stdout.trim() : (pty.stderr || `exit ${pty.status}`).trim()}; claude: ${(cli.stdout || cli.stderr || `exit ${cli.status}`).trim()}`,
+        };
+      },
+      // The run's transcript, to the drop box the stack names, under governor's
+      // own writer, named for the review so a reader tells it from a session's:
+      // the PR review's by its PR, an issue review's by the key it gives.
+      transcript: async (run) => {
+        const { sessionId } = run;
+        const url = env.SESSION_LOG_URL;
+        if (!url || !env.SESSION_LOG_PARAMETER) return { skipped: 'no drop box configured' };
+        const secret = (await parameters.getOptional(env.SESSION_LOG_PARAMETER)).trim();
+        if (!/^[0-9a-f]{32,}$/.test(secret)) return { skipped: 'the writer secret is not set' };
+        const projects = join(home, '.claude', 'projects');
+        const file = existsSync(projects)
+          ? readdirSync(projects).map((d) => join(projects, d, `${sessionId}.jsonl`)).find((f) => existsSync(f))
+          : undefined;
+        if (file === undefined) return { skipped: `no transcript for ${sessionId}` };
+        const name = 'key' in run ? run.key : `pr-review-${run.pr}-${sessionId}`;
+        const key = `${new Date().toISOString().slice(0, 10)}/${name}.jsonl.gz`;
+        const response = await fetch(`${url.replace(/\/+$/, '')}/${key}`, {
+          method: 'PUT',
+          headers: { referer: secret, 'content-type': 'application/gzip', ...('pr' in run ? { 'x-amz-meta-pr': String(run.pr) } : {}) },
+          body: gzipSync(redactTranscript(readFileSync(file, 'utf8'), secret)),
+        });
+        if (!response.ok) throw new Error(`PUT ${key} failed: ${response.status} ${response.statusText}`);
+        return { key };
+      },
     },
-    archive: async ({ session, token }) => {
-      const id = /^session_([A-Za-z0-9]+)$/.exec(session)?.[1];
-      if (id === undefined) throw new Error(`not a session id: ${session}`);
-      const response = await fetch(`${ARCHIVE_API}/cse_${id}/archive`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' },
-        body: '{}',
-        signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-      });
-      return { status: response.status, body: await response.text() };
+    state: {
+      // No table named: every read and write fails, so a workflow turn refuses, and a conflicts turn tells nobody, no periodic starts, no repo is swept, and every PR review fails, rather than guess.
+      table: env.DISPATCH_STATE_TABLE
+        ? dynamoState(new DynamoDBClient({}), env.DISPATCH_STATE_TABLE)
+        : {
+          cursor: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          advance: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          delivered: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          verdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordVerdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          periodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordPeriodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          mergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordMergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          sweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordSweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          failedLaunches: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordFailedLaunch: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          hookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordHookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          record: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordConflict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordHeld: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordTold: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          startedSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          countMessage: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+        },
+      // No table named: every write fails and is logged at error, and the
+      // turn goes on, its own checks on a hook fire unchanged.
+      hooks: env.DISPATCH_HOOK_TABLE
+        ? hookTable(new DynamoDBClient({}), env.DISPATCH_HOOK_TABLE)
+        : { publish: async () => { throw new Error('DISPATCH_HOOK_TABLE is unset'); } },
     },
-    probe: async () => {
-      const pty = spawnSync('python3', ['-c', PROBE], { encoding: 'utf8' });
-      const cli = spawnSync('claude', ['--version'], { encoding: 'utf8', env: cliEnv(env, home, account) });
-      const ok = pty.status === 0 && /pty-ok/.test(pty.stdout) && cli.status === 0;
-      return {
-        ok,
-        detail: `pty: ${pty.status === 0 ? pty.stdout.trim() : (pty.stderr || `exit ${pty.status}`).trim()}; claude: ${(cli.stdout || cli.stderr || `exit ${cli.status}`).trim()}`,
-      };
+    lane: {
+      fires: env.DISPATCH_FIRES_QUEUE_URL ? sqsFires(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
+      enqueue: env.DISPATCH_FIRES_QUEUE_URL ? sqsEnqueue(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
     },
+    task: {},
+    time: {
+      now: () => Date.now(),
+      sleep,
+      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+      messageTimeoutMs: MESSAGE_TIMEOUT_MS,
+    },
+    limits: {
+      cap: dispatchCap(env.DISPATCH_CAP),
+      messageCeiling: messageCeiling(env.MESSAGE_CEILING),
+    },
+    log,
   };
 };

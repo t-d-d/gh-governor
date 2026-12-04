@@ -21,7 +21,11 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
-import { run } from '../dispatch/turn.mjs';
+import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
+import { turnDeps } from './helpers/turn-deps.ts';
+
+/** The turn over the flat fakes below, grouped as it takes them. */
+const run = (event: unknown, deps: Record<string, unknown>) => runTurn(event, turnDeps(deps) as never);
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { UNREADIED_MARKER, waitOf } from '../scripts/lib/ready-work.mjs';
 import { ticketRow } from '../dispatch/unblocked.mjs';
@@ -141,6 +145,9 @@ const depsOf = (reader: unknown, launches: string[], messages: string[], errors:
   installations: async () => [{ account: 'acme', repos: [REPO] }],
   configFile: async (repo: string) => (repo === REPO ? FILE : null),
   cap: 2,
+  messageCeiling: MESSAGE_CEILING,
+  launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+  messageTimeoutMs: MESSAGE_TIMEOUT_MS,
   now: () => NOW,
   sleep: async () => {},
   log: errorsTo(errors),
