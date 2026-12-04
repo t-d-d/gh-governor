@@ -201,7 +201,7 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   const room = limit - reply.length - 2;
   if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${chars(quote)} characters at the URL above]\n\n${cut(reply, limit)}`;
   const kept = upTo(quote, room);
-  return `${kept}\n> [… ${chars(quote) - chars(kept)} more characters of the quote at the URL above]\n\n${reply}`;
+  return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
 };
 
 /**
@@ -211,13 +211,15 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
 const cut = (text, limit) => {
   if (text.length <= limit) return text;
   const kept = upTo(text, limit);
-  return `${kept}\n[… ${chars(text) - chars(kept)} more characters at the URL above]`;
+  return `${kept}\n[… ${chars(text.slice(kept.length))} more characters at the URL above]`;
 };
 
 /**
  * How many characters `text` holds, counted in code points, so an emoji
  * outside the Basic Multilingual Plane counts once rather than as two
- * UTF-16 units. The notes on a cut body report this count to a person.
+ * UTF-16 units. An emoji built of several code points, such as a flag or
+ * a family joined by zero-width joiners, still counts once per code point.
+ * The notes on a cut body report this count to a person.
  *
  * @param {string} text
  */

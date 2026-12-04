@@ -1,7 +1,8 @@
 /**
  * A relayed body cut to fit is cut on a character. A cut that would land
  * between the two halves of a surrogate pair, such as an emoji, steps back
- * before the pair, so the excerpt never ends in a lone surrogate.
+ * before the pair, so the excerpt never ends in a lone surrogate. The notes
+ * on a cut body count what was cut in characters, so an emoji counts once.
  */
 
 import { test, describe } from 'node:test';
