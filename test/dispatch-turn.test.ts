@@ -9128,6 +9128,28 @@ describe('run — every served repo', () => {
       assert.match((h.messages[0] as { text: string }).text, /`deployed: governor`/);
     });
 
+    // A target a push to the default branch does not start may never ship
+    // the merge: where none is left, no deploy message will come.
+    test('where no deploy target is one a push to the default branch starts, asks the session to sign off and claims no deploy', async () => {
+      const hand = deploy.replace('on:\n  push:\n    branches: [main]\n', 'on: workflow_dispatch\n');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': hand });
+      await run({ ...merged, mergedInto: 'main' }, h.deps as never);
+      const text = (h.messages[0] as { text: string }).text;
+      assert.ok(text.endsWith(standingLine([], { repo: ASKME, closing: true, prompts: {} })), text);
+      assert.match(text, /Signing off\./);
+      assert.doesNotMatch(text, /deploys to|tells you as each/, text);
+    });
+
+    test('names a target by the branch the merge landed on, not by main', async () => {
+      const onTrunk = deploy.replace('branches: [main]', 'branches: [trunk]');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': onTrunk });
+      await run({ ...merged, mergedInto: 'trunk' }, h.deps as never);
+      assert.match((h.messages[0] as { text: string }).text, /deploys to governor/);
+      const off = askmeMerge({ deployMessages: true }, { 'deploy.yml': deploy });
+      await run({ ...merged, mergedInto: 'trunk' }, off.deps as never);
+      assert.match((off.messages[0] as { text: string }).text, /Signing off\./);
+    });
+
     test('where the workflows cannot be read, names no target and still asks for no sign-off, logged at warn', async () => {
       const h = askmeMerge({ deployMessages: true }, new Error('GET /contents failed: 502'));
       await run(merged, h.deps as never);
