@@ -285,6 +285,11 @@ describe('readyToTakeOff', () => {
   test('an excluded ticket is never picked up: its labels stay', () => {
     assert.deepEqual(readyToTakeOff(['ready', 'mode: afk', 'type: prd'], labels), []);
   });
+  // GitHub matches labels in any case, and removes one by the name it carries.
+  test('labels in another case: each ready label taken off by the name the ticket carries, and a claim in another case keeps them', () => {
+    assert.deepEqual(readyToTakeOff(['Ready', 'MODE: AFK', 'bug'], labels), ['Ready', 'MODE: AFK']);
+    assert.deepEqual(readyToTakeOff(['ready', 'mode: afk', 'Claimed'], labels), []);
+  });
 });
 
 describe('unreadiedSince', () => {
@@ -316,6 +321,12 @@ describe('unreadiedSince', () => {
     assert.equal(mayBeUnreadied(['ready', 'mode: afk'], labels), false);
     assert.equal(mayBeUnreadied(['type: prd'], labels), false);
     assert.equal(mayBeUnreadied(['claimed'], labels), false);
+  });
+  test('labels in another case: a ready label the ticket carries in another case is on, and a removal in another case is ours', () => {
+    assert.equal(mayBeUnreadied(['Ready', 'MODE: AFK'], labels), false);
+    assert.equal(mayBeUnreadied(['Claimed'], labels), false);
+    assert.deepEqual(unreadiedSince(['MODE: AFK'], [ours('Ready')], labels, since), { removed: ['Ready'], failed: ['MODE: AFK'] });
+    assert.equal(unreadiedSince(['Ready', 'MODE: AFK'], [ours('ready')], labels, since), undefined);
   });
 });
 

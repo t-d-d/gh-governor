@@ -682,6 +682,21 @@ describe('githubReader', () => {
     assert.deepEqual((await reader.openNaming(BUILDER, RELAY, { claim: 'claimed' })).map((r) => r.number), [40]);
   });
 
+  test('openNaming counts a claim label and a holding label the ticket carries in another case', async () => {
+    const SESSION = 'https://claude.ai/code/session_01ABC';
+    const APP = { user: { type: 'Bot', login: 'governor-app[bot]' }, performed_via_github_app: { id: 9 } };
+    const row = (number: number, labels: string[], body: string) => ({ number, title: `T${number}`, html_url: `u${number}`, body, author_association: 'OWNER', labels: labels.map((name) => ({ name })) });
+    const { fetch } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/issues': () => [
+        row(3, ['MODE: AFK'], `Filed.\n\n${SESSION}`),
+        row(7, ['Claimed'], 'A ticket another session specced.'),
+      ],
+      'https://api.github.com/repos/acme/factory/issues/7/comments': () => [{ id: 1, body: `<!-- governor:dispatched 2026-11-02T00:00:00Z -->\nDispatched to ${SESSION} at 2026-11-02T00:00:00Z.`, ...APP }],
+    });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', appId: 9, fetch });
+    assert.deepEqual((await reader.openNaming(SESSION, RELAY, { claim: 'claimed', holding: ['mode: afk', 'claimed'] })).map((r) => [r.number, r.holds]), [[3, true], [7, true]]);
+  });
+
   // With session rules on, ownership of an issue lapses at sign-off (#612):
   // an issue a session owns holds its sign-off ask only where it carries a
   // ready label or the claim label. An owned PR and a built ticket always

@@ -90,6 +90,7 @@
  * are the repo's modules, not copies.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -707,7 +708,7 @@ const turnOf = async (event, deps, built) => {
     unread.push(...await publishHooks([one]));
     // A label the receiver could not judge: not one of the repo's
     // ready labels, the fire ends here, before the login and the sweep.
-    if (invocation.kind === 'schedule' && invocation.label !== undefined && !one.config.labels.ready.includes(invocation.label)) {
+    if (invocation.kind === 'schedule' && invocation.label !== undefined && !carries(one.config.labels.ready, invocation.label)) {
       const reason = `${invocation.label} is not one of ${repo}'s ready labels (${one.config.labels.ready.join(', ')})`;
       deps.log('dispatch-refused', { level: 'info', repo, kind: invocation.kind, issue: invocation.issue, reason });
       return { kind: invocation.kind, refusal: reason, signoffs: null, ...(unread.length === 0 ? {} : { unread }) };

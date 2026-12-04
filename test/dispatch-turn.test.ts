@@ -2500,6 +2500,13 @@ describe('run — an unblocked fire', () => {
     }
   });
 
+  test('claimed in another case: its session hears the close', async () => {
+    const h = ticketTurn({ labels: [CLAIM.toUpperCase()], comments: [{ body: OLD_MARKER }] });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.equal(result.row, 'claimed');
+    assert.deepEqual(h.messages.map((m) => m.session), ['https://claude.ai/code/session_01WORK']);
+  });
+
   test('excluded, with a `Blocked until:` line still to come or one unreadable: reads excluded, and no comment', async () => {
     for (const wait of [{ until: '2999-01-01' }, { unreadable: 'next week' }]) {
       const h = ticketTurn({ labels: [...READY, 'type: prd'], wait });
@@ -8854,6 +8861,12 @@ describe('run — every served repo', () => {
     assert.ok(!h.calls.includes('secret.get'), 'the login is not restored');
     assert.deepEqual(h.launches, []);
     assert.deepEqual(h.archives, [], 'no sweep');
+  });
+
+  test('a ready label added in another case is one of the repo\'s: the ticket is dispatched', async () => {
+    const h = twoRepos();
+    const result = turn(await run({ kind: 'schedule', repo: ASKME, issue: 2, label: 'MODE: AFK' }, h.deps as never));
+    assert.deepEqual(result.dispatched.map((d) => d.issue), [2]);
   });
 
   test('a ready label added in another repo dispatches that ticket at once, claimed with the repo\'s label', async () => {

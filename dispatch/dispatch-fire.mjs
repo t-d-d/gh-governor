@@ -26,6 +26,7 @@
  * session the red before started is on the failure.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { DEFAULT_SESSION_NAME, GITHUB_SOURCE } from './deliveries.mjs';
@@ -190,7 +191,7 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
   const remark = turnsOn(config, 'subscribeMessages') ? null : attended(prompt);
   const { claim } = config.labels;
   // Nothing is read on an unclaimed ticket: its spec owner is its only role.
-  const claimed = claim !== '' && ticket.labels.includes(claim);
+  const claimed = carries(ticket.labels, claim);
   /** @type {import('./roles.mjs').TicketRoles} */
   let roles;
   try {
