@@ -6463,6 +6463,33 @@ describe('run — sessions that signed off', () => {
     assert.doesNotMatch(text, /deploy/, text);
   });
 
+  // A session can name two served repos with different switches. Only the
+  // repos whose open PRs hold it decide whether it waits for a deploy.
+  test('a session held only by PRs in a repo with deploy messages off is told it stays open until its PR merges or closes, whatever another repo it names turns on', async () => {
+    const OTHER = 't-d-d/askme-mcp';
+    const otherFile = JSON.stringify({ environment: 'env_01ASK', signOff: { heldMessage: true } });
+    const base = harness();
+    const h = harness({
+      installations: async () => [{ account: 'acme', repos: [REPO] }, { account: 't-d-d', repos: [OTHER] }],
+      configFile: async (repo: string) => (repo === REPO ? FACTORY_FILE : repo === OTHER ? otherFile : null),
+      githubToken: async (repo: string) => `ghs_${repo}`,
+      reader: (token: string, _appId: number, repo: string) => ({
+        ...base.deps.reader(token),
+        openNaming: async (id: string) => (id === 'session_01OWNER' && repo === OTHER ? [{ number: 587, pull: true, title: 'T587', html_url: `https://github.com/${OTHER}/pull/587` }] : []),
+      }),
+    });
+    h.rows.push({ ...sessionRow('cse_01OWNER'), config: { sources: [REPO, OTHER].map((repo) => ({ type: 'git_repository', url: `https://github.com/${repo}`, revision: 'main' })) } });
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.deepEqual(sweep.held, ['session_01OWNER']);
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
+    const text = h.messages[0]!.text;
+    assert.match(text, /#587/);
+    assert.match(text, /stays open until governor asks you to sign off, once the pull request merges or closes\./);
+    assert.doesNotMatch(text, /deploy/, text);
+    assert.deepEqual(h.countsAsked.map((c) => c.subject), [`${OTHER}#587`], 'the PR counts under its own repo');
+  });
+
   test('the held message counts against the session and its PRs, and is not sent where a pair is at the ceiling', async () => {
     const h = harness();
     h.rows.push(sessionRow('cse_01OWNER'));
@@ -9102,6 +9129,28 @@ describe('run — every served repo', () => {
       const h = askmeMerge({ deployedLabels: true }, { 'deploy.yml': deploy });
       await run(merged, h.deps as never);
       assert.match((h.messages[0] as { text: string }).text, /`deployed: governor`/);
+    });
+
+    // A target a push to the default branch does not start may never ship
+    // the merge: where none is left, no deploy message will come.
+    test('where no deploy target is one a push to the default branch starts, asks the session to sign off and claims no deploy', async () => {
+      const hand = deploy.replace('on:\n  push:\n    branches: [main]\n', 'on: workflow_dispatch\n');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': hand });
+      await run({ ...merged, mergedInto: 'main' }, h.deps as never);
+      const text = (h.messages[0] as { text: string }).text;
+      assert.ok(text.endsWith(standingLine([], { repo: ASKME, closing: true, prompts: {} })), text);
+      assert.match(text, /Signing off\./);
+      assert.doesNotMatch(text, /deploys to|tells you as each/, text);
+    });
+
+    test('names a target by the branch the merge landed on, not by main', async () => {
+      const onTrunk = deploy.replace('branches: [main]', 'branches: [trunk]');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': onTrunk });
+      await run({ ...merged, mergedInto: 'trunk' }, h.deps as never);
+      assert.match((h.messages[0] as { text: string }).text, /deploys to governor/);
+      const off = askmeMerge({ deployMessages: true }, { 'deploy.yml': deploy });
+      await run({ ...merged, mergedInto: 'trunk' }, off.deps as never);
+      assert.match((off.messages[0] as { text: string }).text, /Signing off\./);
     });
 
     test('where the workflows cannot be read, names no target and still asks for no sign-off, logged at warn', async () => {

@@ -871,10 +871,12 @@ const releaseArchived = async (deps, served, tokenFor, only, teller) => {
  * The sweep's view of the PRs a session still owns
  * (scripts/lib/session-signoff.mjs): `holds` reads each repo's open list
  * once, through the reader's `openNaming` under the repo's `trust.relay`,
- * and counts only PRs. `onHeld` tells a held session why, where a repo it
- * names sets `signOff.heldMessage`: it puts the session's held record
- * first, only where none stands, and sends nothing where one did or the
- * put failed, so a session hears it once whatever it does next. The send
+ * and counts only PRs, each with its repo. `onHeld` tells a held session
+ * why, where a repo it names sets `signOff.heldMessage`, and says it waits
+ * for a deploy only where a holding PR's repo turns `deployMessages` on.
+ * It puts the session's held record first, only where none stands, and
+ * sends nothing where one did or the put failed, so a session hears it
+ * once whatever it does next. The send
  * runs the CLI after the turn stored its login, so a refresh it makes goes
  * back to the secret here, and it ends by `until`, which leaves the last
  * candidate's reads and archive inside the turn's clock. With no time left
@@ -898,12 +900,12 @@ const heldBy = (deps, served, tokenFor, send, until) => {
   };
   return {
     holds: async (session, repos) => {
-      /** @type {number[]} */
+      /** @type {import('../scripts/lib/session-signoff.mjs').HeldBy[]} */
       const prs = [];
       for (const named of repos) {
         const own = served.find((s) => s.repo.toLowerCase() === named.toLowerCase());
         if (own === undefined) throw new Error(`${named} is not a repo this turn serves`);
-        for (const row of await (await readerOf(own.repo)).openNaming(session, relayOf(own.config))) if (row.pull) prs.push(row.number);
+        for (const row of await (await readerOf(own.repo)).openNaming(session, relayOf(own.config))) if (row.pull) prs.push({ repo: own.repo, number: row.number });
       }
       return prs;
     },
@@ -916,18 +918,18 @@ const heldBy = (deps, served, tokenFor, send, until) => {
       // Counted after the record, which a sweep that holds the session
       // again would otherwise count each time. One the ceiling holds is not
       // told later: the session already hears plenty about its PR, and the
-      // ceiling's page has gone. PRs read from more than one repo carry no
-      // repo, so they count against the session's pair with no subject.
-      const subjects = repos.length === 1 ? prs.map((n) => `${repos[0]?.toLowerCase()}#${n}`) : [];
+      // ceiling's page has gone. Each PR counts under its own repo.
+      const subjects = prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`);
       const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.countMessage(session, subject, kind, deps.now(), deps.messageCeiling ?? MESSAGE_CEILING), log: deps.log }, session, subjects, 'signoff-held');
       if (capped !== null) return { told: false, reason: `held: ${capped}` };
       try {
-        // The deploy is waited for where a repo the session names sends deploy messages.
-        const deployMessages = repos.some((repo) => {
-          const config = configIn(served, repo);
+        // The deploy is waited for only where a holding PR's repo sends
+        // deploy messages: another repo the session names sends none for it.
+        const deployMessages = prs.some((pr) => {
+          const config = configIn(served, pr.repo);
           return config !== undefined && turnsOn(config, 'deployMessages');
         });
-        const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages }) }, until));
+        const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
         return sent.ok ? { told: true } : { told: false, error: sent.error };
       } finally {
         await storeIfRefreshed(deps, credentials, account);
@@ -1512,34 +1514,38 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * A merge's message by the repo's switches (dispatch/merge-notice.mjs).
    * With `deployMessages` off no deploy message will come, so the merge is
    * closing, and asks for the sign-off where nothing else holds it. With it
-   * on, the message names the repo's deploy targets, read from its
-   * workflows at the merge, or none where that read fails, logged at warn.
-   * A subscriber is told the PR's subscribers to deploys hear them.
+   * on, the message names the repo's deploy targets a push to the default
+   * branch `mergedInto` starts, read from its workflows at the merge, or
+   * none where that read fails, logged at warn. Where it reads none, no
+   * deploy message will come, and the merge is closing. A subscriber is
+   * told the PR's subscribers to deploys hear them.
    *
    * @param {string} text
    * @param {boolean} closing
    * @param {string | undefined} mergedAt
+   * @param {string | undefined} mergedInto
    * @param {number | undefined} on
    * @param {boolean} subscribed
    * @returns {Promise<{ text: string, closing: boolean }>}
    */
-  const merging = async (text, closing, mergedAt, on, subscribed) => {
+  const merging = async (text, closing, mergedAt, mergedInto, on, subscribed) => {
     if (mergedAt === undefined || repo === undefined) return { text, closing };
     const config = configOf(repo);
     if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
     /** @type {string[] | null} */
     let targets = null;
     try {
-      targets = await deployTargets(await getReader(), mergedAt);
+      targets = await deployTargets(await getReader(), mergedAt, mergedInto);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }
+    if (targets !== null && targets.length === 0) return { text, closing: true };
     return { text: `${text}\n\n${deployNote({ deployedLabels: turnsOn(config, 'deployedLabels'), targets, subscribed })}`, closing };
   };
 
   if (invocation.kind === 'message') {
     const { on, event, commit, fallback } = invocation;
-    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, on, invocation.subscribed === true);
+    const { text, closing } = await merging(invocation.text, invocation.closing === true, invocation.mergedAt, invocation.mergedInto, on, invocation.subscribed === true);
     // What governor asks of a session the searches below find, to sign its
     // post or to comment instead of editing, runs only under sessionRules:
     // a session follows rules only where it was told them. The searches

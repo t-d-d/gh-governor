@@ -355,7 +355,7 @@ describe('fitness: a session that owns an open PR is held, whatever its reply sa
   test('a signed-off session an open PR\'s body names is not archived, and the hold is logged with the PR\'s number', async () => {
     const asked: Array<{ session: string; repos: string[] }> = [];
     const { archived, logged, sweep } = await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, {
-      holds: async (session: string, repos: string[]) => { asked.push({ session, repos }); return [587]; },
+      holds: async (session: string, repos: string[]) => { asked.push({ session, repos }); return [{ repo: SERVED, number: 587 }]; },
     });
     assert.deepEqual(archived, []);
     assert.deepEqual(asked, [{ session: 'session_01OWNER', repos: [SERVED] }]);
@@ -373,7 +373,7 @@ describe('fitness: a session that owns an open PR is held, whatever its reply sa
 
   test('a session that did not sign off is not looked up: only a sign-off is held', async () => {
     let asked = 0;
-    await sweepOver([row('cse_01AGAIN')], { cse_01AGAIN: cloudSignedOffThenNot }, { holds: async () => { asked += 1; return [587]; } });
+    await sweepOver([row('cse_01AGAIN')], { cse_01AGAIN: cloudSignedOffThenNot }, { holds: async () => { asked += 1; return [{ repo: SERVED, number: 587 }]; } });
     assert.equal(asked, 0);
   });
 
@@ -394,15 +394,15 @@ describe('fitness: a session that owns an open PR is held, whatever its reply sa
   });
 
   test('a hold is told through onHeld, whose answer joins the hold\'s line; one that throws is logged and archives nothing', async () => {
-    const told: Array<{ session: string; prs: number[]; repos: string[] }> = [];
+    const told: Array<{ session: string; prs: Array<{ repo: string; number: number }>; repos: string[] }> = [];
     const first = await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, {
-      holds: async () => [587],
-      onHeld: async (session: string, prs: number[], repos: string[]) => { told.push({ session, prs, repos }); return { told: true }; },
+      holds: async () => [{ repo: SERVED, number: 587 }],
+      onHeld: async (session: string, prs: Array<{ repo: string; number: number }>, repos: string[]) => { told.push({ session, prs, repos }); return { told: true }; },
     });
-    assert.deepEqual(told, [{ session: 'session_01OWNER', prs: [587], repos: [SERVED] }]);
+    assert.deepEqual(told, [{ session: 'session_01OWNER', prs: [{ repo: SERVED, number: 587 }], repos: [SERVED] }], 'each PR reaches onHeld with its repo');
     assert.ok(first.logged.some((l) => l.session === 'session_01OWNER' && l.decision === 'held' && l.told === true));
     const failed = await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, {
-      holds: async () => [587],
+      holds: async () => [{ repo: SERVED, number: 587 }],
       onHeld: async () => { throw new Error('state table: 500'); },
     });
     assert.deepEqual(failed.archived, []);
