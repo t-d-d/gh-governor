@@ -27,17 +27,39 @@ import { LABEL_PREFIX } from './webhook/fire.mjs';
 
 /**
  * A branch filter's pattern as a regular expression, by GitHub's filter
- * syntax: `**` matches any run of characters, `*` any but `/`, `?` one.
+ * syntax: `**` matches any run of characters, `*` any but `/`, `?` zero or
+ * one of the character before it, `+` one or more of it, `[…]` one
+ * character of a set or range, and `\` makes the next character plain.
  *
  * @param {string} pattern
  * @returns {RegExp}
  */
 const branchPattern = (pattern) => {
-  const source = pattern
-    .split('**')
-    .map((part) => part.split('*').map((bit) => bit.split('?').map((t) => t.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('.')).join('[^/]*'))
-    .join('.*');
-  return new RegExp(`^${source}$`);
+  /** @type {string[]} */
+  const tokens = [];
+  const plain = (/** @type {string} */ c) => c.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern.charAt(i);
+    const close = c === '[' ? pattern.indexOf(']', i + 2) : -1;
+    if (c === '*' && pattern[i + 1] === '*') {
+      tokens.push('.*');
+      i += 1;
+    } else if (c === '*') tokens.push('[^/]*');
+    else if ((c === '?' || c === '+') && tokens.length > 0) tokens[tokens.length - 1] = `(?:${tokens[tokens.length - 1]})${c}`;
+    else if (c === '\\' && i + 1 < pattern.length) {
+      tokens.push(plain(pattern.charAt(i + 1)));
+      i += 1;
+    } else if (close !== -1) {
+      tokens.push(`[${pattern.slice(i + 1, close).replace(/[\\^\]]/g, '\\$&')}]`);
+      i = close;
+    } else tokens.push(plain(c));
+  }
+  try {
+    return new RegExp(`^${tokens.join('')}$`);
+  } catch {
+    // A set GitHub would refuse, such as a range written backwards, matches nothing.
+    return /(?!)/;
+  }
 };
 
 /**
@@ -59,11 +81,37 @@ const passes = (patterns, branch) => {
 };
 
 /**
+ * A filter's list of branches: GitHub takes one branch written as a string.
+ *
+ * @param {unknown} value
+ * @returns {unknown[] | null}
+ */
+const listOf = (value) => (typeof value === 'string' ? [value] : Array.isArray(value) ? value : null);
+
+/**
+ * Whether an event's branch filter lets `branch` through, or null where the
+ * event has none. Without `branch`, a filter counts.
+ *
+ * @param {any} filter
+ * @param {string | undefined} branch
+ * @returns {boolean | null}
+ */
+const branchesLet = (filter, branch) => {
+  if (filter === null || typeof filter !== 'object') return null;
+  const only = listOf(filter.branches);
+  if (only !== null) return branch === undefined || passes(only, branch);
+  const ignored = listOf(filter['branches-ignore']);
+  if (ignored !== null) return branch === undefined || !passes(ignored, branch);
+  return null;
+};
+
+/**
  * Whether a push to the default branch starts a workflow: its `on` names
  * `push` with no filter that leaves the branch out, or `workflow_run`,
- * which runs after another workflow does. A push filtered by tags alone
- * starts it on a tag and never on a branch. `branch`: the default branch,
- * from the merge's payload; without it, a branch filter counts.
+ * which runs after another workflow does, with no branch filter that
+ * leaves it out. A push filtered by tags alone starts it on a tag and
+ * never on a branch. `branch`: the default branch, from the merge's
+ * payload; without it, a branch filter counts.
  *
  * @param {string} text
  * @param {string | undefined} branch
@@ -82,13 +130,12 @@ export const pushStarts = (text, branch) => {
   if (typeof on === 'string') return on === 'push' || on === 'workflow_run';
   if (Array.isArray(on)) return on.includes('push') || on.includes('workflow_run');
   if (on === null || typeof on !== 'object') return false;
-  if ('workflow_run' in on) return true;
+  if ('workflow_run' in on && branchesLet(on.workflow_run, branch) !== false) return true;
   if (!('push' in on)) return false;
   const push = on.push;
-  if (push === null || typeof push !== 'object') return true;
-  if (Array.isArray(push.branches)) return branch === undefined || passes(push.branches, branch);
-  if (Array.isArray(push['branches-ignore'])) return branch === undefined || !passes(push['branches-ignore'], branch);
-  return !('tags' in push || 'tags-ignore' in push);
+  const byBranch = branchesLet(push, branch);
+  if (byBranch !== null) return byBranch;
+  return push === null || typeof push !== 'object' || !('tags' in push || 'tags-ignore' in push);
 };
 
 /**
