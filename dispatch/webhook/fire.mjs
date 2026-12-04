@@ -386,14 +386,13 @@ export const lastDispatch = (comments) => {
  *   `sessionRules` the task sends the edit's notice to `from` in place of
  *   the new owner, and confirms the take or writes the old link back
  *   (dispatch/take.mjs).
- * @typedef {{ at: string, url: string, words: string }} UnsignedPost
- *   A comment, a review or a review comment that ends in the Claude Code
- *   footer and names no session: when it was posted (`at`, the payload's
- *   `created_at` or `submitted_at`), its page, and its first words
- *   ({@link postWords}), by which the task matches the tool call that
- *   posted it. The task searches the login's live sessions for its
- *   author, whatever `sessionRules` says (dispatch/author.mjs).
- * @typedef {{ kind: 'message', text: string, fallback?: Fallback, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, mergedAt?: string, mergedInto?: string, subscribed?: true, authors?: string[], offer?: string, moved?: MovedLink, unsigned?: UnsignedPost, edited?: UnsignedPost, closedAt?: string }
+ * @typedef {{ at: string, url: string, words: string }} BodyEdit
+ *   A body edit that left an issue's owner link in place: when it was
+ *   made (`at`, the issue's `updated_at`), the issue's page, and the new
+ *   body's words around the change (`editWords`,
+ *   dispatch/webhook/mention.mjs), by which the task matches the tool call
+ *   that made it (dispatch/editor.mjs).
+ * @typedef {{ kind: 'message', text: string, fallback?: Fallback, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, mergedAt?: string, mergedInto?: string, subscribed?: true, authors?: string[], offer?: string, moved?: MovedLink, edited?: BodyEdit }
  *   & ({ session: string } | { byBranch: true, on: number, poster?: string })} MessageFire
  *   `session`, or `byBranch` for the live session on a PR's head branch, which the task finds.
  *   `mergedAt`: on a PR's merge, the ref it landed at, its merge commit or
@@ -421,22 +420,12 @@ export const lastDispatch = (comments) => {
  *   `moved`: on an issue owner's message of a body edit that moved its
  *   owner link, where it was before ({@link MovedLink}). `session` is the
  *   session the new body names.
- *   `unsigned`: the post relayed, where it is a session's unsigned post
- *   ({@link UnsignedPost}). The task searches for its author before it
- *   relays.
- *   `edited`: on an issue owner's message of a body edit, the edit's time
- *   (the issue's `updated_at`), its page and the new body's words around
- *   the change (`editWords`, dispatch/webhook/mention.mjs), in the shape of an unsigned post. The task searches for the session
- *   that made the edit, the owner first (dispatch/editor.mjs).
- *   `closedAt`: on a close, an issue closed or a PR closed without
- *   merging, when it closed (`closed_at`). The task reads the session's own
- *   events around it, and a session that made the close is not told of it
- *   (dispatch/editor.mjs). A reopen and a merge carry none.
- * @typedef {{ kind: 'author', on: number, post: UnsignedPost, authors?: string[] }} AuthorFire
- *   A session's unsigned post on issue or PR `on` that no role hears: the
- *   task searches the login's live sessions for its author and tells it
- *   (dispatch/author.mjs). Needs `sessionRules` alone. `authors`: as a
- *   message fire's.
+ *   `edited`: on an issue owner's message of a body edit, the edit
+ *   ({@link BodyEdit}). The task searches for the session that made it,
+ *   the owner first (dispatch/editor.mjs).
+ *   A fire queued before governor stopped searching for who wrote an
+ *   unsigned post or made a close may carry `unsigned` or `closedAt`: it
+ *   is read without them.
  * @typedef {{ kind: 'offer', issue: number, session: string, authors?: string[] }} OfferFire
  *   A session's signed comment on an issue whose body is a session's
  *   unsigned post, which names no owner: the task offers `session` the
@@ -473,7 +462,7 @@ export const lastDispatch = (comments) => {
  *   A ticket of the fire's repo that `blocker` blocked, which just closed,
  *   by `pr` where a merge closed it. No body or diff: the fire must fit
  *   the lane ({@link FIRE_BUDGET}).
- * @typedef {{ kind: 'ticket', issue: number, text: string, event: 'comments' | 'close' | 'edit' | 'dispatched', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors?: string[], builder?: string, displaced?: string, moved?: MovedLink, unsigned?: UnsignedPost, edited?: UnsignedPost, closedAt?: string }} TicketFire
+ * @typedef {{ kind: 'ticket', issue: number, text: string, event: 'comments' | 'close' | 'edit' | 'dispatched', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors?: string[], builder?: string, displaced?: string, moved?: MovedLink, edited?: BodyEdit }} TicketFire
  *   A comment on an issue, the issue closed or reopened, or its body
  *   edited (`edit`), where the issue may be claimed: its spec owner and, on a claimed ticket, its builders
  *   hear it, each told which role it holds (dispatch/ticket-fire.mjs). The
@@ -495,12 +484,8 @@ export const lastDispatch = (comments) => {
  *   `moved`: on an `edit`, where the edit moved the owner link, where it
  *   was before ({@link MovedLink}); `owner` is the session the new body
  *   names.
- *   `unsigned`: on a comment, where it is a session's unsigned post, as a
- *   message fire's.
- *   `edited`: on an `edit`, the edit's time, page and words, as a
- *   message fire's.
- *   `closedAt`: on a `close` that closed the issue, when it closed, as a
- *   message fire's.
+ *   `edited`: on an `edit`, the edit ({@link BodyEdit}), as a message
+ *   fire's.
  * @typedef {{ kind: 'closingPr', pr: number }} ClosingPrFire
  *   A PR opened, reopened or edited so that its body may come to close a
  *   ticket. The task reads the PR and each ticket it closes, and where a
@@ -515,7 +500,7 @@ export const lastDispatch = (comments) => {
  *   same edit made the body close an issue its old body did not, so the
  *   turn runs the `closingPr` fire's check once the owner is settled, in
  *   place of a `closingPr` fire of its own.
- * @typedef {(ScheduleFire | ProbeFire | DispatchFire | MessageFire | WorkflowFire | BranchRunFire | JobFire | ReviewFire | ConflictsFire | PeriodicsFire | HookFire | UnblockedFire | IssueReviewFire | TicketFire | ClosingPrFire | OfferFire | PrEditFire | AuthorFire) & { repo?: string }} Fire
+ * @typedef {(ScheduleFire | ProbeFire | DispatchFire | MessageFire | WorkflowFire | BranchRunFire | JobFire | ReviewFire | ConflictsFire | PeriodicsFire | HookFire | UnblockedFire | IssueReviewFire | TicketFire | ClosingPrFire | OfferFire | PrEditFire) & { repo?: string }} Fire
  *   `repo`: the `owner/name` the fire is for. Every fire names
  *   one but a probe and the bare schedule fire; {@link parseFire} refuses
  *   any other without one: nothing falls back to a default repo.
@@ -557,11 +542,11 @@ export const build = Object.freeze({
    *   text: string, on?: number | undefined, event?: SubscriptionEvent | undefined, commit?: string | undefined,
    *   closing?: boolean | undefined, mergedAt?: string | undefined, mergedInto?: string | undefined, subscribed?: boolean | undefined, fallback?: Fallback | undefined,
    *   authors?: string[] | undefined, offer?: string | null | undefined, moved?: MovedLink | undefined,
-   *   unsigned?: UnsignedPost | null | undefined, edited?: UnsignedPost | null | undefined, closedAt?: string | undefined,
+   *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {MessageFire}
    */
-  message: ({ session, byBranch, poster, text, on, event, commit, closing, mergedAt, mergedInto, subscribed, fallback, authors, offer, moved, unsigned, edited, closedAt }) => /** @type {MessageFire} */ ({
+  message: ({ session, byBranch, poster, text, on, event, commit, closing, mergedAt, mergedInto, subscribed, fallback, authors, offer, moved, edited }) => /** @type {MessageFire} */ ({
     kind: 'message',
     ...(byBranch === true ? { byBranch, ...present({ poster }) } : { session }),
     text,
@@ -577,9 +562,7 @@ export const build = Object.freeze({
       fallback: fallback && present(fallback),
       offer: offer ?? undefined,
       moved,
-      unsigned: unsigned ?? undefined,
       edited: edited ?? undefined,
-      closedAt,
     }),
   }),
 
@@ -622,11 +605,11 @@ export const build = Object.freeze({
    *   owner?: string | null | undefined, poster?: string | null | undefined, closing?: boolean | undefined,
    *   authors?: string[] | undefined,
    *   builder?: string | null | undefined, displaced?: string | null | undefined, moved?: MovedLink | undefined,
-   *   unsigned?: UnsignedPost | null | undefined, edited?: UnsignedPost | null | undefined, closedAt?: string | undefined,
+   *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {TicketFire}
    */
-  ticket: ({ issue, text, event, state, labels, owner, poster, closing, authors, builder, displaced, moved, unsigned, edited, closedAt }) => ({
+  ticket: ({ issue, text, event, state, labels, owner, poster, closing, authors, builder, displaced, moved, edited }) => ({
     kind: 'ticket',
     issue,
     text,
@@ -641,17 +624,12 @@ export const build = Object.freeze({
       builder: builder ?? undefined,
       displaced: displaced ?? undefined,
       moved,
-      unsigned: unsigned ?? undefined,
       edited: edited ?? undefined,
-      closedAt,
     }),
   }),
 
   /** @param {{ issue: number, session: string, authors?: string[] | undefined }} args @returns {OfferFire} */
   offer: ({ issue, session, authors }) => ({ kind: 'offer', issue, session, ...present({ authors }) }),
-
-  /** @param {{ on: number, post: UnsignedPost, authors?: string[] | undefined }} args @returns {AuthorFire} */
-  author: ({ on, post, authors }) => ({ kind: 'author', on, post, ...present({ authors }) }),
 
   /** @param {{ pr: number }} args @returns {ClosingPrFire} */
   closingPr: ({ pr }) => ({ kind: 'closingPr', pr }),
@@ -991,11 +969,6 @@ const parseKind = (event) => {
     if (e?.closing !== undefined && e.closing !== true) throw new Error(`a prEdit invocation's closing is true or absent, got: ${JSON.stringify(e.closing)}`);
     return { kind, pr: Number(e?.pr), from: String(e?.from), to: String(e?.to), ...(e?.authors === undefined ? {} : { authors: [.../** @type {string[]} */ (e.authors)] }), ...(e?.closing === true ? { closing: /** @type {const} */ (true) } : {}) };
   }
-  if (kind === 'author') {
-    if (!isPositiveInt(e?.on)) throw new Error(`an author invocation's on must be a positive integer, got: ${JSON.stringify(e?.on)}`);
-    if (e?.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) throw new Error(`an author invocation's authors are trust values, got: ${JSON.stringify(e.authors)}`);
-    return { kind, on: Number(e?.on), post: parseUnsigned(e?.post, 'an author invocation'), ...(e?.authors === undefined ? {} : { authors: [.../** @type {string[]} */ (e.authors)] }) };
-  }
   if (kind === 'closingPr') {
     if (!isPositiveInt(e?.pr)) throw new Error(`a closingPr invocation's pr must be a positive integer, got: ${JSON.stringify(e?.pr)}`);
     return { kind, pr: Number(e?.pr) };
@@ -1071,10 +1044,7 @@ const parseMessage = (e, event) => {
     throw new Error(`a message invocation's offer must be a session id or claude.ai/code URL, got: ${JSON.stringify(e.offer)}`);
   }
   const moved = e.moved === undefined ? undefined : parseMoved(e.moved, 'a message invocation');
-  const unsigned = e.unsigned === undefined ? undefined : parseUnsigned(e.unsigned, 'a message invocation');
-  const edited = e.edited === undefined ? undefined : parseUnsigned(e.edited, 'a message invocation\'s edit');
-  if (e.closedAt !== undefined && e.event !== 'close') throw new Error(`a message invocation's closedAt goes only on a close, got: ${JSON.stringify(e.event)}`);
-  if (e.closedAt !== undefined && !isTime(e.closedAt)) throw new Error(`a message invocation's closedAt must be a time, got: ${JSON.stringify(e.closedAt)?.slice(0, 100)}`);
+  const edited = e.edited === undefined ? undefined : parseEdit(e.edited, 'a message invocation\'s edit');
   const to = e.byBranch === true
     ? { byBranch: /** @type {true} */ (true), on: Number(e.on), ...(typeof e.poster === 'string' ? { poster: e.poster } : {}) }
     : { session: /** @type {string} */ (e.session) };
@@ -1093,9 +1063,7 @@ const parseMessage = (e, event) => {
     ...(e.authors === undefined ? {} : { authors: /** @type {string[]} */ ([...e.authors]) }),
     ...(e.offer === undefined ? {} : { offer: /** @type {string} */ (e.offer) }),
     ...(moved === undefined ? {} : { moved }),
-    ...(unsigned === undefined ? {} : { unsigned }),
     ...(edited === undefined ? {} : { edited }),
-    ...(e.closedAt === undefined ? {} : { closedAt: /** @type {string} */ (e.closedAt) }),
   };
 };
 
@@ -1135,18 +1103,18 @@ export const POST_WORDS = 16;
 export const wordsOf = (text) => String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /**
- * A fire's `unsigned` or an author fire's `post`, refused unless it names
- * when the post was made, its github.com page, and its first words.
+ * A fire's `edited`, refused unless it names when the edit was made, its
+ * github.com page, and its words.
  *
  * @param {unknown} raw
  * @param {string} what the fire, for the error
- * @returns {UnsignedPost}
+ * @returns {BodyEdit}
  */
-const parseUnsigned = (raw, what) => {
+const parseEdit = (raw, what) => {
   const u = /** @type {Record<string, unknown> | null} */ (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : null);
-  if (!(typeof u?.at === 'string' && u.at.length <= 40 && Number.isFinite(Date.parse(u.at)))) throw new Error(`${what}'s post must say when it was made, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
-  if (!(typeof u.url === 'string' && u.url.length <= 300 && /^https:\/\/github\.com\/\S+$/.test(u.url))) throw new Error(`${what}'s post must name its github.com page, got: ${JSON.stringify(u.url)?.slice(0, 300)}`);
-  if (!(typeof u.words === 'string' && u.words.length <= POST_WORDS_CHARS && /^[\p{L}\p{N} ]*$/u.test(u.words))) throw new Error(`${what}'s post must carry its first words, letters and digits only`);
+  if (!(typeof u?.at === 'string' && u.at.length <= 40 && Number.isFinite(Date.parse(u.at)))) throw new Error(`${what} must say when it was made, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
+  if (!(typeof u.url === 'string' && u.url.length <= 300 && /^https:\/\/github\.com\/\S+$/.test(u.url))) throw new Error(`${what} must name its github.com page, got: ${JSON.stringify(u.url)?.slice(0, 300)}`);
+  if (!(typeof u.words === 'string' && u.words.length <= POST_WORDS_CHARS && /^[\p{L}\p{N} ]*$/u.test(u.words))) throw new Error(`${what} must carry its words, letters and digits only`);
   return { at: u.at, url: u.url, words: u.words };
 };
 
@@ -1338,12 +1306,8 @@ const parseTicket = (e) => {
   if (e?.authors !== undefined && !(Array.isArray(e.authors) && e.authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) refuse('authors must be trust values');
   if (e?.moved !== undefined && e.event !== 'edit') refuse('moved goes only on an edit');
   const moved = e?.moved === undefined ? undefined : parseMoved(e.moved, 'a ticket invocation');
-  if (e?.unsigned !== undefined && e.event !== 'comments') refuse('unsigned goes only on a comment');
-  const unsigned = e?.unsigned === undefined ? undefined : parseUnsigned(e.unsigned, 'a ticket invocation');
   if (e?.edited !== undefined && e.event !== 'edit') refuse('edited goes only on an edit');
-  const edited = e?.edited === undefined ? undefined : parseUnsigned(e.edited, 'a ticket invocation\'s edit');
-  if (e?.closedAt !== undefined && e.event !== 'close') refuse('closedAt goes only on a close');
-  if (e?.closedAt !== undefined && !isTime(e.closedAt)) refuse('closedAt must be a time');
+  const edited = e?.edited === undefined ? undefined : parseEdit(e.edited, 'a ticket invocation\'s edit');
   const t = /** @type {Record<string, unknown>} */ (e);
   return {
     kind: 'ticket',
@@ -1359,9 +1323,7 @@ const parseTicket = (e) => {
     ...(t.builder === undefined ? {} : { builder: String(t.builder) }),
     ...(t.displaced === undefined ? {} : { displaced: String(t.displaced) }),
     ...(moved === undefined ? {} : { moved }),
-    ...(unsigned === undefined ? {} : { unsigned }),
     ...(edited === undefined ? {} : { edited }),
-    ...(t.closedAt === undefined ? {} : { closedAt: String(t.closedAt) }),
   };
 };
 
