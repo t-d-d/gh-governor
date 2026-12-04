@@ -49,7 +49,7 @@ export const planSweep = async (invocation, ctx) => {
   const unread = [];
   /** The periodics whose record the bare fire could not read, baseline, or write after a launch. @type {Array<{ repo: string, error: string }>} */
   const periodicsUnread = [];
-  /** The wait labels the bare fire could not list or take off. @type {Array<{ repo: string, error: string }>} */
+  /** The wait labels the bare fire could not list, take off or add. @type {Array<{ repo: string, error: string }>} */
   const waitsUnread = [];
   /** The served repos whose last sweep the bare fire could not read, or whose sweep it could not record. @type {Array<{ repo: string, error: string }>} */
   const sweepsUnread = [];
@@ -170,19 +170,20 @@ export const planSweep = async (invocation, ctx) => {
   // catches its own failure, so they run side by side and keep the launch
   // window for the launches.
   // Its comment tells the ticket's spec owner, under pickup.
-  await Promise.all(unreadable.map(async ({ repo, issue, value }) => reportUnreadable({ reader: await ctx.readerFor(repo), repo, issue, value, log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) })));
-  // The bare fire adds each repo's wait label to the ready tickets its sweep
-  // read that their line holds and that lack it (dispatch/waits.mjs). The
-  // repos go side by side; each catches its own failures.
-  if (ctx.bare) {
-    const byRepo = await Promise.all(ctx.served.map(async ({ repo, config }) => {
+  // Beside them, the bare fire adds each repo's wait label to the ready
+  // tickets its sweep read that their line holds and that lack it
+  // (dispatch/waits.mjs). The repos go side by side; each catches its own
+  // failures.
+  const [, added] = await Promise.all([
+    Promise.all(unreadable.map(async ({ repo, issue, value }) => reportUnreadable({ reader: await ctx.readerFor(repo), repo, issue, value, log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
+    !ctx.bare ? [] : Promise.all(ctx.served.map(async ({ repo, config }) => {
       const label = config.waits?.label;
-      const held = waiting.filter((w) => w.repo === repo);
-      if (!turnsOn(config, 'waits') || label === undefined || held.length === 0) return [];
-      return (await addWaitLabels({ reader: await ctx.readerFor(repo), repo, label, held, log: ctx.log })).unread;
-    }));
-    waitsUnread.push(...byRepo.flat());
-  }
+      const here = waiting.filter((w) => w.repo === repo);
+      if (!turnsOn(config, 'waits') || label === undefined || here.length === 0) return [];
+      return (await addWaitLabels({ reader: await ctx.readerFor(repo), repo, label, held: here, log: ctx.log })).unread;
+    })),
+  ]);
+  waitsUnread.push(...added.flat());
   // A ticket whose author the repo's `trust.task` does not list is not
   // started, and is said at info: it is the repo's own choice. Where a
   // person readied it, it gets governor's one refusal comment, whatever the

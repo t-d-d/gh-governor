@@ -142,6 +142,31 @@ describe('addWaitLabels: the hourly fire adds the label to a ready ticket its li
     assert.equal(logged.find((l) => l.context?.issue === 7)?.context?.level, 'error');
   });
 
+  test('a ticket GitHub says is gone (404 or 410) is no failure: logged at info, neither added nor unread', async () => {
+    for (const status of [404, 410]) {
+      logged.length = 0;
+      const reader = { addLabels: async () => { throw Object.assign(new Error(`HTTP ${status}`), { status }); } };
+      const result = await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [{ issue: 7, labels: [] }], log });
+      assert.deepEqual(result, { added: [], unread: [] });
+      const line = logged.find((l) => l.context?.issue === 7);
+      assert.ok(line !== undefined && line.context?.level === 'info', JSON.stringify(logged));
+    }
+  });
+
+  test('the adds go side by side, so a slow one holds up no other', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const reader = { addLabels: async () => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight -= 1;
+    } };
+    const result = await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [{ issue: 7, labels: [] }, { issue: 8, labels: [] }, { issue: 9, labels: [] }], log });
+    assert.deepEqual(result.added, [7, 8, 9]);
+    assert.equal(most, 3);
+  });
+
   test('nothing held, nothing written', async () => {
     const { reader, added } = adder();
     assert.deepEqual(await addWaitLabels({ reader, repo: REPO, label: LABEL, held: [], log }), { added: [], unread: [] });
