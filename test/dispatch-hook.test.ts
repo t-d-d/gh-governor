@@ -617,9 +617,10 @@ describe('the hook table', () => {
     assert.equal(empty?.size, 0);
   });
 
-  test('an item without its caps counts as no item', async () => {
+  // Never no item: that would queue a fire under a revoked key or a hook the file no longer lists.
+  test('an item without its caps is malformed', async () => {
     const { perHour: _caps, ...older } = ITEM;
-    assert.equal(await hookTable(client(() => ({ Item: older })) as never, 'T').listed(REPO), null);
+    await assert.rejects(hookTable(client(() => ({ Item: older })) as never, 'T').listed(REPO), /malformed/);
   });
 
   test('a malformed cap is a failed read', async () => {

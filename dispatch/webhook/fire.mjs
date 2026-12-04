@@ -389,8 +389,9 @@ export const lastDispatch = (comments) => {
  *   `ticket`: on a summons on an issue, the issue's state and labels and
  *   the spec owner its body names, read from the payload as a ticket fire's
  *   are, so the task finds the ticket's roles before it starts anyone
- *   (dispatch/dispatch-fire.mjs). A summons on a PR carries none, so a
- *   fire with `ticket` or `assigner` and none is refused.
+ *   (dispatch/dispatch-fire.mjs). A summons on a PR carries none. A fire
+ *   with `ticket` but no `on`, or with `assigner` but no `ticket`, is
+ *   refused.
  * @typedef {{ state: 'open' | 'closed', labels: string[], owner?: string }} SummonedTicket
  * @typedef {{ old: 'owned' | 'unsigned' | 'person', from?: string }} MovedLink
  *   A body edit that moved an issue's owner link to the session the new

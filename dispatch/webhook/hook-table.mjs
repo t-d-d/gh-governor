@@ -226,9 +226,9 @@ const TRUST = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
  *   count: (repo: string, hook: string, at: number, cap: number, signature: string) => Promise<Counted>,
  * }} HookTable
  *   `listed`: each hook the repo's file listed when the task last read it,
- *   its key version and its cap; null when the repo has no item, or an
- *   item without its caps. A read that fails, or an item that is
- *   malformed, throws: never a missing item.
+ *   its key version and its cap; null when the repo has no item. A read
+ *   that fails, or an item that is malformed, one without its caps among
+ *   them, throws: never a missing item.
  *   `item`: the repo's switches, ready labels, issue review labels, `trust.relay`, claim label and measures, as the file read when the
  *   task last read it; null when the repo has no item, or an item without
  *   any one of them. A read that fails, or any of them that is malformed,
@@ -257,11 +257,11 @@ export const hookTable = (client, table) => {
   return {
     listed: async (repo) => {
       const item = await read(repo);
-      // An item without its caps counts as no item; a map of caps that
-      // leaves a hook out is malformed, never a default.
-      if (item === undefined || item.perHour === undefined) return null;
+      if (item === undefined) return null;
+      // An item without its caps, or with a map of them that leaves a hook
+      // out, is malformed: never no item, which would queue a revoked key.
       const map = item.hooks?.M;
-      const caps = item.perHour.M ?? null;
+      const caps = item.perHour?.M ?? null;
       /** @type {Array<[string, Listed]>} */
       const entries = Object.entries(map ?? {}).map(([name, value]) => [name, {
         keyVersion: Number(value.N),

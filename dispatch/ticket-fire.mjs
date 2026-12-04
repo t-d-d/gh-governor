@@ -47,10 +47,10 @@
  * edit was a take, and the old owner otherwise, a settle that failed
  * included. With `sessionRules` off, the new owner hears it as before.
  *
- * A `closingPr` fire is a PR
- * that may have come to close a ticket: where a claimed ticket's builder is
- * another session, governor posts that dispatch comment and tells both
- * itself ({@link planClosingPr}).
+ * A `closingPr` fire is a PR that may have come to close a ticket: where a
+ * claimed ticket's builder is another session, governor posts the dispatch
+ * comment naming the PR's owner and tells both itself
+ * ({@link planClosingPr}).
  */
 
 import { GITHUB_SOURCE } from './deliveries.mjs';
