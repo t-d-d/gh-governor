@@ -44,7 +44,6 @@ const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, clo
   const sent: Sent[] = [];
   const reads: string[] = [];
   const logged: Array<Record<string, unknown>> = [];
-  const stored: number[] = [];
   const failing = (name: string) => { if (fails === name) throw new Error('HTTP 502'); };
   const reader = {
     openClosing: async (n: number) => { reads.push(`open closing ${n}`); failing('openClosing'); return closing.map((number) => ({ number, title: `PR ${number}`, html_url: `u${number}` })); },
@@ -65,7 +64,6 @@ const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, clo
         return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => { stored.push(1); return true; },
     state: {},
     start: async () => { throw new Error('a ticket fire starts nothing'); },
     open: async () => true,
@@ -76,7 +74,7 @@ const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, clo
     sleep: async () => {},
     cap: 2,
   };
-  return { ctx: ctx as never, sent, reads, logged, stored };
+  return { ctx: ctx as never, sent, reads, logged };
 };
 
 const to = (sent: Sent[]) => sent.map((s) => s.session);
@@ -100,7 +98,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
   });
 
   test('a person\'s comment on a claimed ticket reaches its builder and its spec owner, each told its own role and linked to the other\'s session', async () => {
-    const { ctx, sent, stored } = context();
+    const { ctx, sent } = context();
     await planTicket(fire(), ctx);
     assert.deepEqual(to(sent), [SPEC, BUILDER]);
     for (const { text } of sent) assert.ok(text.startsWith(TEXT), text);
@@ -109,7 +107,6 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     assert.ok(sent[1]!.text.includes(`\n\nYou are its builder; [its spec owner](${SPEC}) writes its body.\nAs its builder you build it`), sent[1]!.text);
     assert.ok(!sent[1]!.text.includes(SPEC_DUTY), sent[1]!.text);
     assert.match(sent[1]!.text, /do not edit its body/);
-    assert.equal(stored.length, 1);
   });
 
   test('a claim label the ticket carries in another case is the claim: its builder hears too', async () => {
