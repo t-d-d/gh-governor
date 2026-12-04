@@ -103,7 +103,8 @@ import { ConditionalCheckFailedException, DynamoDBClient, GetItemCommand, PutIte
 import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { TokenExpired, turnLogin } from './turn-login.mjs';
 import { deployNote, deployTargets } from './merge-notice.mjs';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_LATEST_START_MS, SIGNOFF_WINDOW_MS, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts/lib/session-branch.mjs';
 import { STOPPED_EVENT, releaseStopped, stoppedOf } from './stopped.mjs';
 import { waitPrompt } from './waits.mjs';
@@ -146,7 +147,7 @@ import { launchPlan } from './launch-plan.mjs';
 import { environmentList } from './environment-list.mjs';
 import { parameterStore } from './parameter-store.mjs';
 
-export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, SCHEDULE_LAUNCH_WINDOW_MS, ticketOf } from './launch-plan.mjs';
+export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticketOf } from './launch-plan.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -208,6 +209,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  *   routines: (token: string, organization: string | null) => import('./routines.mjs').RoutinesApi,
  *   uuid: () => string,
  *   launchTimeoutMs?: number,
+ *   clock?: import('./clock.mjs').Clock | undefined,
  *   probe: () => Promise<{ ok: boolean, detail: string }>,
  *   message: (message: { session: string, text: string }, limits?: SendLimits) => Promise<LaunchResult>,
  *   messageTimeoutMs?: number,
@@ -320,7 +322,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  * two when unset. `0` is a count (a fire that reads the backlog, writes the
  * heartbeat and starts nothing), and anything that is not a count is a
  * misconfiguration, said so rather than read as the default. Above two,
- * SCHEDULE_LAUNCH_WINDOW_MS may stop a slow fire short of the cap.
+ * the turn's clock may stop a slow fire short of the cap.
  *
  * @param {string | undefined} raw
  * @returns {number}
@@ -353,48 +355,13 @@ export const messageCeiling = (raw) => {
 };
 
 /**
- * A launch that outlives its budget is a thrown turn. The task's deadline
- * (dispatch/cli.mjs) exits the process from a timer, which unwinds nothing:
- * a login the CLI refreshed before the launcher hung would never reach the
- * secret. A throw runs the `finally` below first. `onOver`, a launch's
- * page where it may have started a session nobody can name
- * (dispatch/launcher.mjs), runs before the throw.
+ * The turn's clock, which {@link run} sets before anything else.
  *
- * @template T
- * @param {Promise<T>} launched
- * @param {number} ms
- * @param {string} sessionName
- * @param {() => void} [onOver]
- * @returns {Promise<T>}
+ * @param {Pick<Deps, 'clock'>} deps
  */
-const withinBudget = (launched, ms, sessionName, onOver) =>
-  new Promise((resolveLaunch, rejectLaunch) => {
-    const timer = setTimeout(() => {
-      onOver?.();
-      rejectLaunch(new Error(`the launcher for ${sessionName} ran past ${ms} ms`));
-    }, ms);
-    launched.then(
-      (value) => { clearTimeout(timer); resolveLaunch(value); },
-      (error) => { clearTimeout(timer); rejectLaunch(error); },
-    );
-  });
-
-/**
- * The turn's launch budget: a call under it, cut to what is left before
- * `until` where the call is one of several sharing a budget. With nothing
- * left it is not started: a child left running past the store-back could
- * refresh the login after it was read. The launcher, message sends and the
- * PR review's model run all spend it, so one is built a turn and handed to
- * each.
- *
- * @param {Pick<Deps, 'launchTimeoutMs' | 'now'>} deps
- * @returns {import('./launcher.mjs').Budgeted}
- */
-const budgetedBy = (deps) => async (begin, name, until, onOver) => {
-  if (deps.launchTimeoutMs === undefined) return begin();
-  const ms = Math.min(deps.launchTimeoutMs, (until ?? Infinity) - deps.now());
-  if (ms <= 0) throw new Error(`no budget left to start ${name}: the calls sharing it used it up`);
-  return withinBudget(begin(), ms, name, onOver);
+const clockOf = (deps) => {
+  if (deps.clock === undefined) throw new Error('the turn has no clock: run sets one');
+  return deps.clock;
 };
 
 /**
@@ -407,47 +374,37 @@ const budgetedBy = (deps) => async (begin, name, until, onOver) => {
  */
 
 /**
- * The turn's message send, held to the shortest of its own limit
- * (`messageTimeoutMs`), the launch budget, what is left of its delivery's
- * budget, and the turn's cut-off for sends, `sendsEnd`. A send that runs
- * out is aborted, which stops its CLI, and answers as a send the CLI
- * printed no answer for: logged at error, and the caller goes on to its
- * next message, as it does after a refusal. Past the cut-off a send does
- * not start at all, so a turn whose sends all hang still stores the
- * refreshed login before the task's deadline (dispatch/cli.mjs) exits
- * from its timer.
+ * The turn's calls under its clock (dispatch/clock.mjs). `budgeted`: a
+ * launch, the PR review's model run or the login refresh, each held to the
+ * launch budget, what is left before `until`, and the turn's time. A launch
+ * that outlives it is a thrown turn: the task's deadline (dispatch/cli.mjs)
+ * exits the process from a timer, which unwinds nothing, so a login the CLI
+ * refreshed before the launcher hung would never reach the secret, and a
+ * throw runs the store-back first. `send`: a message send, held as well to
+ * its own limit (`messageTimeoutMs`). A send that runs out is aborted,
+ * which stops its CLI, and answers as a send the CLI printed no answer for:
+ * logged at error, and the caller goes on to its next message, as it does
+ * after a refusal. With no time left a send does not start at all, so a
+ * turn whose sends all hang still stores the refreshed login before the
+ * deadline.
  *
- * @param {Pick<Deps, 'message' | 'messageTimeoutMs' | 'launchTimeoutMs' | 'now' | 'log'>} deps
- * @param {number} sendsEnd
- * @returns {SendLimited}
+ * @param {Pick<Deps, 'message' | 'messageTimeoutMs' | 'launchTimeoutMs' | 'log'>} deps
+ * @param {import('./clock.mjs').Clock} clock
+ * @returns {{ budgeted: import('./launcher.mjs').Budgeted, send: SendLimited }}
  */
-const limitedSend = (deps, sendsEnd) => async (message, until = Infinity) => {
-  const { session } = message;
-  /** @param {string} reason */
-  const stopped = (reason) => {
-    deps.log('dispatch-message-timeout', { level: 'error', session, reason });
-    return { status: null, output: `governor stopped the send: ${reason}`, stopped: /** @type {const} */ (true) };
-  };
-  const now = deps.now();
-  if (now >= sendsEnd) return stopped(`no time left in the turn: sends stop ${SENDS_LATEST_MS} ms in, so the login is stored before the deadline`);
-  const ms = Math.min(deps.messageTimeoutMs ?? Infinity, deps.launchTimeoutMs ?? Infinity, until - now, sendsEnd - now);
-  if (ms <= 0) return stopped('no budget left for the send: the calls sharing it used it up');
-  const stop = new AbortController();
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let timer;
-  /** @type {Promise<LaunchResult>} */
-  const over = new Promise((resolveOver) => {
-    timer = setTimeout(() => {
-      stop.abort();
-      resolveOver(stopped(`it ran past ${ms} ms`));
-    }, ms);
-  });
-  try {
-    return await Promise.race([deps.message(message, { signal: stop.signal }), over]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
+const clocked = (deps, clock) => ({
+  budgeted: (begin, name, until, onOver) => clock.within(begin, name, { maxMs: deps.launchTimeoutMs, until, onOver }),
+  send: async (message, until) => {
+    try {
+      return await clock.within((signal) => deps.message(message, { signal }), message.session, { maxMs: Math.min(deps.messageTimeoutMs ?? Infinity, deps.launchTimeoutMs ?? Infinity), until });
+    } catch (error) {
+      if (!(error instanceof OutOfTime)) throw error;
+      const reason = error.started ? `it ran past ${error.limitMs} ms` : 'no time left in the turn for the send, so the login is stored before the deadline';
+      deps.log('dispatch-message-timeout', { level: 'error', session: message.session, reason });
+      return { status: null, output: `governor stopped the send: ${reason}`, stopped: /** @type {const} */ (true) };
+    }
+  },
+});
 
 /**
  * The labels by which an issue a session owns holds its sign-off ask, for a
@@ -491,9 +448,11 @@ const holdingOf = (config) => (turnsOn(config, 'sessionRules')
 export const run = async (event, deps) => {
   /** The turn's launcher and login, once {@link turnOf} builds them: a probe builds neither. @type {Built} */
   const built = { launcher: null, login: null };
+  // Counted from here, as the task's deadline is (dispatch/cli.mjs).
+  const timed = { ...deps, clock: deps.clock ?? turnClock(deps.now) };
   let result;
   try {
-    result = await turnOf(event, deps, built);
+    result = await turnOf(event, timed, built);
   } catch (error) {
     // Handed over before the wait below: a record write that hangs holds
     // the rejection until the deadline, which then names the error.
@@ -575,7 +534,6 @@ const turnOf = async (event, deps, built) => {
   if (invocation.kind !== 'periodics' && stale !== undefined) {
     deps.log('dispatch-periodic', { level: 'info', repo: invocation.repo ?? null, kind: invocation.kind, counted: stale, outcome: 'mark ignored', reason: 'a fire queued before periodics had a fire of their own: its own work runs, and the next event or sweep counts what it carried' });
   }
-  const started = deps.now();
   /** One installation token a repo a turn, which the task keeps across turns where it can (`taskGithub`). @type {Map<string, Promise<string>>} */
   const tokens = new Map();
   /** @param {string} repo */
@@ -594,8 +552,8 @@ const turnOf = async (event, deps, built) => {
       secretText = Promise.resolve(text);
     },
   };
-  /** The turn's one login (dispatch/turn-login.mjs): it alone restores, refreshes and stores it. */
-  const login = turnLogin({ secret, workspace: deps.workspace, refreshLogin: deps.refreshLogin, now: deps.now, log: deps.log, timeoutMs: deps.launchTimeoutMs });
+  /** The turn's one login (dispatch/turn-login.mjs): it alone restores, refreshes and stores it, its refresh held to the launch budget and the turn's clock. */
+  const login = turnLogin({ secret, workspace: deps.workspace, refreshLogin: () => clockOf(deps).within(() => deps.refreshLogin(), 'the login refresh', { maxMs: deps.launchTimeoutMs }), now: deps.now, log: deps.log });
   built.login = login;
   /** The CLI children the turn runs past the launcher, each with the login it may refresh stored as it exits. The launcher's own is wrapped in its `cli` option. */
   const children = { message: login.after(deps.message), review: login.after(deps.review) };
@@ -740,10 +698,8 @@ const turnOf = async (event, deps, built) => {
     if (find === undefined) finders.set(token, find = branchFinder({ list: (after) => deps.sessions.list(token, after), get: async (id) => sessionRecord(await deps.sessions.get(id, token)) }, repo, { log: deps.log }));
     return find;
   };
-  /** The turn's one launch budget. */
-  const budgeted = budgetedBy(deps);
-  /** Every message send the turn makes, each under its limit and none past the cut-off. */
-  const sendLimited = limitedSend({ ...deps, message: children.message }, started + SENDS_LATEST_MS);
+  /** The turn's one launch budget, and every message send the turn makes, each under its limit and the turn's clock. */
+  const { budgeted, send: sendLimited } = clocked({ ...deps, message: children.message }, clockOf(deps));
   /** The turn's one launcher (dispatch/launcher.mjs). */
   const launches = launcher({
     cli: login.after(deps.launch),
@@ -807,16 +763,16 @@ const turnOf = async (event, deps, built) => {
   // Only a repo whose file turns sign-off on has its sessions archived, so
   // only there is a reply worth waiting for.
   const signing = served.filter((s) => turnsOn(s.config, 'signOff')).map((s) => s.repo);
-  if (signing.length > 0) await awaitReplies({ fires: deps.fires, woken, login: deps.workspace.readLogin(), started, now: deps.now, sleep: deps.sleep, log: deps.log, events });
+  if (signing.length > 0) await awaitReplies({ fires: deps.fires, woken, login: deps.workspace.readLogin(), clock: clockOf(deps), now: deps.now, sleep: deps.sleep, log: deps.log, events });
   const signoffs = await sweepSignoffs({
     archive: deps.archive,
     login: deps.workspace.readLogin(),
-    started,
+    clock: clockOf(deps),
     now: deps.now,
     log: deps.log,
     woken,
     repos: signing,
-    ...heldBy(deps, served, tokenFor, sendLimited, started + SIGNOFF_LATEST_START_MS + SIGNOFF_WINDOW_MS),
+    ...heldBy(deps, served, tokenFor, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS)),
     list: (token) => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
     known: routineRuns(deps, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'periodics'))),
     lookup: sweepLookup(deps),
@@ -895,7 +851,7 @@ const releaseArchived = async (deps, login, served, tokenFor, only, teller) => {
  * @param {Deps} deps
  * @param {import('./repos.mjs').Served[]} served
  * @param {(repo: string) => Promise<string>} tokenFor
- * @param {SendLimited} send The turn's send ({@link limitedSend}).
+ * @param {SendLimited} send The turn's send ({@link clocked}).
  * @param {number} until
  * @returns {{ holds: import('../scripts/lib/session-signoff.mjs').Holds, onHeld: import('../scripts/lib/session-signoff.mjs').OnHeld }}
  */
@@ -1275,7 +1231,7 @@ const sessionStopped = (deps, login) => {
  *   dispatch/unblocked-fire.mjs, `planDispatch` in dispatch/dispatch-fire.mjs, `planTicket` in dispatch/ticket-fire.mjs). `unread`: what failed the turn, which
  *   `started` and `done` may add to. `done`: called after every launch, with
  *   the launches that ran, a failed claim's included, and what the launch
- *   window or a repo skip left unstarted. `result`: the
+ *   clock or a repo skip left unstarted. `result`: the
  *   kind's own fields in the turn's result. `answer`: the turn's whole
  *   result where the kind starts nothing.
  */
@@ -1571,7 +1527,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const about = invocation.kind === 'job'
       ? { name: invocation.workflow, job: invocation.name, runId: invocation.runId, jobId: invocation.jobId, url: invocation.url, label: invocation.label, conclusion: 'success' }
       : { name: invocation.name, runId: invocation.runId, url: invocation.url, conclusion: invocation.conclusion };
-    const started = deps.now();
     // One reading of what the fire covers feeds both the labels and the
     // messages: each read, and each wait on a stale runs list,
     // happens once per turn. Labels first: a send may run to the
@@ -1693,9 +1648,9 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       // A lookup that failed leaves its ticket's roles untold.
       let untold = unlooked.filter((t) => tries(t) + 1 < WORKFLOW_SEND_TRIES).length;
       for (const [i, note] of owed.entries()) {
-        if (deps.now() - started > WORKFLOW_SEND_WINDOW_MS) {
+        if (!clockOf(deps).canStart(DELIVER_BUDGET_MS)) {
           untold += owed.length - i;
-          deps.log('dispatch-workflow', { ...about, untold: owed.slice(i).map((n) => ({ session: n.session, prs: n.prs })), reason: `out of time: past ${WORKFLOW_SEND_WINDOW_MS} ms, another delivery might outrun the deadline` });
+          deps.log('dispatch-workflow', { ...about, untold: owed.slice(i).map((n) => ({ session: n.session, prs: n.prs })), reason: `out of time: another delivery, at up to ${DELIVER_BUDGET_MS} ms, might outrun the deadline` });
           break;
         }
         const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: note.session }, note.text, { source: GITHUB_SOURCE, kind: invocation.kind === 'job' ? 'deploy' : 'ci', fallback: note.fallback, run: runOf(config, switchOf(invocation, workflows) ?? ''), on: [...note.prs, ...(note.about ?? []), ...(note.tickets ?? [])], closing: note.closing, owns: note.owns ?? note.prs });
@@ -1761,21 +1716,20 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
 
   // A merge into the default branch: each open PR it left conflicted has its owner
   // session told, once per merge (dispatch/conflicts.mjs). Past the
-  // send window, a PR is left unrecorded and the turn fails, as a workflow
+  // time for a delivery, a PR is left unrecorded and the turn fails, as a workflow
   // turn's untold notes do.
   if (invocation.kind === 'conflicts') {
     /** @type {string | null} */
     let head = null;
     /** @type {import('./conflicts.mjs').Checked[]} */
     let checks = [];
-    const started = deps.now();
     ({ head, checks } = await checkConflicts({
       invocation,
       reader: await getReader(),
       sleep: deps.sleep,
       record: (pr) => deps.state.recordConflict(fireRepo(), pr, invocation.sha),
       deliver: delivery().deliver,
-      inTime: () => deps.now() - started <= WORKFLOW_SEND_WINDOW_MS,
+      inTime: () => clockOf(deps).canStart(DELIVER_BUDGET_MS),
       prompts,
       auto: autoOf(configOf(fireRepo())),
       run: runOf(configOf(fireRepo()), 'conflicts'),
@@ -1857,16 +1811,16 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       }
     };
     for (const [i, target] of targets.entries()) {
-      // Past the window no review starts: each PR left gets a `failure`
-      // check, through the review's usual skips, so a ruleset requiring
-      // `governor` does not wait on one that never comes. Past the second
-      // limit nothing more is written.
-      const spentMs = deps.now() - started;
-      if (spentMs > REVIEW_MARK_WINDOW_MS) {
-        deps.log('dispatch-review', { unreviewed: targets.slice(i).map((t) => t.number), reason: `out of time: past ${REVIEW_MARK_WINDOW_MS} ms, another check might outrun the deadline; each is reviewed on its next push or edit` });
+      // With no time for a whole review, none starts: each PR left gets a
+      // `failure` check, through the review's usual skips, so a ruleset
+      // requiring `governor` does not wait on one that never comes. With
+      // no time for a check either, nothing more is written.
+      const leftMs = clockOf(deps).left();
+      if (leftMs < REVIEW_CHECK_MS) {
+        deps.log('dispatch-review', { unreviewed: targets.slice(i).map((t) => t.number), reason: `out of time: another check, at up to ${REVIEW_CHECK_MS} ms, might outrun the deadline; each is reviewed on its next push or edit` });
         break;
       }
-      const outOfTime = spentMs > REVIEW_WINDOW_MS;
+      const outOfTime = leftMs < LAUNCH_TIMEOUT_MS + REVIEW_CHECK_MS;
       const reviewed = await reviewPull({ ...target, reader: github, judge, sleep: deps.sleep, review, labels, base, started: deps.state.startedSession, verdicts: { read: (n) => deps.state.verdict(fireRepo(), n), record: (n, read, verdict) => deps.state.recordVerdict(fireRepo(), n, read, verdict) }, trusted, outOfTime, tell, ...(turnsOn(config, 'prMessages') ? { name } : {}), ...(workflows.ci === undefined || !review.waitForCi ? {} : { ci: workflows.ci }) });
       const usage = spent.get(reviewed.pr);
       // An owner's message the lane refused warns while a later review
@@ -1961,7 +1915,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     cap: deps.cap,
     findEditor,
   };
-  const started = deps.now();
   /** The plan a kind's planner returned. @type {Plan | undefined} */
   let planned;
   if (invocation.kind === 'schedule') {
@@ -1984,8 +1937,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     planned = await planDispatch(invocation, ctx);
   }
   if (planned !== undefined && 'answer' in planned) return planned.answer;
-  // The plan's launches: claims, the window, markers and releases.
-  const ran = await launchPlan(planned ?? { launches: [], unread: [] }, ctx, started);
+  // The plan's launches: claims, the clock, markers and releases.
+  const ran = await launchPlan(planned ?? { launches: [], unread: [] }, ctx, clockOf(deps));
   const failed = planned?.unread ?? [];
   /** @type {Dispatched[]} */
   const dispatched = ran.map(({ repo, issue, outcome, sessionUrl }) => ({ repo, issue, outcome, sessionUrl }));
@@ -1994,13 +1947,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
 
 // ── The real I/O ────────────────────────────────────────────────────────────
 
-/**
- * The launcher's own budget: its four-minute confirmation window, the
- * preflight before it, and margin. Two of these, with the reads around
- * them, fit inside the task's deadline (dispatch/cli.mjs); a schedule turn
- * starts no launch past SCHEDULE_LAUNCH_WINDOW_MS, whatever its cap.
- */
-export const LAUNCH_TIMEOUT_MS = 6 * 60 * 1000;
+export { LAUNCH_TIMEOUT_MS } from './clock.mjs';
 
 /**
  * One message send's own limit (`claude -p --cloud <session>`): a send
@@ -2008,15 +1955,6 @@ export const LAUNCH_TIMEOUT_MS = 6 * 60 * 1000;
  * hung send cannot hold up the messages queued after it.
  */
 export const MESSAGE_TIMEOUT_MS = 2 * 60 * 1000;
-
-/**
- * How long into a turn a message send may still run, counted from the
- * turn's start. Every send is cut to end by then, and none starts after,
- * so the store-back of the refreshed login, the heartbeat lines and the
- * sign-off sweep, which skips itself this late, still end inside the
- * task's deadline (dispatch/cli.mjs).
- */
-export const SENDS_LATEST_MS = 15 * 60 * 1000;
 
 /**
  * One delivery's budget: its send and a fallback launch together. A
@@ -2177,13 +2115,6 @@ const shippedRolesOf = async (tickets, { invocation, repo, coverage, commented, 
 };
 
 /**
- * How long into a workflow or conflicts turn a send may still start: one more delivery
- * at the budget above still ends inside the task's deadline
- * (dispatch/cli.mjs), so the refreshed login is stored.
- */
-export const WORKFLOW_SEND_WINDOW_MS = 5 * 60 * 1000;
-
-/**
  * How many turns may fail to send one session a range's news before the
  * range gives up on it and the cursor moves past: a session that
  * answers 5xx every time otherwise holds the cursor for good.
@@ -2224,21 +2155,13 @@ export const STATE_TTL_ATTRIBUTE = 'ttl';
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * How long into a review turn a review may still start: one more `claude
- * -p` run at the launch budget above, the mergeable reads and the upload
- * still end inside the task's deadline (dispatch/cli.mjs).
+ * What one PR's `governor` check may take besides a model run: the
+ * mergeable reads, the upload and the check, a few calls with no limit of
+ * their own. A review starts only while the turn's clock has a model run at
+ * the launch budget and this left; a check on a PR the turn has no time to
+ * review, only while it has this left.
  */
-export const REVIEW_WINDOW_MS = 5 * 60 * 1000;
-
-/**
- * How long into a review turn the `governor` check may still go on a PR the
- * window kept the turn from reaching. A review the window let start can run
- * its whole launch budget past it, so the checks start late. Each is a few
- * reads and one write with no budget of its own, so the limit leaves the
- * deadline (dispatch/cli.mjs) six minutes for a slow one and the login's
- * store-back.
- */
-export const REVIEW_MARK_WINDOW_MS = 12 * 60 * 1000;
+export const REVIEW_CHECK_MS = 4 * 60 * 1000;
 
 /**
  * What a transcript carries that the drop box must not: tokens and keys of

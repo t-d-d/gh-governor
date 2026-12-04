@@ -17,10 +17,10 @@ import { fireRepoOf } from './repos.mjs';
 import { autoOf } from './trust.mjs';
 
 /**
- * Why a due periodic the plan left unstarted waits: the launch window ran
- * out, or an earlier launch in the repo started nothing.
+ * Why a due periodic the plan left unstarted waits: the turn had no time
+ * left for another launch, or an earlier launch in the repo started nothing.
  */
-export const LEFT_REASON = 'the launch window ran out, or an earlier launch in the repo started nothing: each stays due for the next event or sweep';
+export const LEFT_REASON = 'the turn had no time left for another launch, or an earlier launch in the repo started nothing: each stays due for the next event or sweep';
 
 /**
  * A periodics fire's plan. A periodic that does not count the fire's event
@@ -30,7 +30,7 @@ export const LEFT_REASON = 'the launch window ran out, or an earlier launch in t
  * refuses them all the same way, and the turn's sign-off sweep still runs.
  * A periodic does not count against `DispatchCap`, but a cap of 0 starts
  * none: they are logged `not started` and their records stay. One the
- * launch window or a failed launch left is logged `not started` too, and
+ * turn's clock or a failed launch left is logged `not started` too, and
  * stays due.
  *
  * @param {import('./webhook/fire.mjs').PeriodicsFire & { repo?: string }} invocation
