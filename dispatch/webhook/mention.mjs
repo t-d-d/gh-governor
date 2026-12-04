@@ -66,20 +66,17 @@
  * session signs its posts only when told to. Every session the dispatcher
  * starts is told in its opening prompt (`SIGN_POSTS`, fire.mjs). A
  * session's post naming no session may be the owner's, so it reaches the
- * owner, and the message says so ({@link UNSIGNED}). An author that
- * reads its own post back posts nothing and signs the next one. Each fire
- * carries the post, and the task searches the login's live sessions for
- * its author before it relays, so it skips the author and drops the line
- * where the search decided (dispatch/author.mjs); a post no fire relays
- * queues an `author` fire ({@link authorFires}). Skipping
- * the owner instead would lose a reviewer session's remark, and an owner
+ * owner, and every reader the message reaches is told so
+ * ({@link UNSIGNED}). An author that reads its own post back posts nothing
+ * and signs the next one. Governor does not search the sessions for who
+ * wrote it. Skipping the owner instead would lose a reviewer session's remark, and an owner
  * that nothing wakes leaves its PR idle.
  *
  * Pure: no I/O. route.mjs calls it for the events it applies to.
  */
 
 import { SPEC_OWNER_DUTY, askedOf, rolesText, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, isTime, fireWeight, lets, postWords, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { ownSessionPost, postedBy, relayedBody, sameSession, sessionId, sessionNamedIn, subscribersFor, unsignedPost, unsignedSessionBody, withoutQuotes } from './subscribe.mjs';
@@ -426,20 +423,16 @@ const summonedTicket = (issue, bodies, appId) => {
  *   mergedInto?: string | undefined,
  *   issue?: boolean,
  *   unsigned?: boolean,
- *   post?: import('./fire.mjs').UnsignedPost | null,
  *   offer?: string | null,
  *   moved?: import('./fire.mjs').MovedLink | undefined,
- *   edited?: import('./fire.mjs').UnsignedPost | null,
- *   closedAt?: string | undefined,
+ *   edited?: import('./fire.mjs').BodyEdit | null,
  *   authors: string[],
  *   reason: string,
  * }} args `owner`: the session the body names, or null for the live session
  *   on a PR's head branch. `issue`: `on` is an issue, whose owner is its filer.
  *   `authors`: the kinds the fire was judged by, which the task judges again.
  *   `unsigned`: a session's post naming no session, which the message says
- *   ({@link UNSIGNED}). A session's post carries no fallback. `post`: the
- *   unsigned post, which the fire carries so the task can search for its
- *   author before it relays ({@link unsignedOf}).
+ *   ({@link UNSIGNED}). A session's post carries no fallback.
  *   `offer`: the session that signed a comment on an issue, which the
  *   owner's fire names, so the task offers it the issue should the owner
  *   refuse as archived (dispatch/offer.mjs).
@@ -448,11 +441,9 @@ const summonedTicket = (issue, bodies, appId) => {
  *   `edited`: on an issue owner's message of a body edit, the edit's time,
  *   page and words ({@link editedOf}), so the task can search for
  *   who made it (dispatch/editor.mjs).
- *   `closedAt`: on a close, when it closed, so the task can tell whether
- *   the session made the close itself (dispatch/editor.mjs).
  * @returns {Queued}
  */
-const messageFire = ({ prompt, owner: session, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
+const messageFire = ({ prompt, owner: session, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, offer = null, moved, edited = null, authors, reason }) => {
   const role = 'owner';
   const number = Number.isInteger(on?.number) ? on.number : undefined;
   /** @param {string} text @returns {MessageFire} */
@@ -469,9 +460,7 @@ const messageFire = ({ prompt, owner: session, poster = null, on, event, fallbac
     authors,
     offer: issue && event === 'comments' ? offer : null,
     moved: issue ? moved : undefined,
-    unsigned: unsigned ? post : null,
     edited: issue ? edited : null,
-    closedAt,
     fallback: fallback
       ? { prompt: `${text}\n${HANDOFF}\n${UNATTENDED}`, sessionName: sessionName(on?.number, on?.title), issue: number }
       : undefined,
@@ -510,11 +499,9 @@ const messageFire = ({ prompt, owner: session, poster = null, on, event, fallbac
  *   closing?: boolean,
  *   mergedAt?: string | undefined,
  *   mergedInto?: string | undefined,
- *   closedAt?: string | undefined,
  *   byBranch?: boolean,
  *   sessionPost?: boolean,
  *   unsigned?: boolean,
- *   post?: import('./fire.mjs').UnsignedPost | null,
  *   issue?: boolean,
  *   reason: string,
  * }} args `body`: `on`'s body as {@link relayedBody} lets sessions be read
@@ -529,10 +516,10 @@ const messageFire = ({ prompt, owner: session, poster = null, on, event, fallbac
  *   is that session's own. `unsigned`: a
  *   session posted it and did not sign it (`unsignedPost`), so the owner
  *   may have written it, and hears of it, told so
- *   ({@link UNSIGNED}). `post`: that post, as each fire carries it.
+ *   ({@link UNSIGNED}).
  * @returns {Fanout}
  */
-const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
+const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, byBranch = false, sessionPost = false, unsigned = false, issue = false, reason }) => {
   /** @type {Queued[]} */
   const fires = [];
   /** @type {string[]} */
@@ -541,14 +528,14 @@ const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = fals
   const named = kindsOf([by, onAuthor]);
   if (byBranch && sessionNamedIn(body) === null) {
     if (sessionPost && poster === null) skipped.push("a session's post naming no session, taken for the local session's own");
-    else fires.push(messageFire({ prompt, owner: null, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
+    else fires.push(messageFire({ prompt, owner: null, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, authors: kindsOf([by ?? onAuthor]), reason }));
   }
   for (const { session } of owners) {
     if (poster !== null && sameSession(poster, session)) {
       skipped.push(`${sessionId(poster)}'s own post`);
       continue;
     }
-    fires.push(messageFire({ prompt, owner: session, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
+    fires.push(messageFire({ prompt, owner: session, on, event, fallback, commit, closing, mergedAt, mergedInto, issue, unsigned, offer: poster, authors: named, reason }));
   }
   const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody hears of ${event}`] : [];
   return { fires, reason: [...fires.map((f) => f.reason), ...skipped, ...heard].join('; ') };
@@ -805,14 +792,14 @@ export const editWords = (from, to) => {
 };
 
 /**
- * A body edit's time, page and words, in an unsigned post's shape: the
+ * A body edit's time, page and words, as a fire carries it: the
  * time is the issue's `updated_at`, which an `edited` delivery sets to the
  * edit's, the page the issue's, and the words those around the change
  * ({@link editWords}). Null where the payload lacks a time or a github.com
  * page.
  *
  * @param {any} payload
- * @returns {import('./fire.mjs').UnsignedPost | null}
+ * @returns {import('./fire.mjs').BodyEdit | null}
  */
 export const editedOf = (payload) => {
   const issue = payload?.issue;
@@ -989,7 +976,6 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
       byBranch,
       sessionPost: ownSessionPost(body),
       unsigned: unsignedPost(body),
-      post: unsignedOf(by),
       reason: `${what} ${by?.id} on #${on?.number}`,
     }));
   }
@@ -1041,16 +1027,6 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
   return null;
 };
 
-/**
- * When an issue or a PR closed, as its payload says (`closed_at`), where
- * that is a time: the task reads a session's events around it to tell
- * whether the session made the close (dispatch/editor.mjs).
- *
- * @param {any} on
- * @returns {string | undefined}
- */
-const closedAtOf = (on) => (isTime(on?.closed_at) ? on.closed_at : undefined);
-
 /** What each `issues` action is to an owner. */
 const ISSUE_EVENTS = /** @type {Record<string, SubscriptionEvent>} */ ({ labeled: 'labels', unlabeled: 'labels', closed: 'close', reopened: 'close' });
 
@@ -1095,7 +1071,6 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
     poster: null,
     prompt: (role) => issueEventPrompt(payload, target, role),
     closing: action === 'closed' || (deployed && issue?.state === 'closed'),
-    ...(action === 'closed' ? { closedAt: closedAtOf(issue) } : {}),
     issue: true,
     reason: `issue #${issue?.number} ${deployed ? `deployed to ${target}` : action}`,
   });
@@ -1140,7 +1115,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
     event: 'close',
     poster: null,
     prompt: () => prClosedPrompt(payload),
-    ...(pr?.merged ? mergeOf(payload) : { closing: true, closedAt: closedAtOf(pr) }),
+    ...(pr?.merged ? mergeOf(payload) : { closing: true }),
     byBranch: true,
     reason: `#${pr?.number} ${pr?.merged ? 'merged' : 'closed'}`,
   });
@@ -1248,7 +1223,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
   // The spec owner the body names, read only where `bodies` lets its author in.
   const { state, labels, owner = null } = summonedTicket(issue, bodies, appId);
   if (labels.length === 0) return none;
-  /** @type {{ text: (limit: number) => string, event: 'comments' | 'close' | 'edit', poster: string | null, closing: boolean, authors: string[], what: string, moved?: import('./fire.mjs').MovedLink | undefined, unsigned?: import('./fire.mjs').UnsignedPost | null, edited?: import('./fire.mjs').UnsignedPost | null, closedAt?: string | undefined }} */
+  /** @type {{ text: (limit: number) => string, event: 'comments' | 'close' | 'edit', poster: string | null, closing: boolean, authors: string[], what: string, moved?: import('./fire.mjs').MovedLink | undefined, edited?: import('./fire.mjs').BodyEdit | null }} */
   let about;
   if (event === 'issue_comment') {
     const comment = payload?.comment;
@@ -1264,7 +1239,6 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
       closing: false,
       authors: kindsOf([authorOf(comment, appId), onAuthor]),
       what: `comment ${comment?.id} on #${issue.number}`,
-      unsigned: unsigned ? unsignedOf(comment) : null,
     };
   } else if (event === 'issues' && (payload?.action === 'closed' || payload?.action === 'reopened')) {
     if (!lets(relay, onAuthor)) return none;
@@ -1275,7 +1249,6 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
       closing: payload.action === 'closed',
       authors: kindsOf([onAuthor]),
       what: `issue #${issue.number} ${payload.action}`,
-      closedAt: payload.action === 'closed' ? closedAtOf(issue) : undefined,
     };
   } else if (event === 'issues' && bodyEdited(payload)) {
     if (!lets(relay, onAuthor)) return none;
@@ -1293,7 +1266,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
     return none;
   }
   /** @param {string} text */
-  const fire = (text) => build.ticket({ issue: issue.number, text, event: about.event, state, labels, owner, poster: about.poster, closing: about.closing, authors: about.authors, moved: about.moved, unsigned: about.unsigned, edited: about.edited, closedAt: about.closedAt });
+  const fire = (text) => build.ticket({ issue: issue.number, text, event: about.event, state, labels, owner, poster: about.poster, closing: about.closing, authors: about.authors, moved: about.moved, edited: about.edited });
   let limit = EXCERPT_CHARS;
   let built = fire(about.text(limit));
   while (fireWeight(built) > FIRE_BUDGET && limit > 1) {
@@ -1335,57 +1308,3 @@ export const offerFires = ({ event, payload, appId, relay = RELAY, bodies = rela
   return { fires: [{ fire: build.offer({ issue: issue.number, session, authors: kindsOf([authorOf(comment, appId), onAuthor]) }), reason, key: 'offer' }], reason };
 };
 
-/**
- * A session's unsigned post as a fire carries it (`UnsignedPost`,
- * fire.mjs): when it was posted, from the payload, its page, and its first
- * words. Null where `written` is not a session's unsigned post
- * (`unsignedPost`), or where the payload names no time or no github.com
- * page for it, so there is nothing to search by.
- *
- * @param {Written | undefined} written a comment, a review or a review comment
- * @returns {import('./fire.mjs').UnsignedPost | null}
- */
-export const unsignedOf = (written) => {
-  const body = String(written?.body ?? '');
-  if (!unsignedPost(body)) return null;
-  const at = /** @type {any} */ (written)?.created_at ?? /** @type {any} */ (written)?.submitted_at;
-  const url = /** @type {any} */ (written)?.html_url;
-  if (typeof at !== 'string' || at.length > 40 || !Number.isFinite(Date.parse(at))) return null;
-  if (typeof url !== 'string' || url.length > 300 || !/^https:\/\/github\.com\/\S+$/.test(url)) return null;
-  return { at, url, words: postWords(body) };
-};
-
-/**
- * The `author` fire a session's unsigned post may queue: a comment, a
- * review or a review comment, on an issue or a PR, that ends in the Claude
- * Code footer and names no session (`unsignedPost`). The task searches the
- * login's live sessions for its author and tells it (dispatch/author.mjs),
- * under `sessionRules` alone.
- *
- * The receiver queues it beside the delivery's other fires, and keeps it
- * only where none of them relays the post (`settleAuthor`, route.mjs): a
- * relay's own turn runs the search. So a post no role hears, because
- * nobody holds a role or the repo's file turns the relay's switch off, is
- * still searched. A post on a PR whose body names no session is taken for
- * the head branch's local session's own, which cannot sign, and queues
- * none. What reaches no session queues none either: an edited post,
- * governor's own, a stranger's.
- *
- * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[] }} args
- * @returns {{ fires: Array<{ fire: import('./fire.mjs').AuthorFire, reason: string, key: string }>, reason: string }}
- */
-export const authorFires = ({ event, payload, appId, relay = RELAY, bodies = relay }) => {
-  const none = { fires: [], reason: '' };
-  const written = WRITTEN[String(event)];
-  if (written === undefined) return none;
-  const { on, pr, by, wanted, what } = written(payload ?? {});
-  if (payload?.action !== wanted || !Number.isInteger(on?.number) || on.number <= 0) return none;
-  if (governorComment(by, appId) || notAnUpdate({ written: by, relay, appId }) !== null) return none;
-  const post = unsignedOf(by);
-  if (post === null) return none;
-  const onAuthor = authorOf(on, appId);
-  const onBody = relayedBody({ body: on?.body, ...onAuthor }, bodies);
-  if (pr && sessionNamedIn(onBody) === null) return none;
-  const reason = `${what} ${by?.id} on #${on.number} names no session: search the live sessions for its author`;
-  return { fires: [{ fire: build.author({ on: on.number, post, authors: kindsOf([authorOf(by, appId), onAuthor]) }), reason, key: 'author' }], reason };
-};

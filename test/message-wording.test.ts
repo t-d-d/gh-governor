@@ -13,7 +13,6 @@ import { titleLink } from '../dispatch/webhook/roles-text.mjs';
 import { ownerText, roleNotice } from '../dispatch/dispatch-fire.mjs';
 import { promptFor } from '../scripts/lib/dispatch-prompt.mjs';
 import { correctionText } from '../dispatch/take.mjs';
-import { maybeText, nudgeText } from '../dispatch/author.mjs';
 import { editMaybeText, editNudgeText } from '../dispatch/editor.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { DEPLOYED_MARKER, deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
@@ -122,15 +121,12 @@ describe('the sign-off ask', () => {
 });
 
 describe('corrections and nudges', () => {
-  const RULE_1 = 'session rule 1: sign everything you write on GitHub.';
   const RULE_2 = "session rule 2: only an issue's or a PR's owner edits its body.";
   const texts = {
     'edit-owned': correctionText(7, 'edit-owned', SPEC),
     'edit-builder': correctionText(7, 'edit-builder', null),
     'edit-person': correctionText(7, 'edit-person', null),
     'edit-pr': correctionText(12, 'edit-pr', SPEC),
-    nudge: nudgeText(7, `${URL}#issuecomment-1`, URL),
-    maybe: maybeText(7, `${URL}#issuecomment-1`, URL),
     editNudge: editNudgeText(7, URL),
     editMaybe: editMaybeText(7, URL),
   };
@@ -143,14 +139,12 @@ describe('corrections and nudges', () => {
   });
 
   test('each names the rule broken, by its number', () => {
-    for (const kind of ['nudge', 'maybe'] as const) assert.ok(texts[kind].includes(RULE_1), texts[kind]);
     for (const kind of ['edit-owned', 'edit-builder', 'edit-person', 'edit-pr', 'editNudge', 'editMaybe'] as const) assert.ok(texts[kind].includes(RULE_2), texts[kind]);
   });
 
   test('a message that is not sure the session did it asks only on that condition', () => {
-    assert.match(texts.maybe, / If you wrote it, edit it to add this session's link /);
     assert.match(texts.editMaybe, / If you made it, post your change as a comment /);
-    for (const text of [texts.maybe, texts.editMaybe]) assert.doesNotMatch(text, /\. (Edit|Post) /, text);
+    assert.doesNotMatch(texts.editMaybe, /\. (Edit|Post) /, texts.editMaybe);
   });
 });
 

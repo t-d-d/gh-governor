@@ -12,7 +12,6 @@ import { rolesFrom, rolesText } from '../dispatch/roles.mjs';
 import { builderChangeSends, builderChangeText, specOwnerNote } from '../dispatch/told.mjs';
 import { unblockedFacts, unblockedNotice } from '../dispatch/unblocked.mjs';
 import { offerText } from '../dispatch/offer.mjs';
-import { maybeText, nudgeText } from '../dispatch/author.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
 import { SIGN_POSTS } from '../dispatch/webhook/fire.mjs';
@@ -155,12 +154,9 @@ describe('a blocker\'s close notice', () => {
 
 describe('an issue a message names is a link', () => {
   const fire = { kind: 'unblocked' as const, repo: 'acme/factory', issue: 7, blocker: { repo: 'acme/factory', number: 3, title: 'Blocker' }, pr: { number: 12, title: 'Fix', url: 'https://github.com/acme/factory/pull/12' } };
-  const POST = `${URL}#issuecomment-1`;
   const texts = {
     'offer, archived': offerText({ issue: 7, title: 'The ticket', url: URL }, 'archived'),
     'offer, unsigned': offerText({ issue: 7, title: 'The ticket', url: URL }, 'unsigned'),
-    nudge: nudgeText(7, POST, URL),
-    maybe: maybeText(7, POST, URL),
     'blocker close': unblockedFacts(fire, { title: 'The ticket' }),
     'notice, started': unblockedNotice(fire, { started: BUILDER }, 'The ticket'),
     'notice, started unlinked': unblockedNotice(fire, { started: null }, 'The ticket'),
@@ -175,12 +171,6 @@ describe('an issue a message names is a link', () => {
     const named = `[#7 The ticket](${URL})`;
     for (const kind of ['offer, archived', 'offer, unsigned', 'blocker close', 'notice, started', 'notice, asked'] as const) {
       assert.ok(texts[kind].includes(named), `${kind}: ${texts[kind]}`);
-    }
-  });
-
-  test('a nudge links the issue the post is on, beside the post', () => {
-    for (const kind of ['nudge', 'maybe'] as const) {
-      assert.ok(texts[kind].includes(`[post](${POST}) on [#7](${URL})`), `${kind}: ${texts[kind]}`);
     }
   });
 });
