@@ -56,13 +56,10 @@ export const specOwnerNote = (issue, comment) => [
 ].join('\n');
 
 /**
- * @typedef {{ on: number[], closing: boolean, dropFrom: number[] }} SendOptions
+ * @typedef {{ on: number[], closing: boolean }} SendOptions
  * @typedef {(session: string, text: string, options: SendOptions) => Promise<import('./deliveries.mjs').Delivery>} Deliver
  *   A send to one session about the ticket (`on`), with its standing line
  *   asking it to sign off where `closing` and nothing else of its is open.
- *   A spec owner hears the ticket as its filer does, so one archived with
- *   no fallback is dropped from the ticket's subscribe line (`dropFrom`),
- *   as a relayed message dropped it.
  * @typedef {(event: string, context?: Record<string, unknown>) => void} Log
  */
 
@@ -81,7 +78,7 @@ export const sendAll = async ({ deliver, log, issue, about, sends }) => {
   const sent = [];
   for (const { session, text, role, closing = false } of sends) {
     try {
-      const told = await deliver(session, text, { on: [issue], closing, dropFrom: role === 'builder' ? [] : [issue] });
+      const told = await deliver(session, text, { on: [issue], closing });
       sent.push(told);
       log(TOLD, { ...about, session, role, ...(told.ok || told.refused ? {} : { level: told.capped ? 'info' : 'error' }), outcome: outcomeOf(told), ...(told.error === null || told.error === undefined ? {} : { error: told.error }) });
     } catch (error) {

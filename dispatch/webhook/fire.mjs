@@ -25,7 +25,7 @@
  * A `message` carries text into a cloud session that already exists (its id
  * or its claude.ai/code URL); one with a `fallback` names the prompt to
  * start a fresh session on, the name for it, and the PR it is on, should the
- * session refuse. A subscriber's names what it is `on`, the `event`,
+ * session refuse. An owner's names what it is `on`, the `event`,
  * a push's `commit`, and `closing` for a close. One on a PR whose body names
  * no session carries `byBranch` in place of the session, and the `poster` to
  * skip. A message queued before the receiver stopped marking a merge may
@@ -61,14 +61,15 @@ import { measureNames, measureOf } from './measures.mjs';
 // ── The vocabulary ───────────────────────────────────────────────────────
 
 /**
- * What a subscriber can hear of. `comments` are issue comments and review
+ * What an owner can hear of. `comments` are issue comments and review
  * comments, `reviews` submitted reviews, `pushes` a PR's `synchronize`,
  * `close` a PR closed (merged or not) or an issue closed or reopened,
  * `labels` an issue labelled or unlabelled but for a `deployed: ` label
  * added, `ci` and `deploys` the runs on main after a PR merged
  * (dispatch/workflow.mjs). On an issue, `deploys` is a `deployed: ` label
- * added (`ticketsOf` in dispatch/turn.mjs), which its owner hears only through a line of
- * its own, as with `labels`.
+ * added (`ticketsOf` in dispatch/turn.mjs), which its owner does not hear
+ * of here, as with `labels`. The names are the words a `governor:subscribe`
+ * line once used, kept so a message queued under them still parses.
  */
 export const SUBSCRIPTION_EVENTS = /** @type {const} */ (['comments', 'reviews', 'pushes', 'close', 'labels', 'ci', 'deploys']);
 
@@ -277,7 +278,7 @@ export const waitLine = (body) => {
 
 /**
  * How the comment a dispatch leaves on its issue or PR starts: the receiver
- * keeps it off every subscriber, and the task reads the dispatch back by it.
+ * keeps it off every owner, and the task reads the dispatch back by it.
  */
 export const DISPATCH_MARKER = '<!-- governor:dispatched ';
 
@@ -403,10 +404,11 @@ export const lastDispatch = (comments) => {
  *   `mergedInto`: beside `mergedAt`, the default branch the merge landed
  *   on, from the payload, by which the task reads which deploys a push
  *   there starts.
- *   `subscribed`: the session hears by subscription, a `governor:subscribe`
- *   line or as an issue's filer, which the repo's subscribe-messages switch
- *   turns on; without it, it is the PR's owner, whose is the PR-messages
- *   switch (dispatch/repo-config.mjs).
+ *   `subscribed`: the session is an issue's filer, which the repo's
+ *   subscribe-messages switch turns on; without it, it is the PR's owner,
+ *   whose is the PR-messages switch (dispatch/repo-config.mjs). A message
+ *   queued to a `governor:subscribe` line's session before governor stopped
+ *   reading them carries it too.
  *   `authors`: what the receiver judged the fire by under the repo's
  *   `trust.relay`, each a trust value ({@link authorKind}): who wrote what
  *   it relays, and who opened the issue or PR whose body named the session
@@ -672,13 +674,40 @@ export const build = Object.freeze({
   }),
 });
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * The longest run of whole graphemes at the start of `text` that fits in
+ * `limit` UTF-16 units. A grapheme at the cut is dropped whole, so neither a
+ * surrogate pair nor an emoji of several code points, such as a family
+ * joined by zero-width joiners, a flag or a skin tone, is split. A grapheme
+ * longer than `limit` would drop everything from it on, so it is cut on a
+ * code point instead, one unit short where the cut would split a pair.
+ *
+ * @param {string} text
+ * @param {number} limit
+ */
+export const upTo = (text, limit) => {
+  if (text.length <= limit) return text;
+  let end = 0;
+  for (const { index, segment } of GRAPHEMES.segment(text)) {
+    if (index + segment.length > limit) {
+      if (segment.length <= limit) break;
+      const high = text.charCodeAt(limit - 1);
+      return text.slice(0, high >= 0xD800 && high <= 0xDBFF ? limit - 1 : limit);
+    }
+    end = index + segment.length;
+  }
+  return text.slice(0, end);
+};
+
 /** The most characters of a title an `unblocked` fire carries. */
 export const TITLE_LIMIT = 200;
 
 /** @param {unknown} title */
 const shortTitle = (title) => {
   const flat = String(title ?? '').replace(/\s+/g, ' ').trim();
-  return flat.length <= TITLE_LIMIT ? flat : `${flat.slice(0, TITLE_LIMIT - 1)}\u2026`;
+  return flat.length <= TITLE_LIMIT ? flat : `${upTo(flat, TITLE_LIMIT - 1)}\u2026`;
 };
 
 // ── The lane message and the container override ─────────────────────────
@@ -1031,7 +1060,7 @@ const parseMessage = (e, event) => {
     throw new Error(`a message invocation's on must be a positive integer, got: ${JSON.stringify(e.on)}`);
   }
   if (e.event !== undefined && !EVENTS.has(String(e.event))) {
-    throw new Error(`a message invocation's event is not one a session subscribes to: ${JSON.stringify(e.event)}`);
+    throw new Error(`a message invocation's event is not one an owner hears of: ${JSON.stringify(e.event)}`);
   }
   if (e.commit !== undefined && !isCommit(e.commit)) {
     throw new Error(`a message invocation's commit must be a commit id, got: ${JSON.stringify(e.commit)}`);
@@ -1105,7 +1134,7 @@ export const POST_WORDS_CHARS = 400;
  * @param {number} [count]
  * @returns {string}
  */
-export const postWords = (text, count = POST_WORDS) => wordsOf(text).slice(0, count).join(' ').slice(0, POST_WORDS_CHARS);
+export const postWords = (text, count = POST_WORDS) => upTo(wordsOf(text).slice(0, count).join(' '), POST_WORDS_CHARS);
 
 /** How many of a post's first words a fire carries. */
 export const POST_WORDS = 16;

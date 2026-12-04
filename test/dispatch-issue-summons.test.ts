@@ -181,6 +181,13 @@ describe('a summons on an issue starts nothing beside a live spec owner or build
     assert.match(sent[1]!.text, /\nYou are its builder; \[its spec owner\]\(https:\/\/claude.ai\/code\/session_01SPECOWNER\) writes its body\.\nNothing is asked of you\.$/);
   });
 
+  test('a claim label the ticket carries in another case is the claim: its builder hears of the summons', async () => {
+    const { ctx, sent } = context({ archived: [SPEC] });
+    const plan = await planDispatch(commented({ labels: [CLAIM.toUpperCase()] }) as never, ctx) as any;
+    assert.deepEqual(plan.launches, []);
+    assert.deepEqual(to(sent), [SPEC, BUILDER]);
+  });
+
   test('on a claimed ticket a person wrote, a live builder alone keeps a session from starting', async () => {
     const { ctx, sent } = context();
     const plan = await planDispatch(commented({ body: 'Please look at the empty case.', labels: [CLAIM] }) as never, ctx) as any;

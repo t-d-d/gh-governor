@@ -11,11 +11,10 @@
  * read of the fire: the
  * merges it covers, the PRs its paths pick, and each PR's sessions, the one
  * its body's Claude Code footer names (the owner a remark on the PR
- * reaches) and each subscribed to `ci` or to `deploys` (webhook/subscribe.mjs). A PR whose body names none, or
+ * reaches). A PR whose body names none, or
  * whose named owner is archived, has the newest live session holding its
  * head branch as its owner (dispatch/deliveries.mjs). The turn
- * labels tickets from the same reading. A subscriber is told the PR is not
- * its own, and gets no fallback.
+ * labels tickets from the same reading.
  *
  * - A red CI run (the repo's `workflows.ci`) is its merges' to
  *   fix only when the CI run before it on the default branch was green.
@@ -42,8 +41,7 @@
  *   is watching it.
  *
  * A session hears of a run once: one message naming every PR of its
- * in the run's range, those it wrote apart from those it subscribes to, and
- * asking for one report, on the newest it wrote. One message is one
+ * in the run's range it wrote, and asking for one report, on the newest it wrote. One message is one
  * standing-line search, so a busy range does not spend the App's search
  * limit a PR at a time.
  *
@@ -94,12 +92,11 @@ import { instruction } from './prompts.mjs';
  *   fileAt: (path: string, ref: string) => Promise<string>,
  *   pullFiles: (n: number) => Promise<import('../scripts/lib/github-app.mjs').FileRow[]>,
  * }} WorkflowReader
- * @typedef {{ prs: number[], subscribed: number[], session: string, closing: boolean, text: string, fallback?: { prompt: string, sessionName: string, issue: number }, tickets?: number[], owns?: number[], about?: number[] }} Note
- *   `prs`: every PR the message is about, oldest merge first; `subscribed`:
- *   those of them the session did not write, which a refusal drops it from.
+ * @typedef {{ prs: number[], session: string, closing: boolean, text: string, fallback?: { prompt: string, sessionName: string, issue: number }, tickets?: number[], owns?: number[], about?: number[] }} Note
+ *   `prs`: every PR the message is about, oldest merge first.
  *   `tickets`: the tickets it is told of as a role holder ({@link withTickets}),
  *   which the message is about too. `owns`: the PRs the session owns, where
- *   that is not every PR in `prs` it does not subscribe to. `about`: a
+ *   that is not every PR in `prs`. `about`: a
  *   ticket's other PRs the message names, outside `prs`, which keys what
  *   the session was told.
  * @typedef {import('./coverage.mjs').Range} Range
@@ -130,38 +127,6 @@ const prLine = (pr) => titleLink(`#${pr.number}`, pr.title, pr.html_url);
 /** A CI run's page and the commit it tested. @param {WorkflowFire} run */
 const runLine = (run) => `[Run](${run.url}) at commit ${short(run.headSha)}`;
 
-
-/**
- * What a subscriber to a merged PR hears instead of its owner's text: the
- * same facts, with a heading and a close that say the PR is not its own.
- * `told`: whose own session has been told too, where a session wrote one.
- *
- * @param {string} heading
- * @param {string[]} facts
- * @param {string | null} told
- * @param {Prompts} prompts
- */
-const subscriberText = (heading, facts, told, prompts) => [
-  heading,
-  '',
-  ...facts,
-  '',
-  `${told === null ? '' : `${told} has been told too. `}${instruction(prompts, 'subscribed')}`,
-].join('\n');
-
-/**
- * @param {WorkflowFire} run
- * @param {PullRow} pr
- * @param {JobRow[]} failed
- * @param {boolean} owned
- * @param {Prompts} prompts
- */
-const breakerSubscriberText = (run, pr, failed, owned, prompts) => subscriberText(
-  `${run.name} on ${run.branch} failed after PR #${pr.number}, which you subscribe to, merged, and the ${run.name} run before it was green.`,
-  [prLine(pr), runLine(run), 'Failed jobs:', ...jobList(failed)],
-  owned ? "The PR's own session" : null,
-  prompts,
-);
 
 /**
  * @param {WorkflowFire} run
@@ -263,42 +228,6 @@ const newest = (prs) => /** @type {PullRow} */ (prs[prs.length - 1]);
 /** @param {PullRow[]} prs */
 const prList = (prs) => (prs.length === 1 ? [prLine(newest(prs))] : prs.map((p) => `- ${prLine(p)}`));
 
-/** @param {PullRow[]} prs */
-const numbers = (prs) => prs.map((p) => `#${p.number}`).join(', ');
-
-/**
- * Whose own session, of the `prs` a subscriber hears of, has been told too:
- * `told`, those of them a session wrote. Null when none.
- *
- * @param {PullRow[]} prs
- * @param {PullRow[]} told
- */
-const toldToo = (prs, told) => {
-  if (told.length === 0) return null;
-  if (prs.length === 1) return "The PR's own session";
-  if (told.length === prs.length) return "Each PR's own session";
-  return told.length === 1 ? `PR #${told[0]?.number}'s own session` : `The own session of each of PRs ${numbers(told)}`;
-};
-
-/**
- * What a deploy tells a session that wrote some of the PRs it shipped and
- * subscribes to others: the ones it subscribes to, apart from its own.
- * `told`: those of them whose own session has been told too.
- *
- * @param {PullRow[]} subscribed
- * @param {PullRow[]} told
- */
-const alsoSubscribed = (subscribed, told) => {
-  if (subscribed.length === 0) return [];
-  const whose = toldToo(subscribed, told);
-  return [
-    '',
-    `It also covers ${subscribed.length === 1 ? 'a PR' : 'PRs'} you subscribe to, not your own; act on ${subscribed.length === 1 ? 'it' : 'them'} only for a check you promised:`,
-    ...subscribed.map((p) => `- ${prLine(p)}`),
-    ...(whose === null ? [] : [`${whose} has been told too.`]),
-  ];
-};
-
 /** A name as code: a target, a label, a tag or a workflow. @param {string} name */
 const code = (name) => `\`${name}\``;
 
@@ -324,8 +253,7 @@ const byWorkflow = (run) => `the [${linkWords(run.name)}](${run.job ?? run.url})
 const shippedAt = (target, sha, tags) => (Object.hasOwn(tags, target) ? `, which moved the ${code(String(tags[target]))} tag to ${commit(sha)}.` : ` at ${commit(sha)}.`);
 
 /**
- * A green deploy's opening sentence: `who` (`Your change is`, `PR #1,
- * which you subscribe to, is`) deployed to the target by the workflow.
+ * A green deploy's opening sentence: `who` (`Your change is`) deployed to the target by the workflow.
  *
  * @param {string} who
  * @param {RunView} run
@@ -352,27 +280,6 @@ const andList = (ns) => {
 };
 
 /**
- * A deploy's message to a session that subscribes to every PR it names and
- * wrote none. `told`: the PRs whose own session has been told too.
- *
- * @param {RunView} run
- * @param {{ target: string, end: string, tags: Tags }} at
- * @param {PullRow[]} prs
- * @param {JobRow[]} failed
- * @param {PullRow[]} told
- * @param {Prompts} prompts
- */
-const deploySubscriberText = (run, { target, end, tags }, prs, failed, told, prompts) => {
-  const one = prs.length === 1;
-  const which = one ? `PR #${prs[0]?.number}, which you subscribe to,` : `PRs ${numbers(prs)}, which you subscribe to,`;
-  const heading = run.conclusion === 'success'
-    ? deployedTo(`${which} ${one ? 'is' : 'are'}`, run, { target, end, tags })
-    : `${failedAt(run, target, end, tags)}\nIt was to deploy ${which.slice(0, -1)}.`;
-  const facts = [...prList(prs), ...(run.conclusion === 'success' ? [] : ['Failed jobs:', ...jobList(failed)])];
-  return subscriberText(heading, facts, toldToo(prs, told), prompts);
-};
-
-/**
  * A deploy's message to a session that wrote `own`, oldest merge first: one
  * report asked for, on the newest. A green one names the job that
  * published the change: the news is the job's, not a run's.
@@ -380,12 +287,10 @@ const deploySubscriberText = (run, { target, end, tags }, prs, failed, told, pro
  * @param {RunView} run
  * @param {{ target: string, end: string, tags: Tags }} at
  * @param {PullRow[]} own
- * @param {PullRow[]} subscribed
  * @param {JobRow[]} failed
- * @param {PullRow[]} told Those of `subscribed` whose own session has been told too.
  * @param {Prompts} prompts
  */
-const deployText = (run, { target, end, tags }, own, subscribed, failed, told, prompts) => {
+const deployText = (run, { target, end, tags }, own, failed, prompts) => {
   const one = own.length === 1;
   const last = newest(own).number;
   if (run.conclusion === 'success') {
@@ -393,7 +298,6 @@ const deployText = (run, { target, end, tags }, own, subscribed, failed, told, p
       deployedTo(one ? 'Your change is' : 'Your changes are', run, { target, end, tags }),
       '',
       ...prList(own),
-      ...alsoSubscribed(subscribed, told),
       '',
       instruction(prompts, one ? 'deployGreen' : 'deployGreenMany', { pr: last, target: bare(target) }),
     ].join('\n');
@@ -404,7 +308,6 @@ const deployText = (run, { target, end, tags }, own, subscribed, failed, told, p
     ...prList(own),
     'Failed jobs:',
     ...jobList(failed),
-    ...alsoSubscribed(subscribed, told),
     '',
     instruction(prompts, one ? 'deployRed' : 'deployRedMany', { pr: last }),
   ].join('\n');
@@ -490,27 +393,24 @@ const planCi = async (run, coverage, prompts) => {
       advance,
     };
   }
-  const { sessions, owned, unnamed } = await coverage.sessions(pulls, 'ci');
+  const { sessions, unnamed } = await coverage.sessions(pulls, 'ci');
   /** @type {Plan} */
   const plan = { reason: null, notes: [], unnamed, triage: null, range, stale: null, advance };
   // A red CI run tells only a run of one merge, so each session has the one PR.
-  for (const { session, own, subscribed } of sessions.values()) {
-    const note = { prs: [...own, ...subscribed].map((p) => p.number), subscribed: subscribed.map((p) => p.number), session, closing: false };
-    const pr = newest([...own, ...subscribed]);
-    if (own.length === 0) {
-      plan.notes.push({ ...note, text: breakerSubscriberText(run, pr, failed, owned.has(pr.number), prompts) });
-    } else {
-      const text = breakerText(run, pr, failed, prompts);
-      plan.notes.push({
-        ...note,
-        text,
-        fallback: {
-          prompt: `${text}\nThe session that wrote PR #${pr.number} is gone; this fix is yours.\n${UNATTENDED}`,
-          sessionName: oneLine(`${name} red #${pr.number} ${pr.title}`).slice(0, 100),
-          issue: pr.number,
-        },
-      });
-    }
+  for (const { session, own } of sessions.values()) {
+    const pr = newest(own);
+    const text = breakerText(run, pr, failed, prompts);
+    plan.notes.push({
+      prs: own.map((p) => p.number),
+      session,
+      closing: false,
+      text,
+      fallback: {
+        prompt: `${text}\nThe session that wrote PR #${pr.number} is gone; this fix is yours.\n${UNATTENDED}`,
+        sessionName: oneLine(`${name} red #${pr.number} ${pr.title}`).slice(0, 100),
+        issue: pr.number,
+      },
+    });
   }
   return plan;
 };
@@ -554,24 +454,20 @@ const planTarget = async (run, coverage, prompts, workflows) => {
     };
   }
 
-  const { sessions, owned, unnamed } = await coverage.sessions(pulls, 'deploys');
+  const { sessions, unnamed } = await coverage.sessions(pulls, 'deploys');
   /** @type {TargetPlan} */
   const plan = { reason: null, notes: [], unnamed, triage: null, range, stale: null, advance, ...(conclusion === 'success' ? { deploy: { run, target, end, tags } } : {}) };
-  for (const { session, own, subscribed } of sessions.values()) {
-    const prs = [...own, ...subscribed].sort(byMerge);
+  for (const { session, own } of sessions.values()) {
+    const prs = [...own].sort(byMerge);
     if (prs.length === 0) continue;
-    const told = subscribed.filter((p) => owned.has(p.number));
     plan.notes.push({
       prs: prs.map((p) => p.number),
-      subscribed: subscribed.map((p) => p.number),
       session,
       // Every success asks for sign-off, with its exceptions: a session whose
       // change another target still has to ship waits for it by the
       // github-tooling rule.
       closing: conclusion === 'success',
-      text: own.length === 0
-        ? deploySubscriberText(run, { target, end, tags }, subscribed, failed, told, prompts)
-        : deployText(run, { target, end, tags }, own, subscribed, failed, told, prompts),
+      text: deployText(run, { target, end, tags }, prs, failed, prompts),
     });
   }
   return plan;
@@ -623,7 +519,7 @@ export const withTickets = (plan, tickets) => {
   const noteOf = (session) => {
     const found = touched.find((t) => sameSession(t.note.session, session));
     if (found !== undefined) return found;
-    const fresh = { note: /** @type {Note} */ ({ prs: [], subscribed: [], session, closing: true, text: '', owns: [] }), lines: [], added: true };
+    const fresh = { note: /** @type {Note} */ ({ prs: [], session, closing: true, text: '', owns: [] }), lines: [], added: true };
     touched.push(fresh);
     return fresh;
   };
@@ -632,7 +528,7 @@ export const withTickets = (plan, tickets) => {
       const entry = noteOf(holder.session);
       const { note } = entry;
       // The PRs a session owns stay its own: a ticket's PR is not.
-      note.owns ??= note.prs.filter((n) => !note.subscribed.includes(n));
+      note.owns ??= [...note.prs];
       for (const n of holder.owns) if (!note.owns.includes(n)) note.owns.push(n);
       // A PR's session keeps the PRs it was planned with, which its told
       // record is keyed by: a ticket's other PRs are named to it, not news

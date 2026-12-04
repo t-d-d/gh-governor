@@ -39,6 +39,7 @@ import { messageOf } from '../scripts/lib/error-message.mjs';
 import { archived, branchesOf } from '../scripts/lib/session-branch.mjs';
 import { lastDispatch } from './webhook/fire.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
+import { carriedName, sameLabel } from './webhook/label-names.mjs';
 import { sessionLink } from './webhook/roles-text.mjs';
 import { turnsOn } from './repo-config.mjs';
 
@@ -160,17 +161,20 @@ export const releaseStopped = async ({ repo, config, reader, stopped, log, only,
       // person took the ticket by hand, or a later launch's comment never
       // posted. Pickup claims before it launches, so the session's own
       // claim is older than its dispatch comment.
-      const reclaimed = (await reader.labelAdds(issue)).filter((a) => a.label === claim).some((a) => Date.parse(a.at) > Date.parse(newest.at));
+      const reclaimed = (await reader.labelAdds(issue)).filter((a) => sameLabel(a.label, claim)).some((a) => Date.parse(a.at) > Date.parse(newest.at));
       if (reclaimed) {
         log(STOPPED_EVENT, { level: 'info', repo, issue, session, outcome: 'left', reason: 'its claim was added after the dispatch comment that names the session' });
         continue;
       }
-      const takeOff = [...ready.filter((l) => l !== claim && ticket.labels.includes(l)), claim];
+      // Labels match in any case, and each comes off by the name the ticket
+      // carries, as GitHub removes a label by that name.
+      const held = carriedName(ticket.labels, claim) ?? claim;
+      const takeOff = [...ready.filter((l) => !sameLabel(l, claim)).flatMap((l) => carriedName(ticket.labels, l) ?? []), held];
       if (!told) {
         const last = comments.filter((c) => !c.ours && signedBy(session).test(c.body)).at(-1);
         const text = stoppedComment({
           session,
-          removed: [claim, ...takeOff.slice(0, -1)],
+          removed: [held, ...takeOff.slice(0, -1)],
           ready,
           last: last === undefined ? null : `https://github.com/${repo}/issues/${issue}#issuecomment-${last.id}`,
           branches: state?.branches ?? [],
@@ -181,7 +185,7 @@ export const releaseStopped = async ({ repo, config, reader, stopped, log, only,
       /** @type {Array<{ label: string, error: string }>} */
       const stayed = [];
       for (const label of takeOff) {
-        if (label === claim && stayed.length > 0) {
+        if (label === held && stayed.length > 0) {
           stayed.push({ label, error: 'kept on while a ready label stays' });
           continue;
         }

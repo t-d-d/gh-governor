@@ -20,6 +20,7 @@
  * Unit-tested in `test/scripts/ready-work.test.ts`.
  */
 
+import { carries, sameLabel } from '../../dispatch/webhook/label-names.mjs';
 import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs';
 
 /**
@@ -91,8 +92,7 @@ import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs'
  * @returns {LabelState}
  */
 export const labelRow = (on, labels) => {
-  const names = new Set((on ?? []).map((label) => label.toLowerCase()));
-  const has = (/** @type {string} */ label) => names.has(label.toLowerCase());
+  const has = (/** @type {string} */ label) => carries(on, label);
   if (labels.exclude.some(has)) return 'excluded';
   if (has(labels.claim)) return 'claimed';
   if (labels.ready.every(has)) return 'ready';
@@ -381,7 +381,7 @@ export const startRefused = (ticket, adds, ready, start, kindOf) => {
   /** @type {Refused[]} */
   const refused = [];
   for (const label of ready) {
-    const last = adds.filter((a) => a.label === label).at(-1);
+    const last = adds.filter((a) => sameLabel(a.label, label)).at(-1);
     if (last === undefined) {
       refused.push({ label, actor: null, bot: false, why: 'unknown' });
       continue;
@@ -431,7 +431,7 @@ export const uncountedReady = (ticket, adds, ready) =>
  * @returns {Array<{ label: string, actor: string | null, bot: boolean }>}
  */
 export const addedBy = (adds, labels) => labels.map((label) => {
-  const last = adds.filter((a) => a.label === label).at(-1);
+  const last = adds.filter((a) => sameLabel(a.label, label)).at(-1);
   return { label, actor: last?.actor ?? null, bot: last !== undefined && botAdd(last) };
 });
 

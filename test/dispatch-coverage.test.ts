@@ -234,15 +234,14 @@ describe('coverageOf — a shipping job that succeeded', () => {
       pullsForCommit: async (sha: string) => (sha === merge(1) ? [pull(1, sha, `Closes #11\n\n${SESSION}`)] : sha === merge(2) ? [pull(2, sha, 'Closes #21', 'feature/b')] : []),
     });
     const c = await cover(r, {}, async () => null, async (branch) => (branch === 'feature/b' ? 'https://claude.ai/code/session_01LOCAL' : null));
-    const { sessions, owned, unnamed } = await c.sessions(c.picked, 'deploys');
+    const { sessions, unnamed } = await c.sessions(c.picked, 'deploys');
     assert.deepEqual([...sessions.values()].map((s) => [s.session, s.own.map((p) => p.number)]), [[SESSION, [1]], ['https://claude.ai/code/session_01LOCAL', [2]]]);
-    assert.deepEqual([...owned], [1, 2]);
     assert.deepEqual(unnamed, []);
     const none = await cover(r, {}, async () => null, async () => null);
     assert.match(String((await none.sessions(none.picked, 'deploys')).unnamed[0]?.reason), /no live session holds its head branch feature\/b/);
   });
 
-  test('a PR opened by an author trust.relay does not let in names no session, and its deploy and CI reach nobody, by branch or by line', async () => {
+  test('a PR opened by an author trust.relay does not let in names no session, and its deploy and CI reach nobody, by branch or by its footer', async () => {
     const r = reader({
       fileAt: async () => file('env:\n  TICKET_LABEL_PATHS: all\n'),
       pullsForCommit: async (sha: string) => (sha === merge(1) ? [pull(1, sha, `Closes #11\n\n<!-- governor:subscribe https://claude.ai/code/session_01WATCHES -->\n\n${SESSION}`, 'feature/a', 'NONE')] : []),
@@ -250,14 +249,28 @@ describe('coverageOf — a shipping job that succeeded', () => {
     const branches: string[] = [];
     const c = await cover(r, {}, async () => null, async (branch) => { branches.push(branch); return 'https://claude.ai/code/session_01LOCAL'; });
     for (const event of ['deploys', 'ci'] as const) {
-      const { sessions, owned, unnamed } = await c.sessions(c.picked, event);
+      const { sessions, unnamed } = await c.sessions(c.picked, event);
       assert.deepEqual([...sessions.keys()], [], event);
-      assert.deepEqual([...owned], []);
       assert.match(String(unnamed[0]?.reason), /PR #1 .*NONE.*trust\.relay/);
     }
     assert.deepEqual(branches, [], 'its head branch is not looked up: an event is judged by the PR\'s author');
     const open = await cover(r, {}, async () => null, async () => null, [...RELAY, 'NONE']);
-    assert.deepEqual([...(await open.sessions(open.picked, 'deploys')).sessions.values()].map((s) => s.session), [SESSION, 'https://claude.ai/code/session_01WATCHES']);
+    assert.deepEqual([...(await open.sessions(open.picked, 'deploys')).sessions.values()].map((s) => s.session), [SESSION], 'its subscribe line names nobody');
+  });
+
+  test('a CI or deploy notice reaches only the PR\'s owner: a subscribe line in its body names nobody', async () => {
+    const r = reader({
+      fileAt: async () => file('env:\n  TICKET_LABEL_PATHS: all\n'),
+      pullsForCommit: async (sha: string) => (sha === merge(1)
+        ? [pull(1, sha, `Closes #11\n\n<!-- governor:subscribe https://claude.ai/code/session_01WATCHES events=ci,deploys -->\n\n${SESSION}`)]
+        : sha === merge(2) ? [pull(2, sha, 'A person\'s change.\n\n<!-- governor:subscribe https://claude.ai/code/session_01WATCHES -->', 'feature/b')] : []),
+    });
+    const c = await cover(r, {}, async () => null, async () => null);
+    for (const event of ['deploys', 'ci'] as const) {
+      const { sessions, unnamed } = await c.sessions(c.picked, event);
+      assert.deepEqual([...sessions.values()].map((s) => [s.session, s.own.map((p) => p.number)]), [[SESSION, [1]]], event);
+      assert.match(String(unnamed[0]?.reason), /PR #2 names no session .*so nobody hears of its/, event);
+    }
   });
 });
 

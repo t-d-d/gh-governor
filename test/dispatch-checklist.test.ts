@@ -444,6 +444,13 @@ describe('tests 1 and 7, decided in code before any model call', () => {
       }
     });
 
+    test('a mode label in another case waives the human-only paths as its configured name does', async () => {
+      const h = await ask({ tickets: { 748: worked('MODE: HUMAN', 'Workflow: Under Development') }, files: LISTED });
+      assert.equal(h.judged.length, 1);
+      assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/);
+      assert.equal(h.answer.answer, 'pass');
+    });
+
     test('its constraint files keep their rule: changing what one means takes an ADR, not a person', async () => {
       const added = await ask({ tickets: { 748: worked('mode: hitl') }, files: [...LISTED, { filename: 'docs/constraints/auth.md', status: 'added' }] });
       const reason = added.text;
@@ -607,6 +614,14 @@ describe('a constraint file the code leaves to the model', () => {
     const h = await ask({ tickets: { 748: adr }, files: [EDIT], texts });
     assert.equal(h.judged.length, 1);
     assert.deepEqual(h.judged[0]!.schema, ANSWER_SCHEMA);
+    assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/);
+    assert.deepEqual(h.fileReads, []);
+  });
+
+  test('a readied ADR whose labels are in another case still decides its constraint file', async () => {
+    const adr = { labels: ['MODE: AFK', 'Type: ADR', 'Workflow: Under Development'], body: `Constraint now lives at ${PATH}\n\n## Fitness functions\n\n- A test holds it.` };
+    const h = await ask({ tickets: { 748: adr }, files: [EDIT], texts });
+    assert.equal(h.judged.length, 1);
     assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/);
     assert.deepEqual(h.fileReads, []);
   });
