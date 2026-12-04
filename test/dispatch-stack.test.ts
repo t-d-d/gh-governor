@@ -305,10 +305,11 @@ describe('infra/governor.cfn.yml — the grants', () => {
       }
     });
 
-    test('no role\'s policy in either stack names a Secrets Manager action', () => {
+    test('no role\'s policy in either stack names a Secrets Manager action, and nothing refers to the two dropped secrets', () => {
       for (const file of ['infra/governor.cfn.yml', 'infra/bootstrap.cfn.yml']) {
         const text = readFileSync(resolve(ROOT, file), 'utf8').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
         assert.doesNotMatch(text, /secretsmanager:/, `${file} allows a Secrets Manager action`);
+        assert.doesNotMatch(text, /(!Ref|!GetAtt|\$\{)\s*(Webhook|Hook)Secret\b/, `${file} still refers to one of the two dropped secrets`);
       }
     });
 
