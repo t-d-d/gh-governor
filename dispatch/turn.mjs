@@ -916,8 +916,9 @@ const releaseArchived = async (deps, served, tokenFor, only, teller) => {
  * The sweep's view of the PRs a session still owns
  * (scripts/lib/session-signoff.mjs): `holds` reads each repo's open list
  * once, through the reader's `openNaming` under the repo's `trust.relay`,
- * and counts only PRs. `onHeld` tells a held session why, where a repo it
- * names sets `signOff.heldMessage`: it puts the session's held record
+ * and counts only PRs, each with its repo. `onHeld` tells a held session
+ * why, where a repo it names sets `signOff.heldMessage`, and says it waits
+ * for a deploy only where a holding PR's repo turns `deployMessages` on: it puts the session's held record
  * first, only where none stands, and sends nothing where one did or the
  * put failed, so a session hears it once whatever it does next. The send
  * runs the CLI after the turn stored its login, so a refresh it makes goes
@@ -943,12 +944,12 @@ const heldBy = (deps, served, tokenFor, send, until) => {
   };
   return {
     holds: async (session, repos) => {
-      /** @type {number[]} */
+      /** @type {import('../scripts/lib/session-signoff.mjs').HeldBy[]} */
       const prs = [];
       for (const named of repos) {
         const own = served.find((s) => s.repo.toLowerCase() === named.toLowerCase());
         if (own === undefined) throw new Error(`${named} is not a repo this turn serves`);
-        for (const row of await (await readerOf(own.repo)).openNaming(session, relayOf(own.config))) if (row.pull) prs.push(row.number);
+        for (const row of await (await readerOf(own.repo)).openNaming(session, relayOf(own.config))) if (row.pull) prs.push({ repo: own.repo, number: row.number });
       }
       return prs;
     },
@@ -961,18 +962,18 @@ const heldBy = (deps, served, tokenFor, send, until) => {
       // Counted after the record, which a sweep that holds the session
       // again would otherwise count each time. One the ceiling holds is not
       // told later: the session already hears plenty about its PR, and the
-      // ceiling's page has gone. PRs read from more than one repo carry no
-      // repo, so they count against the session's pair with no subject.
-      const subjects = repos.length === 1 ? prs.map((n) => `${repos[0]?.toLowerCase()}#${n}`) : [];
+      // ceiling's page has gone. Each PR counts under its own repo.
+      const subjects = prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`);
       const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.countMessage(session, subject, kind, deps.now(), deps.messageCeiling ?? MESSAGE_CEILING), log: deps.log }, session, subjects, 'signoff-held');
       if (capped !== null) return { told: false, reason: `held: ${capped}` };
       try {
-        // The deploy is waited for where a repo the session names sends deploy messages.
-        const deployMessages = repos.some((repo) => {
-          const config = configIn(served, repo);
+        // The deploy is waited for only where a holding PR's repo sends
+        // deploy messages: another repo the session names sends none for it.
+        const deployMessages = prs.some((pr) => {
+          const config = configIn(served, pr.repo);
           return config !== undefined && turnsOn(config, 'deployMessages');
         });
-        const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages }) }, until));
+        const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
         return sent.ok ? { told: true } : { told: false, error: sent.error };
       } finally {
         await storeIfRefreshed(deps, credentials, account);
