@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { handle } from '../dispatch/webhook/route.mjs';
 import { build, parseFire } from '../dispatch/webhook/fire.mjs';
-import { sessionNamedIn, unlinkSession, unsignedSessionBody } from '../dispatch/webhook/subscribe.mjs';
+import { readPost, sessionNamedIn, unlinkSession } from '../dispatch/webhook/subscribe.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { correctionText, takeText } from '../dispatch/take.mjs';
@@ -358,7 +358,7 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
       const { ctx, writes } = context({ body: `A person's spec, changed.\n\n${editor}${FOOTER}` });
       await planTicket(editFire({ owner: editor, moved: { old: 'person' } }), ctx);
       assert.deepEqual(writes, [{ issue: 7, body: 'A person\'s spec, changed.' }], editor);
-      assert.equal(unsignedSessionBody(writes[0]!.body), false, editor);
+      assert.equal(readPost(writes[0]!.body).unsignedBody, false, editor);
     }
   });
 

@@ -39,12 +39,13 @@
 
 import { GITHUB_SOURCE, SPEC_OWNER } from './deliveries.mjs';
 import { turnsOn } from './repo-config.mjs';
-import { relayOf, ticketAuthor } from './trust.mjs';
+import { relayOf } from './trust.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { rolesOf } from './roles.mjs';
 import { brokenRule } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-import { relayedBody, relinkSession, sameSession, sessionId, sessionNamedIn, unlinkSession } from './webhook/subscribe.mjs';
+import { relinkSession, sameSession, sessionId, unlinkSession } from './webhook/subscribe.mjs';
+import { ownerNamed } from './webhook/owner.mjs';
 
 /** The log event for what governor made of a body edit that moved the owner link. */
 export const TAKE = 'dispatch-take';
@@ -124,7 +125,7 @@ const rewriteOwner = async ({ github, repo, issue, editor, restore, person, rela
   try {
     const row = await github.ticket(issue);
     const body = String(row.body ?? '');
-    const named = sessionNamedIn(relayedBody({ ...ticketAuthor(row), body }, relay));
+    const named = ownerNamed(row, relay, { body });
     if (named === null || !sameSession(named, editor)) {
       log(TAKE, { ...at, outcome: 'nothing written', reason: 'the body\'s owner link no longer names the editor' });
       return false;
@@ -375,7 +376,7 @@ const relinkPr = async ({ repo, pr, from, to, at, relay, ctx, deliveries }) => {
   try {
     const github = await ctx.readerFor(repo);
     const row = await github.pull(pr);
-    const named = sessionNamedIn(relayedBody(row, relay));
+    const named = ownerNamed(row, relay);
     if (named === null || !sameSession(named, to)) {
       ctx.log(TAKE, { ...at, outcome: 'nothing written', reason: 'the body\'s session link no longer names the editor' });
       return null;

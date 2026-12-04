@@ -1,5 +1,5 @@
 # Who hears an event
-Relevance: A PR's owner, a ticket's roles, a message to a session, or a comment or marker governor writes: dispatch/{deliveries,roles,builders,told,take,editor}.mjs, dispatch/webhook/{mention,roles-text}.mjs
+Relevance: A PR's owner, a ticket's roles, a message to a session, or a comment or marker governor writes: dispatch/{deliveries,roles,builders,told,take,editor}.mjs, dispatch/webhook/{mention,owner,roles-text}.mjs
 Decision: A PR's owner and a ticket's roles are each found by one lookup, and the turn that posts a governor comment tells the sessions that should hear it.
 
 Why: Two lookups, or two turns deciding who hears one fact, can disagree, and
@@ -9,7 +9,9 @@ event in a loop spends the login with nobody watching.
 ## Rules
 
 - A PR's owner is found by one lookup wherever governor looks for it
-  (`ownerOf`, dispatch/deliveries.mjs).
+  (`ownerOf`, dispatch/webhook/owner.mjs). The same module reads the owner
+  link of any PR's or issue's body and says who hears of an event, from a
+  payload's row or a REST reader's, for the receiver and the task alike.
 - A ticket's roles, its spec owner and its builders, are found by one lookup
   wherever governor looks for them (`rolesOf`, dispatch/roles.mjs). Its
   builders are found by one lookup called from `rolesOf` alone (`buildersOf`,
@@ -36,7 +38,9 @@ event in a loop spends the login with nobody watching.
 
 ## Examples
 
-- `fitness: a ticket's roles are found one way (ticket-roles.md)` and
+- `fitness: a PR's or an issue's owner is found by one lookup
+  (ticket-roles.md)`, `fitness: a ticket's roles are found one way
+  (ticket-roles.md)` and
   `fitness: the receiver relays no comment governor's App posts
   (ticket-roles.md)`, the latter for every kind governor posts and for one
   not written yet.
@@ -59,4 +63,4 @@ event in a loop spends the login with nobody watching.
   loop that spends the login.
 
 Judgment: that a new kind of governor comment comes with the posting turn's messages to the sessions that should hear it, no check sees: the fitness function holds only that the relay drops it.
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's builder is found by one lookup since #537, and a ticket's roles since #570, under PRD #535. A dispatch marker names a builder only in a comment governor's App posted since #546. A comment governor's App posts is relayed to nobody, and the posting turn messages the roles, since #565 and #566. A PR's owner is found by one lookup since #515. The message ceiling came in #602.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's builder is found by one lookup since #537, and a ticket's roles since #570, under PRD #535. A dispatch marker names a builder only in a comment governor's App posted since #546. A comment governor's App posts is relayed to nobody, and the posting turn messages the roles, since #565 and #566. A PR's owner is found by one lookup since #515, in one module for the receiver and the task since #712. The message ceiling came in #602.

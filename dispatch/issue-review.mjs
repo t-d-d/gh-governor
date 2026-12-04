@@ -63,7 +63,8 @@
 import { bodyDigest } from './pr-body.mjs';
 import { cliResult } from './cli-answer.mjs';
 import { ISSUE_REVIEW_BY, runOf, turnsOn } from './repo-config.mjs';
-import { authorKind, lets, reviewOf, ticketAuthor } from './trust.mjs';
+import { authorKind, lets, reviewOf } from './trust.mjs';
+import { authorOf } from './webhook/owner.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
 /** The start of the marker every issue review comment ends with. */
@@ -341,7 +342,7 @@ export const selects = (when, ticket) => {
   const excluded = (when.exclude ?? []).filter((l) => carried.has(keyOf(l)));
   if (excluded.length > 0) return `it carries ${excluded.join(', ')}`;
   const by = when.by ?? ISSUE_REVIEW_BY;
-  if (!lets(by, ticketAuthor(ticket))) return `its author is ${authorKind(ticket)}, and the review reads only ${by.join(', ')}`;
+  if (!lets(by, authorOf(ticket))) return `its author is ${authorKind(ticket)}, and the review reads only ${by.join(', ')}`;
   return null;
 };
 
@@ -582,7 +583,7 @@ export const reviewIssue = async ({ repo, issue, reader, config, run, transcript
   if (ticket.pull) return passed(`#${issue} is a pull request`);
   if (ticket.state !== 'open') return passed(`#${issue} is ${ticket.state}`);
   const trusted = reviewOf(config);
-  if (!lets(trusted, ticketAuthor(ticket))) return passed(`#${issue} is by a ${authorKind(ticket)} author, whom the repo's trust.review does not let in`);
+  if (!lets(trusted, authorOf(ticket))) return passed(`#${issue} is by a ${authorKind(ticket)} author, whom the repo's trust.review does not let in`);
   // The thread is read only where some review selects the ticket.
   const unmet = new Map(reviews.map(({ name, when }) => [name, selects(when, ticket)]));
   const thread = [...unmet.values()].some((u) => u === null) ? await reader.allComments(issue) : [];

@@ -7,7 +7,7 @@
  * Every session posts as the operator's login, so governor reads a post's
  * signature, the session link above the Claude Code footer, to know which
  * session wrote it. A post that ends in the footer and names no session
- * (`unsignedPost`) could be any session's. Governor looks for its author
+ * (`readPost`'s `unsigned`, dispatch/webhook/subscribe.mjs) could be any session's. Governor looks for its author
  * among the login's sessions:
  *
  * 1. The candidates are the live sessions working in the post's repo

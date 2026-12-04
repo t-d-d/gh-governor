@@ -55,7 +55,8 @@ import { FAILED, LABEL_PREFIX, WORKFLOW_PATH, authorKind, lets } from './webhook
 import {
   BASELINE_READS_MAX, OUT_OF_READS, STALE_RUNS_PAUSES_MS, baselineIn, builtCommit, freshRuns, rangeSince, shippedNothing, shipsAs, short, stoppedAt,
 } from './runs.mjs';
-import { relayedBody, sessionId, sessionNamedIn } from './webhook/subscribe.mjs';
+import { sessionId } from './webhook/subscribe.mjs';
+import { ownerOf } from './webhook/owner.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { isCi } from './repo-config.mjs';
 
@@ -168,22 +169,18 @@ const sessionsOf = async (prs, event, onBranch, relay) => {
       unnamed.push({ pr: pr.number, reason: `PR #${pr.number} is by ${pr.author || 'someone'} (${authorKind(pr)}), whom the repo's trust.relay does not let in: nobody hears of its ${event}` });
       continue;
     }
-    let owner = sessionNamedIn(relayedBody(pr, relay));
-    /** Why the PR has no owner, where it has none. @type {string} */
-    let ownerless = 'a person\'s, or its footer is gone';
-    let lookupFailed = false;
-    if (owner === null && onBranch !== undefined && pr.head !== '') {
-      try {
-        owner = await onBranch(pr.head);
-        if (owner === null) ownerless = `no live session holds its head branch ${pr.head}`;
-      } catch (error) {
-        ownerless = `its head branch ${pr.head} could not be looked up: ${messageOf(error)}`;
-        lookupFailed = true;
-        unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session, and ${ownerless}` });
-      }
+    /** @type {string | null} */
+    let owner = null;
+    try {
+      owner = (await ownerOf(pr, relay, onBranch)).session;
+    } catch (error) {
+      unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session, and its head branch ${pr.head} could not be looked up: ${messageOf(error)}` });
+      continue;
     }
     if (owner === null) {
-      if (!lookupFailed) unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session (${ownerless}), so nobody hears of its ${event}` });
+      // Why the PR has no owner: nobody on its head branch, where one was looked up.
+      const ownerless = onBranch !== undefined && pr.head !== '' ? `no live session holds its head branch ${pr.head}` : 'a person\'s, or its footer is gone';
+      unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session (${ownerless}), so nobody hears of its ${event}` });
       continue;
     }
     const heard = sessions.get(sessionId(owner)) ?? { session: owner, own: [] };

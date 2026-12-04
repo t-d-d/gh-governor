@@ -23,7 +23,8 @@ import { ROW_SWITCH, UNREADIED_HELD, mayBeUnreadied, notPlannedComment, ownerOut
 import { reportUnreadable } from './waits.mjs';
 import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
 import { byOf, failedLaunchesOf, failedReason } from './pickup.mjs';
-import { authorKind, autoOf, lets, relayOf, startOf, ticketAuthor } from './trust.mjs';
+import { authorKind, autoOf, lets, relayOf, startOf } from './trust.mjs';
+import { authorOf } from './webhook/owner.mjs';
 import { mergedNote, rolesOf } from './roles.mjs';
 import { outcomeOf, specOwnerTeller, unmarked } from './told.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
@@ -258,7 +259,7 @@ export const planUnblocked = async (invocation, ctx) => {
   // ticket, so only for an author the repo's trust.auto lets in. Anyone
   // may open an issue and link it as blocked by a real ticket.
   const auto = autoOf(config);
-  if (row === 'not-ready' && !lets(auto, ticketAuthor(ticket))) {
+  if (row === 'not-ready' && !lets(auto, authorOf(ticket))) {
     ctx.log('dispatch-unblocked', { ...about, level: 'info', outcome: `nothing starts and nothing is sent: opened by a ${authorKind(ticket)} author, whom trust.auto (${auto.join(', ') || 'empty'}) does not let in` });
     return { answer: { kind: invocation.kind, row, dispatched: [] } };
   }

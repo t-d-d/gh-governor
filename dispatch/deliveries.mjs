@@ -38,7 +38,8 @@
 import { instruction } from './prompts.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
 import { commitSession } from './branch-run.mjs';
-import { markOwnerUnknown, ownerUnknownSince, relayedBody, relinkSession, sameSession, sessionId, sessionNamedIn } from './webhook/subscribe.mjs';
+import { markOwnerUnknown, ownerUnknownSince, relayedBody, relinkSession, sameSession, sessionId } from './webhook/subscribe.mjs';
+import { ownerNamed, ownerOf as ownerOfRow } from './webhook/owner.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
@@ -697,7 +698,7 @@ export const deliveries = (deps) => {
    * @returns {Promise<OpenRow[]>}
    */
   const branchPulls = async (github, session) => {
-    const unnamed = (await github.openPulls()).filter((p) => p.head !== '' && sessionNamedIn(relayedBody(p, deps.relay)) === null);
+    const unnamed = (await github.openPulls()).filter((p) => p.head !== '' && ownerNamed(p, deps.relay) === null);
     try {
       const find = deps.sessions(`which sessions own the open PRs`);
       // The finder reads the list and each record once, so the asks run together.
@@ -713,10 +714,7 @@ export const deliveries = (deps) => {
   /** @type {Deliveries['ownerOf']} */
   const ownerOf = async (pr, read) => {
     const row = read ?? await (await deps.reader()).pull(pr);
-    const { head } = row;
-    const named = sessionNamedIn(relayedBody(row, deps.relay));
-    if (named !== null) return { session: named, branch: head, linked: true };
-    return { session: head === '' ? null : await onBranch(head), branch: head, linked: false };
+    return ownerOfRow(row, deps.relay, onBranch);
   };
 
   /**
@@ -741,7 +739,7 @@ export const deliveries = (deps) => {
       const row = await github.pull(pr);
       body = row.body;
       open = row.open;
-      before = sessionNamedIn(relayedBody(row, deps.relay));
+      before = ownerNamed(row, deps.relay);
       after = relinkSession(body, session);
       if (after === body) return null;
       await github.updatePull(pr, { body: after });
@@ -1018,7 +1016,7 @@ export const deliveries = (deps) => {
       // meant for a closed PR, and starts a branch of its own.
       if (takeover && issue !== undefined) {
         const pr = await (await deps.reader()).pull(issue);
-        const owner = pr.open ? sessionNamedIn(relayedBody(pr, deps.relay)) : null;
+        const owner = pr.open ? ownerNamed(pr, deps.relay) : null;
         if (!pr.open) {
           fallback = { outcome: 'skipped', sessionUrl: null };
           reason = `PR #${issue} has closed`;

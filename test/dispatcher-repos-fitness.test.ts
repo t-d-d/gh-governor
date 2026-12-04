@@ -436,17 +436,20 @@ describe('fitness: governor\'s own routes answer to trust.auto, and no route kee
 /**
  * A session link in a body routes text into a session only where the
  * repo's trust.relay lets the body's author in. Every place governor reads
- * a session out of a body to route by it goes through the one gate, `relayedBody` (dispatch/webhook/subscribe.mjs), which hands the
- * readers an empty body for an author it does not let in.
+ * a session out of a body to route by it goes through the one gate,
+ * `relayedBody` (dispatch/webhook/subscribe.mjs), which hands the readers
+ * an empty body for an author it does not let in. The owner module
+ * (dispatch/webhook/owner.mjs) applies it, and every caller reads owners
+ * there.
  */
 describe('fitness: a body names a session to route by only through relayedBody (trust.md)', () => {
   const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const READERS = /\b(sessionNamedIn|subscribersFor)\(([^)]*)/g;
+  const READERS = /\b(sessionNamedIn|readPost)\(([^)]*)/g;
   /**
    * Reads that route nothing: the PR review's check of whether governor
-   * started the session that wrote a PR, which `trust.review` governs, and
-   * the receiver's, whose bodies are gated where they are read
-   * (`onBody`, `body`) and checked below.
+   * started the session that wrote a PR, which `trust.review` governs; the
+   * receiver's reads of a remark, or of an issue's body for a mention,
+   * checked below; and the grammar itself.
    */
   const OUTSIDE = new Set(['dispatch/review.mjs', 'dispatch/webhook/mention.mjs', 'dispatch/webhook/subscribe.mjs']);
   const files = [
@@ -463,12 +466,47 @@ describe('fitness: a body names a session to route by only through relayedBody (
     });
   }
 
-  test('the receiver reads no payload\'s body for its sessions without the gate', () => {
+  test('the owner module reads every owner through the gate', () => {
+    const text = source('dispatch/webhook/owner.mjs');
+    assert.match(text, /readPost\(relayedBody\(/);
+    assert.doesNotMatch(text, /sessionNamedIn\(/);
+  });
+
+  test('the receiver reads a PR\'s or an issue\'s owner only through the owner module', () => {
     const text = source('dispatch/webhook/mention.mjs');
-    for (const [call, , arg] of text.matchAll(READERS)) assert.doesNotMatch(String(arg), /\?\.body|\.body\b/, call);
-    assert.match(text, /const onBody = relayedBody\(/);
-    assert.match(text, /body: relayedBody\(\{ body: issue\?\.body/);
-    assert.match(text, /body: relayedBody\(\{ body: pr\?\.body/);
+    assert.doesNotMatch(text, /\bsessionNamedIn\(|\brelayedBody\(/);
+    for (const [call, , arg] of text.matchAll(READERS)) assert.doesNotMatch(String(arg), /\bon\?\.body|\bpr\?\.body/, call);
+    assert.match(text, /ownerNamed\(on, bodies/);
+    assert.match(text, /ownerNamed\(issue, bodies/);
+    assert.match(text, /ownerNamed\(pr, bodies/);
+  });
+});
+
+/**
+ * A PR's or an issue's owner, and who hears of it, are decided in one
+ * module, dispatch/webhook/owner.mjs, from a payload's row or a REST
+ * reader's. A second reading could disagree with it.
+ */
+describe('fitness: a PR\'s or an issue\'s owner is found by one lookup (ticket-roles.md)', () => {
+  const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const files = [
+    ...readdirSync(new URL('../dispatch/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `dispatch/${f}`),
+    ...readdirSync(new URL('../dispatch/webhook/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `dispatch/webhook/${f}`),
+    ...readdirSync(new URL('../scripts/lib/', import.meta.url)).filter((f) => f.endsWith('.mjs')).map((f) => `scripts/lib/${f}`),
+  ];
+  /** The grammar, and the PR review's check of who wrote a PR, which names no owner to route by. */
+  const GRAMMAR = new Set(['dispatch/webhook/subscribe.mjs', 'dispatch/review.mjs']);
+
+  test('no module but the owner module reads an owner link out of a body', () => {
+    for (const path of files.filter((f) => !GRAMMAR.has(f) && f !== 'dispatch/webhook/owner.mjs')) {
+      assert.doesNotMatch(source(path), /\bsessionNamedIn\(/, path);
+    }
+  });
+
+  test('no module but the owner module decides who hears of an event', () => {
+    for (const path of files.filter((f) => f !== 'dispatch/webhook/owner.mjs')) {
+      assert.doesNotMatch(source(path), /export const (hears|subscribersOf|subscribersFor|ownerOf|authorOf|ticketAuthor) = /, path);
+    }
   });
 });
 

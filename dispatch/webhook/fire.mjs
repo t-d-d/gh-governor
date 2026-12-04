@@ -236,7 +236,7 @@ export const UNATTENDED = 'Unattended session: nobody answers a question here. D
 
 /**
  * How a session signs what it posts on GitHub, so the receiver can skip
- * its own posts (`postedBy`, subscribe.mjs). Claude Code ends a session's
+ * its own posts (`readPost`'s `signer`, subscribe.mjs). Claude Code ends a session's
  * comment in a footer that names no session, and a post naming none reaches
  * every session that hears of it, its author included. The turn ends every
  * launch's prompt with it (dispatch/turn.mjs), and a message about a post

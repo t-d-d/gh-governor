@@ -1,12 +1,12 @@
 /**
  * A ticket's roles, found one way wherever governor looks for them, as
- * `ownerOf` finds a PR's owner (dispatch/deliveries.mjs), and the lines that
- * tell a session who holds them.
+ * `ownerOf` finds a PR's owner (dispatch/webhook/owner.mjs), and the lines
+ * that tell a session who holds them.
  *
  * - The spec owner is the session the link that ends the ticket's body
- *   names, read through `relayedBody` under the repo's `trust.relay`, with a
- *   ticket governor's App filed let in as the receiver lets it in
- *   ({@link ticketAuthor}).
+ *   names, read under the repo's `trust.relay` by the one owner lookup
+ *   (`ownerNamed`, dispatch/webhook/owner.mjs), with a ticket governor's
+ *   App filed let in as the receiver lets it in.
  * - The builders, on a claimed ticket, are those the one builder lookup
  *   finds (`buildersOf`, dispatch/builders.mjs), each with the PRs it owns
  *   and whether the PR it was found through has merged.
@@ -20,8 +20,8 @@
 
 import { carries } from './webhook/label-names.mjs';
 import { buildersOf } from './builders.mjs';
-import { ticketAuthor } from './trust.mjs';
-import { relayedBody, sameSession, sessionNamedIn } from './webhook/subscribe.mjs';
+import { sameSession } from './webhook/subscribe.mjs';
+import { ownerNamed } from './webhook/owner.mjs';
 
 /** @typedef {'spec owner' | 'builder' | 'spec owner and builder'} TicketRole */
 
@@ -48,7 +48,7 @@ import { relayedBody, sameSession, sessionNamedIn } from './webhook/subscribe.mj
  * @param {readonly string[]} relay
  * @returns {string | null}
  */
-const specOwnerOf = (row, relay) => sessionNamedIn(relayedBody({ ...ticketAuthor(row), body: String(row.body ?? '') }, relay));
+const specOwnerOf = (row, relay) => ownerNamed(row, relay);
 
 /**
  * The roles as {@link rolesOf} returns them, from a spec owner and the

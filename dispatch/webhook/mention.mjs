@@ -53,7 +53,7 @@
  * Whose text reaches a session: an author the repo's `trust.relay` lets in
  * (`relay`, the receiver's list, route.mjs). A comment or review is judged
  * by its own author; a session link in a body counts only where the body's
- * author is let in ({@link relayedBody}); and an
+ * author is let in (`ownerNamed`, owner.mjs); and an
  * event that carries no text, a label, a close, a reopen or a push, is
  * judged by the author of the issue or PR it is on, since the payload
  * carries no association for its sender. Governor's own App is never
@@ -82,7 +82,8 @@ import { SPEC_OWNER_DUTY, askedOf, rolesText, titleLink } from './roles-text.mjs
 import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, isTime, fireWeight, lets, postWords, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
-import { ownSessionPost, postedBy, relayedBody, sameSession, sessionId, sessionNamedIn, subscribersFor, unsignedPost, unsignedSessionBody, withoutQuotes } from './subscribe.mjs';
+import { readPost, sameSession, sessionId } from './subscribe.mjs';
+import { authorOf, hears, ownerNamed, readOwned } from './owner.mjs';
 
 export const MENTION = '@claude';
 
@@ -92,21 +93,6 @@ export const MENTION = '@claude';
  * before it is markdown emphasis): `@claude` not inside another handle
  * (`@claude-bot`, `@claudette`) or an address (`support@claude.ai`).
  */
-const MENTION_RE = /(?<![A-Za-z0-9@.-])@claude(?![\w-]|\.\w|\/)/i;
-
-/** Code GitHub links nothing in: a fence (to the end, unclosed), a span (within its paragraph). */
-const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\n[ \t\r]*\n)[\s\S])+?\2/g;
-
-/**
- * Whether `text` mentions @claude itself: outside code and outside any
- * quote. A reply quoting a post that named @claude does not repeat it.
- * Quotes go first: GitHub closes a fence where its quote ends, and a code
- * span blanked at the start of a line would leave a `>` that reads as one.
- *
- * @param {unknown} text
- */
-export const mentions = (text) => MENTION_RE.test(withoutQuotes(String(text ?? '')).replace(CODE_RE, ' '));
-
 /** The events a mention can arrive in, beside `issues`. */
 export const MENTION_EVENTS = new Set(['issue_comment', 'pull_request_review_comment', 'pull_request_review']);
 
@@ -246,20 +232,20 @@ const splitQuote = (text) => {
  */
 
 /**
- * Why `body` by `user` is not a summons, or null when it is. A session's
- * post is one whose footer stands outside any quote: a member's reply
- * quoting a session's post is the member's. An issue's body (`issue`) that
- * names its owner session outside any quote is that session's own, even
- * where the GitHub tool stripped its footer to the link on its last line.
+ * Why `post`, read off what `user` wrote ({@link readPost}), is not a
+ * summons, or null when it is. A session's post is one whose footer stands
+ * outside any quote: a member's reply quoting a session's post is the
+ * member's. An issue's body (`issue`) that names its owner session outside
+ * any quote is that session's own, even where the GitHub tool stripped its
+ * footer to the link on its last line.
  *
- * @param {{ body: unknown, user: User | undefined, association: unknown, issue?: boolean }} args
+ * @param {{ post: import('./subscribe.mjs').Post, user: User | undefined, association: unknown, issue?: boolean }} args
  * @returns {string | null}
  */
-const notASummons = ({ body, user, association, issue = false }) => {
-  const text = String(body ?? '');
-  if (!mentions(text)) return `no ${MENTION} mention`;
+const notASummons = ({ post, user, association, issue = false }) => {
+  if (!post.mentions) return `no ${MENTION} mention`;
   if (user?.type === 'Bot') return `a bot (${user?.login ?? 'unnamed'}) cannot summon a session`;
-  if (ownSessionPost(text) || (issue && sessionNamedIn(text) !== null)) return 'a session cannot summon another';
+  if (post.session || (issue && post.owner !== null)) return 'a session cannot summon another';
   if (!SUMMONERS.has(String(association))) {
     return `${user?.login ?? 'someone'} (${association ?? 'no association'}) has no say in the repository`;
   }
@@ -283,21 +269,6 @@ const governorComment = (written, appId) => postedByApp(written, appId);
 
 /** Why governor's own comment on issue or PR `n` queued nothing. @param {unknown} n */
 const governorDropped = (n) => `governor's comment on #${n} is a record for people: the turn that posted it told the sessions that should hear it`;
-
-/**
- * The author of an issue, a PR or a remark in a payload, as a trust list
- * judges it: governor's own App (`appId`) is `own`.
- *
- * @param {Written | undefined} row
- * @param {number | undefined} appId
- * @returns {import('./fire.mjs').Author}
- */
-const authorOf = (row, appId) => ({
-  ...(typeof row?.user?.login === 'string' ? { author: row.user.login } : {}),
-  ...(typeof row?.author_association === 'string' ? { association: row.author_association } : {}),
-  bot: row?.user?.type === 'Bot',
-  own: postedByApp(row, appId),
-});
 
 /**
  * Why `relay` does not let `author` in, for a refusal's reason, naming
@@ -397,8 +368,7 @@ const summons = (prompt, on, reason, appId, by) => {
  * @returns {import('./fire.mjs').SummonedTicket}
  */
 const summonedTicket = (issue, bodies, appId) => {
-  const ticketBody = relayedBody({ body: issue?.body, ...authorOf(issue, appId) }, bodies);
-  const owner = sessionNamedIn(ticketBody);
+  const owner = ownerNamed(issue, bodies, { appId });
   return {
     state: issue?.state === 'closed' ? 'closed' : 'open',
     labels: (issue?.labels ?? []).map((/** @type {{ name?: unknown }} */ l) => l?.name).filter((/** @type {unknown} */ n) => typeof n === 'string' && n !== ''),
@@ -499,7 +469,7 @@ const messageFire = ({ prompt, owner: session, poster = null, on, event, fallbac
  *
  * @param {{
  *   on: any,
- *   body: string,
+ *   owner: string | null,
  *   by: import('./fire.mjs').Author | null,
  *   onAuthor: import('./fire.mjs').Author,
  *   event: SubscriptionEvent,
@@ -517,29 +487,29 @@ const messageFire = ({ prompt, owner: session, poster = null, on, event, fallbac
  *   post?: import('./fire.mjs').UnsignedPost | null,
  *   issue?: boolean,
  *   reason: string,
- * }} args `body`: `on`'s body as {@link relayedBody} lets sessions be read
- *   from it. `by`: who wrote what is relayed, null for an event, which
+ * }} args `owner`: the session `on`'s body names, read only where its
+ *   author is let in (`ownerNamed`, owner.mjs), or null. `by`: who wrote what is relayed, null for an event, which
  *   carries no text; `onAuthor`: who opened `on`. A fire to a session the
  *   body names is judged by both, a fire to the live session on a PR's
  *   head branch by what was written alone, or by `onAuthor` for an event.
  *   `issue`: `on` is an issue, whose owner hears `deploys` only by a line.
  *   `byBranch`: `on` is a PR, and with no session its body names, the
  *   live session on its head branch is the owner; `sessionPost`, what was
- *   posted is a session's outside any quote (`ownSessionPost`), which then
+ *   posted is a session's outside any quote (`readPost`'s `session`), which then
  *   is that session's own. `unsigned`: a
- *   session posted it and did not sign it (`unsignedPost`), so the owner
+ *   session posted it and did not sign it (`readPost`'s `unsigned`), so the owner
  *   may have written it, and hears of it, told so
  *   ({@link UNSIGNED}). `post`: that post, as each fire carries it.
  * @returns {Fanout}
  */
-const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
+const fanOut = ({ on, owner, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
   /** @type {Queued[]} */
   const fires = [];
   /** @type {string[]} */
   const skipped = [];
-  const owners = subscribersFor(body, event, { issue });
+  const owners = hears(owner, event, { issue });
   const named = kindsOf([by, onAuthor]);
-  if (byBranch && sessionNamedIn(body) === null) {
+  if (byBranch && owner === null) {
     if (sessionPost && poster === null) skipped.push("a session's post naming no session, taken for the local session's own");
     else fires.push(messageFire({ prompt, owner: null, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
   }
@@ -826,7 +796,7 @@ export const editedOf = (payload) => {
 
 /**
  * Where a body edit moved the issue's owner link from, or undefined where
- * it moved nothing: the new body, read through `relayedBody` under
+ * it moved nothing: the new body, read through `ownerNamed` (owner.mjs) under
  * `bodies`, names a session, and the old body (`changes.body.from`), read
  * the same way, names another session (`owned`, with it as `from`), is a
  * session's unsigned post (`unsigned`), or is a person's (`person`). An old
@@ -840,17 +810,14 @@ export const editedOf = (payload) => {
  */
 const movedLink = (payload, bodies, appId) => {
   const issue = payload?.issue;
-  const author = authorOf(issue, appId);
-  const now = relayedBody({ body: issue?.body, ...author }, bodies);
-  const to = sessionNamedIn(now);
+  const to = ownerNamed(issue, bodies, { appId });
   if (to === null) return undefined;
   const from = payload?.changes?.body?.from;
   // An old body governor cannot read cannot show that the link moved.
   if (typeof from !== 'string') return undefined;
-  const old = relayedBody({ body: from, ...author }, bodies);
-  const was = sessionNamedIn(old);
-  if (was !== null) return sameSession(was, to) ? undefined : { old: 'owned', from: was };
-  return { old: unsignedSessionBody(old) ? 'unsigned' : 'person' };
+  const old = readOwned(issue, bodies, { appId, body: from });
+  if (old.owner !== null) return sameSession(old.owner, to) ? undefined : { old: 'owned', from: old.owner };
+  return { old: old.unsignedBody ? 'unsigned' : 'person' };
 };
 
 /**
@@ -874,8 +841,7 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
   const onAuthor = authorOf(issue, appId);
   if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} body edited: no session hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   // The spec owner the body names, read only where `bodies` lets its author in.
-  const ticketBody = relayedBody({ body: issue?.body, ...onAuthor }, bodies);
-  const owner = sessionNamedIn(ticketBody);
+  const owner = ownerNamed(issue, bodies, { appId });
   const reason = `issue #${issue?.number} body edited`;
   if (owner === null) return { fires: [], reason: `${reason}: its body names no spec owner` };
   // `comments`: a message about an event, so a spec owner gone since is
@@ -941,8 +907,10 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
   const body = String(by?.body ?? '');
   if (governorComment(by, appId)) return { fires: [], reason: governorDropped(on?.number) };
   const onAuthor = authorOf(on, appId);
-  // The sessions `on` names, read only where `bodies` lets its author in.
-  const onBody = relayedBody({ body: on?.body, ...onAuthor }, bodies);
+  // The session `on` names, read only where `bodies` lets its author in.
+  const owner = ownerNamed(on, bodies, { appId });
+  // What was written, read once.
+  const post = readPost(body);
   /** @type {Fanout[]} */
   const parts = [];
   let summoned = false;
@@ -950,19 +918,19 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
   // owner, where there is one, is messaged instead. On an issue the summons
   // always queues, naming the ticket, and the task hands it to a live spec
   // owner or builder before it starts anyone (dispatch/dispatch-fire.mjs).
-  if ((pr ? sessionNamedIn(onBody) : null) === null && mentions(body)) {
+  if ((pr ? owner : null) === null && post.mentions) {
     if (action !== wanted) {
       parts.push({ fires: [], reason: `${event} ${action}: only a ${wanted} ${what} summons a session` });
     } else {
-      const refused = notASummons({ body, user: by?.user, association: by?.author_association });
+      const refused = notASummons({ post, user: by?.user, association: by?.author_association });
       const reason = `${what} ${by?.id} on #${on?.number} mentioned ${MENTION}`;
       summoned = refused === null;
       parts.push(refused ? { fires: [], reason: refused } : { fires: [summons(prompt(payload), on, reason, appId, { writer: String(by?.author_association), ...(pr ? {} : { ticket: summonedTicket(on, bodies, appId) }) })], reason });
     }
   }
   // A PR naming no session is its head branch's session's, unless a mention summoned one.
-  const byBranch = pr && sessionNamedIn(onBody) === null && !summoned;
-  if (subscribersFor(onBody, subscribed).length === 0 && !byBranch) return parts.length === 0 ? null : joined(parts);
+  const byBranch = pr && owner === null && !summoned;
+  if (hears(owner, subscribed).length === 0 && !byBranch) return parts.length === 0 ? null : joined(parts);
   if (action !== wanted) {
     parts.push({ fires: [], reason: `${event} ${action}: only a ${wanted} ${what} reaches an owner` });
   } else if (what === 'review' && body.trim() === '' && !VERDICTS.has(by?.state)) {
@@ -973,23 +941,23 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
     const refused = notAnUpdate({ written: by, relay, appId });
     parts.push(refused ? { fires: [], reason: refused } : fanOut({
       on,
-      body: onBody,
+      owner,
       by: authorOf(by, appId),
       onAuthor,
       event: subscribed,
-      poster: postedBy(body),
+      poster: post.signer,
       prompt: (role, limit) => prompt(payload, role, limit),
       // An issue's owner, its filer, has nothing to hand over. Nor does a
       // session's post: the owner's own is an echo, and another session's
       // remark is not worth a takeover. A fresh session started on one
       // tends to post and sign off, and its post would start the next. A
       // person's reply quoting a session's post is the person's remark.
-      fallback: pr && !ownSessionPost(body),
+      fallback: pr && !post.session,
       issue: !pr,
       byBranch,
-      sessionPost: ownSessionPost(body),
-      unsigned: unsignedPost(body),
-      post: unsignedOf(by),
+      sessionPost: post.session,
+      unsigned: post.unsigned,
+      post: unsignedOf(by, post),
       reason: `${what} ${by?.id} on #${on?.number}`,
     }));
   }
@@ -1027,13 +995,14 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
       const assigner = typeof payload?.sender?.login === 'string' && LOGIN.test(payload.sender.login) ? payload.sender.login : undefined;
       return { fires: [summons(issuePrompt(payload), issue, reason, appId, { assigner, ticket: summonedTicket(issue, bodies, appId) })], reason };
     }
-    if (action !== 'opened' || !mentions(issue?.body)) return null;
+    const post = readPost(issue?.body);
+    if (action !== 'opened' || !post.mentions) return null;
     // Opened already assigned to claude: GitHub sends the assignment too,
     // and that delivery is the one summons.
     if ((issue?.assignees ?? []).some((/** @type {User} */ a) => a?.login === 'claude')) {
       return { fires: [], reason: `issue #${issue?.number} opened assigned to claude: the assignment summons it` };
     }
-    const refused = notASummons({ body: issue?.body, user: issue?.user, association: issue?.author_association, issue: true });
+    const refused = notASummons({ post, user: issue?.user, association: issue?.author_association, issue: true });
     if (refused) return { fires: [], reason: refused };
     const reason = `issue #${issue?.number} opened mentioning ${MENTION}`;
     return { fires: [summons(issuePrompt(payload), issue, reason, appId, { writer: String(issue?.author_association), ticket: summonedTicket(issue, bodies, appId) })], reason };
@@ -1066,7 +1035,7 @@ const addedLabel = (action, label) => (action === 'labeled' ? label?.name : null
 /**
  * An issue labelled, unlabelled, closed or reopened: a message to its
  * owner, the filer. Who did it is a login, never a session's own post, so
- * the owner hears; but of no label ({@link subscribersFor}), since the
+ * the owner hears; but of no label (`hears`, owner.mjs), since the
  * label may well be its own. A `deployed: ` label added is `deploys`, not
  * `labels`, and the filer hears of it from the shipping turn, not here.
  *
@@ -1088,7 +1057,7 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
   if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} ${action}: no owner hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   return fanOut({
     on: issue,
-    body: relayedBody({ body: issue?.body, ...onAuthor }, bodies),
+    owner: ownerNamed(issue, bodies, { appId }),
     by: null,
     onAuthor,
     event,
@@ -1121,7 +1090,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
   if (action !== 'synchronize' && action !== 'closed') return { fires: [], reason: `pull_request ${action}: only a push or a close reaches an owner` };
   const onAuthor = authorOf(pr, appId);
   if (!lets(relay, onAuthor)) return { fires: [], reason: `#${pr?.number} ${action}: no owner hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
-  const judged = { body: relayedBody({ body: pr?.body, ...onAuthor }, bodies), by: null, onAuthor };
+  const judged = { owner: ownerNamed(pr, bodies, { appId }), by: null, onAuthor };
   if (action === 'synchronize') {
     const after = typeof payload?.after === 'string' ? payload.after : pr?.head?.sha;
     return fanOut({
@@ -1191,7 +1160,7 @@ export const closingPrFires = (payload, { relay = RELAY, appId } = {}) => {
 /**
  * The `prEdit` fire a PR body edit may queue: an edit sent by no bot,
  * whose old body (`changes.body.from`) names session A and whose new body
- * names B, where B is not A, both read through `relayedBody` under
+ * names B, where B is not A, both read through `ownerNamed` (owner.mjs) under
  * `bodies`. The task sends A a notice and, where A takes it, writes A's
  * link back and tells B once (dispatch/take.mjs). It needs `prMessages`
  * and `sessionRules` both (`switchesOf`, switches.mjs). Governor's own
@@ -1212,12 +1181,10 @@ export const prEditFires = (payload, { relay = RELAY, bodies = relay, appId } = 
   if (!Number.isInteger(pr?.number) || pr.number <= 0) return none;
   const onAuthor = authorOf(pr, appId);
   if (!lets(relay, onAuthor)) return none;
-  const now = relayedBody({ body: pr?.body, ...onAuthor }, bodies);
-  const to = sessionNamedIn(now);
+  const to = ownerNamed(pr, bodies, { appId });
   if (to === null) return none;
   const from = payload.changes.body.from;
-  const old = relayedBody({ body: typeof from === 'string' ? from : '', ...onAuthor }, bodies);
-  const was = sessionNamedIn(old);
+  const was = ownerNamed(pr, bodies, { appId, body: typeof from === 'string' ? from : '' });
   if (was === null || sameSession(was, to)) return none;
   const reason = `#${pr.number} body edited, its session link moved from ${sessionId(was)} to ${sessionId(to)}: for its owner to hear`;
   return { fires: [{ fire: build.prEdit({ pr: pr.number, from: was, to, authors: kindsOf([onAuthor]) }), reason, key: 'prEdit' }], reason };
@@ -1255,16 +1222,15 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
     if (payload?.action !== 'created') return none;
     if (governorComment(comment, appId)) return { fires: [], reason: governorDropped(issue.number) };
     if (notAnUpdate({ written: comment, relay, appId }) !== null) return none;
-    const body = String(comment?.body ?? '');
-    const unsigned = unsignedPost(body);
+    const post = readPost(comment?.body);
     about = {
-      text: (limit) => `${issueCommentPrompt(payload, 'ticket', limit)}${unsigned ? `\n\n${UNSIGNED}` : ''}`,
+      text: (limit) => `${issueCommentPrompt(payload, 'ticket', limit)}${post.unsigned ? `\n\n${UNSIGNED}` : ''}`,
       event: 'comments',
-      poster: postedBy(body),
+      poster: post.signer,
       closing: false,
       authors: kindsOf([authorOf(comment, appId), onAuthor]),
       what: `comment ${comment?.id} on #${issue.number}`,
-      unsigned: unsigned ? unsignedOf(comment) : null,
+      unsigned: unsignedOf(comment, post),
     };
   } else if (event === 'issues' && (payload?.action === 'closed' || payload?.action === 'reopened')) {
     if (!lets(relay, onAuthor)) return none;
@@ -1306,7 +1272,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
 
 /**
  * The `offer` fire a session's signed comment on an issue may queue: where
- * the issue's body is a session's unsigned post (`unsignedSessionBody`),
+ * the issue's body is a session's unsigned post (`readPost`'s `unsignedBody`),
  * nobody owns it, so the task offers it to the session that commented
  * (dispatch/offer.mjs). It needs `sessionRules` alone, so it goes whatever
  * `subscribeMessages` says. An issue whose body names an owner is offered
@@ -1327,10 +1293,10 @@ export const offerFires = ({ event, payload, appId, relay = RELAY, bodies = rela
   if (event !== 'issue_comment' || payload?.action !== 'created') return none;
   if (!Number.isInteger(issue?.number) || issue.number <= 0 || issue?.pull_request) return none;
   if (governorComment(comment, appId) || notAnUpdate({ written: comment, relay, appId }) !== null) return none;
-  const session = postedBy(String(comment?.body ?? ''));
+  const session = readPost(comment?.body).signer;
   if (session === null) return none;
   const onAuthor = authorOf(issue, appId);
-  if (!unsignedSessionBody(relayedBody({ body: issue?.body, ...onAuthor }, bodies))) return none;
+  if (!readOwned(issue, bodies, { appId }).unsignedBody) return none;
   const reason = `comment ${comment?.id} on #${issue.number}, whose body a session filed unsigned: offer the issue to ${sessionId(session)}`;
   return { fires: [{ fire: build.offer({ issue: issue.number, session, authors: kindsOf([authorOf(comment, appId), onAuthor]) }), reason, key: 'offer' }], reason };
 };
@@ -1339,15 +1305,16 @@ export const offerFires = ({ event, payload, appId, relay = RELAY, bodies = rela
  * A session's unsigned post as a fire carries it (`UnsignedPost`,
  * fire.mjs): when it was posted, from the payload, its page, and its first
  * words. Null where `written` is not a session's unsigned post
- * (`unsignedPost`), or where the payload names no time or no github.com
+ * (`readPost`'s `unsigned`), or where the payload names no time or no github.com
  * page for it, so there is nothing to search by.
  *
  * @param {Written | undefined} written a comment, a review or a review comment
+ * @param {import('./subscribe.mjs').Post} [post] `written`'s body, where the caller read it already
  * @returns {import('./fire.mjs').UnsignedPost | null}
  */
-export const unsignedOf = (written) => {
+export const unsignedOf = (written, post = readPost(written?.body)) => {
   const body = String(written?.body ?? '');
-  if (!unsignedPost(body)) return null;
+  if (!post.unsigned) return null;
   const at = /** @type {any} */ (written)?.created_at ?? /** @type {any} */ (written)?.submitted_at;
   const url = /** @type {any} */ (written)?.html_url;
   if (typeof at !== 'string' || at.length > 40 || !Number.isFinite(Date.parse(at))) return null;
@@ -1358,7 +1325,7 @@ export const unsignedOf = (written) => {
 /**
  * The `author` fire a session's unsigned post may queue: a comment, a
  * review or a review comment, on an issue or a PR, that ends in the Claude
- * Code footer and names no session (`unsignedPost`). The task searches the
+ * Code footer and names no session (`readPost`'s `unsigned`). The task searches the
  * login's live sessions for its author and tells it (dispatch/author.mjs),
  * under `sessionRules` alone.
  *
@@ -1384,8 +1351,7 @@ export const authorFires = ({ event, payload, appId, relay = RELAY, bodies = rel
   const post = unsignedOf(by);
   if (post === null) return none;
   const onAuthor = authorOf(on, appId);
-  const onBody = relayedBody({ body: on?.body, ...onAuthor }, bodies);
-  if (pr && sessionNamedIn(onBody) === null) return none;
+  if (pr && ownerNamed(on, bodies, { appId }) === null) return none;
   const reason = `${what} ${by?.id} on #${on.number} names no session: search the live sessions for its author`;
   return { fires: [{ fire: build.author({ on: on.number, post, authors: kindsOf([authorOf(by, appId), onAuthor]) }), reason, key: 'author' }], reason };
 };

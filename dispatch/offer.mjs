@@ -27,11 +27,12 @@
  */
 
 import { GITHUB_SOURCE } from './deliveries.mjs';
-import { relayOf, ticketAuthor } from './trust.mjs';
+import { relayOf } from './trust.mjs';
 import { rolesOf, titleLink } from './roles.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { turnsOn } from './repo-config.mjs';
-import { relayedBody, sameSession, sessionId, unsignedSessionBody } from './webhook/subscribe.mjs';
+import { sameSession, sessionId } from './webhook/subscribe.mjs';
+import { readOwned } from './webhook/owner.mjs';
 
 /**
  * Why an issue has no owner: its owner refused as archived, or a session
@@ -135,8 +136,7 @@ export const planOffer = async (invocation, ctx) => {
   const relay = relayOf(config);
   const reader = await ctx.readerFor(repo);
   const row = await reader.ticket(issue);
-  const body = relayedBody({ ...ticketAuthor(row), body: String(row.body ?? '') }, relay);
-  if (row.pull === true || !unsignedSessionBody(body)) {
+  if (row.pull === true || !readOwned(row, relay).unsignedBody) {
     ctx.log('dispatch-offer', { repo, issue, session: sessionId(session), why: 'unsigned', outcome: 'not offered', reason: row.pull === true ? 'it is a PR' : 'its body names an owner now, is a person\'s, or trust.relay leaves its author out' });
     return { answer: { kind: invocation.kind, messaged: null, dispatched: [] } };
   }
