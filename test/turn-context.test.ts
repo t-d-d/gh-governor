@@ -21,7 +21,7 @@ const TURN = readFileSync(PATH, 'utf8');
 /** What the branches reach only through the context: `deps`, and the closures and scope `turnFor` holds them in. */
 const PAST_CONTEXT = new Set([
   'deps', 'readerFor', 'getReader', 'configOf', 'served', 'bare', 'prompts', 'delivery', 'start', 'beats',
-  'original', 'account', 'storeIfRefreshed', 'finder', 'sessionsFinder', 'budgeted',
+  'login', 'finder', 'sessionsFinder', 'budgeted',
 ]);
 
 /** `turnFor`'s arrow function. */

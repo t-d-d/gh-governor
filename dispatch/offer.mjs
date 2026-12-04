@@ -141,13 +141,8 @@ export const planOffer = async (invocation, ctx) => {
     return { answer: { kind: invocation.kind, messaged: null, dispatched: [] } };
   }
   const { builders } = await rolesOf({ issue, relay, claim: config.labels.claim, ticket: row, owner: null, reader, ownerOf: (pr) => ctx.delivery().ownerOf(pr) });
-  let loginStored = false;
   /** @type {import('./deliveries.mjs').Delivery | null} */
   let messaged = null;
-  try {
-    messaged = await offerIssue({ repo, issue, title: row.title, session, why: 'unsigned', builders, deliveries: ctx.delivery(), log: ctx.log });
-  } finally {
-    loginStored = await ctx.storeLogin();
-  }
-  return { answer: { kind: invocation.kind, messaged, dispatched: [], loginStored } };
+  messaged = await offerIssue({ repo, issue, title: row.title, session, why: 'unsigned', builders, deliveries: ctx.delivery(), log: ctx.log });
+  return { answer: { kind: invocation.kind, messaged, dispatched: [] } };
 };
