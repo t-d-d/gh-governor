@@ -33,10 +33,11 @@
  * an issue's comment, close or reopen goes to the ticket's builders too.
  * By the measures it drops a `periodics` fire for an event no limit in the
  * file counts, and by the filtered measures one a filter woke, such as on
- * a label change, where no limit with that filter counts it. There a missing item, one written
- * before it held them, and a read that fails all queue the fire by switch
- * and label, which leaves the task to decide, as it did before the item
- * held them, and judge by the default `trust.relay`.
+ * a label change, where no limit with that filter counts it. There a missing
+ * item and a read that fails both queue the fire by switch and label, which
+ * leaves the task to decide, and judge by the default `trust.relay`. An item
+ * without any one of its attributes counts as no item: the task writes them
+ * all each time it reads the file.
  *
  * The receiver also counts each hook's fires here ({@link hookTable}
  * `count`), one item per hook and clock hour, `fires#<repo>#<hook>` /
@@ -57,7 +58,7 @@
  */
 
 import { ConditionalCheckFailedException, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
-import { HOOK_PER_HOUR, TRUST_VALUES } from './fire.mjs';
+import { TRUST_VALUES } from './fire.mjs';
 
 // Defined in the pure leaf fire.mjs, so route.mjs need not load the SDK for it.
 export { HOOK_KEY_STALE } from './fire.mjs';
@@ -79,15 +80,14 @@ const positive = (n) => Number.isSafeInteger(n) && n >= 1;
 const keyOf = (repo) => ({ pk: { S: `hooks#${repo.toLowerCase()}` }, sk: { S: 'listed' } });
 
 /**
- * The item's switches, null for an item written before it held them.
- * Malformed switches are a failed read, never a missing one.
+ * The item's switches. Malformed switches are a failed read, never a
+ * missing one.
  *
  * @param {string} repo
- * @param {import('@aws-sdk/client-dynamodb').AttributeValue | undefined} value
- * @returns {ReadonlyMap<string, boolean> | null}
+ * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
+ * @returns {ReadonlyMap<string, boolean>}
  */
 const switchesOf = (repo, value) => {
-  if (value === undefined) return null;
   const entries = Object.entries(value.M ?? {});
   if (value.M === undefined || entries.some(([, on]) => typeof on.BOOL !== 'boolean')) {
     throw new Error(`the hook table's switches for ${repo} are malformed: ${JSON.stringify(value)}`);
@@ -96,15 +96,14 @@ const switchesOf = (repo, value) => {
 };
 
 /**
- * The item's ready labels, null for an item written before it held them.
- * Malformed labels are a failed read, never a missing one.
+ * The item's ready labels. Malformed labels are a failed read, never a
+ * missing one.
  *
  * @param {string} repo
- * @param {import('@aws-sdk/client-dynamodb').AttributeValue | undefined} value
- * @returns {readonly string[] | null}
+ * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
+ * @returns {readonly string[]}
  */
 const readyOf = (repo, value) => {
-  if (value === undefined) return null;
   const labels = value.L?.map((label) => label.S);
   if (labels === undefined || labels.some((label) => typeof label !== 'string')) {
     throw new Error(`the hook table's ready labels for ${repo} are malformed: ${JSON.stringify(value)}`);
@@ -114,16 +113,14 @@ const readyOf = (repo, value) => {
 
 /**
  * The item's issue review labels: the labels whose addition (`labeled`) or
- * removal (`unlabeled`) can start an issue review, lower-cased. Null for an
- * item written before it held them. Malformed lists are a failed read,
- * never a missing one.
+ * removal (`unlabeled`) can start an issue review, lower-cased. Malformed
+ * lists are a failed read, never a missing one.
  *
  * @param {string} repo
- * @param {import('@aws-sdk/client-dynamodb').AttributeValue | undefined} value
- * @returns {ReviewLabels | null}
+ * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
+ * @returns {ReviewLabels}
  */
 const reviewLabelsOf = (repo, value) => {
-  if (value === undefined) return null;
   const list = (/** @type {'labeled' | 'unlabeled'} */ change) => value.M?.[change]?.L?.map((label) => label.S);
   const labeled = list('labeled');
   const unlabeled = list('unlabeled');
@@ -134,9 +131,8 @@ const reviewLabelsOf = (repo, value) => {
 };
 
 /**
- * The item's `trust.relay`. An item written before it held its trust lists
- * has none, and the receiver reads the default. Malformed lists are a
- * failed read, never a missing one.
+ * The item's `trust.relay`. Malformed lists are a failed read, never a
+ * missing one.
  *
  * @param {string} repo
  * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
@@ -151,10 +147,9 @@ const relayOf = (repo, value) => {
 };
 
 /**
- * The item's claim label (`labels.claim`), read only where the item holds
- * one (an item written before it held one has none), and empty for a file whose features read no labels,
- * where no ticket is claimed. A malformed one is a failed read, never a
- * missing one.
+ * The item's claim label (`labels.claim`), empty for a file whose features
+ * read no labels, where no ticket is claimed. A malformed one is a failed
+ * read, never a missing one.
  *
  * @param {string} repo
  * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
@@ -169,9 +164,7 @@ const claimOf = (repo, value) => {
 
 /**
  * The item's measures: the names in the measures table that a periodic's
- * `when` holds, read only where the item holds them (an item written before
- * it held them has none). A malformed list is a failed read, never a
- * missing one.
+ * `when` holds. A malformed list is a failed read, never a missing one.
  *
  * @param {string} repo
  * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
@@ -187,8 +180,7 @@ const measuresOf = (repo, value) => {
 
 /**
  * The item's filtered measures: for each filter that wakes its measure,
- * the measures a limit with it names, read only where the item holds them.
- * A malformed map is a failed read, never a missing one.
+ * the measures a limit with it names. A malformed map is a failed read, never a missing one.
  *
  * @param {string} repo
  * @param {import('@aws-sdk/client-dynamodb').AttributeValue} value
@@ -214,23 +206,19 @@ const TRUST = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
  *   `labels` names; `unlabeled`, each a review's `when.exclude` or a
  *   `byLabel` entry's `labels` names (`reviewLabelsOf`,
  *   dispatch/issue-review.mjs).
- * @typedef {{ hooks: ReadonlyArray<{ name: string } & Listed>, switches: Readonly<Record<string, boolean>>, ready: readonly string[], reviewLabels?: ReviewLabels, trust?: { relay: readonly string[] }, claim?: string, measures?: readonly string[], filtered?: Readonly<Record<string, readonly string[]>> }} Listing
+ * @typedef {{ hooks: ReadonlyArray<{ name: string } & Listed>, switches: Readonly<Record<string, boolean>>, ready: readonly string[], reviewLabels: ReviewLabels, trust: { relay: readonly string[] }, claim: string, measures: readonly string[], filtered: Readonly<Record<string, readonly string[]>> }} Listing
  *   What the task writes of a repo's file: its hooks, each switch as
  *   `turnsOn` reads it, its ready labels (`labels.ready`), its issue
  *   review labels, and its trust lists as governor reads them (`relayOf`,
  *   dispatch/trust.mjs), its claim label (`labels.claim`), and the
  *   measures its periodics' limits name, and for each filter that wakes
  *   its measure those a limit with it names (`filtered`), each empty where
- *   periodics is off. The
- *   turn always writes the review labels, the trust lists, the claim label
- *   and both lists of measures;
- *   an item without them reads as unknown and the defaults.
- * @typedef {{ switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null, reviewLabels?: ReviewLabels | null, relay?: readonly string[], claim?: string, measures?: readonly string[], filtered?: Readonly<Record<string, readonly string[]>> }} Known
+ *   periodics is off. Every write holds them all.
+ * @typedef {{ switches: ReadonlyMap<string, boolean>, ready: readonly string[], reviewLabels: ReviewLabels, relay: readonly string[], claim: string, measures: readonly string[], filtered: Readonly<Record<string, readonly string[]>> }} Known
  *   What the receiver reads of a repo's item for a GitHub delivery: each
  *   switch, on or off, the ready labels, the issue review labels,
  *   `trust.relay`, the claim label, the measures the repo's limits
- *   name and the filtered measures, each null or absent where the item was written before it held
- *   them.
+ *   name and the filtered measures.
  * @typedef {{
  *   listed: (repo: string) => Promise<ReadonlyMap<string, Listed> | null>,
  *   item: (repo: string) => Promise<Known | null>,
@@ -238,12 +226,13 @@ const TRUST = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
  *   count: (repo: string, hook: string, at: number, cap: number, signature: string) => Promise<Counted>,
  * }} HookTable
  *   `listed`: each hook the repo's file listed when the task last read it,
- *   its key version and its cap; null when the repo has no item. An item
- *   written before hooks had a cap gives each one 20. A read that fails, or
- *   an item that is malformed, throws: never a missing item.
+ *   its key version and its cap; null when the repo has no item, or an
+ *   item without its caps. A read that fails, or an item that is
+ *   malformed, throws: never a missing item.
  *   `item`: the repo's switches, ready labels, issue review labels, `trust.relay`, claim label and measures, as the file read when the
- *   task last read it; null when the repo has no item. A read that fails,
- *   or any of them that is malformed, throws.
+ *   task last read it; null when the repo has no item, or an item without
+ *   any one of them. A read that fails, or any of them that is malformed,
+ *   throws.
  *   `publish`: the repo's hooks, switches, ready labels, issue review labels, trust lists, claim label and measures, as the file read at `at` holds them, put
  *   unless a write from a later read stands, false then. Any other failure
  *   throws.
@@ -268,15 +257,15 @@ export const hookTable = (client, table) => {
   return {
     listed: async (repo) => {
       const item = await read(repo);
-      if (item === undefined) return null;
+      // An item without its caps counts as no item; a map of caps that
+      // leaves a hook out is malformed, never a default.
+      if (item === undefined || item.perHour === undefined) return null;
       const map = item.hooks?.M;
-      // Only an item written before hooks had a cap has no map of caps; a map
-      // that leaves a hook out is malformed, never a default.
-      const caps = item.perHour === undefined ? undefined : item.perHour.M ?? null;
+      const caps = item.perHour.M ?? null;
       /** @type {Array<[string, Listed]>} */
       const entries = Object.entries(map ?? {}).map(([name, value]) => [name, {
         keyVersion: Number(value.N),
-        perHour: caps === undefined ? HOOK_PER_HOUR : Number(caps?.[name]?.N),
+        perHour: Number(caps?.[name]?.N),
       }]);
       // A malformed item is a failed read, never a missing one.
       if (map === undefined || caps === null || entries.some(([, { keyVersion, perHour }]) => !positive(keyVersion) || !positive(perHour))) {
@@ -286,8 +275,10 @@ export const hookTable = (client, table) => {
     },
     item: async (repo) => {
       const item = await read(repo);
-      if (item === undefined) return null;
-      return { switches: switchesOf(repo, item.switches), ready: readyOf(repo, item.ready), reviewLabels: reviewLabelsOf(repo, item.reviewLabels), ...(item.trust === undefined ? {} : { relay: relayOf(repo, item.trust) }), ...(item.claim === undefined ? {} : { claim: claimOf(repo, item.claim) }), ...(item.measures === undefined ? {} : { measures: measuresOf(repo, item.measures) }), ...(item.filtered === undefined ? {} : { filtered: filteredOf(repo, item.filtered) }) };
+      const { switches, ready, reviewLabels, trust, claim, measures, filtered } = item ?? {};
+      // An item without any one of them counts as no item.
+      if (switches === undefined || ready === undefined || reviewLabels === undefined || trust === undefined || claim === undefined || measures === undefined || filtered === undefined) return null;
+      return { switches: switchesOf(repo, switches), ready: readyOf(repo, ready), reviewLabels: reviewLabelsOf(repo, reviewLabels), relay: relayOf(repo, trust), claim: claimOf(repo, claim), measures: measuresOf(repo, measures), filtered: filteredOf(repo, filtered) };
     },
     // Only over an item from an earlier read: two turns racing cannot put an
     // older file's list back.
@@ -302,11 +293,11 @@ export const hookTable = (client, table) => {
             perHour: { M: Object.fromEntries(hooks.map(({ name, perHour }) => [name, { N: String(perHour) }])) },
             switches: { M: Object.fromEntries(Object.entries(switches).map(([name, on]) => [name, { BOOL: on }])) },
             ready: { L: ready.map((label) => ({ S: label })) },
-            ...(reviewLabels === undefined ? {} : { reviewLabels: { M: { labeled: { L: reviewLabels.labeled.map((label) => ({ S: label })) }, unlabeled: { L: reviewLabels.unlabeled.map((label) => ({ S: label })) } } } }),
-            ...(trust === undefined ? {} : { trust: { M: { relay: { L: trust.relay.map((value) => ({ S: value })) } } } }),
-            ...(claim === undefined ? {} : { claim: { S: claim } }),
-            ...(measures === undefined ? {} : { measures: { L: measures.map((name) => ({ S: name })) } }),
-            ...(filtered === undefined ? {} : { filtered: { M: Object.fromEntries(Object.entries(filtered).map(([name, list]) => [name, { L: list.map((measure) => ({ S: measure })) }])) } }),
+            reviewLabels: { M: { labeled: { L: reviewLabels.labeled.map((label) => ({ S: label })) }, unlabeled: { L: reviewLabels.unlabeled.map((label) => ({ S: label })) } } },
+            trust: { M: { relay: { L: trust.relay.map((value) => ({ S: value })) } } },
+            claim: { S: claim },
+            measures: { L: measures.map((name) => ({ S: name })) },
+            filtered: { M: Object.fromEntries(Object.entries(filtered).map(([name, list]) => [name, { L: list.map((measure) => ({ S: measure })) }])) },
           },
           ConditionExpression: 'attribute_not_exists(pk) OR #at <= :at',
           ExpressionAttributeNames: { '#at': 'at' },

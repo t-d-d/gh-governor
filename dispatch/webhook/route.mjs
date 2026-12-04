@@ -228,8 +228,8 @@ export const verifySignature = (secret, body, signature) => {
  * a ticket fire whose issue carries the label queues, and the spec owner's
  * own message it replaces does not; one whose issue does not carry it does
  * not queue, and the spec owner's message goes as before. Where the hook
- * table cannot say which label claims a ticket (null: an item written
- * before it held one, no item, a failed read), the ticket fire queues and
+ * table cannot say which label claims a ticket (null: no item, or a
+ * failed read), the ticket fire queues and
  * the task decides (docs/constraints/dispatcher-state.md). Undefined, for
  * a delivery routed with no hook table to judge by: no ticket fire queues.
  *
@@ -1071,12 +1071,10 @@ const judged = async (route, delivery, deps) => {
  * item's review labels do not list (`reviewLabel`), a `periodics` fire for
  * a measure the item's measures do not list, or, where a filter woke it,
  * one the item's filtered measures do not list under that filter, and each
- * fire whose switch the item says is off ({@link droppedBy}). An item
- * without ready labels drops no selection fire, one without review labels
- * no issue review fire, one without measures or filtered measures no
- * periodics fire by them, and one
- * without switches drops nothing by switch. A dropped fire's reason names the label or the
- * switch, so the App's Recent Deliveries says why it went nowhere.
+ * fire whose switch the item says is off ({@link droppedBy}). No item, or
+ * one that could not be read, drops nothing. A dropped fire's reason names
+ * the label or the switch, so the App's Recent Deliveries says why it went
+ * nowhere.
  *
  * @param {Decision} decision
  * @param {import('./hook-table.mjs').Known | null} item
@@ -1086,7 +1084,7 @@ const judged = async (route, delivery, deps) => {
  */
 const switchedOn = (decision, item, delivery, deps) => {
   const repo = decision.fires[0]?.fire.repo;
-  if (repo === undefined) return decision;
+  if (repo === undefined || item === null) return decision;
   /** @type {Queued[]} */
   const kept = [];
   /** @type {string[]} */
@@ -1099,22 +1097,22 @@ const switchedOn = (decision, item, delivery, deps) => {
     }
     const queued = picked === undefined ? listed : { ...listed, fire: { ...listed.fire, label: picked } };
     const { fire } = queued;
-    if (listed.reviewLabel !== undefined && item?.reviewLabels && !item.reviewLabels[listed.reviewLabel.change].includes(listed.reviewLabel.label.toLowerCase())) {
+    if (listed.reviewLabel !== undefined && !item.reviewLabels[listed.reviewLabel.change].includes(listed.reviewLabel.label.toLowerCase())) {
       const { label, change } = listed.reviewLabel;
       dropped.push(`its ${fire.kind} fire, as ${label} ${change === 'labeled' ? 'added' : 'removed'} starts no issue review in ${repo}`);
       continue;
     }
     const label = fire.kind === 'schedule' ? fire.label : undefined;
-    if (label !== undefined && item?.ready && !item.ready.includes(label)) {
+    if (label !== undefined && !item.ready.includes(label)) {
       dropped.push(`its ${fire.kind} fire, as ${label} is not one of ${repo}'s ready labels`);
       continue;
     }
-    const off = droppedBy(fire, item?.switches ?? null);
-    if (off === null && fire.kind === 'periodics' && item?.measures && !item.measures.includes(fire.counted)) {
+    const off = droppedBy(fire, item.switches);
+    if (off === null && fire.kind === 'periodics' && !item.measures.includes(fire.counted)) {
       dropped.push(`its ${fire.kind} fire, as no limit in ${repo}'s file counts ${fire.counted}`);
       continue;
     }
-    const filtered = listed.filter === undefined ? undefined : item?.filtered?.[listed.filter];
+    const filtered = listed.filter === undefined ? undefined : item.filtered[listed.filter];
     if (off === null && fire.kind === 'periodics' && filtered !== undefined && !filtered.includes(fire.counted)) {
       dropped.push(`its ${fire.kind} fire, as no limit in ${repo}'s file counts ${fire.counted} by its ${listed.filter}`);
       continue;
@@ -1128,7 +1126,7 @@ const switchedOn = (decision, item, delivery, deps) => {
     // its link, has that fire judged in its place.
     if (queued.fallback === undefined) continue;
     const instead = fire.repo === undefined ? queued.fallback : { ...queued.fallback, fire: { ...queued.fallback.fire, repo: fire.repo } };
-    const blocked = droppedBy(instead.fire, item?.switches ?? null);
+    const blocked = droppedBy(instead.fire, item.switches);
     if (blocked === null) kept.push(instead);
     else dropped.push(`its ${instead.fire.kind} fire, as ${repo}'s file turns ${blocked.join(' and ')} off`);
   }
@@ -1142,17 +1140,16 @@ const switchedOn = (decision, item, delivery, deps) => {
 /**
  * The ready label a fire carrying its ticket's labels (`ready`) is to name:
  * the first the item lists, null where it lists none, and undefined where
- * the fire carries no labels or the item cannot say, so the fire is queued
- * as routed and the task reads the ticket.
+ * the fire carries no labels, so the fire is queued as routed and the task
+ * reads the ticket.
  *
  * @param {Queued} queued
- * @param {import('./hook-table.mjs').Known | null} item
+ * @param {import('./hook-table.mjs').Known} item
  * @returns {string | null | undefined}
  */
 const pickedLabel = (queued, item) => {
-  if (queued.ready === undefined || !item?.ready) return undefined;
-  const ready = item.ready;
-  return queued.ready.find((label) => ready.includes(label)) ?? null;
+  if (queued.ready === undefined) return undefined;
+  return queued.ready.find((label) => item.ready.includes(label)) ?? null;
 };
 
 /**

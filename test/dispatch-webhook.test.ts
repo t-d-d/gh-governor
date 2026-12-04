@@ -14,10 +14,13 @@ import { createHmac } from 'node:crypto';
 import { HOOK_EVENTS, appIdOf, cachedSecret, handle, handleSchedule, routeEvent, verifySignature } from '../dispatch/webhook/route.mjs';
 import { relinkSession, sessionNamedIn, subscribeLine } from '../dispatch/webhook/subscribe.mjs';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
-import { FIRE_BUDGET, SIGN_POSTS, UNATTENDED, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
+import { FIRE_BUDGET, RELAY, SIGN_POSTS, UNATTENDED, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
 import { UNSIGNED } from '../dispatch/webhook/mention.mjs';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';
+import { hookItem } from './helpers/hook-item.ts';
+import type { Known } from '../dispatch/webhook/hook-table.mjs';
+import { measureNames } from '../dispatch/webhook/measures.mjs';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -328,9 +331,10 @@ describe('routeEvent — a mention', () => {
   });
 
   test('a summons fire\'s writer and assigner read back, and a bad one is refused', () => {
-    assert.deepEqual(parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat' }), { kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat' });
+    const ticket = { state: 'open', labels: [] };
+    assert.deepEqual(parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket }), { kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket });
     for (const bad of [{ writer: 'owner' }, { writer: 1 }, { assigner: '' }, { assigner: 'a b' }, { assigner: 7 }]) {
-      assert.throws(() => parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', ...bad }), JSON.stringify(bad));
+      assert.throws(() => parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, ticket, ...bad }), JSON.stringify(bad));
     }
   });
 
@@ -361,7 +365,7 @@ describe('routeEvent — a mention', () => {
   const messageOf = (event: string, payload: unknown) => {
     const decision = route({ event, payload, owners: OWNERS });
     assert.equal(decision.fire?.kind, 'message', decision.reason);
-    return { fire: decision.fire as { kind: 'message', session: string, text: string, fallback?: { prompt: string, sessionName: string, issue: number } }, reason: decision.reason };
+    return { fire: decision.fire as { kind: 'message', authors: [], session: string, text: string, fallback?: { prompt: string, sessionName: string, issue: number } }, reason: decision.reason };
   };
 
   test('a comment on a PR a session wrote is a message into that session, carrying the prompt and a fallback', () => {
@@ -692,7 +696,7 @@ describe('routeEvent — subscribers', () => {
   const prIssue = (body = prBody()) => ({ number: 724, user: { login: 't-d-d', type: 'User' }, author_association: 'OWNER', title: 'Grant the public InvokeFunction', html_url: 'https://github.com/acme/factory/pull/724', body, pull_request: { url: 'https://api.github.com/repos/acme/factory/pulls/724' } });
   const issue = (body = `Filed.\n\n${subscribeLine(FILER)}`) => ({ number: 717, title: 'An issue', html_url: 'https://github.com/acme/factory/issues/717', body, labels: [], user: member, author_association: 'OWNER', assignees: [] });
 
-  type Message = { kind: 'message', session: string, text: string, on?: number, event?: string, commit?: string, closing?: true, merged?: true, fallback?: { prompt: string } };
+  type Message = { kind: 'message', authors: [], session: string, text: string, on?: number, event?: string, commit?: string, closing?: true, merged?: true, fallback?: { prompt: string } };
   const messages = (event: string, payload: unknown) => {
     const { fires, reason } = routeEvent({ event, payload, owners: OWNERS, appId: APP_ID });
     for (const { fire } of fires) assert.doesNotThrow(() => parseFire(fire), `the task accepts ${JSON.stringify(fire).slice(0, 80)}`);
@@ -905,7 +909,7 @@ describe('routeEvent — subscribers', () => {
     });
 
     test('the task takes a lookup only for a PR, and never beside a session it names', () => {
-      const fire = { kind: 'message', byBranch: true, on: 724, text: 'A remark.', repo: REPO };
+      const fire = { kind: 'message', authors: [], byBranch: true, on: 724, text: 'A remark.', repo: REPO };
       assert.deepEqual(parseFire(fire), fire);
       assert.throws(() => parseFire({ ...fire, on: undefined }), /on/);
       assert.throws(() => parseFire({ ...fire, session: OWNER }), /session or/);
@@ -1567,7 +1571,7 @@ describe('routeEvent — a workflow run', () => {
 });
 
 /** A repo's item whose file names no label an issue review reads, and says nothing else. */
-const NO_REVIEWS = async () => ({ switches: null, ready: null, reviewLabels: { labeled: [], unlabeled: [] } });
+const NO_REVIEWS = async () => hookItem({ reviewLabels: { labeled: [], unlabeled: [] } });
 /** As {@link NO_REVIEWS}, and no limit with labels, so a label change checks no periodic. */
 const NO_REVIEWS_OR_LABEL_LIMITS = async () => ({ ...await NO_REVIEWS(), filtered: { labels: [] } });
 
@@ -1587,7 +1591,7 @@ describe('handle', () => {
     // An item naming the claim label, which the closed issue does not
     // carry: with none, the close of a labelled issue also queues a ticket
     // fire for the task to judge (test/dispatch-ticket-route.test.ts).
-    const { deps, queued } = harness({ repoItem: async () => ({ switches: null, ready: null, claim: 'workflow: under development' }) });
+    const { deps, queued } = harness({ repoItem: async () => hookItem({ claim: 'workflow: under development' }) });
     const response = await handle(delivery('issues', issuesEvent('closed')), deps);
     assert.equal(response.statusCode, 202);
     assert.deepEqual(queued.map((q) => q.message.fire), [{ kind: 'schedule', freed: 717, repo: REPO }, { kind: 'periodics', counted: 'issuesClosed', repo: REPO }]);
@@ -2134,9 +2138,9 @@ describe('fitness: the receiver drops a fire only where the repo\'s hook-table i
   const merged = { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA }, sender: member, repository: at };
   const red = { action: 'completed', repository: at, workflow_run: { id: 500, name: 'CI', path: '.github/workflows/ci.yml', workflow_id: 77, head_branch: 'main', head_sha: SHA, status: 'completed', conclusion: 'failure', html_url: `https://github.com/${REPO}/actions/runs/500`, event: 'push', run_attempt: 1 } };
   const opened = (body: string) => ({ ...issuesEvent('opened'), issue: { ...issuesEvent('opened').issue, body }, repository: at });
-  /** The item as the task writes it: every switch, on where `on` says, and the ready labels where given. */
-  const item = (on: string[], ready: string[] | null = null) => async () => ({ switches: new Map(SWITCHES.map((name) => [name, on.includes(name)])), ready });
-  type Item = { switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null } | null;
+  /** The item as the task writes it: every switch, on where `on` says, and every measure, so only a switch drops a fire. */
+  const item = (on: string[]) => async () => hookItem({ switches: new Map(SWITCHES.map((name) => [name, on.includes(name)])), measures: measureNames() });
+  type Item = Known | null;
   const ALL = [...SWITCHES];
   const kinds = (queued: Array<{ message: Record<string, unknown> }>) => queued.map((q) => (q.message.fire as { kind: string }).kind);
   const handled = async (event: string, payload: unknown, repoItem: () => Promise<Item>) => {
@@ -2255,7 +2259,7 @@ describe('fitness: the receiver drops a fire only where the repo\'s hook-table i
   });
 
   test('a switch the item does not name is not off: the fire is queued', async () => {
-    const { queued } = await handled('pull_request', pushed, async () => ({ switches: new Map([['prMessages', false]]), ready: null }));
+    const { queued } = await handled('pull_request', pushed, async () => hookItem({ switches: new Map([['prMessages', false]]) }));
     assert.deepEqual(kinds(queued), ['review']);
   });
 
@@ -2281,9 +2285,9 @@ describe('fitness: the receiver drops a fire only where the repo\'s hook-table i
 /**
  * The receiver queues a `periodics` fire for an event only where the
  * repo's hook-table item lists a measure that event wakes: the measures the
- * repo's limits name, as the task last read its file. A missing item, an
- * item without the list and a failed read queue the fire, and the task
- * decides, as for the repo's switches.
+ * repo's limits name, as the task last read its file. A missing item and a
+ * failed read queue the fire, and the task decides, as for the repo's
+ * switches.
  */
 describe('fitness: a periodics fire is queued only where the repo\'s hook-table item lists a measure the event wakes, or cannot say (dispatcher-state.md)', () => {
   const SHA = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
@@ -2298,7 +2302,7 @@ describe('fitness: a periodics fire is queued only where the repo\'s hook-table 
     const response = await handle(delivery(event, payload), h.deps as never);
     return { ...h, response };
   };
-  const listing = (measures: string[]) => async () => ({ switches: on, ready: null, measures });
+  const listing = (measures: string[]) => async () => hookItem({ switches: on, measures });
 
   test('a merge in a repo whose limits name only issuesOpened queues its conflicts fire and no periodics fire', async () => {
     const { queued, response } = await handled('pull_request', merged, listing(['issuesOpened']));
@@ -2322,9 +2326,8 @@ describe('fitness: a periodics fire is queued only where the repo\'s hook-table 
     assert.ok(quiet.includes('schedule') && !quiet.includes('periodics'), JSON.stringify(quiet));
   });
 
-  test('a missing item, an item without the list, and a failed read each queue the periodics fire, and the failed read logs at error', async () => {
+  test('a missing item and a failed read each queue the periodics fire, and the failed read logs at error', async () => {
     assert.deepEqual(kinds((await handled('pull_request', merged, async () => null)).queued), ['conflicts', 'periodics']);
-    assert.deepEqual(kinds((await handled('pull_request', merged, async () => ({ switches: on, ready: null }))).queued), ['conflicts', 'periodics']);
     const failed = await handled('pull_request', merged, async () => { throw new Error('AccessDeniedException'); });
     assert.equal(failed.response.statusCode, 202);
     assert.deepEqual(kinds(failed.queued), ['conflicts', 'periodics']);
@@ -2334,7 +2337,7 @@ describe('fitness: a periodics fire is queued only where the repo\'s hook-table 
   // A label change wakes a measure only where a limit of it has labels:
   // the item lists those measures under `labels` beside `measures`, under
   // the same fallback.
-  const labelling = (measures: string[], labelled?: string[]) => async () => ({ switches: on, ready: null, measures, ...(labelled === undefined ? {} : { filtered: { labels: labelled } }) });
+  const labelling = (measures: string[], labelled: string[]) => async () => hookItem({ switches: on, measures, filtered: { labels: labelled } });
   const relabelled = (action: string, state: string) => ({ ...issuesEvent(action, { label: { name: 'type: bug' } }), issue: { ...issuesEvent(action).issue, state }, repository: at });
   const periodicsFires = (queued: Array<{ message: Record<string, unknown> }>) => queued.map((q) => q.message.fire as { kind: string, counted?: string }).filter((f) => f.kind === 'periodics').map((f) => f.counted);
 
@@ -2356,13 +2359,12 @@ describe('fitness: a periodics fire is queued only where the repo\'s hook-table 
   test('a label change in a repo with no limit that has labels queues no periodics fire', async () => {
     const { queued, response } = await handled('issues', relabelled('labeled', 'closed'), labelling(['issuesOpened', 'issuesClosed'], []));
     assert.deepEqual(periodicsFires(queued), []);
-    assert.match(response.body, /dropped its periodics fire, as no limit in acme\/factory's file counts issuesOpened by its labels/);
+    assert.match(response.body, /its periodics fire, as no limit in acme\/factory's file counts issuesOpened by its labels/);
     assert.deepEqual(periodicsFires((await handled('issues', relabelled('labeled', 'closed'), labelling([], []))).queued), []);
   });
 
-  test('a missing item, an item without the list, and a failed read each queue the label change\'s periodics fires', async () => {
+  test('a missing item and a failed read each queue the label change\'s periodics fires', async () => {
     assert.deepEqual(periodicsFires((await handled('issues', relabelled('labeled', 'closed'), async () => null)).queued), ['issuesOpened', 'issuesClosed']);
-    assert.deepEqual(periodicsFires((await handled('issues', relabelled('labeled', 'closed'), labelling(['issuesOpened', 'issuesClosed']))).queued), ['issuesOpened', 'issuesClosed']);
     assert.deepEqual(periodicsFires((await handled('issues', relabelled('labeled', 'closed'), async () => { throw new Error('AccessDeniedException'); })).queued), ['issuesOpened', 'issuesClosed']);
   });
 });
@@ -2379,14 +2381,14 @@ describe('fitness: a label queues a selection fire only where the repo\'s hook-t
   const issue = { ...issuesEvent('labeled').issue, body: `Filed.\n\n${subscribeLine(WATCHER)}` };
   const labelled = (name: string, sender: Record<string, unknown> = member) => ({ ...issuesEvent('labeled', { issue, label: { name }, sender }), repository: { full_name: REPO } });
   const on = new Map(SWITCHES.map((name) => [name, true]));
-  type Item = { switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null, reviewLabels?: { labeled: string[], unlabeled: string[] }, filtered?: Record<string, string[]> } | null;
+  type Item = Known | null;
   const handled = async (payload: unknown, repoItem: () => Promise<Item>) => {
     const h = harness({ repoItem });
     const response = await handle(delivery('issues', payload), h.deps as never);
     return { ...h, response, selections: h.queued.map((q) => q.message.fire as { kind: string, label?: string }).filter((f) => f.kind === 'schedule') };
   };
   // No limit with labels, so a label change checks no periodic.
-  const listed = async () => ({ switches: on, ready: READY, reviewLabels: { labeled: [], unlabeled: [] }, filtered: { labels: [] } });
+  const listed = async () => hookItem({ switches: on, ready: READY, reviewLabels: { labeled: [], unlabeled: [] }, filtered: { labels: [] } });
 
   test('a person adding one of the repo\'s ready labels queues a selection fire', async () => {
     for (const name of READY) {
@@ -2415,10 +2417,9 @@ describe('fitness: a label queues a selection fire only where the repo\'s hook-t
     assert.deepEqual((await handled(labelled('Mode: AFK'), listed)).selections, []);
   });
 
-  test('no item, an item from before the ready labels, a malformed item and a failed read queue the selection fire for any label', async () => {
+  test('no item, a malformed item and a failed read queue the selection fire for any label', async () => {
     for (const [what, read] of [
       ['no item', async () => null],
-      ['an item from before the ready labels', async () => ({ switches: on, ready: null })],
       ['a failed read', async () => { throw new Error('AccessDeniedException'); }],
       ['a malformed item', async () => { throw new Error('the hook table\'s item for acme/factory is malformed'); }],
     ] as const) {
@@ -2439,14 +2440,14 @@ describe('fitness: a label queues a selection fire only where the repo\'s hook-t
   });
 
   test('a ready label in a repo whose pickup is off is dropped by the switch, and the reason names it', async () => {
-    const { selections, response } = await handled(labelled(READY[0]!), async () => ({ switches: new Map([['pickup', false]]), ready: READY }));
+    const { selections, response } = await handled(labelled(READY[0]!), async () => hookItem({ switches: new Map([['pickup', false]]), ready: READY }));
     assert.deepEqual(selections, []);
     assert.match(response.body, /pickup off/);
   });
 
   test('the ready labels and the switches come from one read', async () => {
     let reads = 0;
-    await handled(labelled('type: bug'), async () => { reads += 1; return { switches: on, ready: READY }; });
+    await handled(labelled('type: bug'), async () => { reads += 1; return hookItem({ switches: on, ready: READY }); });
     assert.equal(reads, 1);
   });
 });
@@ -2462,8 +2463,8 @@ describe('fitness: a label queues a selection fire only where the repo\'s hook-t
  */
 describe('fitness: a blocker unlinked from a ready ticket queues its selection fire (served-repos.md)', () => {
   const on = new Map(SWITCHES.map((name) => [name, true]));
-  type Item = { switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null } | null;
-  const listed = async () => ({ switches: on, ready: READY });
+  type Item = Known | null;
+  const listed = async () => hookItem({ switches: on, ready: READY });
   const ticket = (over: Record<string, unknown> = {}) => ({ number: 519, title: 'A ready ticket', state: 'open', labels: [{ name: 'enhancement' }, { name: 'mode: afk' }], html_url: `https://github.com/${REPO}/issues/519`, body: 'Body.', user: member, author_association: 'OWNER', ...over });
   const blocker = { number: 518, title: 'Its blocker', state: 'open', labels: [{ name: 'mode: afk' }], html_url: `https://github.com/${REPO}/issues/518` };
   const unlinked = (action: string, over: Record<string, unknown> = {}) => ({
@@ -2570,13 +2571,13 @@ describe('fitness: a blocker unlinked from a ready ticket queues its selection f
   });
 
   test('a repo whose pickup is off drops the fire, and the reason names the switch', async () => {
-    const { fires, response } = await handled(unlinked('blocked_by_removed'), async () => ({ switches: new Map([['pickup', false]]), ready: READY }));
+    const { fires, response } = await handled(unlinked('blocked_by_removed'), async () => hookItem({ switches: new Map([['pickup', false]]), ready: READY }));
     assert.deepEqual(fires, []);
     assert.match(response.body, /pickup off/);
   });
 
-  test('no item, an item from before the ready labels, or a failed read queue the fire with no label, and the task reads the ticket', async () => {
-    for (const read of [async () => null, async () => ({ switches: on, ready: null }), async () => { throw new Error('AccessDeniedException'); }]) {
+  test('no item, or a failed read, queue the fire with no label, and the task reads the ticket', async () => {
+    for (const read of [async () => null, async () => { throw new Error('AccessDeniedException'); }]) {
       const { fires, response } = await handled(unlinked('blocked_by_removed', { blocked_issue: ticket({ labels: [{ name: 'enhancement' }] }) }), read as () => Promise<Item>);
       assert.equal(response.statusCode, 202, response.body);
       assert.deepEqual(fires, [{ kind: 'schedule', issue: 519, repo: REPO }]);
@@ -2672,7 +2673,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
       const response = await handle(delivery('issue_comment', payload), h.deps as never);
       return { ...h, response };
     };
-    const item = (relay?: string[]) => async () => ({ switches: null, ready: null, ...(relay === undefined ? {} : { relay }) });
+    const item = (relay: string[]) => async () => hookItem({ relay });
 
     test('a failed read drops a NONE author\'s comment, and relays an OWNER\'s', async () => {
       const failed = async () => { throw new Error('throttled'); };
@@ -2683,11 +2684,6 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
       assert.equal(own.response.statusCode, 202, own.response.body);
       assert.equal(own.queued.length, 1);
       assert.ok(own.logged.some((l) => l.event === 'webhook-switches-unread' && l.level === 'error'));
-    });
-
-    test('an item without trust reads the defaults', async () => {
-      assert.deepEqual((await handled(remark(stranger), item())).queued, []);
-      assert.equal((await handled(remark(owner), item())).queued.length, 1);
     });
 
     test('an item whose relay lists NONE relays a NONE author\'s comment', async () => {
@@ -2708,7 +2704,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
       const narrowed = await handled(mention, item(['OWNER']));
       assert.equal(narrowed.response.statusCode, 202, narrowed.response.body);
       assert.deepEqual(narrowed.queued.map((q) => (q.message.fire as Message).kind), ['dispatch'], narrowed.response.body);
-      const defaults = await handled(mention, item());
+      const defaults = await handled(mention, item([...RELAY]));
       assert.deepEqual(defaults.queued.map((q) => [(q.message.fire as Message).kind, (q.message.fire as Message).session]), [['message', OWNER]], 'at the defaults the member\'s body names its session');
     });
 
@@ -2727,7 +2723,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
         await handle(delivery('pull_request', pushed), h.deps as never);
         return h.queued.map((q) => q.message.fire as Message).filter((f) => f.kind === 'message').map((f) => f.session);
       };
-      assert.deepEqual(await pushedTo(item()), [OWNER]);
+      assert.deepEqual(await pushedTo(item([...RELAY])), [OWNER]);
       assert.deepEqual(await pushedTo(item(['OWNER'])), []);
     });
 
@@ -2802,15 +2798,15 @@ describe('routeEvent: the issue review\'s fire', () => {
  * review's `when.labels` or a `byLabel` entry's `labels`; removed, one in a
  * `when.exclude` or a `byLabel` entry's `labels`. The task writes those
  * labels into the repo's hook-table item (hook-table.mjs), and the receiver
- * drops any other label change's fire. Where the item cannot say, it queues
- * the fire and the task decides.
+ * drops any other label change's fire. Where there is no item, or it cannot
+ * be read, it queues the fire and the task decides.
  */
 describe('fitness: served-repos.md, a label change queues an issue review only for a label a review names', () => {
   const at = { full_name: REPO, default_branch: 'main' };
   const REVIEW_LABELS = { labeled: ['triage: go', 'type: bug'], unlabeled: ['claimed', 'type: bug'] };
-  type ReviewLabels = { labeled: readonly string[], unlabeled: readonly string[] } | null | undefined;
-  type Item = { switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null, reviewLabels?: ReviewLabels } | null;
-  const item = (reviewLabels: ReviewLabels, on = true): () => Promise<Item> => async () => ({
+  type ReviewLabels = { labeled: readonly string[], unlabeled: readonly string[] };
+  type Item = Known | null;
+  const item = (reviewLabels: ReviewLabels, on = true): () => Promise<Item> => async () => hookItem({
     switches: new Map(SWITCHES.map((name) => [name, name === 'issueReviews' ? on : true])), ready: ['mode: afk'], reviewLabels,
   });
   const changed = async (action: 'labeled' | 'unlabeled', label: string, repoItem: () => Promise<Item>) => {
@@ -2841,11 +2837,9 @@ describe('fitness: served-repos.md, a label change queues an issue review only f
     }
   });
 
-  test('where the item holds no review labels, or there is none, a label change queues the fire for the task to decide', async () => {
-    for (const repoItem of [item(null), item(undefined), async () => null]) {
-      const { reviews } = await changed('labeled', 'anything', repoItem);
-      assert.equal(reviews.length, 1);
-    }
+  test('where there is no item, a label change queues the fire for the task to decide', async () => {
+    const { reviews } = await changed('labeled', 'anything', async () => null);
+    assert.equal(reviews.length, 1);
     const h = harness({ repoItem: async () => { throw new Error('AccessDeniedException'); } });
     await handle(delivery('issues', issuesEvent('unlabeled', { label: { name: 'anything' }, repository: at })), h.deps as never);
     assert.equal(h.queued.filter((q) => (q.message.fire as { kind: string }).kind === 'issueReview').length, 1);

@@ -26,6 +26,7 @@ import { offerText, planOffer } from '../dispatch/offer.mjs';
 import { exitCodeFor } from '../dispatch/cli.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -109,7 +110,7 @@ const commented = ({ labels = ['mode: afk'], body = OWNED, comment = SIGNED_COMM
 });
 
 /** The hook-table item the task writes: every switch on but `off`, and the claim label. */
-const item = (off: string[] = []) => async () => ({
+const item = (off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
   claim: CLAIM,
@@ -199,13 +200,13 @@ describe('the offer fire and the message fire\'s offer, parsed', () => {
   });
 
   test('a message fire\'s offer round-trips, and must be a session', () => {
-    const fire = { ...build.message({ session: SPEC, text: 'a remark', on: 7, event: 'comments', subscribed: true, offer: COMMENTER }), repo: REPO };
+    const fire = { ...build.message({ authors: [], session: SPEC, text: 'a remark', on: 7, event: 'comments', subscribed: true, offer: COMMENTER }), repo: REPO };
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(fire))), fire);
-    assert.throws(() => parseFire({ kind: 'message', repo: REPO, session: SPEC, text: 'x', offer: 'nobody' }), /offer/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: SPEC, text: 'x', offer: 'nobody' }), /offer/);
   });
 
   test('an offer fire needs sessionRules', () => {
-    assert.equal(switchOf({ kind: 'offer', issue: 7, session: COMMENTER }), 'sessionRules');
+    assert.equal(switchOf({ kind: 'offer', authors: [], issue: 7, session: COMMENTER }), 'sessionRules');
   });
 });
 

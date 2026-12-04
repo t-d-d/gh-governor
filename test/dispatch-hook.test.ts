@@ -45,7 +45,7 @@ const harness = (over: Record<string, unknown> = {}) => {
     listedHooks: async (_repo: string): Promise<ReadonlyMap<string, { keyVersion: number, perHour: number }> | null> => null,
     // The hour's count: always under the cap unless a test says otherwise.
     countFire: async (_repo: string, _hook: string, _at: number, _cap: number, _signature: string): Promise<Counted> => 'counted',
-    repoItem: async (_repo: string): Promise<{ switches: ReadonlyMap<string, boolean> | null, ready: readonly string[] | null } | null> => null,
+    repoItem: async (_repo: string): Promise<import('../dispatch/webhook/hook-table.mjs').Known | null> => null,
     enqueue: async (message: Record<string, unknown>, dedupId?: string) => {
       queued.push({ message, ...(dedupId === undefined ? {} : { dedupId }) });
       return `m-${queued.length}`;
@@ -583,8 +583,17 @@ describe('the hook table', () => {
     perHour: { M: { 'operator-prod': { N: '20' }, 'operator-dev': { N: '5' } } },
     switches: { M: { prReview: { BOOL: false }, periodics: { BOOL: true } } },
     ready: { L: [{ S: 'workflow: ready for development' }, { S: 'mode: afk' }] },
+    reviewLabels: { M: { labeled: { L: [] }, unlabeled: { L: [] } } },
+    trust: { M: { relay: { L: [{ S: 'OWNER' }] } } },
+    claim: { S: 'claimed' },
+    measures: { L: [] },
+    filtered: { M: {} },
   };
   const READY = ['workflow: ready for development', 'mode: afk'];
+  /** The rest of a listing, which every write holds. */
+  const REST = { reviewLabels: { labeled: [], unlabeled: [] }, trust: { relay: ['OWNER'] }, claim: 'claimed', measures: [], filtered: {} };
+  /** Each attribute but the hooks, which an item must hold to be read at all. */
+  const LISTS = ['switches', 'ready', 'reviewLabels', 'trust', 'claim', 'measures', 'filtered'] as const;
 
   test('one item per repo, read consistently by its key: each listed hook, its key version and its cap', async () => {
     const c = client(() => ({ Item: ITEM }));
@@ -608,10 +617,9 @@ describe('the hook table', () => {
     assert.equal(empty?.size, 0);
   });
 
-  test('an item written before hooks had a cap reads each one as 20', async () => {
+  test('an item without its caps counts as no item', async () => {
     const { perHour: _caps, ...older } = ITEM;
-    const listed = await hookTable(client(() => ({ Item: older })) as never, 'T').listed(REPO);
-    assert.deepEqual(listed && [...listed].sort(), [['operator-dev', { keyVersion: 1, perHour: 20 }], ['operator-prod', { keyVersion: 2, perHour: 20 }]]);
+    assert.equal(await hookTable(client(() => ({ Item: older })) as never, 'T').listed(REPO), null);
   });
 
   test('a malformed cap is a failed read', async () => {
@@ -633,7 +641,7 @@ describe('the hook table', () => {
     const c = client(() => ({}));
     const at = '2026-09-21T12:00:00.000Z';
     const hooks = [{ name: 'operator-prod', keyVersion: 2, perHour: 20 }, { name: 'operator-dev', keyVersion: 1, perHour: 5 }];
-    assert.equal(await hookTable(c as never, 'T').publish('Acme/Factory', { hooks, switches: { prReview: false, periodics: true }, ready: READY }, at), true);
+    assert.equal(await hookTable(c as never, 'T').publish('Acme/Factory', { hooks, switches: { prReview: false, periodics: true }, ready: READY, ...REST }, at), true);
     const put = c.sent[0]!;
     assert.equal(put.name, 'PutItemCommand');
     assert.deepEqual(put.input.Item, ITEM);
@@ -645,9 +653,9 @@ describe('the hook table', () => {
 
   test('a write a later one beat is false; any other failure throws', async () => {
     const beaten = client(() => { throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' }); });
-    assert.equal(await hookTable(beaten as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: [] }, '2026-09-21T12:00:00.000Z'), false);
+    assert.equal(await hookTable(beaten as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: [], ...REST }, '2026-09-21T12:00:00.000Z'), false);
     const failing = client(() => { throw new Error('AccessDeniedException'); });
-    await assert.rejects(hookTable(failing as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: [] }, '2026-09-21T12:00:00.000Z'), /AccessDeniedException/);
+    await assert.rejects(hookTable(failing as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: [], ...REST }, '2026-09-21T12:00:00.000Z'), /AccessDeniedException/);
   });
 
   // The receiver drops a GitHub delivery's fire whose switch the item says
@@ -665,14 +673,13 @@ describe('the hook table', () => {
     assert.deepEqual(c.sent[0]?.input.Key, { pk: { S: 'hooks#acme/factory' }, sk: { S: 'listed' } });
   });
 
-  test('no item is null; an item written before it held switches or ready labels reads each one it lacks as null', async () => {
+  test('no item is null, and so is an item without any one of its lists', async () => {
     assert.equal(await hookTable(client(() => ({})) as never, 'T').item(REPO), null);
-    const { switches: _s, ready: _r, ...older } = ITEM;
-    assert.deepEqual(await hookTable(client(() => ({ Item: older })) as never, 'T').item(REPO), { switches: null, ready: null, reviewLabels: null });
-    const { ready: _r2, ...switchesOnly } = ITEM;
-    const read = await hookTable(client(() => ({ Item: switchesOnly })) as never, 'T').item(REPO);
-    assert.equal(read?.ready, null);
-    assert.equal(read?.switches?.get('prReview'), false);
+    for (const list of LISTS) {
+      const older: Record<string, unknown> = { ...ITEM };
+      delete older[list];
+      assert.equal(await hookTable(client(() => ({ Item: older })) as never, 'T').item(REPO), null, list);
+    }
   });
 
   test('switches and ready labels read apart from the hooks: a fault in one is not a fault in the other', async () => {
@@ -699,15 +706,14 @@ describe('the hook table', () => {
     const c = client(() => ({}));
     const at = '2026-09-21T12:00:00.000Z';
     const reviewLabels = { labeled: ['triage: go', 'type: bug'], unlabeled: ['claimed', 'type: bug'] };
-    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, reviewLabels }, at), true);
+    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, ...REST, reviewLabels }, at), true);
     const written = c.sent[0]!.input.Item as Record<string, unknown>;
     assert.deepEqual(written.reviewLabels, { M: { labeled: { L: [{ S: 'triage: go' }, { S: 'type: bug' }] }, unlabeled: { L: [{ S: 'claimed' }, { S: 'type: bug' }] } } });
     const read = await hookTable(client(() => ({ Item: written })) as never, 'T').item(REPO);
     assert.deepEqual(read?.reviewLabels, reviewLabels);
   });
 
-  test('an item written before it held the review labels reads them as null; malformed ones throw', async () => {
-    assert.equal((await hookTable(client(() => ({ Item: ITEM })) as never, 'T').item(REPO))?.reviewLabels, null);
+  test('malformed review labels throw', async () => {
     for (const reviewLabels of [{ L: [] }, { M: { labeled: { L: [{ S: 'a' }] } } }, { M: { labeled: { L: [{ N: '1' }] }, unlabeled: { L: [] } } }]) {
       await assert.rejects(hookTable(client(() => ({ Item: { ...ITEM, reviewLabels } })) as never, 'T').item(REPO), /malformed/, JSON.stringify(reviewLabels));
     }
@@ -720,16 +726,15 @@ describe('the hook table', () => {
   test('the claim label is written beside the ready labels, and read back from the same item', async () => {
     const c = client(() => ({}));
     const at = '2026-09-21T12:00:00.000Z';
-    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, claim: 'workflow: under development' }, at), true);
+    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, ...REST, claim: 'workflow: under development' }, at), true);
     const written = c.sent[0]!.input.Item as Record<string, unknown>;
     assert.deepEqual(written.claim, { S: 'workflow: under development' });
     const read = await hookTable(client(() => ({ Item: written })) as never, 'T').item(REPO);
     assert.equal(read?.claim, 'workflow: under development');
   });
 
-  test('an item written before it held the claim label reads none; a malformed one throws; an empty one, from a file with no claim label, reads empty', async () => {
+  test('a malformed claim label throws; an empty one, from a file with no claim label, reads empty', async () => {
     assert.equal((await hookTable(client(() => ({ Item: { ...ITEM, claim: { S: '' } } })) as never, 'T').item(REPO))?.claim, '');
-    assert.equal((await hookTable(client(() => ({ Item: ITEM })) as never, 'T').item(REPO))?.claim, undefined);
     for (const claim of [{ L: [] }, { N: '1' }, { BOOL: true }]) {
       await assert.rejects(hookTable(client(() => ({ Item: { ...ITEM, claim } })) as never, 'T').item(REPO), /malformed/, JSON.stringify(claim));
     }
@@ -741,31 +746,29 @@ describe('the hook table', () => {
   test('the measures the repo\'s limits name are written beside the switches, and read back from the same item', async () => {
     const c = client(() => ({}));
     const at = '2026-09-21T12:00:00.000Z';
-    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, measures: ['merges', 'issuesClosed'] }, at), true);
+    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, ...REST, measures: ['merges', 'issuesClosed'] }, at), true);
     const written = c.sent[0]!.input.Item as Record<string, unknown>;
     assert.deepEqual(written.measures, { L: [{ S: 'merges' }, { S: 'issuesClosed' }] });
     const read = await hookTable(client(() => ({ Item: written })) as never, 'T').item(REPO);
     assert.deepEqual(read?.measures, ['merges', 'issuesClosed']);
     const none = client(() => ({}));
-    await hookTable(none as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, measures: [] }, at);
+    await hookTable(none as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, ...REST, measures: [] }, at);
     assert.deepEqual((none.sent[0]!.input.Item as Record<string, unknown>).measures, { L: [] }, 'an empty list is written, never left out: it says no limit wakes on any event');
   });
 
-  test('for each filter that wakes its measure, the measures a limit with it names are written beside the measures, and read back; an item without them reads none; malformed ones throw', async () => {
+  test('for each filter that wakes its measure, the measures a limit with it names are written beside the measures, and read back; malformed ones throw', async () => {
     const c = client(() => ({}));
     const at = '2026-09-21T12:00:00.000Z';
-    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, measures: ['issuesOpened'], filtered: { labels: ['issuesOpened'] } }, at), true);
+    assert.equal(await hookTable(c as never, 'T').publish(REPO, { hooks: [], switches: {}, ready: READY, ...REST, measures: ['issuesOpened'], filtered: { labels: ['issuesOpened'] } }, at), true);
     const written = c.sent[0]!.input.Item as Record<string, unknown>;
     assert.deepEqual(written.filtered, { M: { labels: { L: [{ S: 'issuesOpened' }] } } });
     assert.deepEqual((await hookTable(client(() => ({ Item: written })) as never, 'T').item(REPO))?.filtered, { labels: ['issuesOpened'] });
-    assert.equal((await hookTable(client(() => ({ Item: ITEM })) as never, 'T').item(REPO))?.filtered, undefined);
     for (const filtered of [{ L: [] }, { M: { labels: { S: 'issuesOpened' } } }, { M: { labels: { L: [{ N: '1' }] } } }]) {
       await assert.rejects(hookTable(client(() => ({ Item: { ...ITEM, filtered } })) as never, 'T').item(REPO), /malformed/, JSON.stringify(filtered));
     }
   });
 
-  test('an item written before it held the measures reads none; malformed ones throw', async () => {
-    assert.equal((await hookTable(client(() => ({ Item: ITEM })) as never, 'T').item(REPO))?.measures, undefined);
+  test('malformed measures throw', async () => {
     assert.deepEqual((await hookTable(client(() => ({ Item: { ...ITEM, measures: { L: [] } } })) as never, 'T').item(REPO))?.measures, []);
     for (const measures of [{ S: 'merges' }, { SS: ['merges'] }, { L: [{ N: '1' }] }, { M: {} }]) {
       await assert.rejects(hookTable(client(() => ({ Item: { ...ITEM, measures } })) as never, 'T').item(REPO), /malformed/, JSON.stringify(measures));

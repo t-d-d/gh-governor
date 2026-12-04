@@ -47,10 +47,7 @@
  * edit was a take, and the old owner otherwise, a settle that failed
  * included. With `sessionRules` off, the new owner hears it as before.
  *
- * A `dispatched` ticket fire, governor's dispatch comment queued before
- * the relay dropped governor's comments, still reaches the spec owner and
- * the builder it displaced, as the posting turn now tells them
- * (`builderChangeSends`, dispatch/told.mjs). A `closingPr` fire is a PR
+ * A `closingPr` fire is a PR
  * that may have come to close a ticket: where a claimed ticket's builder is
  * another session, governor posts that dispatch comment and tells both
  * itself ({@link planClosingPr}).
@@ -64,7 +61,7 @@ import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionId } from './webhook/subscribe.mjs';
 import { EDIT_BUILDER, editClosedBuilder } from './webhook/mention.mjs';
-import { builderChangeSends, tellBuilderChange } from './told.mjs';
+import { tellBuilderChange } from './told.mjs';
 import { offerIssue } from './offer.mjs';
 import { settleMove } from './take.mjs';
 import { turnsOn } from './repo-config.mjs';
@@ -151,16 +148,7 @@ export const planTicket = async (invocation, ctx) => {
     const lines = [...(role === 'builder' || ownEdit ? [] : [ownerLine(edited, asks)]), ...builderLine(role)];
     return lines.length === 0 ? '' : `\n\n${lines.join('\n')}`;
   };
-  if (event === 'dispatched') {
-    // A dispatch comment's fire queued before the relay dropped governor's
-    // comments: the builder it names never hears it.
-    const builder = invocation.builder ?? null;
-    const displaced = invocation.displaced ?? null;
-    const change = builderChangeSends({ issue, text, owner, builder, displaced });
-    skipped.push(...change.skipped);
-    for (const send of change.sends) sends.push({ session: send.session, text: () => send.text, role: send.role, owns: [] });
-    Object.assign(about, { builder, displaced });
-  } else if (!claimed) {
+  if (!claimed) {
     // The spec owner's message as the receiver queued it before, with no read.
     if (owner !== null && own(owner)) skipped.push(`${sessionId(owner)}'s own post`);
     else if (owner !== null && ownEdit) skipped.push(`${sessionId(owner)}, which made the edit`);
@@ -207,9 +195,7 @@ export const planTicket = async (invocation, ctx) => {
       source: GITHUB_SOURCE,
       kind: 'ticket',
       on: [issue],
-      // A displaced builder has nothing left on the ticket: its standing
-      // line asks it to sign off where nothing else of its is open.
-      closing: closing === true || (event === 'dispatched' && role === 'builder'),
+      closing: closing === true,
       // The spec owner hears the ticket as its filer does, so an
       // archived one with no fallback is dropped from its subscribe line.
       dropFrom: role === 'builder' ? [] : [issue],

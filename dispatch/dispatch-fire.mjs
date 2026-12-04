@@ -316,10 +316,9 @@ export const planDispatch = async (invocation, ctx) => {
   // one: the summons sets work going, and the owner is already on it. No
   // fresh session starts beside it, and trust.task is not read: the PR's
   // author is not who the remark sets work going for.
-  // A summons on an issue goes to the ticket's live roles, where it has
-  // any, in the same place: the spec owner, and a claimed ticket's builders.
-  // A fire the receiver queued before it named the ticket is judged as
-  // before, below.
+  // A summons on an issue, the only one that names its ticket, goes to the
+  // ticket's live roles, where it has any, in the same place: the spec
+  // owner, and a claimed ticket's builders.
   const onIssue = on !== undefined && ticket !== undefined;
   if (on !== undefined && (writer !== undefined || onIssue)) {
     const owned = onIssue

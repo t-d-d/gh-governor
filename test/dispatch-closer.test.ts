@@ -22,6 +22,7 @@ import { AUTHOR_AFTER_MS, AUTHOR_BEFORE_MS } from '../dispatch/author.mjs';
 import { closedIt, searchCloser } from '../dispatch/editor.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -72,7 +73,7 @@ const handled = async (event: string, payload: unknown) => {
     hookSecret: async () => 'hook-secret',
     listedHooks: async () => null,
     countFire: async () => 'counted' as const,
-    repoItem: async () => ({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
+    repoItem: async () => hookItem({ switches: new Map(SWITCHES.map((name) => [name, true])), ready: ['mode: afk'], claim: CLAIM }),
     owners: ['acme'],
     appId: APP_ID,
     enqueue: async (message: Record<string, unknown>) => { queued.push(message); return `m-${queued.length}`; },
@@ -118,11 +119,11 @@ describe('the receiver: a close carries its time', () => {
   });
 
   test('a close time goes only on a close, and must be a time', () => {
-    const fire = { kind: 'ticket', issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM], closedAt: CLOSED_AT };
+    const fire = { kind: 'ticket', authors: [], issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM], closedAt: CLOSED_AT };
     assert.throws(() => parseFire(fire), /closedAt/);
     assert.throws(() => parseFire({ ...fire, event: 'close', state: 'closed', closedAt: 'yesterday' }), /closedAt/);
-    assert.throws(() => parseFire({ kind: 'message', session: OWNER, text: 'x', event: 'comments', closedAt: CLOSED_AT }), /closedAt/);
-    assert.throws(() => parseFire({ kind: 'message', session: OWNER, text: 'x', event: 'close', closedAt: 'soon' }), /closedAt/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], session: OWNER, text: 'x', event: 'comments', closedAt: CLOSED_AT }), /closedAt/);
+    assert.throws(() => parseFire({ kind: 'message', authors: [], session: OWNER, text: 'x', event: 'close', closedAt: 'soon' }), /closedAt/);
   });
 });
 

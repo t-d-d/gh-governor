@@ -15,6 +15,7 @@ import { handle, routeEvent } from '../dispatch/webhook/route.mjs';
 import { parseFire } from '../dispatch/webhook/fire.mjs';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';
+import { hookItem } from './helpers/hook-item.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -59,10 +60,10 @@ const issueEvent = (action: string, labels: string[], over: Record<string, unkno
 });
 
 /** The hook-table item the task writes: every switch on but `off`, the ready labels, and the claim label where given. */
-const item = (claim: string | undefined, off: string[] = []) => async () => ({
+const item = (claim: string, off: string[] = []) => async () => hookItem({
   switches: new Map(SWITCHES.map((name) => [name, !off.includes(name)])),
   ready: ['mode: afk'],
-  ...(claim === undefined ? {} : { claim }),
+  claim,
 });
 
 const handled = async (event: string, payload: unknown, repoItem: () => Promise<unknown>) => {
@@ -111,9 +112,9 @@ describe('the receiver: a claimed ticket\'s comment, close and reopen queue a ti
     assert.deepEqual(ofKind(fires, 'message').map((f) => f.session), [SPEC]);
   });
 
-  test('an item without the claim label, no item, or a failed read: the ticket fire is queued, and the task decides', async () => {
+  test('no item, or a failed read: the ticket fire is queued, and the task decides', async () => {
     const failing = async () => { throw new Error('ThrottlingException'); };
-    for (const [name, read] of [['old item', item(undefined)], ['no item', async () => null], ['failed read', failing]] as const) {
+    for (const [name, read] of [['no item', async () => null], ['failed read', failing]] as const) {
       const { fires } = await handled('issue_comment', commented(['mode: afk']), read);
       assert.deepEqual(ofKind(fires, 'message'), [], name);
       assert.deepEqual(ofKind(fires, 'ticket').map((f) => [f.owner, f.labels]), [[SPEC, ['mode: afk']]], name);
