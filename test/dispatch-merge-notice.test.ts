@@ -170,18 +170,6 @@ describe('deployNote', () => {
     assert.doesNotMatch(note, /deployed: /);
   });
 
-  // Only a PR's subscribers to deploys hear its deploys: a session that
-  // subscribes to its close alone is not told it will hear them.
-  test('to a subscriber, it says the subscribers to deploys are told, not the session', () => {
-    for (const deployedLabels of [true, false]) {
-      for (const targets of [['dev', 'prod'], null]) {
-        const note = deployNote({ deployedLabels, targets, subscribed: true });
-        assert.match(note, /tells its subscribers to deploys as each/, note);
-        assert.doesNotMatch(note, /tells you/, note);
-      }
-    }
-  });
-
   test('three targets read as a list', () => {
     assert.match(deployNote({ deployedLabels: false, targets: ['dev', 'staging', 'prod'] }), /dev, staging and prod/);
   });

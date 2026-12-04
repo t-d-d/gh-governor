@@ -23,7 +23,8 @@ import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_
 import { DEFAULT_SESSION_NAME, DISPATCHER_LABEL, GITHUB_SOURCE, fromDispatcher, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
 import { redRunPrompt } from '../dispatch/workflow.mjs';
 import { ownerSpecMessage, specPrompt } from '../dispatch/unblocked.mjs';
-import { ownerUnknownSince, sessionNamedIn, subscribeLine } from '../dispatch/webhook/subscribe.mjs';
+import { ownerUnknownSince, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
+import { subscribeLine } from './helpers/subscribe-line.ts';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { promptFor, sessionName } from '../scripts/lib/dispatch-prompt.mjs';
 import { DISPATCH_MARKER, SIGN_POSTS, UNATTENDED, dispatchMarker, lastDispatch, parseFire, postWords } from '../dispatch/webhook/fire.mjs';
@@ -4359,11 +4360,11 @@ describe('run: the ceiling on one session\'s messages about one subject in an ho
     for (let i = 0; i < 3; i += 1) results.push(await run(fire, h.deps as never));
     assert.equal(h.messages.length, 2);
     assert.deepEqual(h.countsAsked.map((c) => [c.session, c.subject, c.kind, c.ceiling]), Array(3).fill(['session_01ABC', 'acme/factory#7', 'relay', 2]));
-    const last = results[2] as { ok: boolean, capped?: boolean, refused: boolean, dropped: boolean | null, archived: boolean };
-    assert.deepEqual([last.ok, last.capped, last.refused, last.dropped, last.archived], [false, true, false, null, false]);
+    const last = results[2] as { ok: boolean, capped?: boolean, refused: boolean, archived: boolean };
+    assert.deepEqual([last.ok, last.capped, last.refused, last.archived], [false, true, false, false]);
     assert.equal(exitCodeFor(last as never), 0, 'a held message pages through its own alarm, not a failed turn');
-    assert.deepEqual(h.edits, [], 'no subscriber dropped');
-    assert.deepEqual(h.issueEdits, [], 'no subscriber dropped');
+    assert.deepEqual(h.edits, [], 'no body edited');
+    assert.deepEqual(h.issueEdits, [], 'no body edited');
     const capped = h.logged.filter((l) => l.event === 'dispatch-message-capped');
     assert.equal(capped.length, 1);
     assert.equal(capped[0]?.level, 'error');
@@ -4578,7 +4579,7 @@ describe('run — a message into a session', () => {
     const result = await run({ kind: 'message', session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
     assert.ok(calls.indexOf('workspace.writeLogin') < calls.indexOf('message session_01ABC'), calls.join(', '));
     assert.deepEqual(messages, [{ session: 'session_01ABC', text: fromDispatcher('the reviewer asked for a test', GITHUB_SOURCE) }]);
-    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, dropped: null, skipped: null, relinked: null, archived: false, loginStored: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
+    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, loginStored: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
     assert.deepEqual(launches, []);
     assert.deepEqual(comments, []);
     assert.ok(!calls.includes('heartbeat'));
@@ -5854,10 +5855,11 @@ describe('run — a workflow run on main', () => {
     const three = workflowReader({
       runJobs: async () => [stage(DEV), stage(PROD)],
       workflowRuns: async () => [runRow(500, 'success', { head_sha: SHA }), runRow(498, 'success', { head_sha: 'shaP' })],
-      compareCommits: async () => [{ sha: 'm1', message: 'Merge pull request #767 from x' }, { sha: SHA, message: 'Merge pull request #799 from y' }],
+      compareCommits: async () => [{ sha: 'm1', message: 'Merge pull request #767 from x' }, { sha: 'm2', message: 'Merge pull request #798 from z' }, { sha: SHA, message: 'Merge pull request #799 from y' }],
       pullsForCommit: async (sha: string) => (sha === 'm1'
         ? [pr(767, { merge_commit_sha: 'm1', body: `One.${footer('https://claude.ai/code/session_01ONE')}` })]
-        : sha === SHA ? [pr(799, { body: `Two.\n\n${subscribeLine('https://claude.ai/code/session_01THREE', ['deploys'])}${footer(SESSION)}` })] : []),
+        : sha === 'm2' ? [pr(798, { merge_commit_sha: 'm2', body: `Three.${footer('https://claude.ai/code/session_01THREE')}` })]
+          : sha === SHA ? [pr(799, { body: `Two.${footer(SESSION)}` })] : []),
       openNaming: async (id: string) => { throw refusal(id, 403, 'Forbidden', ': API rate limit exceeded for installation', true); },
     });
     const threeRun = harness({ reader: three.reader });
@@ -5986,33 +5988,29 @@ describe('run — a session\'s standing', () => {
 });
 
 /**
- * A subscriber that refuses (archived) is gone: the task drops its line
- * from the body through the body write, and the turn is a success.
- * Only the owner's fire has a fallback.
+ * A session that refuses (archived) is gone, and the turn is a success. A
+ * subscribe line left in the body is no longer read, so nothing is dropped
+ * from it and no body is written. Only the owner's fire has a fallback.
  */
-describe('run — a subscriber that refuses', () => {
+describe('run — a session that refuses', () => {
   const REVIEWER = 'https://claude.ai/code/session_01REVIEWER';
   const archived = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) });
   const body = `The change.\n\n${subscribeLine(REVIEWER, ['comments'])}\n${subscribeLine('https://claude.ai/code/session_01OTHERONE')}${'\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nhttps://claude.ai/code/session_01OLD'}`;
 
-  test('is dropped from the body, logged, and the turn exits 0 with nothing launched', async () => {
+  test('edits no body, even one with a subscribe line naming it, and the turn exits 0 with nothing launched', async () => {
     const { deps, issueEdits, launches, logged } = harness({
       message: archived,
       reader: () => ({ ...harness().deps.reader(''), issue: async (n: number) => ({ number: n, body, pull: true }), updateIssue: async (n: number, change: { body: string }) => { issueEdits.push({ issue: n, ...change }); } }),
     });
-    const result = await run({ kind: 'message', session: REVIEWER, text: 'A comment on a pull request you subscribe to.', on: 724, event: 'comments' }, deps as never);
+    const result = await run({ kind: 'message', session: REVIEWER, text: 'A comment on an issue you filed.', on: 724, event: 'comments', subscribed: true }, deps as never);
     assert.deepEqual(launches, []);
-    assert.equal(issueEdits.length, 1);
-    assert.equal(issueEdits[0]!.issue, 724);
-    assert.doesNotMatch(issueEdits[0]!.body, /session_01REVIEWER/);
-    assert.match(issueEdits[0]!.body, /session_01OTHERONE/);
-    assert.match(issueEdits[0]!.body, /session_01OLD/);
+    assert.deepEqual(issueEdits, []);
     assert.equal(exitCodeFor(result as never), 0);
     assert.ok(logged.some((l) => l.event === 'dispatch-message' && l.ok === false), JSON.stringify(logged));
-    assert.ok(logged.some((l) => l.event === 'dispatch-unsubscribe' && l.dropped === true && l.on === 724), JSON.stringify(logged));
+    assert.ok(!logged.some((l) => l.event === 'dispatch-unsubscribe'), JSON.stringify(logged));
   });
 
-  test('an owner refusing a push or a close has no line to drop, and still exits 0', async () => {
+  test('an owner refusing a push or a close still exits 0', async () => {
     const { deps, issueEdits } = harness({ message: archived });
     const result = await run({ kind: 'message', session: 'https://claude.ai/code/session_01OLD', text: 'Your pull request was merged.', on: 724, event: 'close' }, deps as never);
     assert.deepEqual(issueEdits, []);
@@ -6022,7 +6020,7 @@ describe('run — a subscriber that refuses', () => {
   /** An answer that is not the session being gone is the dispatcher's fault, not the session's refusal. */
   const orgLookup = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'Unable to get organization UUID' }) });
 
-  test('a send answered with any other failure drops no subscriber and fails the turn: the session may be live', async () => {
+  test('a send answered with any other failure fails the turn: the session may be live', async () => {
     const { deps, issueEdits, launches } = harness({
       message: orgLookup,
       reader: () => ({ ...harness().deps.reader(''), issue: async (n: number) => ({ number: n, body, pull: true }), updateIssue: async (n: number, change: { body: string }) => { issueEdits.push({ issue: n, ...change }); } }),
@@ -6030,7 +6028,6 @@ describe('run — a subscriber that refuses', () => {
     const result = await run({ kind: 'message', session: REVIEWER, text: 'x', on: 724, event: 'comments' }, deps as never);
     assert.deepEqual(issueEdits, []);
     assert.deepEqual(launches, []);
-    assert.equal((result as { dropped: boolean | null }).dropped, null);
     assert.equal(exitCodeFor(result as never), 1);
   });
 
@@ -6068,18 +6065,20 @@ describe('run — a push by the session itself', () => {
 
 /**
  * A session hears of a run once, every PR of its in the run's range
- * named (planWorkflow, test/dispatch-workflow.test.ts). A subscriber that
- * refuses that one message is dropped from each PR it names.
+ * named (planWorkflow, test/dispatch-workflow.test.ts). An owner that
+ * refuses that one message is told once, and no body is written: a
+ * subscribe line left in a PR's body names nobody.
  */
-describe('run — a subscriber to several of a run\'s PRs refuses', () => {
+describe('run — the owner of several of a run\'s PRs refuses', () => {
   const HEAD = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
   const REVIEWER = 'https://claude.ai/code/session_01REVIEWER';
+  const LINED = 'https://claude.ai/code/session_01LINED';
   const footer = (session: string) => `\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n${session}`;
-  const prs = [767, 786].map((number) => ({ number, body: `The change.\n\n${subscribeLine(REVIEWER, ['deploys'])}${footer(`https://claude.ai/code/session_01OWN${number}`)}` }));
+  const prs = [767, 786].map((number) => ({ number, body: `The change.\n\n${subscribeLine(LINED, ['deploys'])}${footer(REVIEWER)}` }));
   const shas = ['m4390', HEAD];
   const pulls = prs.map((p, i) => ({ number: p.number, title: `The change ${p.number}`, html_url: `https://github.com/${REPO}/pull/${p.number}`, body: p.body, merged_at: `2026-09-26T${String(p.number - 748).padStart(2, '0')}:00:00Z`, merge_commit_sha: shas[i], association: 'OWNER' }));
 
-  test('it is told once and dropped from each', async () => {
+  test('it is told once, the line\'s session not at all, and no body is edited', async () => {
     const sent: string[] = [];
     const issueEdits: number[] = [];
     const { deps } = harness({
@@ -6101,7 +6100,8 @@ describe('run — a subscriber to several of a run\'s PRs refuses', () => {
     });
     await run(jobFire(DEV, HEAD), deps as never);
     assert.equal(sent.filter((s) => s === REVIEWER).length, 1);
-    assert.deepEqual(issueEdits.sort(), [767, 786]);
+    assert.equal(sent.filter((s) => s === LINED).length, 0);
+    assert.deepEqual(issueEdits, []);
   });
 });
 
@@ -8071,7 +8071,7 @@ describe('run — a PR whose body names no session', () => {
     }
   });
 
-  test('a deploy whose lookup fails still tells the PR\'s subscribers, and logs why its owner was not', async () => {
+  test('a deploy whose lookup fails tells nobody, a subscribe line or not, and logs why its owner was not', async () => {
     const SHA = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
     const REVIEWER = 'https://claude.ai/code/session_01REVIEWER';
     const runRow = (id: number) => ({ id, status: 'completed', conclusion: 'success', event: 'push', head_branch: 'main', head_sha: `sha${id}`, html_url: `https://github.com/${REPO}/actions/runs/${id}`, created_at: at(500 - id) });
@@ -8083,7 +8083,7 @@ describe('run — a PR whose body names no session', () => {
     });
     const { deps, messages, logged } = harness({ reader, sessions: { list: async () => { throw new Error('GET /v1/code/sessions: 503'); }, get: async () => ({}) } });
     await run(jobFire(DEV, SHA), deps as never);
-    assert.deepEqual(messages.map((m) => m.session), [REVIEWER]);
+    assert.deepEqual(messages, []);
     assert.ok(logged.some((l) => l.event === 'dispatch-workflow' && l.pr === PR && /503/.test(String(l.reason))), JSON.stringify(logged));
   });
 
@@ -9125,14 +9125,6 @@ describe('run — every served repo', () => {
       assert.doesNotMatch(text, /Signing off/, text);
       assert.ok(text.endsWith(standingLine([], { repo: ASKME, closing: false, prompts: {} })), text);
       assert.ok(h.refs.length > 0 && h.refs.every((r) => r === MERGE), h.refs.join(', '));
-    });
-
-    test('to a subscriber, says its subscribers to deploys hear each deploy, not that it will', async () => {
-      const h = askmeMerge({ deployMessages: true, subscribeMessages: true }, { 'deploy.yml': deploy });
-      await run({ ...merged, session: 'session_01SUB', subscribed: true }, h.deps as never);
-      const text = (h.messages[0] as { text: string }).text;
-      assert.match(text, /deploys to governor, and governor tells its subscribers to deploys as each deploy finishes/, text);
-      assert.doesNotMatch(text, /tells you/, text);
     });
 
     test('with deployed labels on, names the labels its shipping jobs apply', async () => {

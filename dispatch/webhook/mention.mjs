@@ -1,7 +1,7 @@
 /**
  * What a delivery about a PR or an issue says to sessions: a fresh session
- * summoned by a mention of @claude, and a message to each session
- * subscribed to what happened (subscribe.mjs).
+ * summoned by a mention of @claude, and a message to the session that owns
+ * what it happened on (subscribe.mjs).
  *
  * A mention: four places it arrives, a comment on an issue or a pull
  * request, a review comment, a review, and an issue opened with the mention
@@ -12,7 +12,7 @@
  * as a lane message, which has a size cap, so a long body is quoted only
  * so far.
  *
- * A subscription: a pull request a session wrote names that session, the
+ * An owner: a pull request a session wrote names that session, the
  * last claude.ai/code link in its body (the attribution footer Claude Code
  * tells every session to end a PR description with), and a message wakes a
  * session whether its container is warm or gone. Such a PR is the
@@ -21,15 +21,14 @@
  * otherwise have been as its fallback, which the task starts only if the
  * session refuses (archived) and the PR is still open. A session's post
  * carries none: the owner's own is an echo, and another session's remark is
- * not worth a takeover. Any other session subscribes with a line in
- * the body, a PR's or an issue's, and hears of the events it names
- * with no fallback: the task drops a subscriber that refuses. An issue a
- * session filed names it the same way, and it hears of every event there
- * but labels and deploys (a `deployed: ` label) as its owner, with
- * no fallback, since an issue has nothing to take over; its link stays
- * should it refuse, so the ticket names its last owner. A push, a
- * close, a label: each is a message fire per subscriber, the owner's with
- * no fallback either, since a gone session owes them nothing. A review
+ * not worth a takeover. An issue a session filed names it the same way,
+ * and it hears of every event there but labels and deploys (a `deployed: `
+ * label) as its owner, with no fallback, since an issue has nothing to take
+ * over; its link stays should it refuse, so the ticket names its last
+ * owner. A push or a close is a message fire to the owner with no fallback
+ * either, since a gone session owes them nothing. No other session hears
+ * of a PR or an issue: a `governor:subscribe` line a body still carries
+ * names nobody. A review
  * bot's findings go through too; they are what the session is waiting for,
  * and the review loop ends when a session reads a remark and posts nothing.
  *
@@ -53,8 +52,8 @@
  *
  * Whose text reaches a session: an author the repo's `trust.relay` lets in
  * (`relay`, the receiver's list, route.mjs). A comment or review is judged
- * by its own author; a session link or a subscribe line in a body counts
- * only where the body's author is let in ({@link relayedBody}); and an
+ * by its own author; a session link in a body counts only where the body's
+ * author is let in ({@link relayedBody}); and an
  * event that carries no text, a label, a close, a reopen or a push, is
  * judged by the author of the issue or PR it is on, since the payload
  * carries no association for its sender. Governor's own App is never
@@ -66,8 +65,8 @@
  * own post. The footer Claude Code puts on a comment names no session, so a
  * session signs its posts only when told to. Every session the dispatcher
  * starts is told in its opening prompt (`SIGN_POSTS`, fire.mjs). A
- * session's post naming no session may be any subscriber's, so it reaches
- * every one, and the message says so ({@link UNSIGNED}). An author that
+ * session's post naming no session may be the owner's, so it reaches the
+ * owner, and the message says so ({@link UNSIGNED}). An author that
  * reads its own post back posts nothing and signs the next one. Each fire
  * carries the post, and the task searches the login's live sessions for
  * its author before it relays, so it skips the author and drops the line
@@ -118,10 +117,6 @@ const EXCERPT_CHARS = 1500;
 const MIN_QUOTE_CHARS = 100;
 
 const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), a reply on the thread, or nothing. Do not open a new branch or PR.';
-
-const SUBSCRIBED_PR = 'You subscribe to this pull request; it is not yours. Decide what it needs from you: a review, a reply on the thread, or nothing. Do not push to its branch.';
-
-const SUBSCRIBED_ISSUE = 'You subscribe to this issue. Decide what it needs from you: a reply on the issue, a change to work of yours it bears on, or nothing.';
 
 export { SPEC_OWNER_DUTY };
 
@@ -237,10 +232,10 @@ const splitQuote = (text) => {
 };
 
 /**
- * Whom a prompt addresses: a fresh session a mention summoned, the PR's
- * owner, or a subscriber.
+ * Whom a prompt addresses: a fresh session a mention summoned, the owner
+ * of a PR or an issue, or a ticket's roles, whose lines the task adds.
  *
- * @typedef {'mention' | 'owner' | 'subscriber' | 'ticket'} Role
+ * @typedef {'mention' | 'owner' | 'ticket'} Role
  * @typedef {import('./fire.mjs').SubscriptionEvent} SubscriptionEvent
  * @typedef {{ login?: string, type?: string }} User
  * @typedef {{ body?: unknown, user?: User, author_association?: unknown, performed_via_github_app?: { id?: unknown } | null }} Written
@@ -323,7 +318,7 @@ const unrelayed = (author, what) => `${what} by ${author.author ?? 'someone'} ($
 const kindsOf = (authors) => [...new Set(authors.filter((a) => a !== null && a.own !== true).map((a) => authorKind(/** @type {import('./fire.mjs').Author} */ (a))))];
 
 /**
- * Why `written` reaches no subscriber, or null when it may: only an author
+ * Why `written` reaches no owner, or null when it may: only an author
  * `relay` lets in may, and governor's own App always. By default a bot's
  * may: a review bot's findings are what a session waits for. A stranger's
  * may not, nor the dispatcher's own marker, nor a person quoting the PR
@@ -412,16 +407,15 @@ const summonedTicket = (issue, bodies, appId) => {
 };
 
 /**
- * One subscriber's fire: a `message` of the prompt into its session, keyed
- * by the session so each subscriber's is its own lane message. The owner's
- * fire on a remark carries the dispatch it would otherwise have been as
+ * The owner's fire: a `message` of the prompt into its session, keyed
+ * by the session so it is its own lane message. Its fire on a remark carries the dispatch it would otherwise have been as
  * the fallback, told to take the PR over; the prompt then rides twice, so a
  * remark too long for the lane is quoted shorter, halving until it
  * fits.
  *
  * @param {{
  *   prompt: (role: Role, limit: number) => string,
- *   subscriber: { session: string | null, owner: boolean },
+ *   owner: string | null,
  *   poster?: string | null,
  *   on: any,
  *   event: SubscriptionEvent,
@@ -439,7 +433,8 @@ const summonedTicket = (issue, bodies, appId) => {
  *   closedAt?: string | undefined,
  *   authors: string[],
  *   reason: string,
- * }} args `issue`: `on` is an issue, whose owner, its filer, hears by subscription.
+ * }} args `owner`: the session the body names, or null for the live session
+ *   on a PR's head branch. `issue`: `on` is an issue, whose owner is its filer.
  *   `authors`: the kinds the fire was judged by, which the task judges again.
  *   `unsigned`: a session's post naming no session, which the message says
  *   ({@link UNSIGNED}). A session's post carries no fallback. `post`: the
@@ -457,8 +452,8 @@ const summonedTicket = (issue, bodies, appId) => {
  *   the session made the close itself (dispatch/editor.mjs).
  * @returns {Queued}
  */
-const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
-  const role = owner ? 'owner' : 'subscriber';
+const messageFire = ({ prompt, owner: session, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
+  const role = 'owner';
   const number = Number.isInteger(on?.number) ? on.number : undefined;
   /** @param {string} text @returns {MessageFire} */
   const fire = (text) => build.message({
@@ -470,14 +465,14 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
     closing,
     mergedAt,
     mergedInto,
-    subscribed: !owner || issue,
+    subscribed: issue,
     authors,
-    offer: owner && issue && event === 'comments' ? offer : null,
-    moved: owner && issue ? moved : undefined,
+    offer: issue && event === 'comments' ? offer : null,
+    moved: issue ? moved : undefined,
     unsigned: unsigned ? post : null,
-    edited: owner && issue ? edited : null,
+    edited: issue ? edited : null,
     closedAt,
-    fallback: owner && fallback
+    fallback: fallback
       ? { prompt: `${text}\n${HANDOFF}\n${UNATTENDED}`, sessionName: sessionName(on?.number, on?.title), issue: number }
       : undefined,
   });
@@ -489,12 +484,12 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
   }
   if (session === null) return { fire: message, reason: `${reason}, for the live session on its head branch, if one is`, key: 'branch-owner' };
   const id = sessionId(session);
-  return { fire: message, reason: `${reason}, for ${id}, which ${owner ? 'its body names' : 'subscribes to it'}`, key: id };
+  return { fire: message, reason: `${reason}, for ${id}, which its body names`, key: id };
 };
 
 /**
- * A fire for each subscriber to `event` on `on` (a PR or an issue), but the
- * session that posted it. `fallback`: the owner's fire carries one, which
+ * The owner's fire for `event` on `on` (a PR or an issue), unless the owner
+ * posted it. `fallback`: the owner's fire carries one, which
  * takes the PR over. `closing`: `on` is finished with (an issue
  * closed, a PR closed unmerged); a reopen is the same event and closes
  * nothing. A merge into the default branch is not closing here: `mergedAt`,
@@ -532,8 +527,8 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  *   live session on its head branch is the owner; `sessionPost`, what was
  *   posted is a session's outside any quote (`ownSessionPost`), which then
  *   is that session's own. `unsigned`: a
- *   session posted it and did not sign it (`unsignedPost`), so any
- *   subscriber may have written it, and each hears of it, told so
+ *   session posted it and did not sign it (`unsignedPost`), so the owner
+ *   may have written it, and hears of it, told so
  *   ({@link UNSIGNED}). `post`: that post, as each fire carries it.
  * @returns {Fanout}
  */
@@ -542,34 +537,29 @@ const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = fals
   const fires = [];
   /** @type {string[]} */
   const skipped = [];
-  const subscribers = subscribersFor(body, event, { issue });
+  const owners = subscribersFor(body, event, { issue });
   const named = kindsOf([by, onAuthor]);
   if (byBranch && sessionNamedIn(body) === null) {
     if (sessionPost && poster === null) skipped.push("a session's post naming no session, taken for the local session's own");
-    else fires.push(messageFire({ prompt, subscriber: { session: null, owner: true }, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
+    else fires.push(messageFire({ prompt, owner: null, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
   }
-  for (const subscriber of subscribers) {
-    if (poster !== null && sameSession(poster, subscriber.session)) {
+  for (const { session } of owners) {
+    if (poster !== null && sameSession(poster, session)) {
       skipped.push(`${sessionId(poster)}'s own post`);
       continue;
     }
-    fires.push(messageFire({ prompt, subscriber, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
+    fires.push(messageFire({ prompt, owner: session, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
   }
-  const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody subscribes to ${event}`] : [];
+  const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody hears of ${event}`] : [];
   return { fires, reason: [...fires.map((f) => f.reason), ...skipped, ...heard].join('; ') };
 };
 
 /**
- * The first line of a prompt to a subscriber or the owner: what was
- * written, and on whose.
+ * The first line of a prompt to the owner: what was written on its PR.
  *
- * @param {Role} role
  * @param {string} what
  */
-const heading = (role, what) => (role === 'owner' ? `A ${what} on your pull request.` : `A ${what} on a pull request you subscribe to.`);
-
-/** @param {Role} role */
-const closingFor = (role) => (role === 'owner' ? OWN_PR : SUBSCRIBED_PR);
+const heading = (what) => `A ${what} on your pull request.`;
 
 /**
  * An issue or a PR as a message names it: a Markdown link on its number,
@@ -581,8 +571,7 @@ export const refLine = (on) => titleLink(`#${on?.number}`, on?.title, on?.html_u
 
 /**
  * What a relay about an issue ends with, by the recipient's role: a
- * mention's ask, a subscriber's, or the spec owner's role and what the
- * event asks of it. A ticket fire's text ends with none: the task adds
+ * mention's ask, or the spec owner's role and what the event asks of it. A ticket fire's text ends with none: the task adds
  * each role's lines (dispatch/ticket-fire.mjs).
  *
  * @param {Role} role
@@ -592,12 +581,12 @@ export const refLine = (on) => titleLink(`#${on?.number}`, on?.title, on?.html_u
  */
 const issueClose = (role, mention, owner) => {
   if (role === 'ticket') return [];
-  return ['', role === 'mention' ? mention : role === 'owner' ? owner : SUBSCRIBED_ISSUE];
+  return ['', role === 'mention' ? mention : owner];
 };
 
 /** @param {any} payload @param {Role} [role] @param {number} [limit] */
 const issueCommentPrompt = ({ issue, comment }, role = 'mention', limit = EXCERPT_CHARS) => [
-  role === 'mention' ? `An issue comment mentioned ${MENTION}.` : role === 'subscriber' ? 'A comment on an issue you subscribe to.' : 'A comment on an issue.',
+  role === 'mention' ? `An issue comment mentioned ${MENTION}.` : 'A comment on an issue.',
   '',
   refLine(issue),
   `[Comment](${comment?.html_url}) by ${byLine(comment)}:`,
@@ -611,7 +600,7 @@ const issueCommentPrompt = ({ issue, comment }, role = 'mention', limit = EXCERP
 
 /** @param {any} payload @param {Role} [role] @param {number} [limit] */
 const prCommentPrompt = ({ issue, comment }, role = 'mention', limit = EXCERPT_CHARS) => [
-  role === 'mention' ? `A comment on a pull request mentioned ${MENTION}.` : heading(role, 'comment'),
+  role === 'mention' ? `A comment on a pull request mentioned ${MENTION}.` : heading('comment'),
   '',
   refLine(issue),
   `[Comment](${comment?.html_url}) by ${byLine(comment)}:`,
@@ -619,12 +608,12 @@ const prCommentPrompt = ({ issue, comment }, role = 'mention', limit = EXCERPT_C
   '',
   role === 'mention'
     ? `You are updating an existing PR. Check out its head branch and work on it directly. If the comment asks for code changes, implement them, commit, and push to that branch; do not open a new branch or PR. If it is a question, answer it as a comment on PR #${issue?.number}.`
-    : closingFor(role),
+    : OWN_PR,
 ].join('\n');
 
 /** @param {any} payload @param {Role} [role] @param {number} [limit] */
 const reviewCommentPrompt = ({ pull_request: pr, comment }, role = 'mention', limit = EXCERPT_CHARS) => [
-  role === 'mention' ? `A PR review comment mentioned ${MENTION}.` : heading(role, 'review comment'),
+  role === 'mention' ? `A PR review comment mentioned ${MENTION}.` : heading('review comment'),
   '',
   `${refLine(pr)}, head branch "${pr?.head?.ref}"`,
   `[Review comment](${comment?.html_url}) by ${byLine(comment)} on ${oneLine(comment?.path)} line ${comment?.line ?? comment?.original_line ?? '?'}:`,
@@ -632,12 +621,12 @@ const reviewCommentPrompt = ({ pull_request: pr, comment }, role = 'mention', li
   '',
   role === 'mention'
     ? `You are updating an existing PR. Check out branch "${pr?.head?.ref}" and work on it directly: address the feedback, commit, and push to that branch; do not open a new branch or PR. Reply on the review thread when done.`
-    : closingFor(role),
+    : OWN_PR,
 ].join('\n');
 
 /** @param {any} payload @param {Role} [role] @param {number} [limit] */
 const reviewPrompt = ({ pull_request: pr, review }, role = 'mention', limit = EXCERPT_CHARS) => [
-  role === 'mention' ? `A PR review mentioned ${MENTION}.` : heading(role, 'review'),
+  role === 'mention' ? `A PR review mentioned ${MENTION}.` : heading('review'),
   '',
   `${refLine(pr)}, head branch "${pr?.head?.ref}"`,
   `[Review](${review?.html_url}) by ${byLine(review)}, state ${review?.state}:`,
@@ -645,7 +634,7 @@ const reviewPrompt = ({ pull_request: pr, review }, role = 'mention', limit = EX
   '',
   role === 'mention'
     ? `You are updating an existing PR. Check out branch "${pr?.head?.ref}" and work on it directly: address the review, commit, and push to that branch; do not open a new branch or PR. Reply on the review when done.`
-    : closingFor(role),
+    : OWN_PR,
 ].join('\n');
 
 /** @param {any} payload */
@@ -660,16 +649,14 @@ const issuePrompt = ({ issue }) => [
   `Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking issue #${issue?.number}. Otherwise comment on the issue with your analysis.`,
 ].join('\n');
 
-/** @param {any} payload @param {Role} role */
-const pushPrompt = ({ pull_request: pr, sender, before, after, repository }, role) => [
-  role === 'owner' ? 'A push to your pull request.' : 'A push to a pull request you subscribe to.',
+/** @param {any} payload */
+const pushPrompt = ({ pull_request: pr, sender, before, after, repository }) => [
+  'A push to your pull request.',
   '',
   `${refLine(pr)}, head branch "${pr?.head?.ref}"`,
   `Pushed by ${sender?.login}: ${repository?.html_url}/compare/${before}...${after}`,
   '',
-  role === 'owner'
-    ? 'Someone else pushed to your branch: pull it before you push again, and decide whether it needs anything from you.'
-    : SUBSCRIBED_PR,
+  'Someone else pushed to your branch: pull it before you push again, and decide whether it needs anything from you.',
 ].join('\n');
 
 /**
@@ -703,18 +690,17 @@ const mergeOf = (payload) => {
 };
 
 /**
- * A PR's close, to its owner and its subscribers to close. A merge's text
+ * A PR's close, to its owner. A merge's text
  * says nothing of deploys: the receiver cannot read the repo's switches or
  * its deploy targets, so the task adds them, or the ask to sign off, by the
  * fire's `mergedAt` (dispatch/merge-notice.mjs).
  *
  * @param {any} payload
- * @param {Role} role
  */
-const prClosedPrompt = ({ pull_request: pr, sender }, role) => {
+const prClosedPrompt = ({ pull_request: pr, sender }) => {
   const how = pr?.merged ? 'merged' : 'closed without merging';
   return [
-    role === 'owner' ? `Your pull request was ${how}.` : `A pull request you subscribe to was ${how}.`,
+    `Your pull request was ${how}.`,
     '',
     `${refLine(pr)}, ${pr?.merged ? 'merged' : 'closed'} by ${sender?.login}`,
     '',
@@ -734,7 +720,7 @@ const prClosedPrompt = ({ pull_request: pr, sender }, role) => {
  * @param {string | null} target The `deployed: ` label's target, if one was added.
  * @param {Role} [role]
  */
-const issueEventPrompt = ({ action, issue, label, sender }, target, role = 'subscriber') => {
+const issueEventPrompt = ({ action, issue, label, sender }, target, role = 'owner') => {
   const what = target !== null
     ? `reached ${target}, labelled "${label?.name}" by ${sender?.login}`
     : `${{
@@ -745,7 +731,7 @@ const issueEventPrompt = ({ action, issue, label, sender }, target, role = 'subs
     }[String(action)]} by ${sender?.login}`;
   return [
     `${refLine(issue)} ${what}.`,
-    ...issueClose(role, SUBSCRIBED_ISSUE, specOwnerLines(askedOf('notice', issue?.state === 'open'))),
+    ...issueClose(role, '', specOwnerLines(askedOf('notice', issue?.state === 'open'))),
   ].join('\n');
 };
 
@@ -874,7 +860,7 @@ const movedLink = (payload, bodies, appId) => {
  * the edit and tells the owner that in place of the line, or tells it
  * nothing where the edit was its own (dispatch/editor.mjs). On a claimed ticket the ticket fire
  * ({@link ticketFires}) replaces it and reaches the builders too. Only the
- * spec owner hears it here: a subscribe line names no body edits.
+ * spec owner hears it here.
  *
  * Judged by the issue's author, under `relay`.
  *
@@ -892,11 +878,11 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
   const owner = sessionNamedIn(ticketBody);
   const reason = `issue #${issue?.number} body edited`;
   if (owner === null) return { fires: [], reason: `${reason}: its body names no spec owner` };
-  // `comments` only drops an archived spec owner from the body's subscribe
-  // lines, as a comment's message does.
+  // `comments`: a message about an event, so a spec owner gone since is
+  // owed nothing (dispatch/cli.mjs), as with a comment's message.
   const fire = messageFire({
     prompt: () => `${bodyEditPrompt(payload)}\n\n${specOwnerLines()}\n\n${EDIT_SPEC_OWNER}`,
-    subscriber: { session: owner, owner: true },
+    owner,
     on: issue,
     event: 'comments',
     fallback: false,
@@ -912,8 +898,7 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
 /**
  * The three events that carry something written: what it is on (`on`, and
  * whether that is a pull request, `pr`), the text and its author (`by`), the
- * one action that counts (`wanted`, named as `what`), the subscription
- * event it is, and the prompt for it. `issues` is its own arm below: an
+ * one action that counts (`wanted`, named as `what`), the event it is, and the prompt for it. `issues` is its own arm below: an
  * assignment carries no text.
  *
  * @type {Record<string, (payload: any) => { on: any, pr: boolean, by: any, wanted: string, what: string, event: SubscriptionEvent, prompt: (payload: any, role?: Role, limit?: number) => string }>}
@@ -939,7 +924,7 @@ const joined = (parts) => ({
 
 /**
  * What something written says to sessions: a summons, where it mentions
- * @claude on what no session owns; a message to each subscriber to it.
+ * @claude on what no session owns; a message to its owner.
  * Null when it is neither (the caller has a better reason).
  *
  * @param {(payload: any) => ReturnType<typeof WRITTEN[string]>} written
@@ -979,7 +964,7 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
   const byBranch = pr && sessionNamedIn(onBody) === null && !summoned;
   if (subscribersFor(onBody, subscribed).length === 0 && !byBranch) return parts.length === 0 ? null : joined(parts);
   if (action !== wanted) {
-    parts.push({ fires: [], reason: `${event} ${action}: only a ${wanted} ${what} reaches a subscriber` });
+    parts.push({ fires: [], reason: `${event} ${action}: only a ${wanted} ${what} reaches an owner` });
   } else if (what === 'review' && body.trim() === '' && !VERDICTS.has(by?.state)) {
     // A review with neither text nor a verdict is the wrapper of its inline
     // comments, each of which arrives as an event of its own.
@@ -1012,9 +997,9 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
 };
 
 /**
- * The fires a mention summons, or a remark on something subscribed to
+ * The fires a mention summons, or a remark on something a session owns
  * queues, with the reason for each refusal; or null when the delivery
- * carries no mention and is on nothing anyone subscribes to (the caller has
+ * carries no mention and is on nothing a session owns (the caller has
  * a better reason).
  *
  * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[] }} args
@@ -1066,7 +1051,7 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
  */
 const closedAtOf = (on) => (isTime(on?.closed_at) ? on.closed_at : undefined);
 
-/** What each `issues` action is to a subscriber. */
+/** What each `issues` action is to an owner. */
 const ISSUE_EVENTS = /** @type {Record<string, SubscriptionEvent>} */ ({ labeled: 'labels', unlabeled: 'labels', closed: 'close', reopened: 'close' });
 
 /**
@@ -1079,13 +1064,11 @@ const ISSUE_EVENTS = /** @type {Record<string, SubscriptionEvent>} */ ({ labeled
 const addedLabel = (action, label) => (action === 'labeled' ? label?.name : null);
 
 /**
- * An issue labelled, unlabelled, closed or reopened: a message to each
- * subscriber to it. Who did it is a login, never a session's own post, so
- * every subscriber hears; the filer hears of a label only by a line of its
- * own ({@link subscribersFor}), since the label may well be its own. A
- * `deployed: ` label added is `deploys`, not `labels`: the change
- * reached a target, which on a closed issue ends what a subscriber waits on
- * as a close does, and the filer hears of it only by a line too.
+ * An issue labelled, unlabelled, closed or reopened: a message to its
+ * owner, the filer. Who did it is a login, never a session's own post, so
+ * the owner hears; but of no label ({@link subscribersFor}), since the
+ * label may well be its own. A `deployed: ` label added is `deploys`, not
+ * `labels`, and the filer hears of it from the shipping turn, not here.
  *
  * Judged by the issue's author, under `relay`.
  *
@@ -1099,10 +1082,10 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
   const target = deployedTarget(addedLabel(action, payload?.label));
   const deployed = target !== null;
   const event = deployed ? 'deploys' : ISSUE_EVENTS[String(action)];
-  if (event === undefined) return { fires: [], reason: `issues ${action}: nothing a subscriber hears of` };
+  if (event === undefined) return { fires: [], reason: `issues ${action}: nothing an owner hears of` };
   const issue = payload?.issue;
   const onAuthor = authorOf(issue, appId);
-  if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} ${action}: no subscriber hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
+  if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} ${action}: no owner hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   return fanOut({
     on: issue,
     body: relayedBody({ body: issue?.body, ...onAuthor }, bodies),
@@ -1119,8 +1102,8 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
 };
 
 /**
- * A pull request pushed to or closed: a message to each subscriber to
- * pushes or to close, the owner included, none with a fallback. A push
+ * A pull request pushed to or closed: a message to its owner, with no
+ * fallback. A push
  * names its commit, so the task can skip the session whose commit it is
  * (its `Claude-Session` trailer): a push is a session's post too, and the
  * receiver cannot read the commit. Every other action is acknowledged.
@@ -1135,9 +1118,9 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
 export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId } = {}) => {
   const pr = payload?.pull_request;
   const action = payload?.action;
-  if (action !== 'synchronize' && action !== 'closed') return { fires: [], reason: `pull_request ${action}: only a push or a close reaches a subscriber` };
+  if (action !== 'synchronize' && action !== 'closed') return { fires: [], reason: `pull_request ${action}: only a push or a close reaches an owner` };
   const onAuthor = authorOf(pr, appId);
-  if (!lets(relay, onAuthor)) return { fires: [], reason: `#${pr?.number} ${action}: no subscriber hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
+  if (!lets(relay, onAuthor)) return { fires: [], reason: `#${pr?.number} ${action}: no owner hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   const judged = { body: relayedBody({ body: pr?.body, ...onAuthor }, bodies), by: null, onAuthor };
   if (action === 'synchronize') {
     const after = typeof payload?.after === 'string' ? payload.after : pr?.head?.sha;
@@ -1146,7 +1129,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
       ...judged,
       event: 'pushes',
       poster: null,
-      prompt: (role) => pushPrompt(payload, role),
+      prompt: () => pushPrompt(payload),
       ...(isCommit(after) ? { commit: after } : {}),
       reason: `push to #${pr?.number}`,
     });
@@ -1156,7 +1139,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
     ...judged,
     event: 'close',
     poster: null,
-    prompt: (role) => prClosedPrompt(payload, role),
+    prompt: () => prClosedPrompt(payload),
     ...(pr?.merged ? mergeOf(payload) : { closing: true, closedAt: closedAtOf(pr) }),
     byBranch: true,
     reason: `#${pr?.number} ${pr?.merged ? 'merged' : 'closed'}`,
