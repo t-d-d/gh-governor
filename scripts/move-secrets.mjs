@@ -2,8 +2,12 @@
 /**
  * Copy governor's five secrets out of Secrets Manager and into their
  * SecureString parameters (scripts/lib/parameter-store.mjs). An install made
- * while governor kept them in Secrets Manager runs this once, before the
- * deploy that stops reading them there. A new install has nothing to move.
+ * while governor kept them in Secrets Manager runs this once, from a
+ * checkout of commit 0726460, before deploying that commit, the first that
+ * reads Parameter Store. Only once that deploy is green does it deploy the
+ * current version, whose stack no longer keeps the webhook key and the hook
+ * secret for a rollback (docs/self-hosting.md). A new install has nothing
+ * to move.
  *
  *   node scripts/move-secrets.mjs [--profile <aws profile>] [--login-again]
  *
@@ -22,8 +26,9 @@
  * stack made it with, is skipped. The script shows no value: each one goes
  * from the aws CLI's output to a file only this user may read, and from that
  * file to the CLI's write, and the file is removed. It deletes nothing. The
- * secrets keep their charge until the operator deletes them, once governor
- * runs from the parameters. Node built-ins only.
+ * current version's deploy removes the webhook key and the hook secret, and
+ * the other three keep their charge until the operator deletes them, once
+ * governor runs from the parameters. Node built-ins only.
  */
 
 import { spawnSync } from 'node:child_process';
