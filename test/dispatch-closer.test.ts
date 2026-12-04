@@ -246,7 +246,6 @@ const context = ({ closers = {} as Record<string, unknown>, builder = BUILDER } 
       ownerOf: async () => ({ session: null }),
       deliver: async (to: { session?: string }, text: string) => { sent.push({ session: String(to.session), text }); return accepted(String(to.session)); },
     }),
-    storeLogin: async () => false,
     state: { recordTold: async () => true },
     now: () => AT + 60_000,
     log: () => {},

@@ -502,7 +502,7 @@ const asFactory = (event: unknown) => {
 
 const run = (event: unknown, deps: Parameters<typeof runNamed>[1]) => runNamed(asFactory(event), deps);
 
-type Turn = { dispatched: Array<{ issue: number | null; outcome: string; sessionUrl: string | null }>; heartbeat: boolean; loginStored: boolean };
+type Turn = { dispatched: Array<{ issue: number | null; outcome: string; sessionUrl: string | null }>; heartbeat: boolean };
 
 /** A run that dispatched, as the tests below all expect; a probe result fails here. */
 const turn = (result: Awaited<ReturnType<typeof run>>): Turn => {
@@ -1114,9 +1114,8 @@ describe('run — schedule', () => {
       },
       messageTimeoutMs: 20,
     });
-    const result = turn(await run({ source: 'aws.events' }, h.deps as never));
+    await run({ source: 'aws.events' }, h.deps as never);
     assert.deepEqual(h.stored, [SECRET_REFRESHED]);
-    assert.ok(result.loginStored);
     // Two launches end at twelve minutes: the first send starts, the second finds the cut-off passed.
     assert.equal(tried, 1);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-message-timeout' && l.level === 'error' && /no time left/.test(String(l.reason))), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-message-timeout')));
@@ -1165,7 +1164,6 @@ describe('run — schedule', () => {
     assert.ok(logged.some((l) => l.event === 'dispatch-launch' && JSON.stringify(l.undispatched) === JSON.stringify([{ repo: REPO, issue: 11 }]) && /out of time/.test(String(l.reason))), JSON.stringify(logged));
     assert.ok(calls.includes('heartbeat'));
     assert.deepEqual(stored, [SECRET_REFRESHED]);
-    assert.ok(result.loginStored);
     assert.ok(SCHEDULE_LAUNCH_WINDOW_MS >= LAUNCH_TIMEOUT_MS, 'the default cap of two slow launches still both start');
     assert.ok(SCHEDULE_LAUNCH_WINDOW_MS + LAUNCH_TIMEOUT_MS + 2 * 60_000 <= DEADLINE_MS, 'a launch started inside the window fits the deadline');
   });
@@ -1913,16 +1911,14 @@ describe('run — the login after the launch', () => {
         return { status: 0, output: CONFIRMED };
       },
     });
-    const result = turn(await run({ kind: 'dispatch', prompt: 'x' }, deps as never));
+    await run({ kind: 'dispatch', prompt: 'x' }, deps as never);
     assert.deepEqual(stored, [SECRET_REFRESHED]);
-    assert.equal(result.loginStored, true);
   });
 
   test('an unchanged login is not written back', async () => {
     const { deps, stored } = harness();
-    const result = turn(await run({ kind: 'dispatch', prompt: 'x' }, deps as never));
+    await run({ kind: 'dispatch', prompt: 'x' }, deps as never);
     assert.deepEqual(stored, []);
-    assert.equal(result.loginStored, false);
   });
 
   /**
@@ -4579,7 +4575,7 @@ describe('run — a message into a session', () => {
     const result = await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
     assert.ok(calls.indexOf('workspace.writeLogin') < calls.indexOf('message session_01ABC'), calls.join(', '));
     assert.deepEqual(messages, [{ session: 'session_01ABC', text: fromDispatcher('the reviewer asked for a test', GITHUB_SOURCE) }]);
-    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, loginStored: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
+    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
     assert.deepEqual(launches, []);
     assert.deepEqual(comments, []);
     assert.ok(!calls.includes('heartbeat'));
@@ -4603,8 +4599,7 @@ describe('run — a message into a session', () => {
         return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC', url: 'https://claude.ai/code/session_01ABC' }) };
       },
     });
-    const result = await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, deps as never);
-    assert.equal((result as { loginStored: boolean }).loginStored, true);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, deps as never);
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
 });
@@ -5027,7 +5022,7 @@ describe('run — a workflow run on main', () => {
     { name: 'web', conclusion: 'success', html_url: `https://github.com/${REPO}/actions/runs/500/job/2` },
   ];
   type Delivery = { prs: number[]; session: string; ok: boolean; answered: boolean; error: string | null; fallback: { outcome: string; sessionUrl: string | null } | null };
-  type WorkflowResult = { kind: 'workflow' | 'job'; reason: string | null; deliveries: Delivery[]; triage: { outcome: string; sessionUrl: string | null } | null; loginStored: boolean };
+  type WorkflowResult = { kind: 'workflow' | 'job'; reason: string | null; deliveries: Delivery[]; triage: { outcome: string; sessionUrl: string | null } | null };
 
   /**
    * A reader answering the workflow reads, recording which it was asked.
@@ -5917,8 +5912,7 @@ describe('run — a workflow run on main', () => {
         return { status: 0, output: JSON.stringify({ ok: true, url: SESSION }) };
       },
     });
-    const r = result(await run(fire('CI', 'failure'), deps as never));
-    assert.equal(r.loginStored, true);
+    result(await run(fire('CI', 'failure'), deps as never));
     assert.deepEqual(stored, [SECRET_REFRESHED]);
   });
 });
@@ -6123,7 +6117,7 @@ describe('run — a merge to main leaves PRs conflicted', () => {
   const row = (number: number, mergeable: boolean | null, over: Record<string, unknown> = {}) => ({
     number, title: `PR ${number}`, body: BODY, state: 'open', draft: false, base: 'main', headSha: headOf(number), mergeable, html_url: `https://github.com/${REPO}/pull/${number}`, association: 'OWNER', ...over,
   });
-  type Result = { kind: 'conflicts'; head: string | null; checks: Array<{ pr: number; outcome: string; reason: string | null; error: string | null }>; loginStored: boolean };
+  type Result = { kind: 'conflicts'; head: string | null; checks: Array<{ pr: number; outcome: string; reason: string | null; error: string | null }> };
 
   /**
    * A reader over the open PRs: `reads` gives each PR's mergeable per read
@@ -8698,6 +8692,23 @@ describe('run — every served repo', () => {
       assert.doesNotMatch(unread?.[0]?.error ?? '', /next turn/, 'this turn already ran the CLI');
       assert.equal(exitCodeFor(result as never), 1);
     }
+  });
+
+  test('a turn refreshes the login at most once, however many of its reads need the token', async () => {
+    const askmeFile = JSON.stringify({ ...JSON.parse(named('askme')), periodics: byName([{ name: 'Askme retro', prompt: 'Look back.', days: 7 }]) });
+    const h = expiredLogin({
+      askmeFile,
+      refreshLogin: async () => {
+        h.calls.push('refreshLogin');
+        return { status: 1, output: 'refresh refused' };
+      },
+    });
+    const fired = { at: new Date(NOW - 7 * 24 * 60 * 60 * 1000).toISOString(), session: 'https://claude.ai/code/session_01RUN', baseline: false };
+    h.periodics.set(`${REPO}#Weekly retro`, fired);
+    await run({ source: 'aws.events' }, h.deps as never);
+    assert.equal(h.calls.filter((c) => c === 'refreshLogin').length, 1, h.calls.join('; '));
+    assert.deepEqual(h.asked, [], 'the environment list was refused');
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-periodic-unread' && l.periodic === 'Weekly retro'), JSON.stringify(h.logged));
   });
 
   test('a refreshed login the secret refuses ends the turn before it restores the old one', async () => {

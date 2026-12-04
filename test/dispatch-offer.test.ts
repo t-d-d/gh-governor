@@ -245,7 +245,6 @@ const context = ({ body = UNSIGNED, labels = ['mode: afk'], comments = [{ body: 
         return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : null, fallback: null, dropped: gone ? true : null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => false,
     state: {},
     start: async () => { throw new Error('an offer starts nothing'); },
     open: async () => true,

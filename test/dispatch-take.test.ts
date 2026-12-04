@@ -258,7 +258,6 @@ const context = ({
         return answer(session);
       },
     }),
-    storeLogin: async () => false,
     state: {
       recordTold: async (session: string, kind: string) => {
         const key = `${session.slice(session.lastIndexOf('/') + 1)}#${kind}`;

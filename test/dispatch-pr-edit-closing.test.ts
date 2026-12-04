@@ -196,7 +196,6 @@ const context = ({
         return answer(to.session!);
       },
     }),
-    storeLogin: async () => false,
     state: { recordTold: async () => true },
     now: () => NOW,
     log: (event: string, more: Record<string, unknown> = {}) => { logged.push({ event, ...more }); },

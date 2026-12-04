@@ -161,7 +161,6 @@ const context = () => {
         return { ok: true, answered: true, refused: false, sessionUrl: session, error: null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
     }),
-    storeLogin: async () => true,
     now: () => NOW,
     log: () => {},
   };

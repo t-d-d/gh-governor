@@ -12,8 +12,8 @@
  * comment with the session URL on each ticket,
  * record each fire on the served repo's heartbeat issue (dispatch/heartbeat.mjs:
  * the bare fire's sweep and every periodic fire, held ones
- * included, and the sign-off sweep's marks), and put the login back in the secret if
- * the CLI refreshed it. A `message` turn restores the login the same way
+ * included, and the sign-off sweep's marks), and put the login back in the secret
+ * after each CLI child that refreshed it (dispatch/turn-login.mjs). A `message` turn restores the login the same way
  * and sends text into a cloud session that already exists (`claude -p
  * --cloud <session>`, the text on stdin), which needs no pseudo-terminal;
  * a session that refuses (the CLI answers it archived) gets
@@ -101,7 +101,7 @@ import { fileURLToPath } from 'node:url';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { ConditionalCheckFailedException, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { parseLogin, describeLogin, refreshExpiring, readStoredLogin, storedLogin } from '../scripts/lib/claude-login.mjs';
+import { TokenExpired, turnLogin } from './turn-login.mjs';
 import { deployNote, deployTargets } from './merge-notice.mjs';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_LATEST_START_MS, SIGNOFF_WINDOW_MS, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts/lib/session-branch.mjs';
@@ -150,9 +150,6 @@ import { parameterStore } from './parameter-store.mjs';
 export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, SCHEDULE_LAUNCH_WINDOW_MS, ticketOf } from './launch-plan.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** What a turn's login warnings tell the operator to run. */
-const REMINT = 're-mint: node scripts/mint-claude-login.mjs';
 
 /**
  * @typedef {import('./deliveries.mjs').OpenRow} OpenRow
@@ -357,59 +354,6 @@ export const messageCeiling = (raw) => {
 };
 
 /**
- * Put a refreshed login back, with the account it was stored beside, unless
- * the CLI marked it dead, in which case the secret keeps the login it had
- * and the log says so.
- *
- * @param {Deps} deps
- * @param {string} original
- * @param {import('../scripts/lib/claude-login.mjs').LoginAccount | null} account
- * @returns {Promise<boolean>}
- */
-const storeIfRefreshed = async (deps, original, account) => {
-  const after = deps.workspace.readLogin();
-  if (after === null || after === original) return false;
-  const parsed = parseLogin(after);
-  if (!parsed.ok) {
-    deps.log('dispatch-login-dead', { reason: parsed.reason });
-    return false;
-  }
-  await deps.secret.put(storedLogin(after, account));
-  deps.log('dispatch-login-stored', { login: describeLogin(parsed.login) });
-  return true;
-};
-
-/**
- * The stored login's access token after one minimal CLI call, which
- * refreshes an expired login as any call does. The login is
- * restored first, and the refresh goes back to the secret at once, so the
- * turn that restores it next starts from it: the refresh token rotates, and
- * the one the secret held no longer works. A call that fails, or leaves the
- * token expired, is the reason.
- *
- * @param {Deps} deps
- * @param {string} credentials
- * @param {import('../scripts/lib/claude-login.mjs').LoginAccount | null} account
- * @returns {Promise<{ token: string } | { reason: string }>}
- */
-const refreshedLogin = async (deps, credentials, account) => {
-  deps.workspace.prepare();
-  deps.workspace.writeLogin(credentials);
-  deps.workspace.useAccount(account);
-  try {
-    const begun = deps.refreshLogin();
-    const { status, output } = await (deps.launchTimeoutMs === undefined ? begun : withinBudget(begun, deps.launchTimeoutMs, 'the login refresh'));
-    deps.log('dispatch-login-refresh', { status, tail: outputTail(output) });
-  } catch (error) {
-    deps.log('dispatch-login-refresh', { level: 'error', error: messageOf(error) });
-  }
-  // Stored even when the call failed: the CLI may have refreshed before it did.
-  await storeIfRefreshed(deps, credentials, account);
-  const usable = accessToken(deps.workspace.readLogin(), deps.now());
-  return 'reason' in usable ? { reason: 'the access token has expired, and the CLI call that refreshes it did not (dispatch-login-refresh says why)' } : usable;
-};
-
-/**
  * A launch that outlives its budget is a thrown turn. The task's deadline
  * (dispatch/cli.mjs) exits the process from a timer, which unwinds nothing:
  * a login the CLI refreshed before the launcher hung would never reach the
@@ -546,19 +490,51 @@ const holdingOf = (config) => (turnsOn(config, 'sessionRules')
  * @param {Deps} deps
  */
 export const run = async (event, deps) => {
-  /** The turn's launcher, once {@link turnOf} builds it: a probe builds none. @type {{ launcher: import('./launcher.mjs').Launcher | null }} */
-  const built = { launcher: null };
+  /** The turn's launcher and login, once {@link turnOf} builds them: a probe builds neither. @type {Built} */
+  const built = { launcher: null, login: null };
+  let result;
   try {
-    return await turnOf(event, deps, built);
+    result = await turnOf(event, deps, built);
   } catch (error) {
     // Handed over before the wait below: a record write that hangs holds
     // the rejection until the deadline, which then names the error.
     deps.threw?.(error);
+    const unstored = await turnEnd(built);
+    if (unstored !== null) deps.log('dispatch-login-unstored', { level: 'error', error: messageOf(unstored.error), reason: 'the turn threw first; the next turn restores the login the secret still holds' });
     throw error;
-  } finally {
-    await built.launcher?.settle();
   }
+  const unstored = await turnEnd(built);
+  if (unstored !== null) throw unstored.error;
+  return result;
 };
+
+/**
+ * The end of every turn but a probe, whether it returned or threw. Each CLI
+ * child stored its refresh as it exited; this store catches one whose
+ * store-back failed. A child still running past its budget is not waited
+ * for, and stores only as it exits (dispatch/turn-login.mjs): the rotation has
+ * already happened server-side, and a turn that left the copy from before
+ * it would leave a dead refresh token. Then the launcher's records are
+ * waited for. A store that failed is handed back.
+ *
+ * @param {Built} built
+ * @returns {Promise<{ error: unknown } | null>}
+ */
+const turnEnd = async (built) => {
+  /** @type {{ error: unknown } | null} */
+  let unstored = null;
+  try {
+    await built.login?.store();
+  } catch (error) {
+    unstored = { error };
+  }
+  await built.launcher?.settle();
+  return unstored;
+};
+
+/**
+ * @typedef {{ launcher: import('./launcher.mjs').Launcher | null, login: import('./turn-login.mjs').TurnLogin | null }} Built
+ */
 
 /**
  * A served repo's config, its name matched in any case, or undefined for a
@@ -588,7 +564,7 @@ const servedConfig = (served, repo) => {
  *
  * @param {unknown} event
  * @param {Deps} deps
- * @param {{ launcher: import('./launcher.mjs').Launcher | null }} built
+ * @param {Built} built
  */
 const turnOf = async (event, deps, built) => {
   const invocation = parseFire(event);
@@ -619,29 +595,32 @@ const turnOf = async (event, deps, built) => {
       secretText = Promise.resolve(text);
     },
   };
+  /** The turn's one login (dispatch/turn-login.mjs): it alone restores, refreshes and stores it. */
+  const login = turnLogin({ secret, workspace: deps.workspace, refreshLogin: deps.refreshLogin, now: deps.now, log: deps.log, timeoutMs: deps.launchTimeoutMs });
+  built.login = login;
+  /** The CLI children the turn runs past the launcher, each with the login it may refresh stored as it exits. The launcher's own is wrapped in its `cli` option. */
+  const children = { message: login.after(deps.message), review: login.after(deps.review) };
   /** The login's environment list, read at most once a turn, and only for a file naming its environment. @type {Promise<unknown> | null} */
   let listed = null;
   /**
    * The refresh's store-back or restore that failed. The refresh
    * rotated the login the secret holds out, so the turn ends here rather
-   * than restore it over the one on disk: a repo's unread list would not.
+   * than go on under it: a repo's unread list would not.
    * @type {unknown}
    */
   let refreshFailed = null;
-  // Under the stored login's token. One that has expired is refreshed first:
-  // only a CLI run refreshes it, and a turn for such a repo alone
-  // may run none before the list is needed.
+  // Under the login's token, refreshed where it has expired: a turn for
+  // such a repo alone may run no CLI before the list is needed.
   const environments = () => (listed ??= (async () => {
-    const { credentials, account } = readStoredLogin(await secret.get());
-    let usable = accessToken(credentials, deps.now());
-    if ('reason' in usable) {
-      usable = await refreshedLogin({ ...deps, secret }, credentials, account).catch((error) => {
-        refreshFailed = error;
-        throw error;
-      });
+    deps.workspace.prepare();
+    let token;
+    try {
+      token = await login.token('list the login\'s cloud environments');
+    } catch (error) {
+      if (!(error instanceof TokenExpired)) refreshFailed = error;
+      throw error;
     }
-    if ('reason' in usable) throw new Error(`cannot list the login's cloud environments: ${usable.reason}`);
-    return deps.environments(usable.token, account?.organizationUuid ?? null);
+    return deps.environments(token, await login.organization());
   })());
   const reads = { owners: deps.owners, token: tokenFor, config: deps.configFile, environments, log: deps.log };
   const readAt = new Date(deps.now()).toISOString();
@@ -765,11 +744,11 @@ const turnOf = async (event, deps, built) => {
   /** The turn's one launch budget. */
   const budgeted = budgetedBy(deps);
   /** Every message send the turn makes, each under its limit and none past the cut-off. */
-  const sendLimited = limitedSend(deps, started + SENDS_LATEST_MS);
+  const sendLimited = limitedSend({ ...deps, message: children.message }, started + SENDS_LATEST_MS);
   /** The turn's one launcher (dispatch/launcher.mjs). */
   const launches = launcher({
-    cli: deps.launch,
-    routine: routineLaunch({ secret, token: loginToken({ ...deps, secret }, 'start a periodic as a routine run'), routines: deps.routines, log: deps.log, sleep: deps.sleep, uuid: deps.uuid }),
+    cli: login.after(deps.launch),
+    routine: routineLaunch({ secret, token: () => login.token('start a periodic as a routine run'), routines: deps.routines, log: deps.log, sleep: deps.sleep, uuid: deps.uuid }),
     recordSession: (sessionUrl) => deps.state.recordSession(sessionUrl),
     suffix: (launchRepo) => {
       const own = configIn(served, launchRepo);
@@ -799,6 +778,7 @@ const turnOf = async (event, deps, built) => {
     turned = await turnFor(closingInstead ?? invocation, {
       ...deps,
       secret,
+      review: children.review,
       githubToken: tokenFor,
       // The launcher in place of the CLI, so nothing below starts a session past it.
       launch: launches.start,
@@ -811,7 +791,7 @@ const turnOf = async (event, deps, built) => {
         if (refusedAsArchived(sent)) woken.delete(session);
         return sent;
       },
-    }, finder, { served, bare, refusal, repo, beats: turnBeats, start: launches.start, budgeted, reach });
+    }, finder, { served, bare, refusal, repo, beats: turnBeats, start: launches.start, budgeted, reach, login });
   } catch (error) {
     // A periodic that launched has moved its record, so no later fire
     // writes its line: it goes before the turn fails.
@@ -837,7 +817,7 @@ const turnOf = async (event, deps, built) => {
     log: deps.log,
     woken,
     repos: signing,
-    ...heldBy({ ...deps, secret }, served, tokenFor, sendLimited, started + SIGNOFF_LATEST_START_MS + SIGNOFF_WINDOW_MS),
+    ...heldBy(deps, served, tokenFor, sendLimited, started + SIGNOFF_LATEST_START_MS + SIGNOFF_WINDOW_MS),
     list: (token) => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
     known: routineRuns(deps, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'periodics'))),
     lookup: sweepLookup(deps),
@@ -847,7 +827,7 @@ const turnOf = async (event, deps, built) => {
   // no PR: the release ends that claim in each signing repo turning pickup
   // on (dispatch/stopped.mjs). The sweep archived these sessions, so they
   // read as archived whatever their record says yet.
-  if (signoffs.archived.length > 0) await releaseArchived({ ...deps, secret }, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'pickup')), tokenFor, new Set(signoffs.archived), reach.teller);
+  if (signoffs.archived.length > 0) await releaseArchived(deps, login, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'pickup')), tokenFor, new Set(signoffs.archived), reach.teller);
   // Only a periodic's line names a session, so only those repos are read.
   const marked = signoffs.archived.length === 0 ? { written: [], unwritten: [] } : await writeBeats(deps, tokenFor, served, served.filter((s) => turnsOn(s.config, 'periodics')).map((s) => ({ repo: s.repo, beat: { signedOff: signoffs.archived } })));
   const heartbeatUnwritten = [...beaten.unwritten, ...marked.unwritten];
@@ -865,51 +845,38 @@ const turnOf = async (event, deps, built) => {
  * The release after the sign-off sweep (dispatch/stopped.mjs): each of
  * `served`'s claimed tickets whose newest dispatch comment names a session
  * in `only`, which the sweep has just archived, so each reads as archived
- * whatever its record says yet. A spec owner's message runs the CLI after
- * the turn stored its login, so a refresh it makes goes back to the secret
- * here, as the held message's does. Nothing here throws: a repo whose
+ * whatever its record says yet. Nothing here throws: a repo whose
  * tickets cannot be read is logged, and the pickup sweep looks again.
  *
- * @param {Deps} deps The turn's deps, with the turn's `secret`.
+ * @param {Deps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
  * @param {import('./repos.mjs').Served[]} served
  * @param {(repo: string) => Promise<string>} tokenFor
  * @param {ReadonlySet<string>} only
  * @param {Reach['teller']} teller
  * @returns {Promise<void>}
  */
-const releaseArchived = async (deps, served, tokenFor, only, teller) => {
+const releaseArchived = async (deps, login, served, tokenFor, only, teller) => {
   if (served.length === 0) return;
-  /** @type {ReturnType<typeof readStoredLogin> | null} */
-  let stored = null;
-  try {
-    stored = readStoredLogin(await deps.secret.get());
-  } catch (error) {
-    deps.log(STOPPED_EVENT, { level: 'error', outcome: 'unread', error: messageOf(error), reason: 'the stored login could not be read before the release after the sign-off sweep; the pickup sweep looks again' });
-    return;
-  }
-  const stopped = sessionStopped(deps);
-  try {
-    for (const { repo, config } of served) {
-      try {
-        const read = stopped(repo);
-        await releaseStopped({
-          repo,
-          config,
-          reader: deps.reader(await tokenFor(repo), await deps.appId(), repo),
-          stopped: async (session) => {
-            const state = await read(session);
-            return state === null ? null : { ...state, archived: true };
-          },
-          log: deps.log,
-          only,
-          ...(teller === null ? {} : { tell: teller(repo) }),
-        });
-      } catch (error) {
-        deps.log(STOPPED_EVENT, { level: 'error', repo, outcome: 'unread', error: messageOf(error), reason: 'its claimed tickets could not be read after the sign-off sweep; the pickup sweep looks again' });
-      }
+  const stopped = sessionStopped(deps, login);
+  for (const { repo, config } of served) {
+    try {
+      const read = stopped(repo);
+      await releaseStopped({
+        repo,
+        config,
+        reader: deps.reader(await tokenFor(repo), await deps.appId(), repo),
+        stopped: async (session) => {
+          const state = await read(session);
+          return state === null ? null : { ...state, archived: true };
+        },
+        log: deps.log,
+        only,
+        ...(teller === null ? {} : { tell: teller(repo) }),
+      });
+    } catch (error) {
+      deps.log(STOPPED_EVENT, { level: 'error', repo, outcome: 'unread', error: messageOf(error), reason: 'its claimed tickets could not be read after the sign-off sweep; the pickup sweep looks again' });
     }
-  } finally {
-    await storeIfRefreshed(deps, stored.credentials, stored.account);
   }
 };
 
@@ -922,13 +889,11 @@ const releaseArchived = async (deps, served, tokenFor, only, teller) => {
  * for a deploy only where a holding PR's repo turns `deployMessages` on.
  * It puts the session's held record first, only where none stands, and
  * sends nothing where one did or the put failed, so a session hears it
- * once whatever it does next. The send
- * runs the CLI after the turn stored its login, so a refresh it makes goes
- * back to the secret here, and it ends by `until`, the sweep's own end,
+ * once whatever it does next. The send ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
  * before `until`, it writes no record, and a later sweep tells the session.
  *
- * @param {Deps} deps The turn's deps, with the turn's `secret`.
+ * @param {Deps} deps
  * @param {import('./repos.mjs').Served[]} served
  * @param {(repo: string) => Promise<string>} tokenFor
  * @param {SendLimited} send The turn's send ({@link limitedSend}).
@@ -958,8 +923,6 @@ const heldBy = (deps, served, tokenFor, send, until) => {
     onHeld: async (session, prs, repos) => {
       if (!repos.some((repo) => configIn(served, repo)?.signOff?.heldMessage === true)) return {};
       if (deps.now() >= until) return { told: false, reason: 'no time left in the sweep' };
-      // Read before the record, so a failed read leaves the session to be told later.
-      const { credentials, account } = readStoredLogin(await deps.secret.get());
       if (!(await deps.state.recordHeld(session))) return { told: false, reason: 'told before' };
       // Counted after the record, which a sweep that holds the session
       // again would otherwise count each time. One the ceiling holds is not
@@ -968,18 +931,14 @@ const heldBy = (deps, served, tokenFor, send, until) => {
       const subjects = prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`);
       const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.countMessage(session, subject, kind, deps.now(), deps.messageCeiling ?? MESSAGE_CEILING), log: deps.log }, session, subjects, 'signoff-held');
       if (capped !== null) return { told: false, reason: `held: ${capped}` };
-      try {
-        // The deploy is waited for only where a holding PR's repo sends
-        // deploy messages: another repo the session names sends none for it.
-        const deployMessages = prs.some((pr) => {
-          const config = configIn(served, pr.repo);
-          return config !== undefined && turnsOn(config, 'deployMessages');
-        });
-        const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
-        return sent.ok ? { told: true } : { told: false, error: sent.error };
-      } finally {
-        await storeIfRefreshed(deps, credentials, account);
-      }
+      // The deploy is waited for only where a holding PR's repo sends
+      // deploy messages: another repo the session names sends none for it.
+      const deployMessages = prs.some((pr) => {
+        const config = configIn(served, pr.repo);
+        return config !== undefined && turnsOn(config, 'deployMessages');
+      });
+      const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
+      return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
 };
@@ -1158,29 +1117,6 @@ const sweepLookup = (deps) => async (id, token, own = false) => {
 };
 
 /**
- * The login's access token, read at most once: the one on disk, or the
- * stored login refreshed where that has expired. A refresh that fails
- * throws, saying what the token was for.
- *
- * @param {Deps} deps
- * @param {string} what
- * @returns {() => Promise<string>}
- */
-const loginToken = (deps, what) => {
-  /** @type {Promise<string> | null} */
-  let token = null;
-  return () => (token ??= (async () => {
-    let usable = accessToken(deps.workspace.readLogin(), deps.now());
-    if ('reason' in usable) {
-      const { credentials, account } = readStoredLogin(await deps.secret.get());
-      usable = await refreshedLogin(deps, credentials, account);
-    }
-    if ('reason' in usable) throw new Error(`cannot ${what}: ${usable.reason}`);
-    return usable.token;
-  })());
-};
-
-/**
  * Whether a session's record reads in the middle of a turn: `worker_status`
  * where it carries one, else the older `session_status`.
  *
@@ -1212,10 +1148,11 @@ const running = (record) => ('worker_status' in record ? record.worker_status ==
  * periodic's record names it (`routineRuns`).
  *
  * @param {Deps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
  * @returns {{ open: (session: string) => Promise<boolean>, busy: import('./periodics.mjs').Busy }}
  */
-const lastRun = (deps) => {
-  const read = sessionRead(deps, 'read the last run\'s session', 'the last run\'s session');
+const lastRun = (deps, login) => {
+  const read = sessionRead(deps, login, 'read the last run\'s session', 'the last run\'s session');
   return {
     open: async (session) => {
       const state = stoppedOf(await read(session), '');
@@ -1236,17 +1173,15 @@ const lastRun = (deps) => {
  * saying `what` it was.
  *
  * @param {Deps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
  * @param {string} why what the token is for
  * @param {string} what what the session is, for a name that is no link
  * @returns {(session: string) => Promise<unknown>}
  */
-const sessionRead = (deps, why, what) => {
-  const tokenOf = loginToken(deps, why);
-  return async (session) => {
-    const id = /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
-    if (id === undefined) throw new Error(`${what} is not a session link: ${session}`);
-    return sessionRecord(await deps.sessions.get(`cse_${id}`, await tokenOf()));
-  };
+const sessionRead = (deps, login, why, what) => async (session) => {
+  const id = /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
+  if (id === undefined) throw new Error(`${what} is not a session link: ${session}`);
+  return sessionRecord(await deps.sessions.get(`cse_${id}`, await login.token(why)));
 };
 
 /**
@@ -1258,10 +1193,11 @@ const sessionRead = (deps, why, what) => {
  * throws: the ticket keeps its claim.
  *
  * @param {Deps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
  * @returns {(repo: string) => (session: string) => Promise<import('./stopped.mjs').Stopped>}
  */
-const sessionStopped = (deps) => {
-  const read = sessionRead(deps, 'read a stopped pickup session', 'the dispatch comment\'s session');
+const sessionStopped = (deps, login) => {
+  const read = sessionRead(deps, login, 'read a stopped pickup session', 'the dispatch comment\'s session');
   return (repo) => async (session) => stoppedOf(await read(session), repo);
 };
 
@@ -1278,7 +1214,6 @@ const sessionStopped = (deps) => {
  *   bare: boolean,
  *   prompts: import('./repo-config.mjs').RepoConfig['prompts'] | {},
  *   delivery: (repo?: string) => ReturnType<typeof turnDeliveries>,
- *   storeLogin: () => Promise<boolean>,
  *   state: DispatchState,
  *   start: import('./launcher.mjs').Launcher['start'],
  *   open: (session: string) => Promise<boolean>,
@@ -1297,11 +1232,10 @@ const sessionStopped = (deps) => {
  *   `readerFor`: a repo's reader, one a turn. `configOf`: a served repo's
  *   config. `prompts`: the fire's repo's, none for the bare schedule fire.
  *   `delivery`: whom a message reaches, and the send, in the fire's repo
- *   or the served repo named. `storeLogin`: the
- *   login the CLI refreshed, put back. `start`: the launcher's. `open`:
+ *   or the served repo named. `start`: the launcher's. `open`:
  *   whether a hook's last session is still open; `busy`: whether a
- *   periodic's is in the middle of a turn; both under one token refreshed
- *   once a turn ({@link lastRun}). `claims`: the tickets the turn claimed that
+ *   periodic's is in the middle of a turn; both under the login's token,
+ *   refreshed at most once a turn ({@link lastRun}). `claims`: the tickets the turn claimed that
  *   no marker covers yet ({@link Deps}). `beats`: where the bare fire adds
  *   its heartbeat lines, for `run` to write. `findAuthor`: the search of
  *   the login's live sessions for a session's unsigned post in the fire's
@@ -1341,7 +1275,7 @@ const sessionStopped = (deps) => {
  *   unread: Array<{ repo: string, error: string }>,
  *   done?: (ran: { dispatched: Array<Dispatched & { planned: PlannedLaunch }>, left: PlannedLaunch[] }) => Promise<void>,
  *   result?: Record<string, unknown>,
- * } | { answer: { kind: import('./webhook/fire.mjs').Fire['kind'], dispatched: Dispatched[], loginStored?: boolean, messaged?: import('./deliveries.mjs').Delivery | null, row?: import('./unblocked.mjs').Row, refusal?: string, commented?: boolean, announced?: number[] } }} Plan
+ * } | { answer: { kind: import('./webhook/fire.mjs').Fire['kind'], dispatched: Dispatched[], messaged?: import('./deliveries.mjs').Delivery | null, row?: import('./unblocked.mjs').Row, refusal?: string, commented?: boolean, announced?: number[] } }} Plan
  *   What a planner for a fire kind that starts sessions hands the turn
  *   (`planSweep` in dispatch/sweep.mjs, `planHook` in dispatch/hooks.mjs, `planPeriodics` in dispatch/periodics-fire.mjs, `planUnblocked` in
  *   dispatch/unblocked-fire.mjs, `planDispatch` in dispatch/dispatch-fire.mjs, `planTicket` in dispatch/ticket-fire.mjs). `unread`: what failed the turn, which
@@ -1359,7 +1293,7 @@ const sessionStopped = (deps) => {
  * @param {import('./webhook/fire.mjs').Fire} invocation
  * @param {Deps} deps
  * @param {(token: string) => import('../scripts/lib/session-branch.mjs').FindOnBranch} finder
- * @param {{ served: import('./repos.mjs').Served[], bare: boolean, refusal: string | null, repo: string | undefined, beats: RepoBeat[], start: import('./launcher.mjs').Launcher['start'], budgeted: import('./launcher.mjs').Budgeted, reach?: Reach }} scope
+ * @param {{ served: import('./repos.mjs').Served[], bare: boolean, refusal: string | null, repo: string | undefined, beats: RepoBeat[], start: import('./launcher.mjs').Launcher['start'], budgeted: import('./launcher.mjs').Budgeted, reach?: Reach, login: import('./turn-login.mjs').TurnLogin }} scope
  *   `repo`: the fire's, none for the bare schedule fire. `beats`: where the
  *   bare fire adds what it changes in each repo's governor heartbeat block,
  *   for `run` to write, whether the turn returns or throws. `start`: the
@@ -1367,9 +1301,10 @@ const sessionStopped = (deps) => {
  *   `budgeted`: the turn's launch budget, which message sends and the PR
  *   review's model run share with the launcher. `reach`: where the turn
  *   puts the spec owner's teller for a served repo, for the release after
- *   the sign-off sweep.
+ *   the sign-off sweep. `login`: the turn's login (dispatch/turn-login.mjs),
+ *   which restores, refreshes and stores it, so nothing here does.
  */
-const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, beats, start, budgeted, reach }) => {
+const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, beats, start, budgeted, reach, login }) => {
   if (invocation.kind === 'probe') throw new Error('a probe is not a turn: run answers it');
   /**
    * The fire's repo. The bare schedule fire names none, and reads
@@ -1377,19 +1312,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    */
   const fireRepo = () => fireRepoOf({ kind: invocation.kind, repo });
   deps.workspace.prepare(repo);
-  const { credentials: original, account } = readStoredLogin(await deps.secret.get());
-  const parsed = parseLogin(original);
-  if (!parsed.ok) throw new Error(`the stored login is not a login: ${parsed.reason}`);
-  deps.workspace.writeLogin(original);
-  // Without the ids each CLI call looks the org up with a profile fetch,
-  // whose failure the CLI reports without its cause. Re-minting
-  // stores them.
-  if (account === null) deps.log('dispatch-login-lacks-ids', { remedy: REMINT });
-  // The refresh expiry is fixed at mint: say so while there is time
-  // to re-mint, before the CLI's refresh fails and the dispatcher stops.
-  const expiring = refreshExpiring(parsed.login, deps.now());
-  if (expiring !== null) deps.log('dispatch-login-expiring', { refreshExpiresAt: expiring.toISOString(), remedy: REMINT });
-  deps.workspace.useAccount(account);
+  await login.restore();
   if (refusal !== null) return { kind: invocation.kind, refusal };
   /**
    * A served repo's config: the fire's repo's, or, in the bare schedule
@@ -1485,8 +1408,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
 
   if (reach !== undefined) reach.teller = (own) => tellerFor({ readerFor, configOf, delivery, log: deps.log }, own, GITHUB_SOURCE);
 
-  /** The login's token for the author search, read at most once a turn. */
-  const authorToken = loginToken(deps, 'search the sessions for a post\'s author');
   /**
    * What a search of the login's live sessions in the fire's repo reads,
    * under the login's token, refreshed once where it has expired: the
@@ -1494,7 +1415,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * where the refresh fails.
    */
   const sessionSearch = async () => {
-    const token = await authorToken();
+    const token = await login.token('search the sessions for a post\'s author');
     return {
       list: () => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
       /** @param {string} id @param {string | undefined} [cursor] */
@@ -1603,7 +1524,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     let nudged = [];
     /** @type {import('./deliveries.mjs').Delivery} */
     let told = { ok: false, answered: null, refused: false, sessionUrl: null, error: null, fallback: null, skipped: null, relinked: null };
-    let loginStored = false;
     /** The offer of the issue to the session that commented, where its owner refused. @type {import('./deliveries.mjs').Delivery | null} */
     let offered = null;
     // A body edit that moved the issue's owner link, under sessionRules: the
@@ -1625,68 +1545,64 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const close = invocation.closedAt !== undefined && 'session' in invocation && on !== undefined && repo !== undefined ? invocation.closedAt : null;
     /** @type {import('./editor.mjs').CloseFound | null} */
     let closed = null;
-    try {
-      if (post !== null && on !== undefined) found = await findAuthor(on, post);
-      if (edit !== null && on !== undefined && 'session' in invocation) edited = await findEditor(on, edit, invocation.session);
-      if (close !== null && on !== undefined && 'session' in invocation) closed = await findCloser(on, close, invocation.session);
-      if (moved !== null && moved.from === undefined) {
-        told = { ...told, skipped: 'the old body named no owner to tell of the edit' };
-      } else if ('session' in invocation && wroteIt(found, invocation.session)) {
-        told = { ...told, skipped: asks ? 'the session wrote the post, unsigned: it is told to sign it instead' : 'the session wrote the post, unsigned: it is not relayed its own post' };
-      } else if (edited?.by === 'owner') {
-        told = { ...told, skipped: 'the session made the edit itself: it is not told of its own edit' };
-      } else if (closed?.by === 'self') {
-        told = { ...told, skipped: 'the session closed it itself: it is not told of its own close' };
-      } else told = await delivery().deliver(
-        'byBranch' in invocation ? { pr: invocation.on, ...(invocation.poster === undefined ? {} : { poster: invocation.poster }) } : { session: moved?.from ?? invocation.session },
-        editedText(relayedText(text, found, asks), edited, asks),
-        {
-          source: GITHUB_SOURCE,
-          kind: 'relay',
-          fallback,
-          // The session that takes the PR over runs on what the file sets for
-          // the feature whose message this is.
-          ...(repo === undefined ? {} : { run: runOf(configOf(repo), switchOf(invocation) ?? '') }),
-          takeover: true,
-          on: on === undefined ? [] : [on],
-          closing,
-          // A merge may lead to a sign-off, after its deploys where they
-          // come, so it carries the standing line as a close does.
-          standing: closing || invocation.mergedAt !== undefined,
-          commit,
-          // The PR owner's message, not an issue filer's: an archived
-          // owner's goes to the live session on the PR's head branch.
-          owns: on === undefined || invocation.subscribed === true ? [] : [on],
-        },
-      );
-      // An issue's owner refused as archived: nobody owns the issue, so the
-      // session that signed the comment is offered it, unless it builds the
-      // ticket (dispatch/offer.mjs). The ticket is read only here.
-      if (told.refused && invocation.offer !== undefined && on !== undefined && repo !== undefined) {
-        offered = await offerAfterRefusal({ repo, issue: on, session: invocation.offer, config: configOf(repo), reader: getReader, deliveries: delivery(), log: deps.log });
-      }
-      if (moved !== null && 'session' in invocation && on !== undefined && repo !== undefined) {
-        took = await takeAfterNotice({
-          repo,
-          issue: on,
-          editor: invocation.session,
-          moved,
-          notice: moved.from === undefined ? null : told,
-          config: configOf(repo),
-          reader: getReader,
-          tellOnce: (session, kind) => deps.state.recordTold(session, kind),
-          deliveries: delivery(),
-          log: deps.log,
-        });
-      }
-      if (post !== null && found !== null && on !== undefined && repo !== undefined) {
-        nudged = await tellAuthor({ repo, on, post, found, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log });
-      }
-      if (edit !== null && edited !== null && on !== undefined && repo !== undefined) {
-        nudged = [...nudged, ...await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log })];
-      }
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
+    if (post !== null && on !== undefined) found = await findAuthor(on, post);
+    if (edit !== null && on !== undefined && 'session' in invocation) edited = await findEditor(on, edit, invocation.session);
+    if (close !== null && on !== undefined && 'session' in invocation) closed = await findCloser(on, close, invocation.session);
+    if (moved !== null && moved.from === undefined) {
+      told = { ...told, skipped: 'the old body named no owner to tell of the edit' };
+    } else if ('session' in invocation && wroteIt(found, invocation.session)) {
+      told = { ...told, skipped: asks ? 'the session wrote the post, unsigned: it is told to sign it instead' : 'the session wrote the post, unsigned: it is not relayed its own post' };
+    } else if (edited?.by === 'owner') {
+      told = { ...told, skipped: 'the session made the edit itself: it is not told of its own edit' };
+    } else if (closed?.by === 'self') {
+      told = { ...told, skipped: 'the session closed it itself: it is not told of its own close' };
+    } else told = await delivery().deliver(
+      'byBranch' in invocation ? { pr: invocation.on, ...(invocation.poster === undefined ? {} : { poster: invocation.poster }) } : { session: moved?.from ?? invocation.session },
+      editedText(relayedText(text, found, asks), edited, asks),
+      {
+        source: GITHUB_SOURCE,
+        kind: 'relay',
+        fallback,
+        // The session that takes the PR over runs on what the file sets for
+        // the feature whose message this is.
+        ...(repo === undefined ? {} : { run: runOf(configOf(repo), switchOf(invocation) ?? '') }),
+        takeover: true,
+        on: on === undefined ? [] : [on],
+        closing,
+        // A merge may lead to a sign-off, after its deploys where they
+        // come, so it carries the standing line as a close does.
+        standing: closing || invocation.mergedAt !== undefined,
+        commit,
+        // The PR owner's message, not an issue filer's: an archived
+        // owner's goes to the live session on the PR's head branch.
+        owns: on === undefined || invocation.subscribed === true ? [] : [on],
+      },
+    );
+    // An issue's owner refused as archived: nobody owns the issue, so the
+    // session that signed the comment is offered it, unless it builds the
+    // ticket (dispatch/offer.mjs). The ticket is read only here.
+    if (told.refused && invocation.offer !== undefined && on !== undefined && repo !== undefined) {
+      offered = await offerAfterRefusal({ repo, issue: on, session: invocation.offer, config: configOf(repo), reader: getReader, deliveries: delivery(), log: deps.log });
+    }
+    if (moved !== null && 'session' in invocation && on !== undefined && repo !== undefined) {
+      took = await takeAfterNotice({
+        repo,
+        issue: on,
+        editor: invocation.session,
+        moved,
+        notice: moved.from === undefined ? null : told,
+        config: configOf(repo),
+        reader: getReader,
+        tellOnce: (session, kind) => deps.state.recordTold(session, kind),
+        deliveries: delivery(),
+        log: deps.log,
+      });
+    }
+    if (post !== null && found !== null && on !== undefined && repo !== undefined) {
+      nudged = await tellAuthor({ repo, on, post, found, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log });
+    }
+    if (edit !== null && edited !== null && on !== undefined && repo !== undefined) {
+      nudged = [...nudged, ...await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log })];
     }
     // The session is gone and nothing else was tried: the dispatcher reached
     // it with a live login, so the refusal is the caller's to read, not a
@@ -1695,7 +1611,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     // `event`: what the message told of on an issue or PR, where the
     // receiver queued it; a session gone since is told enough, and exits 0.
     const archived = told.refused && told.fallback === null;
-    return { kind: 'message', ...told, archived, ...(event === undefined || on === undefined ? {} : { event }), loginStored, ...(offered === null ? {} : { offered }), ...(took === null ? {} : { took }), ...(nudged.length === 0 ? {} : { nudged }) };
+    return { kind: 'message', ...told, archived, ...(event === undefined || on === undefined ? {} : { event }), ...(offered === null ? {} : { offered }), ...(took === null ? {} : { took }), ...(nudged.length === 0 ? {} : { nudged }) };
   }
 
   // A red run on the default branch, or a shipping job that succeeded there: the PR(s)
@@ -1710,7 +1626,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     let reason = null;
     /** @type {{ outcome: Dispatched['outcome'], sessionUrl: string | null } | null} */
     let triage = null;
-    let loginStored = false;
     /** @type {Omit<NonNullable<Awaited<ReturnType<typeof labelTickets>>>, 'commented'> | null} */
     let labels = null;
     /** What became of the label's cursor, when the plan moved it. @type {{ moved: boolean } | { held: number } | { error: string } | null} */
@@ -1719,175 +1634,171 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       ? { name: invocation.workflow, job: invocation.name, runId: invocation.runId, jobId: invocation.jobId, url: invocation.url, label: invocation.label, conclusion: 'success' }
       : { name: invocation.name, runId: invocation.runId, url: invocation.url, conclusion: invocation.conclusion };
     const started = deps.now();
+    // One reading of what the fire covers feeds both the labels and the
+    // messages: each read, and each wait on a stale runs list,
+    // happens once per turn. Labels first: a send may run to the
+    // task's deadline, and a label left behind it is never added, since
+    // nothing backfills.
+    const reader = await getReader();
+    // Which run is CI, which targets triage, and each target's tag: the
+    // repo's own (dispatch/repo-config.mjs).
+    const config = configOf(fireRepo());
+    const { workflows } = config;
+    /** @type {import('./coverage.mjs').Coverage} */
+    let coverage;
     try {
-      // One reading of what the fire covers feeds both the labels and the
-      // messages: each read, and each wait on a stale runs list,
-      // happens once per turn. Labels first: a send may run to the
-      // task's deadline, and a label left behind it is never added, since
-      // nothing backfills.
-      const reader = await getReader();
-      // Which run is CI, which targets triage, and each target's tag: the
-      // repo's own (dispatch/repo-config.mjs).
-      const config = configOf(fireRepo());
-      const { workflows } = config;
-      /** @type {import('./coverage.mjs').Coverage} */
-      let coverage;
-      try {
-        coverage = await coverageOf({ invocation, reader, repo: fireRepo(), workflows, relay: relayOf(config), sleep: deps.sleep, cursor: (file, label) => deps.state.cursor(fireRepo(), file, label), onBranch: delivery().onBranch });
-      } catch (error) {
-        if (invocation.kind === 'job') deps.log('dispatch-labels', { ...about, error: messageOf(error) });
-        throw error;
-      }
-      /** @type {Commented[]} */
-      let commented = [];
-      if (turnsOn(config, 'deployedLabels')) {
-        const labelled = await labelTickets(invocation, reader, coverage, deps, about);
-        if (labelled !== null) {
-          const { commented: those, ...rest } = labelled;
-          labels = rest;
-          commented = those;
-        }
-      }
-      /** @type {import('./workflow.mjs').TargetPlan} */
-      let plan = await planWorkflow({ invocation, coverage, prompts, workflows });
-      reason = plan.reason;
-      // A green shipping job tells the roles of each ticket it commented
-      // on, beside the PRs' sessions: one turn decides who hears the deploy.
-      const ticketed = invocation.kind === 'job' && plan.deploy !== undefined && turnsOn(config, 'deployedLabels');
-      // What the range covers, before anything is sent: a wrong baseline is
-      // read off this line. A refusal to plan from a stale runs list
-      // is its own event, which governor-stale-runs pages on.
-      if (plan.stale !== null) deps.log('dispatch-stale-runs', { ...about, newest: plan.stale.newest, reason });
-      else if (plan.range !== null || reason !== null) deps.log('dispatch-workflow', { ...about, ...plan.range, ...(reason === null ? {} : { reason }) });
-      for (const { pr, reason: why } of plan.unnamed) deps.log('dispatch-workflow', { ...about, pr, reason: why });
-      // The cursor the plan moves is the label's under its workflow file,
-      // both known once coverage read the run.
-      const workflow = coverage.workflow ?? '';
-      const label = coverage.label;
-      // A turn that moves the cursor skips what earlier turns from the same
-      // held cursor told, and a session that failed every try. The
-      // range's own cursor: one at or past this run is not this range's, and
-      // with none the range starts at its baseline, where a hold pins it.
-      /** @type {import('./runs.mjs').Cursor | null} */
-      let from = null;
-      /** The cursor a hold writes: with none, this range's baseline, or the next run's fallback baseline would start past it. @type {import('./runs.mjs').Cursor | null} */
-      let pin = null;
-      /** @type {Delivered | null} A record that cannot be read refuses the sends, as a cursor that cannot does. */
-      let before = { told: [], failed: [] };
-      if (plan.advance !== null && (plan.notes.length > 0 || ticketed)) {
-        try {
-          const baseline = plan.range?.baseline ?? null;
-          from = coverage.from;
-          if (from === null && baseline !== null) from = pin = { runId: baseline.id, commit: baseline.commit, created: baseline.created };
-          before = await deps.state.delivered(fireRepo(), workflow, label, from?.runId ?? null);
-        } catch (error) {
-          reason = `could not read what the range from run ${from?.runId ?? 'none'} has delivered: ${messageOf(error)}`;
-          deps.log('dispatch-stale-runs', { ...about, reason });
-          before = null;
-        }
-      }
-      /** Each lookup of a ticket's roles that failed this turn, as `#<ticket>`. @type {string[]} */
-      const unlooked = [];
-      /** The tickets whose roles the range owes the deploy. @type {number[]} */
-      let owedTickets = [];
-      if (before !== null && ticketed) {
-        // Recorded before any send: a turn that dies sending still leaves
-        // the next one the tickets it commented on, which it finds labelled.
-        // With no cursor, the range's baseline is pinned first, or the next
-        // run's range would start past this one and never read the record.
-        if (commented.length > 0) {
-          try {
-            if (pin !== null) {
-              await deps.state.advance(fireRepo(), workflow, label, pin);
-              pin = null;
-            }
-            await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, { told: [], failed: [], tickets: commented.map((c) => c.ticket) });
-          } catch (error) {
-            // The sends still go, and the hold path records the tickets
-            // again; the turn fails, since a death before then loses them.
-            for (const { ticket } of commented) (labels ??= { label: coverage.label ?? '', added: [], failed: [] }).failed.push({ ticket, error: `could not record it before the sends: ${messageOf(error)}` });
-            deps.log('dispatch-labels', { ...about, tickets: commented.map((c) => c.ticket), error: `could not record the tickets commented on before the sends: ${messageOf(error)}` });
-          }
-        }
-        owedTickets = [...new Set([...(before.tickets ?? []), ...commented.map((c) => c.ticket)])].sort((a, b) => a - b);
-        const tried = before.failed.map(sessionId);
-        const looked = await shippedRolesOf(owedTickets.filter((t) => tried.filter((f) => f === `#${t}`).length < WORKFLOW_SEND_TRIES), {
-          invocation, repo: fireRepo(), coverage, commented, reader, config, ownerOf: (pr) => delivery().ownerOf(pr),
-        });
-        for (const { ticket, error } of looked.failed) {
-          const gaveUp = tried.filter((f) => f === `#${ticket}`).length + 1 >= WORKFLOW_SEND_TRIES;
-          unlooked.push(`#${ticket}`);
-          (labels ??= { label: coverage.label ?? '', added: [], failed: [] }).failed.push({ ticket, error });
-          deps.log('dispatch-labels', { ...about, ticket, error: `could not find its roles, so they are ${gaveUp ? `given up on after ${WORKFLOW_SEND_TRIES} turns` : 'owed the deploy by the next turn'}: ${error}` });
-        }
-        if (looked.skipped.length > 0) deps.log('dispatch-labels', { ...about, tickets: looked.skipped, reason: 'owed the deploy by the record, but no PR this range shipped closes them: nobody to tell of them' });
-        plan = withTickets(plan, looked.found);
-      }
-      if (before !== null) {
-        if (plan.triage !== null) {
-          const launched = await start({ prompt: fromDispatcher(plan.triage.prompt, GITHUB_SOURCE), sessionName: plan.triage.sessionName, ...runOf(config, switchOf(invocation, workflows) ?? '') });
-          triage = { outcome: launched.outcome, sessionUrl: launched.sessionUrl };
-          deps.log('dispatch-workflow', { ...about, triage, reason: 'no one session to tell: one fresh session owns the fix' });
-        }
-        // Keyed by session id: a session named by URL in one turn and by id in another is one session.
-        const told = new Set(before.told.map((t) => t.replace(/ (.*)$/, (_, s) => ` ${sessionId(s)}`)));
-        const failedIds = before.failed.map(sessionId);
-        const tries = (/** @type {string} */ session) => failedIds.filter((s) => s === sessionId(session)).length;
-        const toldOf = (/** @type {{ prs: number[], session: string }} */ n) => n.prs.map((pr) => `${pr} ${sessionId(n.session)}`);
-        const owed = plan.notes.filter((n) => !toldOf(n).every((t) => told.has(t)) && tries(n.session) < WORKFLOW_SEND_TRIES);
-        if (owed.length < plan.notes.length) deps.log('dispatch-workflow', { ...about, settled: plan.notes.filter((n) => !owed.includes(n)).map((n) => ({ session: n.session, prs: n.prs })), reason: 'told, or given up on, by an earlier turn' });
-        /** @type {Delivered} */
-        const now = { told: [], failed: [...unlooked], tickets: owedTickets };
-        // A lookup that failed leaves its ticket's roles untold.
-        let untold = unlooked.filter((t) => tries(t) + 1 < WORKFLOW_SEND_TRIES).length;
-        for (const [i, note] of owed.entries()) {
-          if (deps.now() - started > WORKFLOW_SEND_WINDOW_MS) {
-            untold += owed.length - i;
-            deps.log('dispatch-workflow', { ...about, untold: owed.slice(i).map((n) => ({ session: n.session, prs: n.prs })), reason: `out of time: past ${WORKFLOW_SEND_WINDOW_MS} ms, another delivery might outrun the deadline` });
-            break;
-          }
-          const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: note.session }, note.text, { source: GITHUB_SOURCE, kind: invocation.kind === 'job' ? 'deploy' : 'ci', fallback: note.fallback, run: runOf(config, switchOf(invocation, workflows) ?? ''), on: [...note.prs, ...(note.about ?? []), ...(note.tickets ?? [])], closing: note.closing, owns: note.owns ?? note.prs });
-          // A note held at the ceiling is no fault (dispatch/cli.mjs), and stays owed to a later run.
-          deliveries.push({ prs: note.prs, session: note.session, ok, answered, refused, error, fallback, ...(capped ? { capped } : {}) });
-          // As dispatch/cli.mjs counts a fault: a refusal with no fallback is a gone session, told enough.
-          if (ok || (refused && fallback?.outcome !== 'failed')) {
-            now.told.push(...toldOf(note));
-          } else if (tries(note.session) + 1 < WORKFLOW_SEND_TRIES) {
-            now.failed.push(sessionId(note.session));
-            untold += 1;
-          } else {
-            // Recorded too: a cursor another note holds must not try it again.
-            now.failed.push(sessionId(note.session));
-            deps.log('dispatch-workflow', { ...about, session: note.session, prs: note.prs, reason: `gave up after ${WORKFLOW_SEND_TRIES} turns' sends failed` });
-          }
-        }
-        // After the sends: a turn that dies sending leaves the cursor, and
-        // the next run tells its range again rather than not at all. So does
-        // a triage session that started nothing: its suspects were never told.
-        // A note left untold holds it, and the record says what the range has
-        // had, so the next run sends only the rest.
-        if (plan.advance !== null && triage?.outcome !== 'failed' && untold > 0) {
-          try {
-            if (pin !== null) await deps.state.advance(fireRepo(), workflow, label, pin);
-            await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, now);
-            cursor = { held: untold };
-          } catch (error) {
-            cursor = { error: messageOf(error) };
-          }
-          deps.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `held, but what was delivered is unrecorded: ${cursor.error}` : `held: ${untold} note(s) untold` });
-        } else if (plan.advance !== null && triage?.outcome !== 'failed') {
-          try {
-            cursor = { moved: await deps.state.advance(fireRepo(), workflow, label, plan.advance) };
-          } catch (error) {
-            cursor = { error: messageOf(error) };
-          }
-          deps.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `not moved: ${cursor.error}` : cursor.moved ? `moved to run ${plan.advance.runId}` : `a cursor at or past run ${plan.advance.runId} stood` });
-        }
-      }
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
+      coverage = await coverageOf({ invocation, reader, repo: fireRepo(), workflows, relay: relayOf(config), sleep: deps.sleep, cursor: (file, label) => deps.state.cursor(fireRepo(), file, label), onBranch: delivery().onBranch });
+    } catch (error) {
+      if (invocation.kind === 'job') deps.log('dispatch-labels', { ...about, error: messageOf(error) });
+      throw error;
     }
-    return { kind: invocation.kind, reason, deliveries, triage, labels, cursor, loginStored };
+    /** @type {Commented[]} */
+    let commented = [];
+    if (turnsOn(config, 'deployedLabels')) {
+      const labelled = await labelTickets(invocation, reader, coverage, deps, about);
+      if (labelled !== null) {
+        const { commented: those, ...rest } = labelled;
+        labels = rest;
+        commented = those;
+      }
+    }
+    /** @type {import('./workflow.mjs').TargetPlan} */
+    let plan = await planWorkflow({ invocation, coverage, prompts, workflows });
+    reason = plan.reason;
+    // A green shipping job tells the roles of each ticket it commented
+    // on, beside the PRs' sessions: one turn decides who hears the deploy.
+    const ticketed = invocation.kind === 'job' && plan.deploy !== undefined && turnsOn(config, 'deployedLabels');
+    // What the range covers, before anything is sent: a wrong baseline is
+    // read off this line. A refusal to plan from a stale runs list
+    // is its own event, which governor-stale-runs pages on.
+    if (plan.stale !== null) deps.log('dispatch-stale-runs', { ...about, newest: plan.stale.newest, reason });
+    else if (plan.range !== null || reason !== null) deps.log('dispatch-workflow', { ...about, ...plan.range, ...(reason === null ? {} : { reason }) });
+    for (const { pr, reason: why } of plan.unnamed) deps.log('dispatch-workflow', { ...about, pr, reason: why });
+    // The cursor the plan moves is the label's under its workflow file,
+    // both known once coverage read the run.
+    const workflow = coverage.workflow ?? '';
+    const label = coverage.label;
+    // A turn that moves the cursor skips what earlier turns from the same
+    // held cursor told, and a session that failed every try. The
+    // range's own cursor: one at or past this run is not this range's, and
+    // with none the range starts at its baseline, where a hold pins it.
+    /** @type {import('./runs.mjs').Cursor | null} */
+    let from = null;
+    /** The cursor a hold writes: with none, this range's baseline, or the next run's fallback baseline would start past it. @type {import('./runs.mjs').Cursor | null} */
+    let pin = null;
+    /** @type {Delivered | null} A record that cannot be read refuses the sends, as a cursor that cannot does. */
+    let before = { told: [], failed: [] };
+    if (plan.advance !== null && (plan.notes.length > 0 || ticketed)) {
+      try {
+        const baseline = plan.range?.baseline ?? null;
+        from = coverage.from;
+        if (from === null && baseline !== null) from = pin = { runId: baseline.id, commit: baseline.commit, created: baseline.created };
+        before = await deps.state.delivered(fireRepo(), workflow, label, from?.runId ?? null);
+      } catch (error) {
+        reason = `could not read what the range from run ${from?.runId ?? 'none'} has delivered: ${messageOf(error)}`;
+        deps.log('dispatch-stale-runs', { ...about, reason });
+        before = null;
+      }
+    }
+    /** Each lookup of a ticket's roles that failed this turn, as `#<ticket>`. @type {string[]} */
+    const unlooked = [];
+    /** The tickets whose roles the range owes the deploy. @type {number[]} */
+    let owedTickets = [];
+    if (before !== null && ticketed) {
+      // Recorded before any send: a turn that dies sending still leaves
+      // the next one the tickets it commented on, which it finds labelled.
+      // With no cursor, the range's baseline is pinned first, or the next
+      // run's range would start past this one and never read the record.
+      if (commented.length > 0) {
+        try {
+          if (pin !== null) {
+            await deps.state.advance(fireRepo(), workflow, label, pin);
+            pin = null;
+          }
+          await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, { told: [], failed: [], tickets: commented.map((c) => c.ticket) });
+        } catch (error) {
+          // The sends still go, and the hold path records the tickets
+          // again; the turn fails, since a death before then loses them.
+          for (const { ticket } of commented) (labels ??= { label: coverage.label ?? '', added: [], failed: [] }).failed.push({ ticket, error: `could not record it before the sends: ${messageOf(error)}` });
+          deps.log('dispatch-labels', { ...about, tickets: commented.map((c) => c.ticket), error: `could not record the tickets commented on before the sends: ${messageOf(error)}` });
+        }
+      }
+      owedTickets = [...new Set([...(before.tickets ?? []), ...commented.map((c) => c.ticket)])].sort((a, b) => a - b);
+      const tried = before.failed.map(sessionId);
+      const looked = await shippedRolesOf(owedTickets.filter((t) => tried.filter((f) => f === `#${t}`).length < WORKFLOW_SEND_TRIES), {
+        invocation, repo: fireRepo(), coverage, commented, reader, config, ownerOf: (pr) => delivery().ownerOf(pr),
+      });
+      for (const { ticket, error } of looked.failed) {
+        const gaveUp = tried.filter((f) => f === `#${ticket}`).length + 1 >= WORKFLOW_SEND_TRIES;
+        unlooked.push(`#${ticket}`);
+        (labels ??= { label: coverage.label ?? '', added: [], failed: [] }).failed.push({ ticket, error });
+        deps.log('dispatch-labels', { ...about, ticket, error: `could not find its roles, so they are ${gaveUp ? `given up on after ${WORKFLOW_SEND_TRIES} turns` : 'owed the deploy by the next turn'}: ${error}` });
+      }
+      if (looked.skipped.length > 0) deps.log('dispatch-labels', { ...about, tickets: looked.skipped, reason: 'owed the deploy by the record, but no PR this range shipped closes them: nobody to tell of them' });
+      plan = withTickets(plan, looked.found);
+    }
+    if (before !== null) {
+      if (plan.triage !== null) {
+        const launched = await start({ prompt: fromDispatcher(plan.triage.prompt, GITHUB_SOURCE), sessionName: plan.triage.sessionName, ...runOf(config, switchOf(invocation, workflows) ?? '') });
+        triage = { outcome: launched.outcome, sessionUrl: launched.sessionUrl };
+        deps.log('dispatch-workflow', { ...about, triage, reason: 'no one session to tell: one fresh session owns the fix' });
+      }
+      // Keyed by session id: a session named by URL in one turn and by id in another is one session.
+      const told = new Set(before.told.map((t) => t.replace(/ (.*)$/, (_, s) => ` ${sessionId(s)}`)));
+      const failedIds = before.failed.map(sessionId);
+      const tries = (/** @type {string} */ session) => failedIds.filter((s) => s === sessionId(session)).length;
+      const toldOf = (/** @type {{ prs: number[], session: string }} */ n) => n.prs.map((pr) => `${pr} ${sessionId(n.session)}`);
+      const owed = plan.notes.filter((n) => !toldOf(n).every((t) => told.has(t)) && tries(n.session) < WORKFLOW_SEND_TRIES);
+      if (owed.length < plan.notes.length) deps.log('dispatch-workflow', { ...about, settled: plan.notes.filter((n) => !owed.includes(n)).map((n) => ({ session: n.session, prs: n.prs })), reason: 'told, or given up on, by an earlier turn' });
+      /** @type {Delivered} */
+      const now = { told: [], failed: [...unlooked], tickets: owedTickets };
+      // A lookup that failed leaves its ticket's roles untold.
+      let untold = unlooked.filter((t) => tries(t) + 1 < WORKFLOW_SEND_TRIES).length;
+      for (const [i, note] of owed.entries()) {
+        if (deps.now() - started > WORKFLOW_SEND_WINDOW_MS) {
+          untold += owed.length - i;
+          deps.log('dispatch-workflow', { ...about, untold: owed.slice(i).map((n) => ({ session: n.session, prs: n.prs })), reason: `out of time: past ${WORKFLOW_SEND_WINDOW_MS} ms, another delivery might outrun the deadline` });
+          break;
+        }
+        const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: note.session }, note.text, { source: GITHUB_SOURCE, kind: invocation.kind === 'job' ? 'deploy' : 'ci', fallback: note.fallback, run: runOf(config, switchOf(invocation, workflows) ?? ''), on: [...note.prs, ...(note.about ?? []), ...(note.tickets ?? [])], closing: note.closing, owns: note.owns ?? note.prs });
+        // A note held at the ceiling is no fault (dispatch/cli.mjs), and stays owed to a later run.
+        deliveries.push({ prs: note.prs, session: note.session, ok, answered, refused, error, fallback, ...(capped ? { capped } : {}) });
+        // As dispatch/cli.mjs counts a fault: a refusal with no fallback is a gone session, told enough.
+        if (ok || (refused && fallback?.outcome !== 'failed')) {
+          now.told.push(...toldOf(note));
+        } else if (tries(note.session) + 1 < WORKFLOW_SEND_TRIES) {
+          now.failed.push(sessionId(note.session));
+          untold += 1;
+        } else {
+          // Recorded too: a cursor another note holds must not try it again.
+          now.failed.push(sessionId(note.session));
+          deps.log('dispatch-workflow', { ...about, session: note.session, prs: note.prs, reason: `gave up after ${WORKFLOW_SEND_TRIES} turns' sends failed` });
+        }
+      }
+      // After the sends: a turn that dies sending leaves the cursor, and
+      // the next run tells its range again rather than not at all. So does
+      // a triage session that started nothing: its suspects were never told.
+      // A note left untold holds it, and the record says what the range has
+      // had, so the next run sends only the rest.
+      if (plan.advance !== null && triage?.outcome !== 'failed' && untold > 0) {
+        try {
+          if (pin !== null) await deps.state.advance(fireRepo(), workflow, label, pin);
+          await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, now);
+          cursor = { held: untold };
+        } catch (error) {
+          cursor = { error: messageOf(error) };
+        }
+        deps.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `held, but what was delivered is unrecorded: ${cursor.error}` : `held: ${untold} note(s) untold` });
+      } else if (plan.advance !== null && triage?.outcome !== 'failed') {
+        try {
+          cursor = { moved: await deps.state.advance(fireRepo(), workflow, label, plan.advance) };
+        } catch (error) {
+          cursor = { error: messageOf(error) };
+        }
+        deps.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `not moved: ${cursor.error}` : cursor.moved ? `moved to run ${plan.advance.runId}` : `a cursor at or past run ${plan.advance.runId} stood` });
+      }
+    }
+    return { kind: invocation.kind, reason, deliveries, triage, labels, cursor };
   }
 
   // A run dispatched on a branch, finished: the session that wrote the commit
@@ -1899,20 +1810,15 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const deliveries = [];
     /** @type {string | null} */
     let reason = null;
-    let loginStored = false;
     const about = { name: invocation.name, runId: invocation.runId, branch: invocation.branch, conclusion: invocation.conclusion };
-    try {
-      const plan = await planBranchRun({ invocation, reader: await getReader(), onBranch: delivery().onBranch });
-      reason = plan.reason;
-      deps.log('dispatch-branch-run', { ...about, session: plan.session, reason });
-      if (plan.session !== null && plan.text !== null) {
-        const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: plan.session }, plan.text, { source: GITHUB_SOURCE, kind: 'branch-run' });
-        deliveries.push({ prs: [], session: plan.session, ok, answered, refused, error, fallback, ...(capped ? { capped } : {}) });
-      }
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
+    const plan = await planBranchRun({ invocation, reader: await getReader(), onBranch: delivery().onBranch });
+    reason = plan.reason;
+    deps.log('dispatch-branch-run', { ...about, session: plan.session, reason });
+    if (plan.session !== null && plan.text !== null) {
+      const { ok, answered, refused, error, fallback, capped } = await delivery().deliver({ session: plan.session }, plan.text, { source: GITHUB_SOURCE, kind: 'branch-run' });
+      deliveries.push({ prs: [], session: plan.session, ok, answered, refused, error, fallback, ...(capped ? { capped } : {}) });
     }
-    return { kind: 'branch-run', reason, deliveries, loginStored };
+    return { kind: 'branch-run', reason, deliveries };
   }
 
   // A merge into the default branch: each open PR it left conflicted has its owner
@@ -1924,25 +1830,20 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     let head = null;
     /** @type {import('./conflicts.mjs').Checked[]} */
     let checks = [];
-    let loginStored = false;
     const started = deps.now();
-    try {
-      ({ head, checks } = await checkConflicts({
-        invocation,
-        reader: await getReader(),
-        sleep: deps.sleep,
-        record: (pr) => deps.state.recordConflict(fireRepo(), pr, invocation.sha),
-        deliver: delivery().deliver,
-        inTime: () => deps.now() - started <= WORKFLOW_SEND_WINDOW_MS,
-        prompts,
-        auto: autoOf(configOf(fireRepo())),
-        run: runOf(configOf(fireRepo()), 'conflicts'),
-      }));
-      for (const check of checks) deps.log('dispatch-conflicts', { merged: invocation.pr, sha: invocation.sha, head, ...check });
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
-    }
-    return { kind: 'conflicts', head, checks, loginStored };
+    ({ head, checks } = await checkConflicts({
+      invocation,
+      reader: await getReader(),
+      sleep: deps.sleep,
+      record: (pr) => deps.state.recordConflict(fireRepo(), pr, invocation.sha),
+      deliver: delivery().deliver,
+      inTime: () => deps.now() - started <= WORKFLOW_SEND_WINDOW_MS,
+      prompts,
+      auto: autoOf(configOf(fireRepo())),
+      run: runOf(configOf(fireRepo()), 'conflicts'),
+    }));
+    for (const check of checks) deps.log('dispatch-conflicts', { merged: invocation.pr, sha: invocation.sha, head, ...check });
+    return { kind: 'conflicts', head, checks };
   }
 
   // The PR review: one PR, the open PRs at one commit, or every open one, through the checklist. No
@@ -1951,122 +1852,112 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   if (invocation.kind === 'review') {
     /** @type {import('./review.mjs').Reviewed[]} */
     const reviews = [];
-    let loginStored = false;
     const started = deps.now();
-    try {
-      const reader = await getReader();
-      // Every PR reviewed is into the default branch, so a sweep reads its required checks once.
-      /** @type {Map<string, Promise<string[]>>} */
-      const required = new Map();
-      /** @param {string} branch */
-      const requiredChecks = (branch) => {
-        let checks = required.get(branch);
-        if (checks === undefined) required.set(branch, checks = reader.requiredChecks(branch));
-        return checks;
-      };
-      const github = { ...reader, requiredChecks };
-      const config = configOf(fireRepo());
-      const { review, labels, workflows } = config;
-      const trusted = reviewOf(config);
-      // The schema holds a section wherever prReview is on, and the switch was checked.
-      if (review === undefined) throw new Error(`${fireRepo()}'s ${CONFIG_PATH} has no prReview section with a prompt`);
-      const base = await github.defaultBranch();
-      // A fire naming the PR reviews it; one carrying a commit alone, from a
-      // check run, a status or a run whose payload may list no PR, reviews
-      // each open PR at that head as if named; one with neither, every open PR.
-      const { pr, headSha } = invocation;
-      const targets = pr !== undefined
-        ? [{ number: pr, ...(headSha === undefined ? {} : { headSha }) }]
-        : headSha !== undefined
-          ? (await github.openPulls()).filter((p) => p.headSha === headSha).map((p) => ({ number: p.number, headSha, byCommit: true }))
-          : (await github.openPulls()).filter((p) => !p.draft).map((p) => ({ number: p.number }));
-      // What each PR's run spent, for its log line: a run that reports
-      // nothing leaves the line without it.
-      /** @type {Map<number, import('./checklist.mjs').Usage>} */
-      const spent = new Map();
-      const judge = cliJudge({
-        skill: review.checklist,
-        // The run's model and effort are the file's for the review (`runOf`, dispatch/repo-config.mjs).
-        run: (request, pr) => budgeted(() => deps.review({ ...request, ...runOf(config, 'prReview') }), `review #${pr}`),
-        transcript: deps.transcript,
-        log: deps.log,
-        spent: (pr, usage) => { spent.set(pr, usage); },
-      });
-      // Each new comment's owner hears it from this turn: its message goes
-      // onto the lane as a `message` fire, which runs as a turn of its own,
-      // so the send and any takeover have their own deadline however late in
-      // a sweep the comment was posted. The relay sends the comment itself
-      // to nobody. With prMessages off, nobody is told, as before.
-      /** @type {import('./review.mjs').Tell} */
-      const tell = async (n, comment, message) => {
-        if (!turnsOn(config, 'prMessages')) return `${fireRepo()}'s ${CONFIG_PATH} does not turn prMessages on: no session is told`;
-        if (deps.enqueue === undefined) throw new Error(`this turn has no fire lane to queue #${n}'s message to its owner on`);
-        await deps.enqueue({ fire: { ...message, repo: fireRepo() }, reason: `the PR review commented on ${fireRepo()}#${n}: its message to the PR's owner` }, ownerMessageId(fireRepo(), n, comment, started));
-        return "queued for the PR's owner";
-      };
-      // The owner's message writes the link of a session found on the head
-      // branch into a body that names none (dispatch/deliveries.mjs). The
-      // review writes it first and reads the body that results, so that
-      // write's edit fire finds the verdict at the same head and body. With
-      // prMessages off nobody is told, so nothing is written. A lookup that
-      // fails leaves the body as it stands: the message's turn looks again.
-      /** @param {number} n */
-      const name = async (n) => {
-        try {
-          return await delivery().nameFromBranch(n);
-        } catch (error) {
-          deps.log('dispatch-review-owner', { level: 'warn', pr: n, error: messageOf(error), reason: 'the body is reviewed as it stands, and the owner\'s message looks the session up again' });
-          return null;
-        }
-      };
-      for (const [i, target] of targets.entries()) {
-        // Past the window no review starts: each PR left gets a `failure`
-        // check, through the review's usual skips, so a ruleset requiring
-        // `governor` does not wait on one that never comes. Past the second
-        // limit nothing more is written.
-        const spentMs = deps.now() - started;
-        if (spentMs > REVIEW_MARK_WINDOW_MS) {
-          deps.log('dispatch-review', { unreviewed: targets.slice(i).map((t) => t.number), reason: `out of time: past ${REVIEW_MARK_WINDOW_MS} ms, another check might outrun the deadline; each is reviewed on its next push or edit` });
-          break;
-        }
-        const outOfTime = spentMs > REVIEW_WINDOW_MS;
-        const reviewed = await reviewPull({ ...target, reader: github, judge, sleep: deps.sleep, review, labels, base, started: deps.state.startedSession, verdicts: { read: (n) => deps.state.verdict(fireRepo(), n), record: (n, read, verdict) => deps.state.recordVerdict(fireRepo(), n, read, verdict) }, trusted, outOfTime, tell, ...(turnsOn(config, 'prMessages') ? { name } : {}), ...(workflows.ci === undefined || !review.waitForCi ? {} : { ci: workflows.ci }) });
-        const usage = spent.get(reviewed.pr);
-        // An owner's message the lane refused warns while a later review
-        // turn will try it again, and is an error on its last try, which
-        // fails the turn and drops it.
-        const level = reviewed.untold !== undefined ? 'error' : reviewed.owed !== undefined ? 'warn' : undefined;
-        deps.log('dispatch-review', { ...(level === undefined ? {} : { level }), ...reviewed, ...(usage === undefined ? {} : { usage }) });
-        reviews.push(reviewed);
+    const reader = await getReader();
+    // Every PR reviewed is into the default branch, so a sweep reads its required checks once.
+    /** @type {Map<string, Promise<string[]>>} */
+    const required = new Map();
+    /** @param {string} branch */
+    const requiredChecks = (branch) => {
+      let checks = required.get(branch);
+      if (checks === undefined) required.set(branch, checks = reader.requiredChecks(branch));
+      return checks;
+    };
+    const github = { ...reader, requiredChecks };
+    const config = configOf(fireRepo());
+    const { review, labels, workflows } = config;
+    const trusted = reviewOf(config);
+    // The schema holds a section wherever prReview is on, and the switch was checked.
+    if (review === undefined) throw new Error(`${fireRepo()}'s ${CONFIG_PATH} has no prReview section with a prompt`);
+    const base = await github.defaultBranch();
+    // A fire naming the PR reviews it; one carrying a commit alone, from a
+    // check run, a status or a run whose payload may list no PR, reviews
+    // each open PR at that head as if named; one with neither, every open PR.
+    const { pr, headSha } = invocation;
+    const targets = pr !== undefined
+      ? [{ number: pr, ...(headSha === undefined ? {} : { headSha }) }]
+      : headSha !== undefined
+        ? (await github.openPulls()).filter((p) => p.headSha === headSha).map((p) => ({ number: p.number, headSha, byCommit: true }))
+        : (await github.openPulls()).filter((p) => !p.draft).map((p) => ({ number: p.number }));
+    // What each PR's run spent, for its log line: a run that reports
+    // nothing leaves the line without it.
+    /** @type {Map<number, import('./checklist.mjs').Usage>} */
+    const spent = new Map();
+    const judge = cliJudge({
+      skill: review.checklist,
+      // The run's model and effort are the file's for the review (`runOf`, dispatch/repo-config.mjs).
+      run: (request, pr) => budgeted(() => deps.review({ ...request, ...runOf(config, 'prReview') }), `review #${pr}`),
+      transcript: deps.transcript,
+      log: deps.log,
+      spent: (pr, usage) => { spent.set(pr, usage); },
+    });
+    // Each new comment's owner hears it from this turn: its message goes
+    // onto the lane as a `message` fire, which runs as a turn of its own,
+    // so the send and any takeover have their own deadline however late in
+    // a sweep the comment was posted. The relay sends the comment itself
+    // to nobody. With prMessages off, nobody is told, as before.
+    /** @type {import('./review.mjs').Tell} */
+    const tell = async (n, comment, message) => {
+      if (!turnsOn(config, 'prMessages')) return `${fireRepo()}'s ${CONFIG_PATH} does not turn prMessages on: no session is told`;
+      if (deps.enqueue === undefined) throw new Error(`this turn has no fire lane to queue #${n}'s message to its owner on`);
+      await deps.enqueue({ fire: { ...message, repo: fireRepo() }, reason: `the PR review commented on ${fireRepo()}#${n}: its message to the PR's owner` }, ownerMessageId(fireRepo(), n, comment, started));
+      return "queued for the PR's owner";
+    };
+    // The owner's message writes the link of a session found on the head
+    // branch into a body that names none (dispatch/deliveries.mjs). The
+    // review writes it first and reads the body that results, so that
+    // write's edit fire finds the verdict at the same head and body. With
+    // prMessages off nobody is told, so nothing is written. A lookup that
+    // fails leaves the body as it stands: the message's turn looks again.
+    /** @param {number} n */
+    const name = async (n) => {
+      try {
+        return await delivery().nameFromBranch(n);
+      } catch (error) {
+        deps.log('dispatch-review-owner', { level: 'warn', pr: n, error: messageOf(error), reason: 'the body is reviewed as it stands, and the owner\'s message looks the session up again' });
+        return null;
       }
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
+    };
+    for (const [i, target] of targets.entries()) {
+      // Past the window no review starts: each PR left gets a `failure`
+      // check, through the review's usual skips, so a ruleset requiring
+      // `governor` does not wait on one that never comes. Past the second
+      // limit nothing more is written.
+      const spentMs = deps.now() - started;
+      if (spentMs > REVIEW_MARK_WINDOW_MS) {
+        deps.log('dispatch-review', { unreviewed: targets.slice(i).map((t) => t.number), reason: `out of time: past ${REVIEW_MARK_WINDOW_MS} ms, another check might outrun the deadline; each is reviewed on its next push or edit` });
+        break;
+      }
+      const outOfTime = spentMs > REVIEW_WINDOW_MS;
+      const reviewed = await reviewPull({ ...target, reader: github, judge, sleep: deps.sleep, review, labels, base, started: deps.state.startedSession, verdicts: { read: (n) => deps.state.verdict(fireRepo(), n), record: (n, read, verdict) => deps.state.recordVerdict(fireRepo(), n, read, verdict) }, trusted, outOfTime, tell, ...(turnsOn(config, 'prMessages') ? { name } : {}), ...(workflows.ci === undefined || !review.waitForCi ? {} : { ci: workflows.ci }) });
+      const usage = spent.get(reviewed.pr);
+      // An owner's message the lane refused warns while a later review
+      // turn will try it again, and is an error on its last try, which
+      // fails the turn and drops it.
+      const level = reviewed.untold !== undefined ? 'error' : reviewed.owed !== undefined ? 'warn' : undefined;
+      deps.log('dispatch-review', { ...(level === undefined ? {} : { level }), ...reviewed, ...(usage === undefined ? {} : { usage }) });
+      reviews.push(reviewed);
     }
-    return { kind: 'review', reviews, loginStored };
+    return { kind: 'review', reviews };
   }
 
   // The issue reviews: each review the repo lists whose selector the
   // issue meets and whose marker its body has moved past, one `claude -p`
   // apiece with no tools (dispatch/issue-review.mjs).
   if (invocation.kind === 'issueReview') {
-    let loginStored = false;
     /** @type {{ reviews: import('./issue-review.mjs').Reviewed[], skipped?: string }} */
     let reviewed;
-    try {
-      reviewed = await reviewIssue({
-        repo: fireRepo(),
-        issue: invocation.issue,
-        reader: await getReader(),
-        config: configOf(fireRepo()),
-        run: (request, label) => budgeted(() => deps.review(request), label),
-        transcript: deps.transcript,
-        log: deps.log,
-        tell: tellerFor({ readerFor: () => getReader(), configOf, delivery: () => delivery(), log: deps.log }, fireRepo(), GITHUB_SOURCE),
-      });
-    } finally {
-      loginStored = await storeIfRefreshed(deps, original, account);
-    }
-    return { kind: 'issueReview', issue: invocation.issue, ...reviewed, loginStored };
+    reviewed = await reviewIssue({
+      repo: fireRepo(),
+      issue: invocation.issue,
+      reader: await getReader(),
+      config: configOf(fireRepo()),
+      run: (request, label) => budgeted(() => deps.review(request), label),
+      transcript: deps.transcript,
+      log: deps.log,
+      tell: tellerFor({ readerFor: () => getReader(), configOf, delivery: () => delivery(), log: deps.log }, fireRepo(), GITHUB_SOURCE),
+    });
+    return { kind: 'issueReview', issue: invocation.issue, ...reviewed };
   }
 
   // A close: one `unblocked` fire for each open ticket the issue blocked,
@@ -2120,11 +2011,10 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     bare,
     prompts,
     delivery,
-    storeLogin: () => storeIfRefreshed(deps, original, account),
     state: deps.state,
     start,
-    ...lastRun(deps),
-    stopped: sessionStopped(deps),
+    ...lastRun(deps, login),
+    stopped: sessionStopped(deps, login),
     claims: deps.claims ?? new Set(),
     beats,
     now: deps.now,
@@ -2161,21 +2051,11 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   }
   if (planned !== undefined && 'answer' in planned) return planned.answer;
   // The plan's launches: claims, the window, markers and releases.
-  let loginStored = false;
-  /** @type {Awaited<ReturnType<typeof launchPlan>>} */
-  let ran;
-  try {
-    ran = await launchPlan(planned ?? { launches: [], unread: [] }, ctx, started);
-  } finally {
-    // Whatever the turn threw, a login the CLI refreshed goes back: the
-    // rotation has already happened server-side, and a turn that restored
-    // the copy from before it would hold a dead refresh token.
-    loginStored = await storeIfRefreshed(deps, original, account);
-  }
+  const ran = await launchPlan(planned ?? { launches: [], unread: [] }, ctx, started);
   const failed = planned?.unread ?? [];
   /** @type {Dispatched[]} */
   const dispatched = ran.map(({ repo, issue, outcome, sessionUrl }) => ({ repo, issue, outcome, sessionUrl }));
-  return { kind: invocation.kind, heartbeat: false, ...planned?.result, dispatched, loginStored, ...(failed.length === 0 ? {} : { unread: failed }) };
+  return { kind: invocation.kind, heartbeat: false, ...planned?.result, dispatched, ...(failed.length === 0 ? {} : { unread: failed }) };
 };
 
 // ── The real I/O ────────────────────────────────────────────────────────────
