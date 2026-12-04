@@ -1415,4 +1415,3 @@ Outputs:
   WebhookUrl:
     Description: The App webhook's Payload URL, which the deploy writes (scripts/point-app-webhook.mjs).
     Value: !GetAtt WebhookUrl.FunctionUrl
-
