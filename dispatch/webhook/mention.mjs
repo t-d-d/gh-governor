@@ -199,9 +199,9 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   const room = limit - reply.length - 2;
-  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${quote.length} characters at the URL above]\n\n${cut(reply, limit)}`;
+  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${chars(quote)} characters at the URL above]\n\n${cut(reply, limit)}`;
   const kept = upTo(quote, room);
-  return `${kept}\n> [… ${quote.length - kept.length} more characters of the quote at the URL above]\n\n${reply}`;
+  return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
 };
 
 /**
@@ -211,8 +211,19 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
 const cut = (text, limit) => {
   if (text.length <= limit) return text;
   const kept = upTo(text, limit);
-  return `${kept}\n[… ${text.length - kept.length} more characters at the URL above]`;
+  return `${kept}\n[… ${chars(text.slice(kept.length))} more characters at the URL above]`;
 };
+
+/**
+ * How many characters `text` holds, counted in code points, so an emoji
+ * outside the Basic Multilingual Plane counts once rather than as two
+ * UTF-16 units. An emoji built of several code points, such as a flag or
+ * a family joined by zero-width joiners, still counts once per code point.
+ * The notes on a cut body report this count to a person.
+ *
+ * @param {string} text
+ */
+const chars = (text) => [...text].length;
 
 /**
  * The first `limit` UTF-16 units of `text`, one fewer where the cut would
