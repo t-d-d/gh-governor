@@ -199,9 +199,9 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   const room = limit - reply.length - 2;
-  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${quote.length} characters at the URL above]\n\n${cut(reply, limit)}`;
+  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${chars(quote)} characters at the URL above]\n\n${cut(reply, limit)}`;
   const kept = upTo(quote, room);
-  return `${kept}\n> [… ${quote.length - kept.length} more characters of the quote at the URL above]\n\n${reply}`;
+  return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
 };
 
 /**
@@ -211,8 +211,19 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
 const cut = (text, limit) => {
   if (text.length <= limit) return text;
   const kept = upTo(text, limit);
-  return `${kept}\n[… ${text.length - kept.length} more characters at the URL above]`;
+  return `${kept}\n[… ${chars(text.slice(kept.length))} more characters at the URL above]`;
 };
+
+/**
+ * How many characters `text` holds, counted in code points, so an emoji
+ * outside the Basic Multilingual Plane counts once rather than as two
+ * UTF-16 units. An emoji built of several code points, such as a flag or
+ * a family joined by zero-width joiners, still counts once per code point.
+ * The notes on a cut body report this count to a person.
+ *
+ * @param {string} text
+ */
+const chars = (text) => [...text].length;
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -444,6 +455,7 @@ const summonedTicket = (issue, bodies, appId) => {
  *   commit?: string | undefined,
  *   closing?: boolean,
  *   mergedAt?: string | undefined,
+ *   mergedInto?: string | undefined,
  *   issue?: boolean,
  *   unsigned?: boolean,
  *   post?: import('./fire.mjs').UnsignedPost | null,
@@ -471,7 +483,7 @@ const summonedTicket = (issue, bodies, appId) => {
  *   the session made the close itself (dispatch/editor.mjs).
  * @returns {Queued}
  */
-const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on, event, fallback, commit, closing, mergedAt, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
+const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on, event, fallback, commit, closing, mergedAt, mergedInto, issue = false, unsigned = false, post = null, offer = null, moved, edited = null, closedAt, authors, reason }) => {
   const role = owner ? 'owner' : 'subscriber';
   const number = Number.isInteger(on?.number) ? on.number : undefined;
   /** @param {string} text @returns {MessageFire} */
@@ -483,6 +495,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
     commit,
     closing,
     mergedAt,
+    mergedInto,
     subscribed: !owner || issue,
     authors,
     offer: owner && issue && event === 'comments' ? offer : null,
@@ -510,9 +523,10 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  * session that posted it. `fallback`: the owner's fire carries one, which
  * takes the PR over. `closing`: `on` is finished with (an issue
  * closed, a PR closed unmerged); a reopen is the same event and closes
- * nothing. A merge is not closing here: `mergedAt`, the ref it landed at,
- * lets the task ask for the sign-off where the repo sends no deploy
- * messages, or name the deploys to come where it does (dispatch/merge-notice.mjs).
+ * nothing. A merge into the default branch is not closing here: `mergedAt`,
+ * the ref it landed at, and `mergedInto`, that branch, let the task ask for
+ * the sign-off where the repo sends no deploy messages, or name the deploys
+ * to come where it does (dispatch/merge-notice.mjs).
  *
  * @param {{
  *   on: any,
@@ -526,6 +540,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  *   commit?: string,
  *   closing?: boolean,
  *   mergedAt?: string | undefined,
+ *   mergedInto?: string | undefined,
  *   closedAt?: string | undefined,
  *   byBranch?: boolean,
  *   sessionPost?: boolean,
@@ -548,7 +563,7 @@ const messageFire = ({ prompt, subscriber: { session, owner }, poster = null, on
  *   ({@link UNSIGNED}). `post`: that post, as each fire carries it.
  * @returns {Fanout}
  */
-const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
+const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = false, commit, closing = false, mergedAt, mergedInto, closedAt, byBranch = false, sessionPost = false, unsigned = false, post = null, issue = false, reason }) => {
   /** @type {Queued[]} */
   const fires = [];
   /** @type {string[]} */
@@ -557,14 +572,14 @@ const fanOut = ({ on, body, by, onAuthor, event, poster, prompt, fallback = fals
   const named = kindsOf([by, onAuthor]);
   if (byBranch && sessionNamedIn(body) === null) {
     if (sessionPost && poster === null) skipped.push("a session's post naming no session, taken for the local session's own");
-    else fires.push(messageFire({ prompt, subscriber: { session: null, owner: true }, poster, on, event, fallback, commit, closing, mergedAt, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
+    else fires.push(messageFire({ prompt, subscriber: { session: null, owner: true }, poster, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, authors: kindsOf([by ?? onAuthor]), reason }));
   }
   for (const subscriber of subscribers) {
     if (poster !== null && sameSession(poster, subscriber.session)) {
       skipped.push(`${sessionId(poster)}'s own post`);
       continue;
     }
-    fires.push(messageFire({ prompt, subscriber, on, event, fallback, commit, closing, mergedAt, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
+    fires.push(messageFire({ prompt, subscriber, on, event, fallback, commit, closing, mergedAt, mergedInto, closedAt, issue, unsigned, post, offer: poster, authors: named, reason }));
   }
   const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody subscribes to ${event}`] : [];
   return { fires, reason: [...fires.map((f) => f.reason), ...skipped, ...heard].join('; ') };
@@ -697,6 +712,23 @@ const mergedAt = (pr) => {
 };
 
 /**
+ * What a merge's fire carries. One into a branch other than the payload's
+ * default, a stacked PR's, starts no deploy, so no deploy message will
+ * come: it is closing, as a close is. One into the default carries the ref
+ * it landed at and, where the payload names it, that branch. A payload
+ * naming no default branch is read as a merge into it.
+ *
+ * @param {any} payload
+ * @returns {{ closing: boolean, mergedAt?: string, mergedInto?: string }}
+ */
+const mergeOf = (payload) => {
+  const pr = payload?.pull_request;
+  const main = defaultBranch(payload);
+  if (main !== null && isBranch(pr?.base?.ref) && pr.base.ref !== main) return { closing: true };
+  return { closing: false, mergedAt: mergedAt(pr), ...(main === null ? {} : { mergedInto: main }) };
+};
+
+/**
  * A PR's close, to its owner and its subscribers to close. A merge's text
  * says nothing of deploys: the receiver cannot read the repo's switches or
  * its deploy targets, so the task adds them, or the ask to sign off, by the
@@ -772,15 +804,21 @@ const bodyEditPrompt = ({ issue, sender }) => `The body of ${refLine(issue)} was
 
 /**
  * Whether an `issues` delivery is a body edit that reaches a ticket's
- * roles: the body changed, and not by a bot. A bot's body edit is governor's
- * own (a spec session's link written, a wait line rewritten), and the
- * delivery carries no App id to tell another bot's from it.
+ * roles: the old body (`changes.body.from`) is a string that differs from
+ * the new one, and a bot did not make the edit. A bot's body edit is
+ * governor's own (a spec session's link written, a wait line rewritten),
+ * and the delivery carries no App id to tell another bot's from it. GitHub
+ * has sent a title change with `changes.body` present and no string
+ * `from`: governor cannot read that old body, so it is no body edit, and
+ * an empty old body would read as a person's.
  *
  * @param {any} payload
  */
-const bodyEdited = (payload) => payload?.action === 'edited'
-  && payload?.changes?.body !== undefined
-  && payload?.sender?.type !== 'Bot';
+const bodyEdited = (payload) => {
+  if (payload?.action !== 'edited' || payload?.sender?.type === 'Bot') return false;
+  const from = payload?.changes?.body?.from;
+  return typeof from === 'string' && from !== String(payload?.issue?.body ?? '');
+};
 
 /** How many unchanged words before a body edit's first changed word its words start with. */
 const EDIT_LEAD = 8;
@@ -831,7 +869,8 @@ export const editedOf = (payload) => {
  * it moved nothing: the new body, read through `relayedBody` under
  * `bodies`, names a session, and the old body (`changes.body.from`), read
  * the same way, names another session (`owned`, with it as `from`), is a
- * session's unsigned post (`unsigned`), or is a person's (`person`). The
+ * session's unsigned post (`unsigned`), or is a person's (`person`). An old
+ * body that is not a string moves nothing: it cannot be read. The
  * task decides by the repo's file what it means (dispatch/take.mjs).
  *
  * @param {any} payload
@@ -846,7 +885,9 @@ const movedLink = (payload, bodies, appId) => {
   const to = sessionNamedIn(now);
   if (to === null) return undefined;
   const from = payload?.changes?.body?.from;
-  const old = relayedBody({ body: typeof from === 'string' ? from : '', ...author }, bodies);
+  // An old body governor cannot read cannot show that the link moved.
+  if (typeof from !== 'string') return undefined;
+  const old = relayedBody({ body: from, ...author }, bodies);
   const was = sessionNamedIn(old);
   if (was !== null) return sameSession(was, to) ? undefined : { old: 'owned', from: was };
   return { old: unsignedSessionBody(old) ? 'unsigned' : 'person' };
@@ -1142,8 +1183,7 @@ export const pullRequestFires = (payload, { relay = RELAY, bodies = relay, appId
     event: 'close',
     poster: null,
     prompt: (role) => prClosedPrompt(payload, role),
-    closing: !pr?.merged,
-    ...(pr?.merged ? { mergedAt: mergedAt(pr) } : { closedAt: closedAtOf(pr) }),
+    ...(pr?.merged ? mergeOf(payload) : { closing: true, closedAt: closedAtOf(pr) }),
     byBranch: true,
     reason: `#${pr?.number} ${pr?.merged ? 'merged' : 'closed'}`,
   });

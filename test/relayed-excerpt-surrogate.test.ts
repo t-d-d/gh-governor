@@ -3,7 +3,8 @@
  * between the two halves of a surrogate pair, such as an emoji, steps back
  * before the pair, so the excerpt never ends in a lone surrogate. An emoji
  * of several code points, such as a family joined by zero-width joiners, a
- * flag or a skin tone, is kept or dropped whole.
+ * flag or a skin tone, is kept or dropped whole. The notes on a cut body
+ * count what was cut in characters, so an emoji counts once per code point.
  */
 
 import { test, describe } from 'node:test';
@@ -32,6 +33,9 @@ const messageFor = (body: string) => {
   return String(fire.text);
 };
 
+/** Characters as the notes count them: code points. */
+const chars = (text: string) => [...text].length;
+
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 describe('a relayed body is cut on a character, not inside a surrogate pair', () => {
@@ -40,7 +44,7 @@ describe('a relayed body is cut on a character, not inside a surrogate pair', ()
     const body = `${'x'.repeat(EXCERPT_CHARS - 1)}${EMOJI.repeat(20)}`;
     const message = messageFor(body);
     assert.doesNotMatch(message, LONE);
-    assert.match(message, new RegExp(`> ${'x'.repeat(EXCERPT_CHARS - 1)}\\n> \\[… ${body.length - (EXCERPT_CHARS - 1)} more characters at the URL above\\]`));
+    assert.match(message, new RegExp(`> ${'x'.repeat(EXCERPT_CHARS - 1)}\\n> \\[… 20 more characters at the URL above\\]`));
   });
 
   test('a quote cut to make room for the reply leaves no lone surrogate', () => {
@@ -71,7 +75,7 @@ describe('a relayed body is cut between graphemes, not inside an emoji of severa
       const body = `${lead}${emoji}${'y'.repeat(50)}`;
       const message = messageFor(body);
       assert.doesNotMatch(message, LONE);
-      assert.match(message, new RegExp(`> ${lead}\\n> \\[… ${body.length - lead.length} more characters at the URL above\\]`));
+      assert.match(message, new RegExp(`> ${lead}\\n> \\[… ${chars(body.slice(lead.length))} more characters at the URL above\\]`));
     });
   }
 
@@ -83,7 +87,7 @@ describe('a relayed body is cut between graphemes, not inside an emoji of severa
     const quote = `${lead}${FAMILY}${'y'.repeat(2000)}`;
     const message = messageFor(`${quote}\n\n${reply}`);
     assert.doesNotMatch(message, LONE);
-    assert.ok(message.includes(`${lead}\n> > [… ${quote.length - lead.length} more characters of the quote at the URL above]`), 'the family is dropped whole');
+    assert.ok(message.includes(`${lead}\n> > [… ${chars(quote.slice(lead.length))} more characters of the quote at the URL above]`), 'the family is dropped whole');
     assert.ok(message.includes(reply), 'the reply is kept whole');
   });
 
@@ -100,7 +104,7 @@ describe('a relayed body whose grapheme is longer than the cap still keeps text'
     const body = `a${'\u0301'.repeat(EXCERPT_CHARS * 2)}`;
     const message = messageFor(body);
     assert.doesNotMatch(message, LONE);
-    assert.ok(message.includes(`> ${body.slice(0, EXCERPT_CHARS)}\n> [… ${body.length - EXCERPT_CHARS} more characters at the URL above]`), 'the excerpt keeps the cap\'s worth of text');
+    assert.ok(message.includes(`> ${body.slice(0, EXCERPT_CHARS)}\n> [… ${chars(body.slice(EXCERPT_CHARS))} more characters at the URL above]`), 'the excerpt keeps the cap\'s worth of text');
   });
 
   test('a grapheme longer than the cap cut on a code point leaves no lone surrogate', () => {
@@ -109,6 +113,26 @@ describe('a relayed body whose grapheme is longer than the cap still keeps text'
     const body = `a${'\u{E0061}'.repeat(EXCERPT_CHARS)}`;
     const message = messageFor(body);
     assert.doesNotMatch(message, LONE);
-    assert.match(message, new RegExp(`> \\[… ${body.length - (EXCERPT_CHARS - 1)} more characters at the URL above\\]`));
+    assert.match(message, new RegExp(`> \\[… ${chars(body.slice(EXCERPT_CHARS - 1))} more characters at the URL above\\]`));
+  });
+});
+
+describe('a relayed body counts what it cut in characters, not UTF-16 units', () => {
+  test('a body cut with emoji in the cut-away part counts each emoji once', () => {
+    const body = `${'x'.repeat(EXCERPT_CHARS)}${EMOJI.repeat(20)}`;
+    assert.match(messageFor(body), /\[… 20 more characters at the URL above\]/);
+  });
+
+  test('a quote cut to make room for the reply counts each emoji once', () => {
+    const reply = 'r'.repeat(100);
+    const room = EXCERPT_CHARS - reply.length - 2;
+    const quote = `> ${'x'.repeat(room - 2)}${EMOJI.repeat(400)}`;
+    assert.match(messageFor(`${quote}\n\n${reply}`), /\[… 400 more characters of the quote at the URL above\]/);
+  });
+
+  test('a quote dropped whole counts each emoji once', () => {
+    const reply = 'r'.repeat(EXCERPT_CHARS - 10);
+    const quote = `> ${EMOJI.repeat(300)}`;
+    assert.match(messageFor(`${quote}\n\n${reply}`), /\[… a quote of 302 characters at the URL above\]/);
   });
 });
