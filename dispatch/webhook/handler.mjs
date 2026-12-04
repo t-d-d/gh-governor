@@ -51,8 +51,8 @@ const deps = {
   // Each hook's fires this clock hour, counted under its cap before it queues.
   countFire: hooks.count,
   // Each repo's switches and ready labels as the task last read its file:
-  // read once a delivery would queue a fire, to drop the fires whose switch
-  // is off and a selection for a label that is not ready.
+  // read once for each delivery whose repo's owner is listed, to drop the
+  // fires whose switch is off and a selection for a label that is not ready.
   repoItem: hooks.item,
   now: Date.now,
   // The stack's owner list (DispatchOwners); unset is no owner, so nothing routes.

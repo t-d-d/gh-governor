@@ -78,10 +78,11 @@
  * does, and lists no blocked ticket: the merging session has no step left
  * after the merge, and can sign off.
  *
- * Routing reads the payload alone. Once a delivery would queue fires, the
- * receiver reads the repo's switches from the hook table, as the task last
- * read the repo's file (hook-table.mjs), and drops each fire whose switch
- * they say is off before it reaches the lane ({@link handle}, switches.mjs):
+ * For a delivery whose repo's owner is listed, the receiver reads the
+ * repo's item from the hook table once, before routing, as the task last
+ * read the repo's file (hook-table.mjs), routes under it, and drops each
+ * fire whose switch it says is off before it reaches the lane
+ * ({@link handle}, switches.mjs):
  * a fire the task would refuse still costs a whole task. Anything the table
  * cannot say, the fire is queued and the task decides.
  *
