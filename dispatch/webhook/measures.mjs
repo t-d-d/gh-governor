@@ -27,7 +27,8 @@
  * reads, the prompt and the heartbeat all read this table, so a new
  * measure is one entry here. `days` and `hours` are not entries: they are
  * one timer in two units, which comes due on the sweep and reads no
- * window, and no webhook event wakes them.
+ * window, and no webhook event wakes them. Nor are `monthDay` and
+ * `dayHour`, a calendar time that comes due on the sweep the same way.
  *
  * Pure, and a leaf: the Lambda packages dispatch/webhook/ whole, and the
  * task image copies this file (dispatch/Dockerfile).
