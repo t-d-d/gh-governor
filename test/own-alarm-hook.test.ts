@@ -39,7 +39,7 @@ const withOperator = (keyVersion: number) => JSON.stringify({
 const FAKE_AWS = `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_LOG"
 case "$1 $2" in
-  "secretsmanager get-secret-value") printf '%s\\n' "$FAKE_SECRET" ;;
+  "ssm get-parameter") printf '%s\\n' "$FAKE_SECRET" ;;
   "cloudformation describe-stacks") printf '["%s"]\\n' "$FAKE_BASE" ;;
   "cloudformation describe-stack-resource") printf '%s\\n' "$FAKE_TOPIC" ;;
   *) echo "unexpected aws $*" >&2; exit 1 ;;
@@ -110,7 +110,7 @@ describe('scripts/own-alarm-hook.mjs', () => {
     assert.equal(ran.outputs['topic-arn'], TOPIC);
     assert.equal(ran.outputs.apply, 'true');
     assert.ok(ran.calls.some((c) => /^cloudformation describe-stack-resource --stack-name governor --logical-resource-id AlertsTopic\b/.test(c)), ran.calls.join('\n'));
-    assert.ok(ran.calls.some((c) => /^secretsmanager get-secret-value --secret-id governor\/hook-secret\b/.test(c)), ran.calls.join('\n'));
+    assert.ok(ran.calls.some((c) => /^ssm get-parameter --name \/governor\/hook-secret --with-decryption --query Parameter\.Value --output text$/.test(c)), ran.calls.join('\n'));
   });
 
   test('with a file that lists no operator hook, calls nothing and exits 0', () => {

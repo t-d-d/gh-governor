@@ -6,8 +6,10 @@
  * Why a login and not a token: creating a Claude Code cloud session needs the
  * `user:sessions:claude_code` scope and a refresh token, which a sign-in
  * grants and `claude setup-token` does not. The default target is the dispatcher task's
- * Secrets Manager secret (infra/governor.cfn.yml), written with the aws CLI
- * under whatever credentials the shell holds; `--to github` puts it in a
+ * SecureString parameter in Parameter Store, `/governor/claude-login`, written
+ * with the aws CLI under whatever credentials the shell holds. AWS picks the
+ * parameter's tier by the login's size: standard up to 4 KB, advanced above
+ * it (scripts/lib/parameter-store.mjs). `--to github` puts it in a
  * GitHub Actions secret instead, for a workflow that runs the CLI itself.
  *
  * How it keeps its hands off your own login: the CLI keeps a login under
@@ -29,11 +31,11 @@
  * repository) and, on macOS, `security`. Node built-ins only, so it runs from
  * a bare checkout, CloudShell included.
  *
- *   node scripts/mint-claude-login.mjs --profile <p>         # Secrets Manager, governor/claude-login
+ *   node scripts/mint-claude-login.mjs --profile <p>         # Parameter Store, /governor/claude-login
  *   node scripts/mint-claude-login.mjs --to github --repo <owner/name>   # that repo's CLAUDE_LOGIN_JSON secret
  *   [--secret <id or name>] [--profile <aws profile>]
  *
- * A Secrets Manager mint first names the AWS identity the shell holds and
+ * A Parameter Store mint first names the AWS identity the shell holds and
  * checks it can reach the secret, and stops there if it cannot: the put is
  * the last step, and an everyday CLI user that may not write the secret
  * would otherwise be found out only after the sign-in.
@@ -53,6 +55,7 @@ import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { accountFromConfig, describeLogin, keychainAccount, keychainServiceName, parseLogin, storedLogin } from './lib/claude-login.mjs';
 import { messageOf } from './lib/error-message.mjs';
+import { NOT_FOUND, PARAMETERS, putArgv, reachArgv } from './lib/parameter-store.mjs';
 
 /**
  * What `spawnSync` hands back: `error` is set, and `status` null, when the
@@ -72,8 +75,8 @@ import { messageOf } from './lib/error-message.mjs';
  *   readKeychain: (service: string, account: string) => string | null,
  *   storeSecret: (name: string, repo: string, text: string) => Exit,
  *   whoAmI: () => Exit,
- *   describeSecret: (secretId: string) => Exit,
- *   storeSecretsManager: (secretId: string, file: string) => Exit,
+ *   reachParameter: (secretId: string) => Exit,
+ *   storeParameter: (secretId: string, file: string) => Exit,
  *   writeFile: (path: string, text: string) => void,
  *   rm: (dir: string) => void,
  *   deleteKeychain: (service: string, account: string) => Exit,
@@ -83,10 +86,10 @@ import { messageOf } from './lib/error-message.mjs';
  * @typedef {{ ok: true, summary: string } | { ok: false, err: string }} MintResult
  */
 
-/** Where the login goes: a GitHub Actions secret, or the dispatcher's Secrets Manager secret. */
+/** Where the login goes: a GitHub Actions secret, or the dispatcher's parameter in Parameter Store. */
 const TARGETS = /** @type {const} */ ({
   github: { defaultSecret: 'CLAUDE_LOGIN_JSON' },
-  secretsmanager: { defaultSecret: 'governor/claude-login' },
+  'parameter-store': { defaultSecret: PARAMETERS['claude-login'] },
 });
 
 /**
@@ -105,7 +108,7 @@ export const parseArgs = (argv) => {
     options: {
       repo: { type: 'string' },
       secret: { type: 'string' },
-      to: { type: 'string', default: 'secretsmanager' },
+      to: { type: 'string', default: 'parameter-store' },
       profile: { type: 'string' },
     },
   });
@@ -174,12 +177,13 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
   const account = keychainAccount(deps.env, deps.username);
   if (to === 'github' && repo === undefined) return { ok: false, err: '--to github needs --repo owner/name: the repo whose secret it sets' };
 
-  if (to === 'secretsmanager') {
+  if (to === 'parameter-store') {
     // The put is the last step, after an interactive sign-in. An identity
-    // that cannot reach the secret is found out here, before the browser
+    // that cannot reach the parameter is found out here, before the browser
     // opens: the operator's everyday CLI user is often not one that may
-    // write it. DescribeSecret is the cheapest read that
-    // names the secret; an identity that can describe but not write is still
+    // write it. The check reads the parameter's name and never its value.
+    // No stack creates the parameter, so the first mint finds none, which
+    // is no refusal. An identity that can read but not write is still
     // caught by the put, after the sign-in.
     //
     // The remedy names what was not done: the flag when none was given, the
@@ -194,8 +198,8 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
       return { ok: false, err: `aws sts get-caller-identity failed: ${stderr || exitReason(who)}; ${remedy}; nothing was minted` };
     }
     const identity = String(who.stdout ?? '').trim();
-    const reach = deps.describeSecret(secret);
-    if (reach.status !== 0) {
+    const reach = deps.reachParameter(secret);
+    if (reach.status !== 0 && !NOT_FOUND.test(String(reach.stderr ?? ''))) {
       const stderr = String(reach.stderr ?? '').trim();
       return { ok: false, err: `${identity} cannot reach ${secret}: ${stderr || exitReason(reach)}; ${remedy}; nothing was minted` };
     }
@@ -247,17 +251,17 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
       found.ok ? 'account and org ids stored' : `no account ids (${found.reason}): the task will look the org up on every call`
     }`;
 
-    if (to === 'secretsmanager') {
+    if (to === 'parameter-store') {
       // The aws CLI reads the value from a file, so the login never sits in
       // an argument list; the file lives in the throwaway dir, removed below.
       const file = join(configDir, 'login.json');
       deps.writeFile(file, record);
-      const stored = deps.storeSecretsManager(secret, file);
+      const stored = deps.storeParameter(secret, file);
       if (stored.status !== 0) {
         const stderr = String(stored.stderr ?? '').trim();
-        return { ok: false, err: `aws secretsmanager put-secret-value ${secret} failed: ${stderr || exitReason(stored)}` };
+        return { ok: false, err: `aws ssm put-parameter ${secret} failed: ${stderr || exitReason(stored)}` };
       }
-      return { ok: true, summary: `${secret} in Secrets Manager set: ${minted}` };
+      return { ok: true, summary: `${secret} in Parameter Store set: ${minted}` };
     }
     // A GitHub mint names its repo: checked before the sign-in.
     const stored = deps.storeSecret(secret, /** @type {string} */ (repo), record);
@@ -310,15 +314,15 @@ const realDeps = (profile) => ({
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }),
-  describeSecret: (secretId) =>
-    spawnSync('aws', awsArgs(['secretsmanager', 'describe-secret', '--secret-id', secretId], profile), {
+  reachParameter: (secretId) =>
+    spawnSync('aws', awsArgs(reachArgv(secretId), profile), {
       encoding: 'utf8',
       stdio: ['ignore', 'ignore', 'pipe'],
     }),
-  storeSecretsManager: (secretId, file) =>
+  storeParameter: (secretId, file) =>
     spawnSync(
       'aws',
-      awsArgs(['secretsmanager', 'put-secret-value', '--secret-id', secretId, '--secret-string', `file://${file}`], profile),
+      awsArgs(putArgv(secretId, file, { overwrite: true }), profile),
       { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] },
     ),
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),

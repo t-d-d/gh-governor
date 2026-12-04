@@ -3,7 +3,7 @@
  * start it through the launcher, leave a marker on each ticket, write the
  * heartbeat, and put a refreshed login back where it came from.
  *
- * Every I/O is injected. The real ones are Secrets Manager, GitHub, the
+ * Every I/O is injected. The real ones are Parameter Store, GitHub, the
  * task's filesystem and a Python launcher holding a pseudo-terminal,
  * none of which a merge-gate test may reach.
  */
@@ -8615,7 +8615,7 @@ describe('run — every served repo', () => {
 
   /**
    * A stored login whose access token has expired, and a secret that keeps
-   * what the turn puts back, as Secrets Manager does.
+   * what the turn puts back, as Parameter Store does.
    */
   const expiredLogin = (over: Record<string, unknown> = {}) => {
     const expired = LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1));

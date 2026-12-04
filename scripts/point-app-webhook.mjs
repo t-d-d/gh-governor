@@ -15,7 +15,7 @@
  *   APP_ID              the App's id, for its JWT
  *   APP_PRIVATE_KEY     the App's key, for its JWT (`/app/hook/config` takes no other)
  *   WEBHOOK_URL         the stack's WebhookUrl output
- *   WEBHOOK_SECRET      the value of governor/webhook-secret
+ *   WEBHOOK_SECRET      the value of /governor/webhook-secret
  *
  * Node built-ins only.
  */

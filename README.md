@@ -123,7 +123,7 @@ flowchart LR
     Q --> T
     T --> CC["Claude Code<br/>cloud sessions"]
     T <--> DB[("State<br/>DynamoDB")]
-    SM[("claude.ai login<br/>Secrets Manager")] <--> T
+    SM[("claude.ai login<br/>Parameter Store")] <--> T
 ```
 
 Some of the problems it solves, for engineers building something similar:

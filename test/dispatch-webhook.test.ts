@@ -4,7 +4,7 @@
  * which events queue one and what each carries, who may summon a session by
  * mentioning @claude, and the answer GitHub sees for each.
  *
- * Every I/O is injected; the real ones (Secrets Manager, SQS) live in
+ * Every I/O is injected; the real ones (Parameter Store, SQS) live in
  * dispatch/webhook/handler.mjs, which a merge-gate test never imports.
  */
 

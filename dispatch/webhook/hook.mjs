@@ -5,7 +5,7 @@
  * An outside system fires a hook in a served repo's config file with
  * `POST /hooks/<owner>/<repo>/<hook>` on the receiver's Function URL, a JSON
  * body holding `text`, and a `Governor-Signature` header. Governor stores no
- * hook key: each is derived from the one stack secret, `governor/hook-secret`
+ * hook key: each is derived from the one secret, the parameter `/governor/hook-secret`
  * ({@link hookKey}), and the owner mints it with scripts/hook-key.mjs. The
  * caller signs a timestamp and the raw body with it ({@link hookSignature}),
  * so the key never travels, a stranger's post gets 401, and a replay is
@@ -95,7 +95,7 @@ export const hookPath = (path) => {
  * under the stack's hook secret, as hex. Raising a hook's `keyVersion` in the
  * file moves it to a new key; rotating the secret moves every hook's.
  *
- * @param {string} secret The stack's `governor/hook-secret`.
+ * @param {string} secret The value of `/governor/hook-secret`.
  * @param {string} repo
  * @param {string} hook
  * @param {number} version

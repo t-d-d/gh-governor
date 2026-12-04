@@ -68,8 +68,8 @@ const harness = (over: Record<string, unknown> = {}) => {
     readKeychain: record('readKeychain', LOGIN),
     storeSecret: record('storeSecret', { status: 0 }),
     whoAmI: record('whoAmI', { status: 0, stdout: 'arn:aws:iam::123456789012:user/operator-cli\n' }),
-    describeSecret: record('describeSecret', { status: 0 }),
-    storeSecretsManager: record('storeSecretsManager', { status: 0 }),
+    reachParameter: record('reachParameter', { status: 0 }),
+    storeParameter: record('storeParameter', { status: 0 }),
     writeFile: record('writeFile'),
     rm: record('rm'),
     deleteKeychain: record('deleteKeychain', { status: 0 }),
@@ -89,8 +89,8 @@ const first = (calls: Call[], name: string): Call => {
 };
 
 describe('parseArgs', () => {
-  test('defaults to the dispatcher\'s Secrets Manager secret', () => {
-    assert.deepEqual(parseArgs([]), { secret: 'governor/claude-login', to: 'secretsmanager' });
+  test('defaults to the dispatcher\'s parameter in Parameter Store', () => {
+    assert.deepEqual(parseArgs([]), { secret: '/governor/claude-login', to: 'parameter-store' });
   });
 
   test('--to github targets the repository secret the spike used, in the repo --repo names', () => {
@@ -266,7 +266,7 @@ describe('mintClaudeLogin — on macOS', () => {
   });
 });
 
-describe('mintClaudeLogin — to Secrets Manager', () => {
+describe('mintClaudeLogin — to Parameter Store', () => {
   test('writes the login to a file in the throwaway dir and hands the file to the aws CLI', async () => {
     const { deps, calls } = harness();
     const result = await mintClaudeLogin(parseArgs([]), deps as never);
@@ -275,19 +275,19 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
     const written = first(calls, 'writeFile');
     assert.equal(written.args[0], `${configDir}/login.json`);
     assert.equal(written.args[1], RECORD);
-    assert.deepEqual(first(calls, 'storeSecretsManager').args, ['governor/claude-login', `${configDir}/login.json`]);
-    assert.equal(named(calls, 'storeSecret').length, 0, 'gh was called for a Secrets Manager mint');
-    if (result.ok) assert.match(result.summary, /Secrets Manager/);
+    assert.deepEqual(first(calls, 'storeParameter').args, ['/governor/claude-login', `${configDir}/login.json`]);
+    assert.equal(named(calls, 'storeSecret').length, 0, 'gh was called for a Parameter Store mint');
+    if (result.ok) assert.match(result.summary, /\/governor\/claude-login in Parameter Store set/);
   });
 
   test('the file goes with the throwaway dir, after the store', async () => {
     const { deps, calls } = harness();
     await mintClaudeLogin(parseArgs([]), deps as never);
-    assert.ok(calls.findIndex((c) => c.name === 'rm') > calls.findIndex((c) => c.name === 'storeSecretsManager'));
+    assert.ok(calls.findIndex((c) => c.name === 'rm') > calls.findIndex((c) => c.name === 'storeParameter'));
   });
 
   test('a refused put is reported with the CLI\'s own words', async () => {
-    const { deps } = harness({ storeSecretsManager: () => ({ status: 254, stderr: 'AccessDeniedException' }) });
+    const { deps } = harness({ storeParameter: () => ({ status: 254, stderr: 'AccessDeniedException' }) });
     const result = await mintClaudeLogin(parseArgs([]), deps as never);
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.err, /AccessDeniedException/);
@@ -295,9 +295,8 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
 
   /**
    * The put is the last step, after an interactive sign-in. An identity
-   * that cannot reach the secret (the operator's everyday CLI user, run
-   * 2026-09-25: `user/operator-cli is not authorized to perform:
-   * secretsmanager:PutSecretValue`) is found out before the browser opens,
+   * that cannot reach the parameter, as the operator's everyday CLI user
+   * often cannot, is found out before the browser opens,
    * and told which role to assume.
    */
   test('checks that the shell\'s AWS identity can reach the secret before starting a sign-in', async () => {
@@ -306,8 +305,8 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
     const result = await mintClaudeLogin(parseArgs([]), deps as never);
     assert.equal(result.ok, true, JSON.stringify(result));
     const order = calls.map((c) => c.name);
-    assert.ok(order.indexOf('describeSecret') < order.indexOf('login'), order.join(' > '));
-    assert.deepEqual(first(calls, 'describeSecret').args, ['governor/claude-login']);
+    assert.ok(order.indexOf('reachParameter') < order.indexOf('login'), order.join(' > '));
+    assert.deepEqual(first(calls, 'reachParameter').args, ['/governor/claude-login']);
     assert.ok(lines.some((l) => /user\/operator-cli/.test(l) && /chosen with --profile <p> or AWS_PROFILE/.test(l)), JSON.stringify(lines));
   });
 
@@ -318,17 +317,28 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
    */
   test('an identity that cannot reach the secret is refused before the sign-in, and told how to choose one that can', async () => {
     const { deps, calls } = harness({
-      describeSecret: () => ({ status: 254, stderr: 'An error occurred (AccessDeniedException) when calling the DescribeSecret operation' }),
+      reachParameter: () => ({ status: 254, stderr: 'An error occurred (AccessDeniedException) when calling the GetParameter operation' }),
     });
     const result = await mintClaudeLogin(parseArgs([]), deps as never);
     assert.equal(result.ok, false);
     if (!result.ok) {
       assert.match(result.err, /user\/operator-cli/);
       assert.match(result.err, /AccessDeniedException/);
-      assert.match(result.err, /re-run as an identity that may write governor\/claude-login, chosen with --profile <p> or AWS_PROFILE/);
+      assert.match(result.err, /re-run as an identity that may write \/governor\/claude-login, chosen with --profile <p> or AWS_PROFILE/);
       assert.doesNotMatch(result.err, /admin/);
     }
     assert.equal(named(calls, 'login').length, 0, 'a sign-in was started for an identity that cannot store it');
+  });
+
+  // No stack creates the parameter, so the first mint finds none. That is
+  // an identity that reached Parameter Store, not one that cannot.
+  test('a parameter that does not exist yet is no refusal: the first mint makes it', async () => {
+    const { deps, calls } = harness({
+      reachParameter: () => ({ status: 254, stderr: 'An error occurred (ParameterNotFound) when calling the GetParameter operation' }),
+    });
+    const result = await mintClaudeLogin(parseArgs([]), deps as never);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(named(calls, 'storeParameter').length, 1);
   });
 
   test('no AWS identity at all is refused the same way', async () => {
@@ -360,7 +370,7 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
     }
 
     const reach = harness({
-      describeSecret: () => ({ status: 254, stderr: 'AccessDeniedException' }),
+      reachParameter: () => ({ status: 254, stderr: 'AccessDeniedException' }),
       log: (line: string) => lines.push(line),
     });
     const refused = await mintClaudeLogin(parseArgs(['--profile', 'ops']), reach.deps as never);
@@ -379,7 +389,7 @@ describe('mintClaudeLogin — to Secrets Manager', () => {
   test('a GitHub mint asks nothing of AWS', async () => {
     const { deps, calls } = harness();
     await mintClaudeLogin(parseArgs(['--to', 'github', '--repo', 'acme/x']), deps as never);
-    assert.equal(named(calls, 'whoAmI').length + named(calls, 'describeSecret').length, 0);
+    assert.equal(named(calls, 'whoAmI').length + named(calls, 'reachParameter').length, 0);
   });
 });
 

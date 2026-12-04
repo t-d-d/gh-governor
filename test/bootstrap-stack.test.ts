@@ -23,24 +23,13 @@ const main = loadTemplate(resolve(REPO_ROOT, 'infra/governor.cfn.yml'), substitu
 const { workflow } = loadWorkflow(resolve(REPO_ROOT, '.github/workflows/deploy.yml'));
 const steps: WorkflowStep[] = workflow.jobs?.deploy?.steps ?? [];
 
-/** The secrets the operator writes, by their logical ids in the bootstrap stack. */
-const OPERATOR_SECRETS = {
-  ClaudeLoginSecret: 'governor/claude-login',
-  GitHubAppSecret: 'governor/github-app',
-  SessionLogWriterSecret: 'governor/session-log-writer',
-} as const;
-
-const nameOf = (id: keyof typeof OPERATOR_SECRETS): unknown => bootstrap.Resources[id]?.Properties?.Name;
 
 describe('infra/bootstrap.cfn.yml', () => {
-  test('holds GitHub\'s OIDC provider, the deploy role and the secrets the operator writes, and nothing else', () => {
+  test('holds GitHub\'s OIDC provider and the deploy role, and nothing else: no stack creates a secret', () => {
     const resources = Object.entries(bootstrap.Resources).map(([id, r]) => `${id} ${r.Type}`).sort();
     assert.deepEqual(resources, [
-      'ClaudeLoginSecret AWS::SecretsManager::Secret',
       'DeployRole AWS::IAM::Role',
-      'GitHubAppSecret AWS::SecretsManager::Secret',
       'GitHubOidcProvider AWS::IAM::OIDCProvider',
-      'SessionLogWriterSecret AWS::SecretsManager::Secret',
     ]);
     const provider = bootstrap.Resources.GitHubOidcProvider?.Properties;
     assert.equal(provider?.Url, 'https://token.actions.githubusercontent.com');
@@ -84,39 +73,26 @@ describe('infra/bootstrap.cfn.yml', () => {
     }
   });
 
-  // The login is minted by hand and lasts about two weeks; a template change
-  // that dropped or replaced its secret would take it with it. A failed first
-  // create is the exception: under a plain Retain its rollback leaves the
-  // three names taken, and the next create fails on them.
-  test('each secret starts as a placeholder, is kept if its resource is removed or replaced, and goes with a failed first create', () => {
-    for (const [id, name] of Object.entries(OPERATOR_SECRETS)) {
-      const secret = bootstrap.Resources[id];
-      assert.equal(secret?.Properties?.Name, name, id);
-      assert.equal(secret?.Properties?.SecretString, undefined, `${id} carries a value in the template`);
-      assert.ok(secret?.Properties?.GenerateSecretString, `${id} has no placeholder`);
-      assert.equal(secret?.DeletionPolicy, 'RetainExceptOnCreate', `${id} is deleted with its resource, or outlives a failed first create`);
-      assert.equal(secret?.UpdateReplacePolicy, 'Retain', `${id} is deleted when its resource is replaced`);
-    }
-  });
-
   test('outputs the role\'s ARN, the value of the AWS_DEPLOY_ROLE_ARN secret', () => {
     assert.equal(bootstrap.Outputs?.DeployRoleArn?.Value, '${DeployRole.Arn}');
   });
 });
 
 describe('the secrets the operator writes', () => {
-  test('the task reads each by the name the bootstrap stack gives it', () => {
+  test('the task reads each by its parameter\'s name', () => {
     const container = main.Resources.DispatchTaskDefinition?.Properties?.ContainerDefinitions?.[0];
     const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
-    assert.equal(env.get('CLAUDE_LOGIN_SECRET_ID'), nameOf('ClaudeLoginSecret'));
-    assert.equal(env.get('GITHUB_APP_SECRET_ID'), nameOf('GitHubAppSecret'));
-    assert.equal(env.get('SESSION_LOG_SECRET_ID'), nameOf('SessionLogWriterSecret'));
+    assert.equal(env.get('CLAUDE_LOGIN_PARAMETER'), '/governor/claude-login');
+    assert.equal(env.get('GITHUB_APP_PARAMETER'), '/governor/github-app');
+    assert.equal(env.get('SESSION_LOG_PARAMETER'), '/governor/session-log-writer');
   });
 
   test('the operator\'s scripts write to those names', () => {
-    assert.equal(mintArgs([]).secret, nameOf('ClaudeLoginSecret'));
-    assert.equal(SECRETS['github-app'], nameOf('GitHubAppSecret'));
-    assert.equal(SECRETS['session-log-writer'], nameOf('SessionLogWriterSecret'));
+    assert.equal(mintArgs([]).secret, '/governor/claude-login');
+    assert.equal(SECRETS['github-app'], '/governor/github-app');
+    assert.equal(SECRETS['session-log-writer'], '/governor/session-log-writer');
+    assert.equal(SECRETS['webhook-secret'], '/governor/webhook-secret');
+    assert.equal(SECRETS['hook-secret'], '/governor/hook-secret');
   });
 });
 

@@ -4,7 +4,7 @@
  *
  * One fire is one turn (dispatch/cli.mjs is the entrypoint, and a task runs
  * one turn after another off the lane, dispatch/lane.mjs): restore the
- * login from Secrets Manager into the CLI's credential file, read the fire
+ * login from Parameter Store into the CLI's credential file, read the fire
  * (dispatch/webhook/fire.mjs) and decide what to start
  * (scripts/lib/dispatch-router.mjs), run the launcher once per session
  * (dispatch/launch-session.py, the same pseudo-terminal launcher the
@@ -97,11 +97,7 @@ import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  GetSecretValueCommand,
-  PutSecretValueCommand,
-  SecretsManagerClient,
-} from '@aws-sdk/client-secrets-manager';
+import { SSMClient } from '@aws-sdk/client-ssm';
 import { ConditionalCheckFailedException, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { parseLogin, describeLogin, refreshExpiring, readStoredLogin, storedLogin } from '../scripts/lib/claude-login.mjs';
@@ -148,6 +144,7 @@ import { launcher, routineLaunch } from './launcher.mjs';
 import { RELAY, autoOf, relayOf, reviewOf } from './trust.mjs';
 import { launchPlan } from './launch-plan.mjs';
 import { environmentList } from './environment-list.mjs';
+import { parameterStore } from './parameter-store.mjs';
 
 export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, SCHEDULE_LAUNCH_WINDOW_MS, ticketOf } from './launch-plan.mjs';
 
@@ -3111,11 +3108,9 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
   const credentials = join(home, '.claude', '.credentials.json');
   /** The restored login's account, which every CLI call is handed. @type {import('../scripts/lib/claude-login.mjs').LoginAccount | null} */
   let account = null;
-  const secrets = new SecretsManagerClient({});
+  const parameters = parameterStore(new SSMClient({}));
   // The fire lane: counted by the sign-off wait, and sent to by a close.
   const sqs = new SQSClient({});
-  const secretText = async (/** @type {string} */ id) =>
-    (await secrets.send(new GetSecretValueCommand({ SecretId: id }))).SecretString ?? '';
   const log = (/** @type {string} */ event, /** @type {Record<string, unknown>} */ context = {}) =>
     console.log(JSON.stringify({ event, ...context }));
 
@@ -3125,7 +3120,7 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
 
   /** The App's secret, read once a turn. @type {Promise<{ appId?: unknown, privateKey?: unknown }> | null} */
   let appSecret = null;
-  const app = () => (appSecret ??= secretText(String(env.GITHUB_APP_SECRET_ID)).then((text) => JSON.parse(text)));
+  const app = () => (appSecret ??= parameters.get(String(env.GITHUB_APP_PARAMETER)).then((text) => JSON.parse(text)));
 
   /**
    * The CLI trusts a working directory once told so, in the home's config.
@@ -3183,10 +3178,8 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
     now: () => Date.now(),
     log,
     secret: {
-      get: () => secretText(String(env.CLAUDE_LOGIN_SECRET_ID)),
-      put: async (text) => {
-        await secrets.send(new PutSecretValueCommand({ SecretId: String(env.CLAUDE_LOGIN_SECRET_ID), SecretString: text }));
-      },
+      get: () => parameters.get(String(env.CLAUDE_LOGIN_PARAMETER)),
+      put: (text) => parameters.putLogin(String(env.CLAUDE_LOGIN_PARAMETER), text),
     },
     githubToken: github.githubToken,
     appId: async () => {
@@ -3305,8 +3298,8 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
     transcript: async (run) => {
       const { sessionId } = run;
       const url = env.SESSION_LOG_URL;
-      if (!url || !env.SESSION_LOG_SECRET_ID) return { skipped: 'no drop box configured' };
-      const secret = (await secretText(env.SESSION_LOG_SECRET_ID)).trim();
+      if (!url || !env.SESSION_LOG_PARAMETER) return { skipped: 'no drop box configured' };
+      const secret = (await parameters.getOptional(env.SESSION_LOG_PARAMETER)).trim();
       if (!/^[0-9a-f]{32,}$/.test(secret)) return { skipped: 'the writer secret is not set' };
       const projects = join(home, '.claude', 'projects');
       const file = existsSync(projects)

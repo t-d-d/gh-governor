@@ -15,6 +15,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOGIN_EXPIRY_WARNING_MS } from '../scripts/lib/claude-login.mjs';
+import { PARAMETERS } from '../scripts/lib/parameter-store.mjs';
 import {
   ACCOUNT_ID_PLACEHOLDER,
   asList,
@@ -51,16 +52,17 @@ const actionsOf = (s: Statement) => asList(s.Action);
 const sidOf = (s: Statement) => String((s as { Sid?: string }).Sid ?? '');
 const resourcesOf = (s: Statement) => asList(s.Resource).map(String);
 const ACCOUNT = ACCOUNT_ID_PLACEHOLDER;
-// The secrets the operator writes live in the bootstrap stack
-// (infra/bootstrap.cfn.yml), so this stack names them. Secrets Manager ends a
-// secret's ARN with six random characters after its name.
-const loginName = 'governor/claude-login';
-const appName = 'governor/github-app';
-const writerName = 'governor/session-log-writer';
-const arnOfSecret = (name: string) => `arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:${name}-??????`;
-const loginArn = arnOfSecret(loginName);
-const appArn = arnOfSecret(appName);
-const writerArn = arnOfSecret(writerName);
+// The secrets are SecureString parameters the operator writes
+// (scripts/lib/parameter-store.mjs). No stack creates one, so this stack
+// names them. A parameter's ARN joins `parameter` to its name, which starts
+// with a slash.
+const loginName = PARAMETERS['claude-login'];
+const appName = PARAMETERS['github-app'];
+const writerName = PARAMETERS['session-log-writer'];
+const arnOfParameter = (name: string) => `arn:aws:ssm:us-east-1:${ACCOUNT}:parameter${name}`;
+const loginArn = arnOfParameter(loginName);
+const appArn = arnOfParameter(appName);
+const writerArn = arnOfParameter(writerName);
 const LOG_GROUP = '/governor';
 /** An EventBridge rule's target that writes into the dispatch log group. */
 const DISPATCH_LOG_TARGET = `arn:aws:logs:us-east-1:${ACCOUNT}:log-group:\${DispatchLogGroup}`;
@@ -104,7 +106,7 @@ describe('infra/governor.cfn.yml — the task', () => {
 
   test('carries every setting the turn reads, and no credential in its environment', () => {
     const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
-    for (const name of ['CLAUDE_LOGIN_SECRET_ID', 'GITHUB_APP_SECRET_ID', 'DISPATCH_OWNERS', 'DISPATCH_CAP', 'MESSAGE_CEILING', 'SESSION_LOG_SECRET_ID', 'SESSION_LOG_URL']) {
+    for (const name of ['CLAUDE_LOGIN_PARAMETER', 'GITHUB_APP_PARAMETER', 'DISPATCH_OWNERS', 'DISPATCH_CAP', 'MESSAGE_CEILING', 'SESSION_LOG_PARAMETER', 'SESSION_LOG_URL']) {
       assert.ok(env.has(name), `${name} missing from the container environment`);
     }
     // Every fire names its repo, and the bare schedule fire sweeps the served ones.
@@ -120,7 +122,7 @@ describe('infra/governor.cfn.yml — the task', () => {
   // governor's own, named so a reader tells them from a session's.
   test('writes review transcripts to the drop box under its own writer', () => {
     const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
-    assert.equal(env.get('SESSION_LOG_SECRET_ID'), writerName);
+    assert.equal(env.get('SESSION_LOG_PARAMETER'), writerName);
     assert.equal(env.get('SESSION_LOG_URL'), '${DropBoxUrl}');
     assert.equal(template.Parameters?.DropBoxUrl?.Default, '', 'the drop box is optional');
   });
@@ -246,12 +248,12 @@ describe('infra/governor.cfn.yml — the grants', () => {
   test('the task reads its three secrets, writes the login alone, and nothing else', () => {
     assert.deepEqual(
       [...new Set(taskStatements.flatMap(actionsOf))].sort(),
-      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage'],
+      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
     );
-    const puts = taskStatements.filter((s) => actionsOf(s).includes('secretsmanager:PutSecretValue'));
+    const puts = taskStatements.filter((s) => actionsOf(s).includes('ssm:PutParameter'));
     assert.equal(puts.length, 1);
-    assert.deepEqual(resourcesOf(puts[0]!), [loginArn], 'PutSecretValue reaches a secret that is not the login');
-    const gets = taskStatements.filter((s) => actionsOf(s).includes('secretsmanager:GetSecretValue'));
+    assert.deepEqual(resourcesOf(puts[0]!), [loginArn], 'PutParameter reaches a parameter that is not the login');
+    const gets = taskStatements.filter((s) => actionsOf(s).includes('ssm:GetParameter'));
     assert.deepEqual(new Set(gets.flatMap(resourcesOf)), new Set([loginArn, appArn, writerArn]));
   });
 
@@ -291,8 +293,41 @@ describe('infra/governor.cfn.yml — the grants', () => {
 
   // A failed first create is cleared by deleting this stack, which must not
   // take the login, the App key or the writer with it.
-  test('creates no secret the operator writes: its only secrets are the webhook key and the hook secret, each generated', () => {
-    assert.deepEqual(resourcesOfType(template, 'AWS::SecretsManager::Secret').map(([id]) => id).sort(), ['HookSecret', 'WebhookSecret']);
+  test('creates no parameter: CloudFormation writes only a String, which would store a secret unencrypted', () => {
+    assert.deepEqual(resourcesOfType(template, 'AWS::SSM::Parameter'), []);
+  });
+
+  // The webhook key and the hook secret were generated here, in Secrets
+  // Manager, and the stack this deploy rolls back to still reads them there.
+  // So the two secrets stay one deploy longer, read by nothing this stack
+  // runs, and unchanged, since a changed resource would be made again with
+  // a new value. A later deploy drops them.
+  describe('fitness: nothing reads Secrets Manager, and no role may (public-repo.md)', () => {
+    test('the only secrets left are the two the previous stack read, as it made them', () => {
+      const secrets = resourcesOfType(template, 'AWS::SecretsManager::Secret');
+      assert.deepEqual(secrets.map(([id]) => id).sort(), ['HookSecret', 'WebhookSecret']);
+      for (const [id, secret] of secrets) {
+        assert.deepEqual(secret.Properties?.GenerateSecretString, { PasswordLength: 48, ExcludePunctuation: true }, id);
+        assert.equal(secret.Properties?.Name, id === 'HookSecret' ? 'governor/hook-secret' : 'governor/webhook-secret');
+      }
+    });
+
+    test('no role\'s policy in either stack names a Secrets Manager action, and nothing refers to the two secrets', () => {
+      for (const file of ['infra/governor.cfn.yml', 'infra/bootstrap.cfn.yml']) {
+        const text = readFileSync(resolve(ROOT, file), 'utf8').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+        assert.doesNotMatch(text, /secretsmanager:/, `${file} allows a Secrets Manager action`);
+        assert.doesNotMatch(text, /(!Ref|!GetAtt|\$\{)\s*(Webhook|Hook)Secret\b/, `${file} still reads one of the two secrets`);
+      }
+    });
+
+    test('no code that runs calls Secrets Manager, but the script that moves the old values out', () => {
+      const files = ['dispatch', 'scripts', '.github/workflows', '.github/actions'].flatMap((dir) =>
+        readdirSync(resolve(ROOT, dir), { recursive: true, encoding: 'utf8' }).map((f) => `${dir}/${f}`))
+        .filter((f) => /\.(mjs|cjs|py|yml|json)$/.test(f) && !f.includes('node_modules') && f !== 'scripts/move-secrets.mjs');
+      for (const file of files) {
+        assert.doesNotMatch(readFileSync(resolve(ROOT, file), 'utf8'), /secretsmanager|client-secrets-manager|SecretsManagerClient/, file);
+      }
+    });
   });
 });
 
@@ -755,11 +790,7 @@ describe('infra/governor.cfn.yml — the webhook receiver', () => {
     const invoke = publicGrants.find((p) => p.Action === 'lambda:InvokeFunction');
     assert.equal(invoke?.InvokedViaFunctionUrl, true, 'the public may invoke the receiver, through its URL alone');
     assert.equal(publicGrants.length, 2, 'the public holds the two grants the URL needs and nothing more');
-    const secret = template.Resources.WebhookSecret;
-    assert.equal(secret?.Type, 'AWS::SecretsManager::Secret');
-    assert.equal(secret?.Properties?.GenerateSecretString?.GenerateStringKey, undefined, 'the generated string is the key itself, not a placeholder');
-    assert.ok(Number(secret?.Properties?.GenerateSecretString?.PasswordLength) >= 32);
-    assert.equal(fn?.Properties?.Environment?.Variables?.WEBHOOK_SECRET_ID, '${WebhookSecret}');
+    assert.equal(fn?.Properties?.Environment?.Variables?.WEBHOOK_SECRET_PARAMETER, PARAMETERS['webhook-secret']);
   });
 
   // The App's one webhook delivers every installation's events:
@@ -792,12 +823,12 @@ describe('infra/governor.cfn.yml — the webhook receiver', () => {
 
   test('may read its two keys, queue a fire and call the starter, and starts nothing itself', () => {
     const allowed = new Set(statements.flatMap(actionsOf));
-    assert.deepEqual([...allowed].sort(), ['dynamodb:GetItem', 'dynamodb:UpdateItem', 'lambda:InvokeFunction', 'logs:CreateLogStream', 'logs:PutLogEvents', 'secretsmanager:GetSecretValue', 'sqs:SendMessage']);
+    assert.deepEqual([...allowed].sort(), ['dynamodb:GetItem', 'dynamodb:UpdateItem', 'lambda:InvokeFunction', 'logs:CreateLogStream', 'logs:PutLogEvents', 'sqs:SendMessage', 'ssm:GetParameter']);
     const call = statements.find((s) => actionsOf(s).includes('lambda:InvokeFunction'))!;
     assert.deepEqual(resourcesOf(call), ['${StarterFunction.Arn}']);
     assert.equal(fn?.Properties?.Environment?.Variables?.STARTER_FUNCTION, '${StarterFunction}');
-    const key = statements.find((s) => actionsOf(s).includes('secretsmanager:GetSecretValue'))!;
-    assert.deepEqual(resourcesOf(key).sort(), ['${HookSecret}', '${WebhookSecret}'], 'the receiver can read a secret that is not one of its keys');
+    const key = statements.find((s) => actionsOf(s).includes('ssm:GetParameter'))!;
+    assert.deepEqual(resourcesOf(key).sort(), [arnOfParameter(PARAMETERS['hook-secret']), arnOfParameter(PARAMETERS['webhook-secret'])], 'the receiver can read a parameter that is not one of its keys');
     const send = statements.find((s) => actionsOf(s).includes('sqs:SendMessage'))!;
     assert.deepEqual(resourcesOf(send), ['${DispatchFiresQueue.Arn}']);
   });
@@ -810,15 +841,10 @@ describe('infra/governor.cfn.yml — the webhook receiver', () => {
   });
 
   // A hook's key is derived from this one secret (dispatch/webhook/hook.mjs),
-  // generated as the webhook key is, and read by the operator's key script
-  // (scripts/hook-key.mjs) by its name.
-  test('generates the hook secret under governor/, which the receiver is told of', () => {
-    const secret = template.Resources.HookSecret;
-    assert.equal(secret?.Type, 'AWS::SecretsManager::Secret');
-    assert.equal(secret?.Properties?.Name, 'governor/hook-secret');
-    assert.equal(secret?.Properties?.GenerateSecretString?.GenerateStringKey, undefined);
-    assert.ok(Number(secret?.Properties?.GenerateSecretString?.PasswordLength) >= 32);
-    assert.equal(fn?.Properties?.Environment?.Variables?.HOOK_SECRET_ID, '${HookSecret}');
+  // which the operator writes once, and the operator's key script
+  // (scripts/hook-key.mjs) reads by the same name.
+  test('the receiver is told the hook secret\'s parameter', () => {
+    assert.equal(fn?.Properties?.Environment?.Variables?.HOOK_SECRET_PARAMETER, PARAMETERS['hook-secret']);
   });
 
   test('a fire signed with a stale hook key pages, read off its own event', () => {
@@ -855,18 +881,18 @@ describe('infra/governor.cfn.yml — the webhook receiver', () => {
     assert.equal(published?.MetricValue, '1');
   });
 
-  test('outputs the URL and the secret the workflow points the App\'s webhook at', () => {
+  test('outputs the URL the workflow points the App\'s webhook at, and no secret', () => {
     assert.equal(template.Outputs?.WebhookUrl?.Value, '${WebhookUrl.FunctionUrl}');
-    assert.equal(template.Outputs?.WebhookSecretArn?.Value, '${WebhookSecret}');
+    assert.equal(template.Outputs?.WebhookSecretArn, undefined);
   });
 
-  test('the workflow points the App\'s webhook after the apply, the keys read from the stack\'s secrets into the environment', () => {
+  test('the workflow points the App\'s webhook after the apply, the keys read from Parameter Store into the environment', () => {
     const apply = steps.findIndex(appliesStack('governor'));
     const point = steps.findIndex(runsScript('scripts/point-app-webhook.mjs'));
     assert.ok(apply >= 0 && point > apply, 'the App\'s webhook is pointed after the apply');
     const lines = (steps[point]!.run ?? '').split('\n');
-    assert.ok(lines.some((l) => /get-secret-value --secret-id governor\/webhook-secret/.test(l)));
-    assert.ok(lines.some((l) => /get-secret-value --secret-id governor\/github-app/.test(l)));
+    assert.ok(lines.some((l) => /ssm get-parameter --name \/governor\/webhook-secret --with-decryption/.test(l)));
+    assert.ok(lines.some((l) => /ssm get-parameter --name \/governor\/github-app --with-decryption/.test(l)));
     const mask = lines.findIndex((l) => /^\s*echo "::add-mask::\$\{WEBHOOK_SECRET\}"$/.test(l));
     assert.ok(mask >= 0, 'the webhook key is masked');
     assert.ok(mask < lines.findIndex((l) => /point-app-webhook\.mjs/.test(l)), 'the mask must precede the script');
@@ -874,10 +900,34 @@ describe('infra/governor.cfn.yml — the webhook receiver', () => {
       assert.doesNotMatch(line, /echo "(?!::add-mask::).*(WEBHOOK_SECRET|APP_PRIVATE_KEY)|point-app-webhook\.mjs\s+\S/, 'the keys must reach the script through the environment');
     }
     // GitHub holds only the deploy role's ARN and the drop box
-    // (public-repo.md); the App key lives in Secrets Manager, and the alert
-    // email in Parameter Store.
+    // (public-repo.md); the App key and the alert email live in Parameter
+    // Store.
     const githubSecrets = [...new Set([...codeOnly.matchAll(/\bsecrets\.([A-Za-z_]+)/g)].map((m) => m[1]))].sort();
     assert.deepEqual(githubSecrets, ['AWS_DEPLOY_ROLE_ARN', 'DROP_BOX_URL'], 'a GitHub secret beyond the deploy role and the drop box');
+  });
+
+  // The operator writes the webhook key, the hook secret and the App key
+  // once. The deploy reads them and makes none, so a missing one stops it
+  // by name before either stack is applied.
+  test('the workflow stops before it applies anything where a parameter it reads is missing, and names it', () => {
+    const check = steps.findIndex(withId('parameters'));
+    assert.ok(check >= 0, 'no step checks the parameters');
+    assert.ok(check > steps.findIndex(usesAction('aws-actions/configure-aws-credentials')));
+    assert.ok(check < steps.findIndex(appliesStack('governor-bootstrap')) && check < steps.findIndex(appliesStack('governor')), 'the check must precede both applies');
+    const step = steps[check]!;
+    assert.equal(step.if, undefined, 'the check runs on every deploy');
+    const run = step.run ?? '';
+    for (const name of [PARAMETERS['webhook-secret'], PARAMETERS['hook-secret'], PARAMETERS['github-app']]) {
+      assert.ok(run.includes(name), `the check does not ask for ${name}`);
+    }
+    assert.match(run, /ssm get-parameters --names[^|]*--query 'InvalidParameters' --output text/, 'the check reads which names are missing, and no value');
+    assert.doesNotMatch(run, /--with-decryption/);
+    assert.match(run, /::error::.*\$\{MISSING/);
+    assert.match(run, /exit 1/);
+  });
+
+  test('the workflow writes no parameter: the operator makes each secret', () => {
+    assert.doesNotMatch(codeOnly, /put-parameter|PutParameter/);
   });
 
   test('the workflow packages the receiver before the apply, and applies the packaged template', () => {

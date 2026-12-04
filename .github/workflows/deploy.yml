@@ -60,10 +60,12 @@
 # it, has nothing to roll back to, and nor does an apply that changed
 # nothing. A probe-only run applies nothing, so it rolls nothing back.
 #
-# No secret is written here. The operator saves the claude.ai login, the App
-# key and the drop-box writer into the bootstrap stack's secrets once, before
-# the first deploy (scripts/mint-claude-login.mjs, scripts/save-secret.mjs);
-# this job reads only the App key, to point the App's webhook.
+# No secret is written here. The operator writes the claude.ai login, the App
+# key, the webhook key, the hook secret and the drop-box writer once, each a
+# SecureString in Parameter Store, before the first deploy
+# (scripts/mint-claude-login.mjs, scripts/save-secret.mjs);
+# this job reads the App key and the webhook key, to point the App's webhook,
+# and the hook secret, to derive governor's own hook key.
 
 name: Deploy
 
@@ -146,13 +148,28 @@ jobs:
           # URI and the build bucket all carry it.
           mask-aws-account-id: true
 
+      # The operator writes the webhook key, the hook secret and the App key
+      # once, as SecureString parameters. The deploy reads them and makes
+      # none, so one that is missing stops it here, by name, before it
+      # changes anything. The call asks which names are missing and reads no
+      # value.
+      - name: Check the parameters the deploy reads exist
+        id: parameters
+        run: |
+          MISSING=$(aws ssm get-parameters --names /governor/webhook-secret /governor/hook-secret /governor/github-app \
+            --query 'InvalidParameters' --output text)
+          if [[ -n "$MISSING" && "$MISSING" != "None" ]]; then
+            echo "::error::Parameter Store holds no ${MISSING//$'\t'/, }: the operator writes each once, as a SecureString (docs/self-hosting.md, step 4)"
+            exit 1
+          fi
+
       # The bootstrap stack is applied before the main stack's guard runs, so
       # it has a guard of its own.
       - name: Continue a stalled rollback of the bootstrap stack, if it is in one
         if: ${{ !inputs.probe_only }}
         run: node scripts/cfn-continue-stalled-rollback.mjs governor-bootstrap
 
-      # The role this job holds, and the secrets the operator writes. The
+      # The role this job holds. The
       # operator applies the stack once by hand; from then on each deploy
       # applies it, naming the repo and its ids from the run, which is what
       # the role's trust pins.
@@ -183,7 +200,7 @@ jobs:
         run: |
           set -o pipefail
           IMAGE_TAG=$(git ls-tree -r HEAD -- \
-                dispatch/Dockerfile dispatch/lane.mjs dispatch/turn.mjs dispatch/launcher.mjs dispatch/deliveries.mjs dispatch/unblocked.mjs dispatch/waits.mjs dispatch/cli.mjs dispatch/workflow.mjs dispatch/runs.mjs dispatch/coverage.mjs dispatch/labels.mjs dispatch/branch-run.mjs dispatch/review.mjs dispatch/checklist.mjs dispatch/pr-body.mjs dispatch/conflicts.mjs dispatch/prompts.mjs dispatch/repo-config.mjs dispatch/repos.mjs dispatch/heartbeat.mjs dispatch/periodics.mjs dispatch/periodics-fire.mjs dispatch/pickup.mjs dispatch/hooks.mjs dispatch/dispatch-fire.mjs dispatch/unblocked-fire.mjs dispatch/builders.mjs dispatch/ticket-fire.mjs dispatch/told.mjs dispatch/roles.mjs dispatch/sweep.mjs dispatch/launch-plan.mjs dispatch/environment-list.mjs dispatch/launch-failed.mjs dispatch/held.mjs dispatch/uncounted.mjs dispatch/routines.mjs dispatch/trust.mjs dispatch/start.mjs dispatch/cli-answer.mjs dispatch/issue-review.mjs dispatch/session-rules.mjs dispatch/offer.mjs dispatch/take.mjs dispatch/author.mjs dispatch/editor.mjs dispatch/stopped.mjs dispatch/merge-notice.mjs dispatch/task-memory.mjs dispatch/launch-session.py dispatch/webhook/error-text.mjs dispatch/webhook/fire.mjs dispatch/webhook/measures.mjs dispatch/webhook/mention.mjs dispatch/webhook/subscribe.mjs dispatch/webhook/review-comment.mjs dispatch/webhook/deployed-comment.mjs dispatch/webhook/hook-table.mjs dispatch/webhook/switches.mjs dispatch/webhook/closing.mjs dispatch/webhook/roles-text.mjs \
+                dispatch/Dockerfile dispatch/lane.mjs dispatch/turn.mjs dispatch/launcher.mjs dispatch/deliveries.mjs dispatch/unblocked.mjs dispatch/waits.mjs dispatch/cli.mjs dispatch/workflow.mjs dispatch/runs.mjs dispatch/coverage.mjs dispatch/labels.mjs dispatch/branch-run.mjs dispatch/review.mjs dispatch/checklist.mjs dispatch/pr-body.mjs dispatch/conflicts.mjs dispatch/prompts.mjs dispatch/repo-config.mjs dispatch/repos.mjs dispatch/heartbeat.mjs dispatch/periodics.mjs dispatch/periodics-fire.mjs dispatch/pickup.mjs dispatch/hooks.mjs dispatch/dispatch-fire.mjs dispatch/unblocked-fire.mjs dispatch/builders.mjs dispatch/ticket-fire.mjs dispatch/told.mjs dispatch/roles.mjs dispatch/sweep.mjs dispatch/launch-plan.mjs dispatch/environment-list.mjs dispatch/launch-failed.mjs dispatch/held.mjs dispatch/uncounted.mjs dispatch/routines.mjs dispatch/trust.mjs dispatch/start.mjs dispatch/cli-answer.mjs dispatch/issue-review.mjs dispatch/session-rules.mjs dispatch/offer.mjs dispatch/take.mjs dispatch/author.mjs dispatch/editor.mjs dispatch/stopped.mjs dispatch/merge-notice.mjs dispatch/task-memory.mjs dispatch/parameter-store.mjs dispatch/launch-session.py dispatch/webhook/error-text.mjs dispatch/webhook/fire.mjs dispatch/webhook/measures.mjs dispatch/webhook/mention.mjs dispatch/webhook/subscribe.mjs dispatch/webhook/review-comment.mjs dispatch/webhook/deployed-comment.mjs dispatch/webhook/hook-table.mjs dispatch/webhook/switches.mjs dispatch/webhook/closing.mjs dispatch/webhook/roles-text.mjs \
                 dispatch/webhook/vendor/commonmark.cjs dispatch/webhook/vendor/LICENSE.commonmark dispatch/webhook/vendor/LICENSE.entities dispatch/webhook/vendor/LICENSE.mdurl \
                 dispatch/package.json dispatch/package-lock.json \
                 scripts/lib/claude-login.mjs scripts/lib/cli-entry.mjs scripts/lib/dispatch-prompt.mjs scripts/lib/dispatch-router.mjs scripts/lib/error-message.mjs scripts/lib/github-app.mjs scripts/lib/ready-work.mjs scripts/lib/session-branch.mjs scripts/lib/session-signoff.mjs \
@@ -337,16 +354,16 @@ jobs:
         run: |
           WEBHOOK_URL=$(aws cloudformation describe-stacks --stack-name governor \
             --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" --output text)
-          WEBHOOK_SECRET=$(aws secretsmanager get-secret-value --secret-id governor/webhook-secret \
-            --query SecretString --output text)
+          WEBHOOK_SECRET=$(aws ssm get-parameter --name /governor/webhook-secret --with-decryption \
+            --query Parameter.Value --output text)
           echo "::add-mask::${WEBHOOK_SECRET}"
-          APP=$(aws secretsmanager get-secret-value --secret-id governor/github-app \
-            --query SecretString --output text)
+          APP=$(aws ssm get-parameter --name /governor/github-app --with-decryption \
+            --query Parameter.Value --output text)
           APP_ID=$(jq -r '.appId // empty' <<<"$APP")
           APP_PRIVATE_KEY=$(jq -r '.privateKey // empty' <<<"$APP")
           while IFS= read -r line; do [[ -n "$line" ]] && echo "::add-mask::${line}"; done <<<"$APP_PRIVATE_KEY"
           if [[ -z "$APP_ID" || -z "$APP_PRIVATE_KEY" ]]; then
-            echo "::error::governor/github-app holds no App key yet: save it with scripts/save-secret.mjs github-app"
+            echo "::error::/governor/github-app holds no App key: save it with scripts/save-secret.mjs github-app"
             exit 1
           fi
           export WEBHOOK_URL WEBHOOK_SECRET APP_ID APP_PRIVATE_KEY
@@ -365,8 +382,8 @@ jobs:
           GOVERNOR_APP_SLUG: ${{ vars.APP_SLUG }}
           GOVERNOR_OWNERS: ${{ vars.GOVERNOR_OWNERS }}
         run: |
-          APP=$(aws secretsmanager get-secret-value --secret-id governor/github-app \
-            --query SecretString --output text)
+          APP=$(aws ssm get-parameter --name /governor/github-app --with-decryption \
+            --query Parameter.Value --output text)
           APP_ID=$(jq -r '.appId // empty' <<<"$APP")
           APP_PRIVATE_KEY=$(jq -r '.privateKey // empty' <<<"$APP")
           while IFS= read -r line; do [[ -n "$line" ]] && echo "::add-mask::${line}"; done <<<"$APP_PRIVATE_KEY"
@@ -375,7 +392,7 @@ jobs:
 
       # Governor's own alarms fire the `operator` hook in this repo, and the
       # email stays subscribed to the alerts topic, so every alarm does both.
-      # The script derives the hook's key from governor/hook-secret at the
+      # The script derives the hook's key from /governor/hook-secret at the
       # keyVersion this checkout's config file names, and builds its URL from
       # the stack's output. It masks both before it writes any other line,
       # since the runner prints the action's inputs before the action's own
@@ -476,16 +493,16 @@ jobs:
         run: |
           WEBHOOK_URL=$(aws cloudformation describe-stacks --stack-name governor \
             --query "Stacks[0].Outputs[?OutputKey=='WebhookUrl'].OutputValue" --output text)
-          WEBHOOK_SECRET=$(aws secretsmanager get-secret-value --secret-id governor/webhook-secret \
-            --query SecretString --output text)
+          WEBHOOK_SECRET=$(aws ssm get-parameter --name /governor/webhook-secret --with-decryption \
+            --query Parameter.Value --output text)
           echo "::add-mask::${WEBHOOK_SECRET}"
-          APP=$(aws secretsmanager get-secret-value --secret-id governor/github-app \
-            --query SecretString --output text)
+          APP=$(aws ssm get-parameter --name /governor/github-app --with-decryption \
+            --query Parameter.Value --output text)
           APP_ID=$(jq -r '.appId // empty' <<<"$APP")
           APP_PRIVATE_KEY=$(jq -r '.privateKey // empty' <<<"$APP")
           while IFS= read -r line; do [[ -n "$line" ]] && echo "::add-mask::${line}"; done <<<"$APP_PRIVATE_KEY"
           if [[ -z "$APP_ID" || -z "$APP_PRIVATE_KEY" ]]; then
-            echo "::error::governor/github-app holds no App key yet: save it with scripts/save-secret.mjs github-app"
+            echo "::error::/governor/github-app holds no App key: save it with scripts/save-secret.mjs github-app"
             exit 1
           fi
           export WEBHOOK_URL WEBHOOK_SECRET APP_ID APP_PRIVATE_KEY

@@ -21,8 +21,8 @@
 // clears either (ContinueUpdateRollback takes UPDATE_ROLLBACK_FAILED and no
 // other state), and a deploy that deletes a stack is one nobody asked for.
 // Both are reachable only on a fresh account, where the operator is at hand,
-// and the main stack holds none of the secrets the operator wrote: they live
-// in the bootstrap stack. So it refuses and says what to delete, rather than
+// and no stack holds the secrets the operator wrote: they are parameters
+// in Parameter Store. So it refuses and says what to delete, rather than
 // letting the deploy fail later with an error about change sets.
 
 import { spawnSync } from 'node:child_process';
