@@ -918,9 +918,10 @@ const releaseArchived = async (deps, served, tokenFor, only, teller) => {
  * once, through the reader's `openNaming` under the repo's `trust.relay`,
  * and counts only PRs, each with its repo. `onHeld` tells a held session
  * why, where a repo it names sets `signOff.heldMessage`, and says it waits
- * for a deploy only where a holding PR's repo turns `deployMessages` on: it puts the session's held record
- * first, only where none stands, and sends nothing where one did or the
- * put failed, so a session hears it once whatever it does next. The send
+ * for a deploy only where a holding PR's repo turns `deployMessages` on.
+ * It puts the session's held record first, only where none stands, and
+ * sends nothing where one did or the put failed, so a session hears it
+ * once whatever it does next. The send
  * runs the CLI after the turn stored its login, so a refresh it makes goes
  * back to the secret here, and it ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
