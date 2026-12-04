@@ -100,7 +100,6 @@ import { fileURLToPath } from 'node:url';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { ConditionalCheckFailedException, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { readStoredLogin } from '../scripts/lib/claude-login.mjs';
 import { TokenExpired, turnLogin } from './turn-login.mjs';
 import { deployNote, deployTargets } from './merge-notice.mjs';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_LATEST_START_MS, SIGNOFF_WINDOW_MS, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
@@ -510,8 +509,9 @@ export const run = async (event, deps) => {
 
 /**
  * The end of every turn but a probe, whether it returned or threw. Each CLI
- * child stored its refresh as it exited; this store catches a child that
- * outlived its budget, or one whose store-back failed: the rotation has
+ * child stored its refresh as it exited; this store catches one whose
+ * store-back failed. A child still running past its budget is not waited
+ * for, and stores only as it exits (dispatch/turn-login.mjs): the rotation has
  * already happened server-side, and a turn that left the copy from before
  * it would leave a dead refresh token. Then the launcher's records are
  * waited for. A store that failed is handed back.
@@ -619,8 +619,7 @@ const turnOf = async (event, deps, built) => {
       if (!(error instanceof TokenExpired)) refreshFailed = error;
       throw error;
     }
-    const { account } = readStoredLogin(await secret.get());
-    return deps.environments(token, account?.organizationUuid ?? null);
+    return deps.environments(token, await login.organization());
   })());
   const reads = { owners: deps.owners, token: tokenFor, config: deps.configFile, environments, log: deps.log };
   const readAt = new Date(deps.now()).toISOString();

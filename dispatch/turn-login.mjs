@@ -7,7 +7,8 @@
  * secret held stops working the moment a child refreshes. Each CLI child
  * the turn runs goes through `after`, which stores the login back as the
  * child exits, whatever it answered. The turn's end stores once more
- * (`run`, dispatch/turn.mjs), for a child that outlived its budget.
+ * (`run`, dispatch/turn.mjs), for a store-back that failed. A child that
+ * outlived its budget and is still running then stores only as it exits.
  */
 
 import { describeLogin, parseLogin, readStoredLogin, refreshExpiring, storedLogin } from '../scripts/lib/claude-login.mjs';
@@ -27,12 +28,15 @@ const REFRESH_FAILED = 'the access token has expired, and the CLI call that refr
 /**
  * @typedef {{
  *   restore: () => Promise<void>,
+ *   organization: () => Promise<string | null>,
  *   token: (what: string) => Promise<string>,
  *   store: () => Promise<void>,
  *   after: <A extends unknown[], R>(child: (...args: A) => Promise<R>) => (...args: A) => Promise<R>,
  * }} TurnLogin
  *   `restore`: the stored login written to disk with its account, once a
- *   turn; a secret that is not a login throws. `token`: the access token on
+ *   turn; a secret that is not a login throws. `organization`: the
+ *   restored login's organization, null where it was stored without its
+ *   ids. `token`: the access token on
  *   disk, refreshed through one minimal CLI call where it has expired, at
  *   most once a turn; a token still expired throws, saying `what` it was
  *   for ({@link TokenExpired}), and a refresh the secret refused throws
@@ -73,6 +77,8 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
   let refreshed = null;
   /** Store-backs run one at a time, so two children that exit together put once. @type {Promise<unknown>} */
   let queue = Promise.resolve();
+  /** The dead login last logged, so each child that exits after it does not log it again. @type {string | null} */
+  let dead = null;
 
   const restore = () => (restored ??= (async () => {
     const stored = readStoredLogin(await secret.get());
@@ -100,7 +106,8 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
       if (after === null || after === held) return;
       const parsed = parseLogin(after);
       if (!parsed.ok) {
-        log('dispatch-login-dead', { reason: parsed.reason });
+        if (after !== dead) log('dispatch-login-dead', { reason: parsed.reason });
+        dead = after;
         return;
       }
       await secret.put(storedLogin(after, account));
@@ -141,6 +148,10 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
 
   return {
     restore,
+    organization: async () => {
+      await restore();
+      return account?.organizationUuid ?? null;
+    },
     token,
     store,
     after: (child) => async (...args) => {
@@ -148,7 +159,7 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
         return await child(...args);
       } finally {
         await store().catch((error) => {
-          log('dispatch-login-unstored', { level: 'error', error: messageOf(error), reason: 'the turn tries again before it ends' });
+          log('dispatch-login-unstored', { level: 'error', error: messageOf(error), reason: 'the turn tries again at its end, unless it has ended' });
         });
       }
     },

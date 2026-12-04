@@ -63,6 +63,11 @@ describe('turnLogin — restore', () => {
     assert.equal(h.disk(), LOGIN);
   });
 
+  test('names the restored login\'s organization, or none for a login stored without its ids', async () => {
+    assert.equal(await harness().login.organization(), 'org-1');
+    assert.equal(await harness({ stored: LOGIN }).login.organization(), null);
+  });
+
   test('refuses a secret that is not a login', async () => {
     const h = harness({ stored: JSON.stringify({ claudeAiOauth: { accessToken: 'x', scopes: ['user:inference'] } }) });
     await assert.rejects(h.login.restore(), /the stored login is not a login/);
@@ -156,6 +161,17 @@ describe('turnLogin — the store-back after each CLI child', () => {
     await h.login.store();
     assert.deepEqual(h.puts, []);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-dead'));
+  });
+
+  test('a dead login is logged once, however many children exit after it', async () => {
+    const h = harness();
+    await h.login.restore();
+    h.setDisk(DEAD);
+    const child = h.login.after(async () => 'answer');
+    await child();
+    await child();
+    await h.login.store();
+    assert.equal(h.logged.filter((l) => l.event === 'dispatch-login-dead').length, 1, JSON.stringify(h.logged));
   });
 
   test('before the restore there is nothing to store', async () => {
