@@ -22,17 +22,17 @@ const reader = { readyIssues: async () => [row(5), row(6)], ticket: async (n: nu
 
 describe('the selection skips a ticket whose launch failed inside the hour', () => {
   test('the sweep passes over it, and it takes no place under the cap', async () => {
-    const heldFailed: unknown[] = [];
-    const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS, failed: new Map([[5, UNTIL]]) }], cap: 1, now: NOW, heldFailed: heldFailed as never });
+    const refused: Array<{ repo: string; issue: number; verdict: { why?: string; until?: string } }> = [];
+    const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS, failed: new Map([[5, UNTIL]]) }], cap: 1, now: NOW, refused: refused as never });
     assert.deepEqual(plan.map((d) => d.issue), [6]);
-    assert.deepEqual(heldFailed, [{ repo: REPO, issue: 5, until: UNTIL }]);
+    assert.deepEqual(refused.map(({ repo, issue, verdict }) => ({ repo, issue, until: verdict.until })), [{ repo: REPO, issue: 5, until: UNTIL }]);
   });
 
   test('a fire naming the ticket starts nothing', async () => {
-    const heldFailed: unknown[] = [];
-    const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS, failed: new Map([[5, UNTIL]]) }], cap: 1, now: NOW, only: [5], heldFailed: heldFailed as never });
+    const refused: Array<{ repo: string; issue: number; verdict: { why?: string; until?: string } }> = [];
+    const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS, failed: new Map([[5, UNTIL]]) }], cap: 1, now: NOW, only: [5], refused: refused as never });
     assert.deepEqual(plan, []);
-    assert.deepEqual(heldFailed, [{ repo: REPO, issue: 5, until: UNTIL }]);
+    assert.deepEqual(refused.map(({ repo, issue, verdict }) => ({ repo, issue, until: verdict.until })), [{ repo: REPO, issue: 5, until: UNTIL }]);
   });
 
   test('with no record, the ticket is picked up as before', async () => {
