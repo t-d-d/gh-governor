@@ -89,7 +89,7 @@ const item = (off: string[] = []) => async () => ({
   claim: CLAIM,
 });
 
-const handled = async (payload: unknown, repoItem: () => Promise<unknown> = item()) => {
+const handled = async (payload: unknown, repoItem: () => Promise<unknown> = item(), logged: Array<Record<string, any>> = []) => {
   const queued: Array<Record<string, any>> = [];
   const deps = {
     secret: async () => SECRET,
@@ -100,7 +100,7 @@ const handled = async (payload: unknown, repoItem: () => Promise<unknown> = item
     owners: ['acme'],
     appId: APP_ID,
     enqueue: async (message: Record<string, unknown>) => { queued.push(message); return `m-${queued.length}`; },
-    log: () => {},
+    log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
   };
   const body = JSON.stringify(payload);
   await handle({ headers: { 'x-github-event': 'issues', 'x-hub-signature-256': sign(body), 'x-github-delivery': 'd-1' }, body, isBase64Encoded: false } as never, deps as never);
@@ -466,5 +466,53 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     assert.deepEqual(to(sent), [EDITOR, BUILDER]);
     assert.match(sent[0]!.text, /may be your own/);
     assert.deepEqual(writes, []);
+  });
+});
+
+/**
+ * A title change of a session's own signed issue: GitHub's `edited`
+ * delivery carried `changes.body` with no string `from`, and governor read
+ * the old body as empty, so as a person's, and removed the session's link.
+ */
+describe('the receiver: an edit whose old body it cannot read, or whose body did not change, is no body edit', () => {
+  const OWN = `The spec.\n\n${OWNER}${FOOTER}`;
+  const renamed = (body: Record<string, unknown>, labels = ['mode: afk']) => {
+    const payload = edited({ labels, body: OWN }) as Record<string, any>;
+    payload.changes = { title: { from: 'An old title' }, body };
+    return payload;
+  };
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['no from', {}],
+    ['a null from', { from: null }],
+    ['a number from', { from: 7 }],
+    ['an object from', { from: { text: OWN } }],
+    ['a from equal to the new body', { from: OWN }],
+  ];
+
+  test('a title change of a signed issue moves no link and reaches no role, claimed or not', async () => {
+    for (const [name, body] of cases) {
+      for (const labels of [['mode: afk'], [CLAIM]]) {
+        const fires = await handled(renamed(body, labels));
+        assert.deepEqual([...ofKind(fires, 'message'), ...ofKind(fires, 'ticket')], [], `${name}, labels ${labels.join(',')}`);
+      }
+    }
+  });
+
+  test('a real body edit on the same issue still reaches its owner', async () => {
+    const fires = await handled(renamed({ from: `The old spec.\n\n${OWNER}${FOOTER}` }));
+    const [message] = ofKind(fires, 'message');
+    assert.equal(message?.session, OWNER);
+    assert.equal(message?.moved, undefined);
+  });
+
+  test('the log line for an issues edited delivery names the keys of its changes, and none of their content', async () => {
+    const logged: Array<Record<string, any>> = [];
+    await handled(renamed({}), item(), logged);
+    const line = logged.find((l) => l.event === 'issue-edited');
+    assert.ok(line, JSON.stringify(logged));
+    assert.deepEqual(line.changes, ['title', 'body']);
+    assert.equal(line.issue, 7);
+    assert.equal(line.delivery, 'd-1');
+    assert.doesNotMatch(JSON.stringify(line), /An old title/);
   });
 });

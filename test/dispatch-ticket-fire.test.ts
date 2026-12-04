@@ -29,7 +29,7 @@ const BUILDER = 'https://claude.ai/code/session_01BUILDER';
 const PR_OWNER = 'https://claude.ai/code/session_01PROWNER';
 const MARKER = dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: BUILDER });
 const TEXT = 'A comment on an issue.\n\n[#7 A ticket](https://github.com/acme/factory/issues/7)';
-const SPEC_DUTY = 'You own its spec. If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
+const SPEC_DUTY = 'If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
 
 type Sent = { session: string, text: string, opts: Record<string, unknown> };
 
@@ -105,7 +105,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     assert.ok(sent[0]!.text.includes(`\n\nYou are its spec owner; [its builder](${BUILDER}) is another session.\n${SPEC_DUTY}`), sent[0]!.text);
     assert.doesNotMatch(sent[0]!.text, /As its builder/);
     assert.ok(sent[1]!.text.includes(`\n\nYou are its builder; [its spec owner](${SPEC}) writes its body.\nAs its builder you build it`), sent[1]!.text);
-    assert.doesNotMatch(sent[1]!.text, /You own its spec/);
+    assert.ok(!sent[1]!.text.includes(SPEC_DUTY), sent[1]!.text);
     assert.match(sent[1]!.text, /do not edit its body/);
   });
 
@@ -133,7 +133,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     const { ctx, sent } = context({ comments: [] });
     await planTicket(fire(), ctx);
     assert.deepEqual(to(sent), [SPEC]);
-    assert.match(sent[0]!.text, /\n\nYou are its spec owner and its builder\.\nYou own its spec\..*\nAs its builder you build it/);
+    assert.match(sent[0]!.text, /\n\nYou are its spec owner and its builder\.\nIf the comment calls for a change.*\nAs its builder you build it/);
   });
 
   test('a close or a reopen of a claimed ticket reaches both', async () => {
@@ -143,7 +143,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
       assert.deepEqual(to(sent), [SPEC, BUILDER], state);
       for (const s of sent) assert.equal(s.opts.closing, closing === true, state);
       for (const s of sent) assert.match(s.text, /\nNothing is asked of you\.$/, state);
-      for (const s of sent) assert.doesNotMatch(s.text, /You own its spec|As its builder/, state);
+      for (const s of sent) assert.doesNotMatch(s.text, /If the comment calls for a change|As its builder/, state);
     }
   });
 
@@ -207,7 +207,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     await planTicket(fire(), ctx);
     assert.deepEqual(to(sent), [SPEC]);
     assert.deepEqual(sent[0]!.opts.owns, [60]);
-    assert.match(sent[0]!.text, /\n\nYou are its spec owner and its builder\.\nYou own its spec\..*\nAs its builder you build it/);
+    assert.match(sent[0]!.text, /\n\nYou are its spec owner and its builder\.\nIf the comment calls for a change.*\nAs its builder you build it/);
   });
 
   test('a body edit on a ticket a merged PR closed reaches that PR\'s builder, told its PR has merged', async () => {
