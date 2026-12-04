@@ -47,9 +47,10 @@ COPY dispatch/lane.mjs dispatch/turn.mjs dispatch/launcher.mjs dispatch/deliveri
 # The fire the receiver builds and the task parses (fire.mjs), the switch each
 # fire needs (switches.mjs), the bodies the turn reads the way the
 # receiver does, the error text the task logs the way the receiver does
-# (error-text.mjs), and the closing-keyword grammar both read PR bodies by
-# (closing.mjs).
-COPY dispatch/webhook/error-text.mjs dispatch/webhook/fire.mjs dispatch/webhook/measures.mjs dispatch/webhook/mention.mjs dispatch/webhook/subscribe.mjs dispatch/webhook/review-comment.mjs dispatch/webhook/deployed-comment.mjs dispatch/webhook/hook-table.mjs dispatch/webhook/switches.mjs dispatch/webhook/closing.mjs dispatch/webhook/roles-text.mjs ./dispatch/webhook/
+# (error-text.mjs), the closing-keyword grammar both read PR bodies by
+# (closing.mjs), and the label matching both read ready and claim labels by
+# (label-names.mjs).
+COPY dispatch/webhook/error-text.mjs dispatch/webhook/fire.mjs dispatch/webhook/measures.mjs dispatch/webhook/mention.mjs dispatch/webhook/subscribe.mjs dispatch/webhook/review-comment.mjs dispatch/webhook/deployed-comment.mjs dispatch/webhook/hook-table.mjs dispatch/webhook/switches.mjs dispatch/webhook/closing.mjs dispatch/webhook/roles-text.mjs dispatch/webhook/label-names.mjs ./dispatch/webhook/
 # The markdown parser subscribe.mjs reads quotes with, and the notices of the
 # three packages it carries (dispatch/webhook/vendor/README.md).
 COPY dispatch/webhook/vendor/commonmark.cjs dispatch/webhook/vendor/LICENSE.commonmark dispatch/webhook/vendor/LICENSE.entities dispatch/webhook/vendor/LICENSE.mdurl ./dispatch/webhook/vendor/

@@ -25,6 +25,7 @@
  * A read that fails rejects. It never reads as no builder.
  */
 
+import { carries } from './webhook/label-names.mjs';
 import { lastDispatch } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionNamedIn } from './webhook/subscribe.mjs';
 
@@ -112,7 +113,7 @@ export const buildersOf = async ({ reader, ownerOf, issue, ticket, claim, relay,
       ? { sessions: [], by: null, prs: [], owns: {} }
       : { sessions: [newest.sessionUrl], by: 'dispatch comment', prs: [], owns: {} };
   }
-  const owner = !ticket.labels.includes(claim) ? null : named === undefined ? sessionNamedIn(relayedBody(ticket, relay)) : named;
+  const owner = !carries(ticket.labels, claim) ? null : named === undefined ? sessionNamedIn(relayedBody(ticket, relay)) : named;
   if (owner !== null) return { sessions: [owner], by: 'owner link', prs: [], owns: {} };
   return { sessions: [], by: null, prs: [], owns: {} };
 };

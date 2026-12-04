@@ -335,6 +335,13 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     assert.equal(lastDispatch([{ body: posted[0]!.body, ours: true }])?.at, stamp());
   });
 
+  test('a ticket carrying its claim label in another case is claimed: the new builder is named', async () => {
+    const { ctx, posted } = prContext({ labels: [CLAIM.toUpperCase()] });
+    await planClosingPr(closingPr, ctx);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: BUILDER });
+  });
+
   test('the builder\'s own PR posts nothing', async () => {
     const { ctx, posted } = prContext({ owners: { 9: BUILDER } });
     await planClosingPr(closingPr, ctx);
@@ -429,7 +436,6 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     assert.match(sent[1]!.text, /sign off unless you know a reason not to/);
     assert.equal(sent[1]!.opts.closing, true);
     assert.deepEqual(sent.map((m) => m.opts.on), [[7], [7]]);
-    assert.deepEqual(sent.map((m) => m.opts.dropFrom), [[7], []], 'the spec owner hears it as the ticket\'s filer does');
   });
 
   test('where nobody is displaced only the spec owner hears; a spec owner that built it hears both in one message', async () => {

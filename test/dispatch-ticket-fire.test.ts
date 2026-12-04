@@ -109,6 +109,12 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     assert.match(sent[1]!.text, /do not edit its body/);
   });
 
+  test('a claim label the ticket carries in another case is the claim: its builder hears too', async () => {
+    const { ctx, sent } = context();
+    await planTicket(fire({ labels: [CLAIM.toUpperCase()] }), ctx);
+    assert.deepEqual(to(sent), [SPEC, BUILDER]);
+  });
+
   test('the builder\'s own signed comment reaches the spec owner, and not the builder', async () => {
     const { ctx, sent } = context();
     await planTicket(fire({ poster: BUILDER }), ctx);

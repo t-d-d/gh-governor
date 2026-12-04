@@ -9,7 +9,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readsAdders, startRefused, uncountedReady } from '../scripts/lib/ready-work.mjs';
+import { addedBy, readsAdders, startRefused, uncountedReady } from '../scripts/lib/ready-work.mjs';
 import { judgeReady, startKinds } from '../dispatch/start.mjs';
 
 const READY = ['workflow: ready for development', 'mode: afk'];
@@ -38,6 +38,15 @@ describe('startRefused: the ready labels whose latest add was by no one in start
     assert.deepEqual(startRefused(strangers, by('github-actions[bot]', { bot: true }), READY, THREE).map((r) => r.why), ['bot', 'bot']);
     assert.deepEqual(startRefused(strangers, [], READY, THREE).map((r) => r.why), ['unknown', 'unknown']);
     assert.deepEqual(startRefused(strangers, [...by('stranger'), ...by('governor[bot]', { bot: true, ours: true })], READY, THREE), [], 'governor\'s own App counts');
+  });
+
+  // GitHub matches labels in any case, and so does pickup (`labelRow`).
+  test('a label added in another case is the ready label: its add is read, and who added it is named', () => {
+    const upper = by('triager').map((a) => ({ ...a, label: a.label.toUpperCase() }));
+    assert.deepEqual(startRefused(strangers, upper, READY, THREE), []);
+    const stranger = by('stranger').map((a) => ({ ...a, label: a.label.toUpperCase() }));
+    assert.deepEqual(startRefused(strangers, stranger, READY, THREE).map((r) => r.why), ['template', 'template']);
+    assert.deepEqual(addedBy(stranger, READY).map((a) => a.actor), ['stranger', 'stranger']);
   });
 
   test('uncountedReady still answers as before', () => {

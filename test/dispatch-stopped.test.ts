@@ -29,7 +29,8 @@ const fakeReader = (tickets: Record<number, { labels: string[], comments: Commen
   return {
     calls,
     reader: {
-      openClaimed: async (claim: string) => Object.entries(tickets).filter(([, t]) => t.labels.includes(claim)).map(([n, t]) => ({ number: Number(n), title: `Ticket ${n}`, labels: [...t.labels] })),
+      // As the real reader, the claim label matches in any case.
+      openClaimed: async (claim: string) => Object.entries(tickets).filter(([, t]) => t.labels.some((l) => l.toLowerCase() === claim.toLowerCase())).map(([n, t]) => ({ number: Number(n), title: `Ticket ${n}`, labels: [...t.labels] })),
       allComments: async (n: number) => tickets[n]?.comments ?? [],
       // Pickup claimed each ticket just before its dispatch comment, unless a test says otherwise.
       labelAdds: async (n: number) => tickets[n]?.adds ?? [{ label: 'claimed', at: '2026-11-01T09:59:00.000Z' }],
@@ -97,6 +98,21 @@ describe('releaseStopped', () => {
     const done = await releaseStopped({ repo: FACTORY, config: config(), reader, stopped: sessions({ session_01GONE: { archived: true } }).stopped, log });
     assert.deepEqual(calls, []);
     assert.deepEqual(done.released, []);
+  });
+
+  // GitHub matches labels in any case, and removes one by the name the ticket carries.
+  test('labels in another case: each comes off by the name the ticket carries, and a claim added after the dispatch comment in another case is left alone', async () => {
+    const tickets = { 7: { labels: ['Claimed', 'MODE: AFK', 'type: bug'], comments: [marker(GONE)], adds: [{ label: 'Claimed', at: '2026-11-01T09:59:00.000Z' }] } };
+    const { reader, calls } = fakeReader(tickets);
+    const done = await releaseStopped({ repo: FACTORY, config: config(), reader, stopped: sessions({ session_01GONE: { archived: true } }).stopped, log });
+    assert.deepEqual(done.released, [{ issue: 7, session: 'session_01GONE' }]);
+    assert.deepEqual(calls, ['comment #7', 'remove #7 MODE: AFK', 'remove #7 Claimed']);
+    assert.deepEqual(tickets[7].labels, ['type: bug']);
+    const later = { 8: { labels: ['Claimed'], comments: [marker(GONE)], adds: [{ label: 'Claimed', at: '2026-11-01T09:59:00.000Z' }, { label: 'Claimed', at: '2026-11-03T08:00:00.000Z' }] } };
+    const again = fakeReader(later);
+    const left = await releaseStopped({ repo: FACTORY, config: config(), reader: again.reader, stopped: sessions({ session_01GONE: { archived: true } }).stopped, log });
+    assert.deepEqual(again.calls, []);
+    assert.deepEqual(left.released, []);
   });
 
   test('a session the API no longer has counts as ended', async () => {

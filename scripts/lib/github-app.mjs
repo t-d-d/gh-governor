@@ -14,9 +14,10 @@
  */
 
 import { createSign } from 'node:crypto';
+import { carries, carriesAny } from '../../dispatch/webhook/label-names.mjs';
 import { postedByApp } from '../../dispatch/webhook/review-comment.mjs';
 import { closedBy } from '../../dispatch/pr-body.mjs';
-import { relayedBody, sessionId, sessionsNamedIn } from '../../dispatch/webhook/subscribe.mjs';
+import { relayedBody, sessionId, sessionNamedIn } from '../../dispatch/webhook/subscribe.mjs';
 import { waitOf } from './ready-work.mjs';
 import { lets, ticketAuthor } from '../../dispatch/trust.mjs';
 import { lastDispatch } from '../../dispatch/webhook/fire.mjs';
@@ -553,12 +554,11 @@ const after = (rows, field, since, by, appId) => {
 /** @typedef {{ number: number, title: string, at: string, labels?: string[] }} CountedRow One merge or issue in a periodic's window, and its time; an issue's labels by name. */
 
 /**
- * The reads the dispatcher makes, and its writes: a comment, a PR body a
- * fallback points at the session it started, and a body a refusing
- * subscriber is dropped from. Four reads are the workflow turn's: a run's
+ * The reads the dispatcher makes, and its writes: a comment, and a PR body
+ * a fallback points at the session it started. Four reads are the workflow turn's: a run's
  * jobs, the runs before it, the PRs a commit merged, and the commits a prod
  * promotion ships; a fifth, one run by id, is a job fire's way to its
- * workflow file. Three are the subscriptions': a body, a
+ * workflow file. Three are the owners': a body, a
  * commit's message, and what is open naming a session. The PR review's:
  * a PR whole, its files, the open PRs, a ticket, a whole thread,
  * the repo's default branch, the checks it requires and the checks at a
@@ -616,9 +616,9 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
    */
   const claimedOf = (rows, claim) => {
     const closed = new Set(rows.filter((row) => row.pull).flatMap((row) => closedBy(String(row.body ?? ''), repo)));
-    return rows.filter((row) => !row.pull && row.labels.includes(claim) && !closed.has(row.number));
+    return rows.filter((row) => !row.pull && carries(row.labels, claim) && !closed.has(row.number));
   };
-  /** Each open issue's and PR's sessions under a trust list, keyed by the list, each body read once per list. @type {Map<string, Promise<Array<OpenRow & { sessions: Set<string> }>>>} */
+  /** Each open issue's and PR's owner under a trust list, keyed by the list, each body read once per list. @type {Map<string, Promise<Array<OpenRow & { owner: string | null }>>>} */
   const openSessions = new Map();
   /** Each claimed ticket's builder by its newest dispatch comment governor's App posted, its thread read once a reader. @type {Map<number, Promise<string | null>>} */
   const dispatchedTo = new Map();
@@ -844,10 +844,11 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
 
     /**
      * The open issues and PRs whose body names `session` (its link or id)
-     * as its owner or in a subscribe line ({@link sessionsNamedIn}), where
+     * as its owner ({@link sessionNamedIn}), where
      * `relay`, the repo's `trust.relay`, lets the body's author in
      * (`relayedBody`). A member's body that quotes or cites the session is
-     * not one, nor a stranger's that names it. Read from
+     * not one, nor a stranger's that names it, nor one whose subscribe
+     * line alone names it. Read from
      * the issues list, which carries PRs too and is on the core rate limit,
      * once per reader (one per turn), each body read for its sessions once,
      * and filtered here: the search API allows an installation about thirty
@@ -875,18 +876,18 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       const key = relay.join(',');
       let named = openSessions.get(key);
       if (named === undefined) {
-        openSessions.set(key, named = read.then((rows) => rows.map((row) => ({ number: row.number, title: row.title, html_url: row.html_url, pull: row.pull, sessions: sessionsNamedIn(relayedBody(row, relay)) }))));
+        openSessions.set(key, named = read.then((rows) => rows.map((row) => ({ number: row.number, title: row.title, html_url: row.html_url, pull: row.pull, owner: sessionNamedIn(relayedBody(row, relay)) }))));
       }
       const id = sessionId(session);
-      const mine = (await named).filter((row) => row.sessions.has(id));
+      const mine = (await named).filter((row) => row.owner !== null && sessionId(row.owner) === id);
       const rows = await read;
       const labelsOf = holding === undefined ? null : new Map(rows.map((r) => [r.number, r.labels]));
       const holds = (/** @type {OpenRow} */ row) => {
         if (labelsOf === null || holding === undefined) return row;
         const labels = labelsOf.get(row.number) ?? [];
-        return { ...row, holds: row.pull || labels.some((/** @type {string} */ l) => holding.includes(l)) };
+        return { ...row, holds: row.pull || carriesAny(labels, holding) };
       };
-      const naming = mine.map(({ sessions: _sessions, ...row }) => holds(row));
+      const naming = mine.map(({ owner: _owner, ...row }) => holds(row));
       if (claim === undefined || claim === '') return naming;
       const claimed = claimedOf(rows, claim).filter((row) => !naming.some((n) => n.number === row.number));
       const building = [];
