@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planDispatch } from '../dispatch/dispatch-fire.mjs';
 import { launchPlan } from '../dispatch/launch-plan.mjs';
+import { turnClock } from '../dispatch/clock.mjs';
 import { dispatchMarker, parseFire } from '../dispatch/webhook/fire.mjs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
@@ -276,7 +277,7 @@ describe('a summons on an issue where neither role is live', () => {
     assert.equal(plan.launches.length, 1);
     assert.equal(plan.launches[0].issue, 7);
     assert.equal(plan.launches[0].claim, false);
-    await launchPlan(plan, ctx, NOW);
+    await launchPlan(plan, ctx, turnClock(() => NOW));
     assert.equal(started.length, 1);
     const body = written.find((w) => w.op === 'body');
     assert.ok(body !== undefined, JSON.stringify(written));
@@ -300,7 +301,7 @@ describe('a summons on an issue where neither role is live', () => {
     assert.deepEqual(sent, []);
     assert.deepEqual(reads, []);
     assert.equal(plan.launches.length, 1);
-    await launchPlan(plan, ctx, NOW);
+    await launchPlan(plan, ctx, turnClock(() => NOW));
     assert.equal(sessionNamedIn(written.find((w) => w.op === 'body')!.text), FRESH);
   });
 

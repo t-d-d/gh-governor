@@ -19,7 +19,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STALE_RUNS_PAUSES_MS } from '../dispatch/runs.mjs';
 import { RUNS_PER_PAGE } from '../scripts/lib/github-app.mjs';
-import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, SENDS_LATEST_MS, messageCeiling, cliEnv, dynamoState, sqsFires, SCHEDULE_LAUNCH_WINDOW_MS, WORKFLOW_SEND_TRIES, WORKFLOW_SEND_WINDOW_MS, dispatchCap, realDeps, run as runNamed } from '../dispatch/turn.mjs';
+import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, messageCeiling, cliEnv, dynamoState, sqsFires, WORKFLOW_SEND_TRIES, dispatchCap, realDeps, run as runNamed } from '../dispatch/turn.mjs';
+import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { DEFAULT_SESSION_NAME, DISPATCHER_LABEL, GITHUB_SOURCE, fromDispatcher, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
 import { redRunPrompt } from '../dispatch/workflow.mjs';
 import { ownerSpecMessage, specPrompt } from '../dispatch/unblocked.mjs';
@@ -34,7 +35,7 @@ import { EDIT_SPEC_OWNER, SPEC_OWNER_DUTY, UNSIGNED } from '../dispatch/webhook/
 import { BUILDER_DUTY } from '../dispatch/roles.mjs';
 import { SESSION_RULES, SESSION_RULES_BLOCK, SESSION_RULES_FILE, blockIn } from '../dispatch/session-rules.mjs';
 import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixture } from './helpers/dispatch-workflows.ts';
-import { SIGN_OFF, SIGNOFF_LATEST_START_MS, SIGNOFF_PAGES, SIGNOFF_REPLY_POLL_MS, SIGNOFF_REPLY_WAIT_MS, SIGNOFF_WINDOW_MS, ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
+import { SIGN_OFF, SWEEP_COST_MS, SIGNOFF_PAGES, SIGNOFF_REPLY_POLL_MS, SIGNOFF_REPLY_WAIT_MS, SIGNOFF_WINDOW_MS, ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
 import { LOGIN_EXPIRY_WARNING_MS, storedLogin } from '../scripts/lib/claude-login.mjs';
 import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/heartbeat.mjs';
 import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
@@ -1094,7 +1095,7 @@ describe('run — schedule', () => {
     assert.ok(h.logged.some((l) => l.event === 'dispatch-told' && l.session === owners[7] && l.level === 'error'), JSON.stringify(h.logged));
   });
 
-  test('a schedule turn whose sends all hang still stores the refreshed login, and starts no send past the cut-off', async () => {
+  test('a schedule turn whose sends all hang still stores the refreshed login, and starts no send once the clock runs out', async () => {
     let clock = NOW;
     let tried = 0;
     const { h } = twoSpecOwners({
@@ -1107,8 +1108,8 @@ describe('run — schedule', () => {
       },
       message: () => {
         tried += 1;
-        // The hung send holds the turn up to the cut-off.
-        clock = NOW + SENDS_LATEST_MS;
+        // The hung send holds the turn up to the clock's end.
+        clock = NOW + latestStart(0);
         return new Promise<never>(() => {});
       },
       messageTimeoutMs: 20,
@@ -1116,10 +1117,11 @@ describe('run — schedule', () => {
     const result = turn(await run({ source: 'aws.events' }, h.deps as never));
     assert.deepEqual(h.stored, [SECRET_REFRESHED]);
     assert.ok(result.loginStored);
-    // Two launches end at twelve minutes: the first send starts, the second finds the cut-off passed.
+    // Two launches end at twelve minutes: the first send starts, the second finds the turn's time spent.
     assert.equal(tried, 1);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-message-timeout' && l.level === 'error' && /no time left/.test(String(l.reason))), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-message-timeout')));
-    assert.ok(SENDS_LATEST_MS + 2 * 60_000 <= DEADLINE_MS, 'the store-back after the last send fits the deadline');
+    assert.ok(latestStart(0) + RESERVE_MS <= DEADLINE_MS, 'the store-back after the last send fits the deadline');
+    assert.ok(RESERVE_MS >= 60_000, 'the store-back and the heartbeat lines have a minute at least');
     assert.ok(MESSAGE_TIMEOUT_MS < LAUNCH_TIMEOUT_MS);
   });
 
@@ -1165,8 +1167,8 @@ describe('run — schedule', () => {
     assert.ok(calls.includes('heartbeat'));
     assert.deepEqual(stored, [SECRET_REFRESHED]);
     assert.ok(result.loginStored);
-    assert.ok(SCHEDULE_LAUNCH_WINDOW_MS >= LAUNCH_TIMEOUT_MS, 'the default cap of two slow launches still both start');
-    assert.ok(SCHEDULE_LAUNCH_WINDOW_MS + LAUNCH_TIMEOUT_MS + 2 * 60_000 <= DEADLINE_MS, 'a launch started inside the window fits the deadline');
+    assert.ok(latestStart(LAUNCH_TIMEOUT_MS) >= LAUNCH_TIMEOUT_MS, 'the default cap of two slow launches still both start');
+    assert.ok(latestStart(LAUNCH_TIMEOUT_MS) + LAUNCH_TIMEOUT_MS + RESERVE_MS <= DEADLINE_MS, 'a launch the clock let start fits the deadline');
   });
 
   test('an empty backlog writes the heartbeat and launches nothing', async () => {
@@ -3748,7 +3750,7 @@ describe('run — periodics', () => {
       now: () => clock,
       launch: async (launch: Launch) => {
         h.launches.push(launch);
-        clock += SCHEDULE_LAUNCH_WINDOW_MS + 1;
+        clock += latestStart(LAUNCH_TIMEOUT_MS) + 1;
         return { status: 0, output: CONFIRMED };
       },
     });
@@ -4186,7 +4188,7 @@ describe('run — periodics an event brings due', () => {
     const h = counting({ merges: merged(20) }, {
       now: () => clock,
       // The read of the window takes the launch window.
-      reader: () => ({ ...harness().deps.reader(''), branchHead: async () => SHA, openPulls: async () => [], mergedSince: async () => { clock += SCHEDULE_LAUNCH_WINDOW_MS + 1; return merged(20); } }),
+      reader: () => ({ ...harness().deps.reader(''), branchHead: async () => SHA, openPulls: async () => [], mergedSince: async () => { clock += latestStart(LAUNCH_TIMEOUT_MS) + 1; return merged(20); } }),
     });
     h.periodics.set(key(CODE.name), fired(DAY));
     const result = await run(MERGE, h.deps as never) as Record<string, any>;
@@ -5215,12 +5217,12 @@ describe('run — a workflow run on main', () => {
    * last of two re-reads 40 s apart: Deploy run 36701093155 ended 10:23:10,
    * its turn refused at 10:24:55, and the list held it by 10:26:15. The
    * re-reads outlast three minutes, and leave the turn a minute to plan
-   * before its send window shuts.
+   * before its clock stops starting deliveries.
    */
-  test('the re-reads outlast a runs list lagging three minutes, and end with a minute of the send window left to plan', () => {
+  test('the re-reads outlast a runs list lagging three minutes, and end with a minute left to plan before the last delivery may start', () => {
     const waited = STALE_RUNS_PAUSES_MS.reduce((a, b) => a + b, 0);
     assert.ok(waited >= 3 * 60_000, `the re-reads span ${waited} ms`);
-    assert.ok(waited + 60_000 <= WORKFLOW_SEND_WINDOW_MS, `the re-reads span ${waited} ms of a ${WORKFLOW_SEND_WINDOW_MS} ms window`);
+    assert.ok(waited + 60_000 <= latestStart(DELIVER_BUDGET_MS), `the re-reads span ${waited} ms of the ${latestStart(DELIVER_BUDGET_MS)} ms a delivery may start in`);
   });
 
   /**
@@ -5319,7 +5321,7 @@ describe('run — a workflow run on main', () => {
         now: () => clock,
         message: async ({ session }: { session: string; text: string }) => {
           sent.push(session);
-          clock += WORKFLOW_SEND_WINDOW_MS + 1;
+          clock += latestStart(DELIVER_BUDGET_MS) + 1;
           return { status: 0, output: JSON.stringify({ ok: true }) };
         },
       });
@@ -5888,7 +5890,7 @@ describe('run — a workflow run on main', () => {
       now: () => clock,
       message: async (m: { session: string; text: string }) => {
         messages.push(m);
-        clock += WORKFLOW_SEND_WINDOW_MS + 1;
+        clock += latestStart(DELIVER_BUDGET_MS) + 1;
         return { status: 0, output: JSON.stringify({ ok: true }) };
       },
     });
@@ -5896,7 +5898,7 @@ describe('run — a workflow run on main', () => {
     assert.equal(messages.length, 1);
     assert.equal(r.deliveries.length, 1);
     assert.ok(logged.some((l) => l.event === 'dispatch-workflow' && /out of time/.test(String(l.reason))), JSON.stringify(logged));
-    assert.ok(WORKFLOW_SEND_WINDOW_MS + DELIVER_BUDGET_MS + 60_000 <= DEADLINE_MS, 'a send started inside the window, its forward and its fallback fit the deadline');
+    assert.ok(latestStart(DELIVER_BUDGET_MS) + DELIVER_BUDGET_MS + RESERVE_MS <= DEADLINE_MS, 'a send the clock let start, its forward and its fallback fit the deadline');
   });
 
   test('a login the CLI refreshed while telling the session goes back to the secret', async () => {
@@ -6336,7 +6338,7 @@ describe('run — a merge to main leaves PRs conflicted', () => {
       now: () => clock,
       message: async (m: { session: string; text: string }) => {
         messages.push(m);
-        clock += WORKFLOW_SEND_WINDOW_MS + 1;
+        clock += latestStart(DELIVER_BUDGET_MS) + 1;
         return { status: 0, output: JSON.stringify({ ok: true, session_id: OWNER }) };
       },
     });
@@ -6551,7 +6553,7 @@ describe('run — sessions that signed off', () => {
     const events = h.deps.sessions.events;
     h.deps.sessions.events = async (id: string, token: string) => {
       const page = await events(id, token);
-      now = NOW + SIGNOFF_LATEST_START_MS + SIGNOFF_WINDOW_MS;
+      now = NOW + latestStart((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS);
       return page;
     };
     const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
@@ -6782,7 +6784,7 @@ describe('run — sessions that signed off', () => {
     let now = NOW;
     const h = harness({ now: () => now });
     h.deps.message = async () => {
-      now += SIGNOFF_LATEST_START_MS + 1;
+      now += latestStart(SWEEP_COST_MS) + 1;
       return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC', url: 'https://claude.ai/code/session_01ABC' }) };
     };
     h.rows.push(sessionRow('cse_01DONE'));
@@ -6790,9 +6792,10 @@ describe('run — sessions that signed off', () => {
     const sweep = sweepOf(await run(MESSAGE, h.deps as never));
     assert.deepEqual(h.archives, []);
     assert.match(String(sweep.skipped), /late/);
-    // Latest start, then a window of candidates, and the last one started
+    // A sweep's cost is a window of candidates, and the last one started
     // inside it: its pages, its lookup and its archive, each bounded by its timeout.
-    assert.ok(SIGNOFF_LATEST_START_MS + SIGNOFF_WINDOW_MS + (SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS < DEADLINE_MS);
+    assert.equal(SWEEP_COST_MS, SIGNOFF_WINDOW_MS + (SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS);
+    assert.ok(latestStart(SWEEP_COST_MS) + SWEEP_COST_MS < DEADLINE_MS);
   });
 });
 
@@ -6933,7 +6936,7 @@ describe('run — waiting for the replies to its messages', () => {
     const { h, clock } = quiet();
     const message = h.deps.message;
     h.deps.message = async (m: { session: string; text: string }) => {
-      clock.set(NOW + SIGNOFF_LATEST_START_MS - 2 * SIGNOFF_REPLY_POLL_MS);
+      clock.set(NOW + latestStart(SWEEP_COST_MS) - 2 * SIGNOFF_REPLY_POLL_MS);
       return message(m);
     };
     const sweep = sweepOf(await run(MESSAGE, h.deps as never));
@@ -6950,7 +6953,7 @@ describe('run — waiting for the replies to its messages', () => {
     (h.deps as { fires: unknown }).fires = { waiting: async () => { clock.set(clock.get() + LATENCY); return 0; } };
     const message = h.deps.message;
     h.deps.message = async (m: { session: string; text: string }) => {
-      clock.set(NOW + SIGNOFF_LATEST_START_MS - SIGNOFF_REPLY_POLL_MS - LATENCY);
+      clock.set(NOW + latestStart(SWEEP_COST_MS) - SIGNOFF_REPLY_POLL_MS - LATENCY);
       return message(m);
     };
     const sweep = sweepOf(await run(MESSAGE, h.deps as never));
@@ -8386,7 +8389,7 @@ describe('run — the tickets a green run shipped', () => {
     assert.equal(cursors.get(DEV_CURSOR), undefined);
   });
 
-  // A send may run to the task's deadline (WORKFLOW_SEND_WINDOW_MS plus
+  // A send may run to the turn clock's end (its latest start plus
   // DELIVER_BUDGET_MS); labels left behind it are never added.
   test('labels its tickets before any send, so a send that runs to the deadline leaves none unadded', async () => {
     const SESSION = 'https://claude.ai/code/session_01WROTEIT';
@@ -9852,7 +9855,7 @@ describe('the bare fire sweeps a repo\'s ready tickets at the interval its file 
       now: () => clock,
       launch: async (launch: Launch) => {
         h.launches.push(launch);
-        clock += SCHEDULE_LAUNCH_WINDOW_MS + 1;
+        clock += latestStart(LAUNCH_TIMEOUT_MS) + 1;
         return { status: 0, output: CONFIRMED };
       },
     });
@@ -10155,7 +10158,7 @@ describe('run — hooks', () => {
     const h = harness({
       now: () => clock,
       message: async ({ session }: { session: string }) => {
-        clock += SCHEDULE_LAUNCH_WINDOW_MS + 1;
+        clock += latestStart(LAUNCH_TIMEOUT_MS) + 1;
         return { status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session.replace(/^.*\//, '')} is archived and cannot accept new messages` }) };
       },
     });
@@ -10438,7 +10441,7 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
   const HOUR = 60 * 60 * 1000;
   const DAY = 24 * HOUR;
   const AT = new Date(NOW).toISOString();
-  const LATE_MS = NOW + SCHEDULE_LAUNCH_WINDOW_MS + 1;
+  const LATE_MS = NOW + latestStart(LAUNCH_TIMEOUT_MS) + 1;
   const LATE = new Date(LATE_MS).toISOString();
   const NEW = 'https://claude.ai/code/session_01ABC';
   const OLD = 'https://claude.ai/code/session_01OLD';

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, awaitReplies, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
+import { turnClock } from '../dispatch/clock.mjs';
 
 describe('signsOff: the sign-off line, as a served repo\'s session writes it', () => {
   test('the reply\'s last non-empty line starts the sign-off, as a person writes it', () => {
@@ -155,7 +156,7 @@ const sweepOver = async (rows: Array<Record<string, unknown>>, pages: Record<str
       return { status: 200, body: '{}' };
     },
     login: LOGIN,
-    started: NOW,
+    clock: turnClock(() => NOW),
     now: () => NOW,
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     repos: [SERVED],
@@ -515,7 +516,7 @@ describe('awaitReplies: waiting on a quiet lane for the replies a turn asked for
       fires: { waiting: async () => 0 },
       woken: new Map([['session_01CLOUD', sent]]),
       login: LOGIN,
-      started: NOW,
+      clock: turnClock(() => now),
       now: () => now,
       sleep: async (ms: number) => { slept.push(ms); now += ms; },
       log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },

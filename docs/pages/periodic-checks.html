@@ -446,7 +446,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
       <li><strong>A new periodic.</strong> With no record, the check writes now as the baseline and starts nothing. Its window opens there.</li>
       <li><strong>Issues and labels.</strong> <code>issuesOpened</code> and <code>issuesClosed</code> are read the same way as merges, from the issues GitHub lists. A limit with <code>labels</code> is also checked when a label is added to an issue or taken off one. On an open issue that wakes <code>issuesOpened</code> alone. On a closed issue it wakes both, one fire each.</li>
       <li><strong>A held fire and the heartbeat.</strong> A held fire leaves the record as it was. Where the repo keeps a heartbeat issue, the periodic's line there says the fire is held while the last session is open.</li>
-      <li><strong>A launch that does not start.</strong> A launch cap of 0, a launch window that runs out or a failed launch earlier in the repo starts nothing, and the record stays, so the periodic is still due on the next event or sweep.</li>
+      <li><strong>A launch that does not start.</strong> A launch cap of 0, a turn with no time left for another launch or a failed launch earlier in the repo starts nothing, and the record stays, so the periodic is still due on the next event or sweep.</li>
       <li><strong>Other fires.</strong> A turn does much more than this. Only the fires a merge and the schedule queue are drawn.</li>
     </ul>
   </section>
