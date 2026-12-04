@@ -1,6 +1,6 @@
 # What keeps a ticket from pickup
-Relevance: What keeps a ticket out of pickup, or holds it: scripts/lib/{ready-work,dispatch-router}.mjs, dispatch/{pickup,launch-plan,waits,unblocked}.mjs, eslint-rules/no-readiness-checks.mjs
-Decision: One function, `ticketStatus`, combines the checks that keep a ticket out of pickup, and a ticket's own `Blocked until:` line always holds it.
+Relevance: What keeps a ticket out of pickup, or holds it: scripts/lib/{ready-work,dispatch-router}.mjs, dispatch/{ticket-verdict,pickup,launch-plan,waits,unblocked}.mjs, eslint-rules/no-readiness-checks.mjs
+Decision: One module, dispatch/ticket-verdict.mjs, decides whether a ticket may start, and a ticket's own `Blocked until:` line always holds it.
 
 Why: Pickup, the claim's second read and a blocker's close each decided a
 ticket's readiness once, and they drifted: a ticket read ready on one path
@@ -8,14 +8,22 @@ and blocked on another, and a session started on work a person had held.
 
 ## Rules
 
-- What keeps a ticket out of the selection, the claim's second read and the
-  `unblocked` row's ready reading is what `ticketStatus`
-  (scripts/lib/ready-work.mjs) reads, and no other file combines those
-  checks. Two callers read one check alone: the PR review's test 1 reads
+- Every path that may start a ticket takes its verdict from
+  `ticketVerdict` (dispatch/ticket-verdict.mjs): start, hold with why, or
+  refuse with why. The selection, for the sweep, a ready label's fire and a
+  blocker's close, asks it in two steps (`rowVerdict`, then `readVerdict`)
+  so it reads GitHub only as far as its cap needs; the claim's second read
+  asks it whole. `sayVerdict` posts the one refusal comment and logs.
+- The verdict reads the label and line checks through `ticketStatus`
+  (scripts/lib/ready-work.mjs), and no other file combines those checks.
+  Two callers read one check alone: the PR review's test 1 reads
   `labelRow`, and wait end reads `isWaiting`. Lint refuses any other caller
   (eslint-rules/no-readiness-checks.mjs).
-- The checks are the claim label, `pickup.exclude`, an open blocker, and the
-  ticket's own `Blocked until:` line. A ticket's labels meet the repo's
+- The checks are the claim label, `pickup.exclude`, the ticket's own
+  `Blocked until:` line, an open blocker by its dependency summary, the
+  failed-launch record, the author's association under `trust.task`, an
+  open blocker by its `blocked_by` rows where it has no summary, and who
+  added the ready labels under `trust.start`, in that order. A ticket's labels meet the repo's
   labels in any case, as GitHub matches labels.
 - A ticket's own `Blocked until:` line holds it whatever the switches say,
   and a line governor cannot read holds it too and gets one comment. A line
@@ -37,6 +45,8 @@ and blocked on another, and a session started on work a person had held.
 
 ## Examples
 
+- The verdict and its fitness tests: `fitness: one module decides whether a
+  ticket may start (ticket-readiness.md)` in test/ticket-verdict.test.ts.
 - The lint rule and its fitness tests: `fitness: lint refuses a new caller of
   the readiness checks (ticket-readiness.md)` and its siblings in
   test/ready-work-lint-fitness.test.ts.
@@ -48,8 +58,9 @@ and blocked on another, and a session started on work a person had held.
 
 ## Do not
 
-- Do not combine the readiness checks anywhere but `ticketStatus`: a second
-  copy drifts, and a ticket reads ready on one path and held on another.
+- Do not decide whether a ticket may start anywhere but `ticketVerdict`, nor
+  combine the readiness checks anywhere but `ticketStatus`: a second copy
+  drifts, and a ticket reads ready on one path and held on another.
 - Do not put a ticket's `Blocked until:` line behind a switch: a repo that
   turned the switch off would start work a person held.
 - Do not hold a ticket on a dispatch comment's age: it holds tickets nobody
@@ -58,4 +69,4 @@ and blocked on another, and a session started on work a person had held.
   failed-launch record: the label's own fire would start the ticket again at
   once, and a broken environment would spend the login in a loop.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says, and joins what keeps a ticket out of the selection, since #186, under PRD #185. A ticket whose launch started nothing is held from pickup for an hour by its failed-launch record since #391. Pickup's labels match a ticket's labels in any case since #465. A ready, unclaimed ticket whose newest dispatch comment names a session still live is held at the claim since #758.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says, and joins what keeps a ticket out of the selection, since #186, under PRD #185. A ticket whose launch started nothing is held from pickup for an hour by its failed-launch record since #391. Pickup's labels match a ticket's labels in any case since #465. A ready, unclaimed ticket whose newest dispatch comment names a session still live is held at the claim since #758. Every path that may start a ticket takes its verdict from dispatch/ticket-verdict.mjs since #720.

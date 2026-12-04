@@ -12,7 +12,7 @@
 
 import { carries } from './webhook/label-names.mjs';
 import { sessionName } from '../scripts/lib/dispatch-prompt.mjs';
-import { outsiderReason, planSchedule, strangerReason } from '../scripts/lib/dispatch-router.mjs';
+import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { mayStartSpec, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
@@ -21,9 +21,9 @@ import { fireRepoOf } from './repos.mjs';
 import { CAP_ZERO_REASON } from './launch-plan.mjs';
 import { ROW_SWITCH, UNREADIED_HELD, mayBeUnreadied, notPlannedComment, ownerOutcome, ownerSpecMessage, readyPrompt, readyToTakeOff, rowOf, specPrompt, unblockedMessage, unblockedNotice, unreadiedSince } from './unblocked.mjs';
 import { reportUnreadable } from './waits.mjs';
-import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
-import { byOf, failedLaunchesOf, failedReason } from './pickup.mjs';
-import { authorKind, autoOf, lets, relayOf, startOf, ticketAuthor } from './trust.mjs';
+import { failedLaunchesOf } from './pickup.mjs';
+import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
+import { authorKind, autoOf, lets, relayOf, ticketAuthor } from './trust.mjs';
 import { mergedNote, rolesOf } from './roles.mjs';
 import { outcomeOf, specOwnerTeller, unmarked } from './told.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
@@ -301,42 +301,25 @@ export const planUnblocked = async (invocation, ctx) => {
   if (ctx.cap === 0) {
     ctx.log('dispatch-unblocked', { ...about, outcome: 'not started', reason: CAP_ZERO_REASON });
   } else if (row === 'ready') {
-    // As pickup does: the selection's own checks.
-    /** @type {import('../scripts/lib/dispatch-router.mjs').Outsider[]} */
-    const outsiders = [];
-    /** @type {import('../scripts/lib/dispatch-router.mjs').Stranger[]} */
-    const strangers = [];
-    /** @type {import('./start.mjs').Unstarted[]} */
-    const unstarted = [];
-    /** @type {import('./start.mjs').Unlooked[]} */
-    const unlooked = [];
-    /** @type {import('../scripts/lib/dispatch-router.mjs').HeldFailed[]} */
-    const heldFailed = [];
-    // A ticket whose last launch started nothing is held for the hour; a
-    // read that fails refuses the fire, never reads as no record.
+    // As pickup does: the selection's own verdict. A ticket whose last
+    // launch started nothing is held for the hour; a read that fails
+    // refuses the fire, never reads as no record.
+    /** @type {import('../scripts/lib/dispatch-router.mjs').Refused[]} */
+    const refused = [];
     const now = ctx.now();
     const failed = await failedLaunchesOf(ctx.state, repo, now);
-    const planned = await planSchedule({ sources: [{ repo, reader, labels: config.labels, by: byOf(config), start: startOf(config), prompts: ctx.prompts, signOff: turnsOn(config, 'signOff'), deployMessages: turnsOn(config, 'deployMessages'), failed }], cap: 1, now, only: [issue], outsiders, strangers, unstarted, unlooked, heldFailed });
-    for (const held of heldFailed) ctx.log('dispatch-pickup', { level: 'info', repo: held.repo, issue: held.issue, outcome: 'skipped', reason: failedReason(held.until) });
+    const rules = rulesOf(config, failed);
+    const planned = await planSchedule({ sources: [{ repo, reader, ...rules, prompts: ctx.prompts, signOff: turnsOn(config, 'signOff'), deployMessages: turnsOn(config, 'deployMessages') }], cap: 1, now, only: [issue], refused });
     // Where the spec owner's notice below names the builder, it is the spec
     // owner's one message of the launch: the dispatch comment tells nobody.
     for (const d of planned) launches.push({ repo: d.repo, issue, claim: true, holdsRepo: true, told: specOwner !== null, asked: { prompt: readyPrompt(d.prompt, invocation, ctx.prompts, ticket.title), sessionName: d.sessionName, ...runOf(config, 'pickup') } });
-    const [outsider] = outsiders;
-    const [stranger] = strangers;
-    const [refused] = unstarted;
-    const [unknown] = unlooked;
-    const [failedHold] = heldFailed;
-    if (refused !== undefined) await reportUnstarted({ reader, unstarted: refused, what: 'readied', event: 'dispatch-unblocked', log: (event, context) => ctx.log(event, { ...about, ...context }) });
-    else if (unknown !== undefined) reportUnlooked({ unlooked: unknown, event: 'dispatch-unblocked', log: (event, context) => ctx.log(event, { ...about, ...context }) });
-    else ctx.log('dispatch-unblocked', { ...about, ...(failedHold !== undefined
-      ? { outcome: 'skipped', reason: failedReason(failedHold.until) }
-      : outsider !== undefined
-        ? { outcome: 'skipped', reason: outsiderReason(outsider) }
-        : stranger !== undefined
-          ? { outcome: 'skipped', reason: strangerReason(stranger) }
-          : { outcome: planned.length === 0 ? 'not selectable: blocked, or no longer ready' : 'picking up' }) });
-    if (outsider !== undefined) await reportUncounted({ reader, outsider, log: ctx.log });
-    if (stranger !== undefined) await reportUntasked({ reader, stranger, what: 'readied', ready: config.labels.ready, start: startOf(config), event: 'dispatch-unblocked', log: (event, context) => ctx.log(event, { ...about, ...context }) });
+    // The ticket's verdict says why it did not start, with its one refusal
+    // comment where it calls for one (`sayVerdict`); a verdict that says
+    // nothing of its own gets the row's line.
+    const held = refused.find((r) => r.issue === issue && saysOwn(r.verdict));
+    const log = (/** @type {string} */ event, /** @type {Record<string, unknown> | undefined} */ context) => ctx.log(event, { ...about, ...context });
+    if (held !== undefined) await sayVerdict({ verdict: held.verdict, reader, repo, issue, rules, event: 'dispatch-unblocked', log });
+    else ctx.log('dispatch-unblocked', { ...about, outcome: planned.length === 0 ? 'not selectable: blocked, or no longer ready' : 'picking up' });
   } else {
     // The spec session is not claimed: the ticket is not ready, so the
     // sweep leaves it, and the claim it adds before it builds keeps it off

@@ -186,9 +186,9 @@ const unreadableSaid = (comments: string[]) => comments.some((c) => c.includes(W
 const selection = async (s: State) => {
   const sink = { comments: [] as string[] };
   const reader = readerOf(s, () => ticketOf(s), sink);
-  const unreadable: unknown[] = [];
-  const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS }], cap: 1, now: NOW, only: [ISSUE], unreadable: unreadable as never });
-  return { picks: plan.length === 1, unreadable: unreadable.length > 0 };
+  const refused: Array<{ verdict: { why?: string } }> = [];
+  const plan = await planSchedule({ sources: [{ repo: REPO, reader: reader as never, labels: LABELS }], cap: 1, now: NOW, only: [ISSUE], refused: refused as never });
+  return { picks: plan.length === 1, unreadable: refused.some(({ verdict }) => verdict.why === 'unreadable') };
 };
 
 /** The claim's second read: a schedule fire naming the ticket, whose plan read it ready and free, and whose claim reads it as `s`. */
