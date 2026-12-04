@@ -232,6 +232,32 @@ describe('searchEditor', () => {
     assert.deepEqual(await search(two), { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 0 } });
     const none = api([row('01OWNER'), row('01WRITER')], { cse_01OWNER: [], cse_01WRITER: [commentCall(AT)] });
     assert.deepEqual(await search(none), { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } });
+    const unread = api([row('01OWNER'), row('01WRITER'), row('01OTHER')], { cse_01OWNER: [], cse_01WRITER: [editCall(AT)] }, { fails: ['cse_01OTHER'] });
+    assert.deepEqual(await search(unread), { by: 'other', found: { searched: true, editor: null, maybe: [WRITER, OTHER], candidates: 2, unread: 1 } });
+  });
+
+  test('not the owner\'s: a sessions list that cannot be read is no search', async () => {
+    const found = await search(api([], { cse_01OWNER: [] }, { listFails: true }));
+    assert.equal(found.by, 'other');
+    assert.equal(found.by === 'other' && found.found.searched, false);
+  });
+
+  test('a call whose input carries no body text is matched by its target alone', async () => {
+    const sessions = api([row('01OWNER')], { cse_01OWNER: [call(AT, 'Bash', { command: 'gh api -X PATCH repos/acme/factory/issues/7 -F body=@/tmp/b.md' })] });
+    assert.deepEqual(await search(sessions), { by: 'owner' });
+  });
+
+  test('a body sent as JSON on stdin, its newlines escaped, still holds the edit\'s words', async () => {
+    const json = JSON.stringify({ body: NEW_BODY });
+    const sessions = api([row('01OWNER')], { cse_01OWNER: [call(AT, 'Bash', { command: `gh api -X PATCH repos/acme/factory/issues/7 --input - <<'EOF'\n${json}\nEOF` })] });
+    assert.deepEqual(await search(sessions), { by: 'owner' });
+  });
+
+  test('another candidate\'s window is the edit\'s, however late the search runs', async () => {
+    const outside = api([row('01OWNER'), row('01WRITER', { updated: LATE })], { cse_01OWNER: [], cse_01WRITER: [editCall(AT - EDIT_BEFORE_MS - 1000), editCall(AT + EDIT_AFTER_MS + 1000)] });
+    assert.deepEqual(await search(outside), { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } });
+    const inside = api([row('01OWNER'), row('01WRITER', { updated: LATE })], { cse_01OWNER: [], cse_01WRITER: [editCall(AT + EDIT_AFTER_MS - 1000)] });
+    assert.deepEqual(await search(inside), { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } });
   });
 });
 

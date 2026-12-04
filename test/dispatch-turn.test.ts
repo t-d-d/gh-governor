@@ -10964,6 +10964,23 @@ describe('run: a body edit that leaves the owner link in place, told to the issu
     assert.equal(exitCodeFor(result as never), 0);
   });
 
+  test('an expired token is refreshed once, and the owner\'s events are read under the refreshed one', async () => {
+    const expired = LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1));
+    const h = searching(OWNER, {
+      secret: { get: async () => storedLogin(expired, ACCOUNT), put: async (text: string) => { h.stored.push(text); } },
+      refreshLogin: async () => {
+        h.calls.push('refreshLogin');
+        h.setLoginOnDisk(REFRESHED);
+        return { status: 0, output: '{"result":"OK"}' };
+      },
+    });
+    const result = await run(fire, h.deps as never) as Record<string, any>;
+    assert.equal(h.calls.filter((c) => c === 'refreshLogin').length, 1);
+    assert.deepEqual(h.eventsRead.filter((r) => r.id === 'cse_01OWNER').map((r) => r.token), ['sk-ant-oat01-b']);
+    assert.deepEqual(h.messages, []);
+    assert.match(String(result.skipped), /made the edit itself/);
+  });
+
   test('with sessionRules off, the owner\'s events cannot be read: the owner gets today\'s notice', async () => {
     const h = searching(WRITER, { configFile: async (repo: string) => (repo === REPO ? RULES_OFF_FILE : null) });
     const events = h.deps.sessions.events;
