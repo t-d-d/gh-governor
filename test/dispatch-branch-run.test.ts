@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { MERGE_DEPTH, commitSession, planBranchRun } from '../dispatch/branch-run.mjs';
-import { UNATTENDED } from '../dispatch/webhook/fire.mjs';
+import { UNATTENDED } from '../dispatch/session-lines.mjs';
 
 const REPO = 'acme/factory';
 const HEAD = 'e'.repeat(40);

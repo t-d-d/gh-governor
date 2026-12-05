@@ -62,7 +62,8 @@
 import { byMerge } from './coverage.mjs';
 import { NO_WORKFLOWS, isCi } from './repo-config.mjs';
 import { short } from './runs.mjs';
-import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget, upTo } from './webhook/fire.mjs';
+import { DEPENDABOT, FAILED, LABEL_PREFIX, deployedTarget, upTo } from './webhook/fire.mjs';
+import { UNATTENDED } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
 import { linkWords, listed, rolesOf, rolesText, titleLink } from './roles.mjs';
@@ -562,15 +563,23 @@ export const withTickets = (plan, tickets) => {
 };
 
 /**
- * The prompt a red scheduled run's fresh session opens with: the facts the
- * receiver wrote (dispatch/webhook/route.mjs), then the repo's
- * `redScheduledRun` prompt or the default. The task adds the instruction:
- * the receiver reads no config file.
+ * The prompt a red scheduled run's fresh session opens with: the run's
+ * facts, as the receiver carried them (dispatch/webhook/route.mjs), then
+ * the repo's `redScheduledRun` prompt or the default. The task writes all
+ * of it: the receiver reads no config file and writes no prose.
  *
- * @param {string} facts
+ * @param {import('./webhook/fire.mjs').ScheduledRun} run
  * @param {Prompts} [prompts]
  */
-export const redRunPrompt = (facts, prompts = {}) => [facts, '', instruction(prompts, 'redScheduledRun'), UNATTENDED].join('\n');
+export const redRunPrompt = (run, prompts = {}) => [
+  `A scheduled run of ${run.name} on ${run.branch} ended ${run.conclusion}. Nobody dispatched it, so no session is watching it: it is yours.`,
+  '',
+  `[Run](${run.url}) at commit ${run.commit}`,
+  ...(run.path === undefined ? [] : [`Workflow: ${run.path}`]),
+  '',
+  instruction(prompts, 'redScheduledRun'),
+  UNATTENDED,
+].join('\n');
 
 /**
  * @typedef {{ label: string | null, tickets: Array<{ ticket: number, prs: number[] }>, reason: string | null, range: import('./coverage.mjs').Range | null }} LabelPlan

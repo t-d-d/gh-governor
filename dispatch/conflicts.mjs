@@ -25,9 +25,9 @@
  * injected delivery.
  */
 
-import { UNATTENDED } from './webhook/fire.mjs';
+import { HANDOFF, UNATTENDED } from './session-lines.mjs';
 import { AUTO, authorKind, lets } from './trust.mjs';
-import { HANDOFF, oneLine } from './webhook/wording.mjs';
+import { oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
 import { instruction } from './prompts.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';

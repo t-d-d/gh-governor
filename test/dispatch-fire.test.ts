@@ -454,8 +454,10 @@ describe('the builders', () => {
       build.schedule({}),
       build.schedule({ issue: 4251 }),
       build.schedule({ freed: 4334 }),
-      build.dispatch({ prompt: 'p', sessionName: 'n' }),
-      build.dispatch({ prompt: 'p', sessionName: 'n', scheduled: { workflowId: 7, runId: 8, branch: 'trunk' } }),
+      build.summons({ summons: { what: 'body', ref: { number: 7 }, labels: [], author: { kind: 'OWNER' }, excerpt: '' }, sessionName: 'n', on: 7, writer: 'OWNER', ticket: { state: 'open', labels: [] } }),
+      build.summons({ summons: { what: 'review', ref: { number: 7, title: 't', url: 'https://github.com/x/y/pull/7' }, head: 'b', url: 'https://github.com/x/y/pull/7#r', author: { login: 'a', kind: 'MEMBER' }, state: 'approved', excerpt: 'ok' } }),
+      build.scheduled({ scheduled: { workflowId: 7, runId: 8, branch: 'trunk', name: 'CI', conclusion: 'failure', url: 'https://github.com/x/y/actions/runs/8', commit: 'a1b2c3d4e5f6' }, sessionName: 'n' }),
+      build.scheduled({ scheduled: { ...{ workflowId: 7, runId: 8, branch: 'trunk', name: 'CI', conclusion: 'failure', url: 'https://github.com/x/y/actions/runs/8', commit: 'a1b2c3d4e5f6' }, path: '.github/workflows/ci.yml' } }),
       build.message({ authors: [], session: 'session_01ABC', text: 'hi' }),
       build.message({ authors: [], session: 'https://claude.ai/code/session_01ABC', text: 'hi', on: 724, event: 'pushes', commit: SHA }),
       build.message({ authors: [], session: 'session_01ABC', text: 'hi', on: 724, event: 'close', closing: true }),
@@ -501,7 +503,7 @@ describe('the vocabulary', () => {
       router: await import('../scripts/lib/dispatch-router.mjs'),
       coverage: await import('../dispatch/coverage.mjs'),
     };
-    const vocabulary = ['SUBSCRIPTION_EVENTS', 'RED', 'FAILED', 'WORKFLOW_PATH', 'MESSAGE_SESSION', 'SESSION_LINK', 'LABEL_PREFIX', 'deployedTarget', 'UNATTENDED', 'SUMMONERS', 'DISPATCH_MARKER', 'dispatchMarker', 'lastDispatch', 'parseFire', 'parseInvocation'];
+    const vocabulary = ['SUBSCRIPTION_EVENTS', 'RED', 'FAILED', 'WORKFLOW_PATH', 'MESSAGE_SESSION', 'SESSION_LINK', 'LABEL_PREFIX', 'deployedTarget', 'SUMMONERS', 'DISPATCH_MARKER', 'dispatchMarker', 'lastDispatch', 'parseFire', 'parseInvocation'];
     for (const name of vocabulary.filter((n) => n !== 'parseInvocation')) assert.ok(name in fire, `fire.mjs exports ${name}`);
     for (const [module, exports] of Object.entries(others)) {
       for (const name of vocabulary) assert.equal(name in exports, false, `${module} spells ${name} again`);
@@ -673,8 +675,9 @@ describe('a fire in a shape older than the lane keeps', () => {
 
   test('a summons whose assigner or ticket says it is on an issue is refused without the ticket, or without the issue', () => {
     const summonedTicket = { state: 'open', labels: [] };
-    assert.ok(parseFire({ kind: 'dispatch', prompt: 'hi', on: 7, assigner: 'octocat', ticket: summonedTicket }));
-    assert.throws(() => parseFire({ kind: 'dispatch', prompt: 'hi', on: 7, assigner: 'octocat' }), /assigner/);
-    assert.throws(() => parseFire({ kind: 'dispatch', prompt: 'hi', ticket: summonedTicket }), /ticket/);
+    const summons = { what: 'body', ref: { number: 7 }, labels: [], author: { kind: 'OWNER' }, excerpt: 'hi' };
+    assert.ok(parseFire({ kind: 'dispatch', summons, on: 7, assigner: 'octocat', ticket: summonedTicket }));
+    assert.throws(() => parseFire({ kind: 'dispatch', summons, on: 7, assigner: 'octocat' }), /assigner/);
+    assert.throws(() => parseFire({ kind: 'dispatch', summons, ticket: summonedTicket }), /ticket/);
   });
 });

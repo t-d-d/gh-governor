@@ -24,7 +24,7 @@ import { createHmac } from 'node:crypto';
 import { handle } from '../dispatch/webhook/route.mjs';
 import { POST_WORDS_CHARS, parseFire, postWords, wordsOf } from '../dispatch/webhook/fire.mjs';
 import { editWords } from '../dispatch/webhook/mention.mjs';
-import { EDIT_BUILDER, EDIT_SPEC_OWNER, editClosedBuilder } from '../dispatch/webhook/wording.mjs';
+import { EDIT_BUILDER, EDIT_SPEC_OWNER, editClosedBuilder } from '../dispatch/session-lines.mjs';
 import { messageText } from '../dispatch/message-text.mjs';
 import { said } from './helpers/message-text.ts';
 import { rolesText } from '../dispatch/webhook/roles-text.mjs';

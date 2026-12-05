@@ -1,6 +1,7 @@
 /**
- * What a `message` fire the receiver queued tells its session, and what a
- * `ticket` fire tells each of the ticket's roles, written once, here, from
+ * What a `message` fire the receiver queued tells its session, what a
+ * `ticket` fire tells each of the ticket's roles, and what a summons's
+ * `dispatch` fire tells the session it starts, written once, here, from
  * the fire's facts (`About`, dispatch/webhook/fire.mjs) and what only the
  * task knows: the repo's deploy targets, read at the merge, who made a
  * body edit, from the editor search, and a ticket's roles.
@@ -10,13 +11,15 @@
  * post's excerpt is the receiver's cut of the post's own body, which the
  * session reads as it is.
  *
- * Pure: no I/O. The message turn (dispatch/message-fire.mjs) and the
- * ticket turn (dispatch/ticket-fire.mjs) call it.
+ * Pure: no I/O. The message turn (dispatch/message-fire.mjs), the
+ * ticket turn (dispatch/ticket-fire.mjs) and the dispatch turn
+ * (dispatch/dispatch-fire.mjs) call it.
  */
 
 import { askedOf, rolesText, titleLink } from './webhook/roles-text.mjs';
-import { UNATTENDED, quoted } from './webhook/fire.mjs';
-import { EDIT_BUILDER, HANDOFF, UNSIGNED, editClosedBuilder, oneLine } from './webhook/wording.mjs';
+import { quoted } from './webhook/fire.mjs';
+import { EDIT_BUILDER, HANDOFF, UNATTENDED, UNSIGNED, editClosedBuilder } from './session-lines.mjs';
+import { oneLine } from './webhook/wording.mjs';
 import { deployNote } from './merge-notice.mjs';
 import { ownerLine } from './editor.mjs';
 
@@ -205,6 +208,81 @@ export const messageText = (about, known = {}) => {
  * @returns {string}
  */
 export const takeoverPrompt = (about) => `${said(about, {})}\n${HANDOFF}\n${UNATTENDED}`;
+
+/** How a summons names the mention it answers. */
+const MENTION = '@claude';
+
+/** What a summons on a PR asks of the fresh session, beside what the post asks. */
+const ON_PR = 'You are updating an existing PR.';
+
+/**
+ * What summoned a fresh session, as its prompt says it, before the line
+ * that says nobody is at it: where the mention is, the post quoted under
+ * who wrote it, and what to do. A live owner or role that takes the
+ * summons in place of a fresh session reads the same
+ * (dispatch/dispatch-fire.mjs).
+ *
+ * @param {import('./webhook/fire.mjs').Summons} summons
+ * @returns {string}
+ */
+export const summonsText = (summons) => {
+  const { ref } = summons;
+  switch (summons.what) {
+    case 'comment':
+      return summons.pr
+        ? [
+          `A comment on a pull request mentioned ${MENTION}.`,
+          '',
+          refLine(ref),
+          `[Comment](${summons.url}) by ${byLine(summons.author)}:`,
+          relayed(summons.excerpt),
+          '',
+          `${ON_PR} Check out its head branch and work on it directly. If the comment asks for code changes, implement them, commit, and push to that branch; do not open a new branch or PR. If it is a question, answer it as a comment on PR #${ref.number}.`,
+        ].join('\n')
+        : [
+          `An issue comment mentioned ${MENTION}.`,
+          '',
+          refLine(ref),
+          `[Comment](${summons.url}) by ${byLine(summons.author)}:`,
+          relayed(summons.excerpt),
+          '',
+          `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #${ref.number}. If it is a question, answer it as a comment on issue #${ref.number}.`,
+        ].join('\n');
+    case 'review comment':
+      return [
+        `A PR review comment mentioned ${MENTION}.`,
+        '',
+        `${refLine(ref)}, head branch "${summons.head}"`,
+        `[Review comment](${summons.url}) by ${byLine(summons.author)} on ${oneLine(summons.path)} line ${summons.line ?? '?'}:`,
+        relayed(summons.excerpt),
+        '',
+        `${ON_PR} Check out branch "${summons.head}" and work on it directly: address the feedback, commit, and push to that branch; do not open a new branch or PR. Reply on the review thread when done.`,
+      ].join('\n');
+    case 'review':
+      return [
+        `A PR review mentioned ${MENTION}.`,
+        '',
+        `${refLine(ref)}, head branch "${summons.head}"`,
+        `[Review](${summons.url}) by ${byLine(summons.author)}, state ${summons.state}:`,
+        relayed(summons.excerpt),
+        '',
+        `${ON_PR} Check out branch "${summons.head}" and work on it directly: address the review, commit, and push to that branch; do not open a new branch or PR. Reply on the review when done.`,
+      ].join('\n');
+    case 'body':
+      return [
+        `An issue was opened or assigned that mentions ${MENTION}.`,
+        '',
+        refLine(ref),
+        `Labels: ${summons.labels.join(', ') || 'none'}`,
+        `Body, by ${byLine(summons.author)}:`,
+        relayed(summons.excerpt),
+        '',
+        `Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking issue #${ref.number}. Otherwise comment on the issue with your analysis.`,
+      ].join('\n');
+    default:
+      throw new Error(`no summons for ${JSON.stringify(/** @type {{ what?: unknown }} */ (summons).what)}`);
+  }
+};
 
 /**
  * @typedef {import('./webhook/fire.mjs').TicketAbout} TicketAbout
