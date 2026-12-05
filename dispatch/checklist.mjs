@@ -586,7 +586,8 @@ export const checksFailure = (red, ci = null) => {
  *
  * Then the owners: a test-5 or test-6 fail an edit meets, the
  * author session's to meet first beside a test 7 no edit meets. Then the
- * required checks red on the head, and the CI workflow's run there (test 8).
+ * required checks red on the head, and the CI workflow's run there (test 8),
+ * a push the author session owes beside a test 7 too.
  *
  * @param {{
  *   files: FileRow[],
@@ -622,10 +623,12 @@ export const decideInCode = ({ files, tickets, rules, others = [], owners = { ve
   const owed = ticket
     ? { conclusion: 'failure', test: 1, reason: ticket.reason, ...(ticket.claim ? { claim: ticket.claim } : {}) }
     : ownerFailure(owners, tickets.map((t) => t.number));
-  if (!listed) return owed ?? checksFailure(red, redCi);
-  // A person merges past test 7, and the session's part is still its to do.
-  return owed?.conclusion === 'failure'
-    ? { ...owed, person: { test: 7, reason: listed } }
+  const pushed = owed ?? checksFailure(red, redCi);
+  if (!listed) return pushed;
+  // A person merges past test 7, and the session's part, an edit, a claim
+  // or a push that turns a red check green, is still its to do.
+  return pushed?.conclusion === 'failure'
+    ? { ...pushed, person: { test: 7, reason: listed } }
     : { conclusion: 'neutral', test: 7, reason: listed };
 };
 

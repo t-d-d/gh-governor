@@ -89,6 +89,7 @@ const A_PERSON = 'A person merges it.';
 /** The openings of a fail whose first test the author session meets and a later one only a person does. */
 const CLAIM_THEN = 'Waits for its ticket to be claimed, then a person: ';
 const EDIT_THEN = 'Waits for a description edit, then a person: ';
+const PUSH_THEN = 'Waits for a push, then a person: ';
 
 /**
  * What the comment says: a success, a success left for the owner to merge
@@ -96,7 +97,7 @@ const EDIT_THEN = 'Waits for a description edit, then a person: ';
  * ticket the author session claims, a red required check its push meets,
  * and a neutral, which waits for a person and names its failed test only
  * where it has one. A failure with `person` says the session's part (the
- * edit or the claim) first, then the later test that waits for a person.
+ * edit, the claim or the push) first, then the later test that waits for a person.
  *
  * @param {import('../checklist.mjs').Answer} answer
  * @param {{ conflict: boolean, merge?: boolean }} options
@@ -118,7 +119,11 @@ export const commentText = (answer, { conflict, merge = true }) => {
   if (answer.claim) {
     return `${person ? CLAIM_THEN : CLAIM}${reason} (test ${answer.test}). The author session claims each ticket named, then pushes or edits the description, and the review runs again.${then}`;
   }
-  if (answer.push) return `${PUSH}${reason} (test ${answer.test}). A push that turns it green meets it, and the review runs again on the push.`;
+  if (answer.push) {
+    return person
+      ? `${PUSH_THEN}${reason} (test ${answer.test}). A push that turns it green meets test ${answer.test}, and the review runs again on the push.${then}`
+      : `${PUSH}${reason} (test ${answer.test}). A push that turns it green meets it, and the review runs again on the push.`;
+  }
   if (person) return `${EDIT_THEN}${reason} (test ${answer.test}). An edit to the description meets test ${answer.test}, and the review runs again on the edit.${then}`;
   return `Waits for a description edit: ${reason} (test ${answer.test}). An edit to the description meets it, and the review runs again on the edit.`;
 };
@@ -129,7 +134,7 @@ const EDIT_THEN_FAIL = /^Waits for a description edit, then a person: [\s\S]* \(
 
 /**
  * What a comment says, less the model's reason: a fail's test and whether
- * an edit meets it, `claim` for a claim, either with `then a person` when a
+ * an edit meets it, `claim` for a claim, `push` for a push, each with `then a person` when a
  * later test waits for one, `a person` for a neutral naming no test,
  * `conflict` for a conflict, the review's or a
  * merge to main's, or null for any other comment. The reason is free text and
@@ -145,6 +150,7 @@ export const commentKey = (text) => {
   if (text.startsWith(CLAIM)) return 'claim';
   if (text.startsWith(PUSH)) return 'push';
   if (text.startsWith(CLAIM_THEN)) return 'claim, then a person';
+  if (text.startsWith(PUSH_THEN)) return 'push, then a person';
   const owed = EDIT_THEN_FAIL.exec(text);
   if (owed) return `test ${owed[1]}, an edit meets it, then a person`;
   const found = FAIL.exec(text);

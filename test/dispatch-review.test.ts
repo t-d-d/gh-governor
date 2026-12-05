@@ -2200,6 +2200,7 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     add('a push', tagalong({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }] }), 'failure', TAGALONG);
     add('an edit, then a person', harness({ pulls: { 767: pullRow({ body: PROSE }) }, files: [...FILES, HOOK] }), 'failure');
     add('a claim, then a person', harness({ tickets: { 748: { labels: ['mode: afk', 'type: nfr', 'workflow: ready for development'] } }, files: [HOOK] }), 'failure');
+    add('a push, then a person', harness({ files: [HOOK], required: ['gate'], checks: [{ name: 'gate', state: 'red' }] }), 'failure');
     add('a person', harness({ answers: [IAM] }), 'neutral');
     add('a doubt, naming no test', harness({ answers: [DOUBT] }), 'neutral');
     for (const [name, h, state, go] of cases) {

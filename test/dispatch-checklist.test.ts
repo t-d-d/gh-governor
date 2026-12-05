@@ -32,7 +32,7 @@ import {
   reviewPrompt,
 } from '../dispatch/checklist.mjs';
 import { readFacts } from '../dispatch/review.mjs';
-import { commentText } from '../dispatch/webhook/review-comment.mjs';
+import { commentKey, commentText } from '../dispatch/webhook/review-comment.mjs';
 import { DEPENDABOT } from '../dispatch/webhook/fire.mjs';
 import { ownerMessage } from '../dispatch/review.mjs';
 import { asksOwner } from '../dispatch/webhook/review-comment.mjs';
@@ -1210,6 +1210,30 @@ describe('the human-only list', () => {
       { filename: 'dispatch/a.mjs', status: 'modified' },
     ], FACTORY_RULES.humanOnly);
     assert.deepEqual(hits.map((h) => [h.path, h.glob]), [['src/billing/apple/x.ts', 'src/billing/apple/**'], ['dispatch/a.mjs', 'dispatch/**']]);
+  });
+
+  test('a path on the list beside a red required check or CI run asks for a push first, then names the person\'s part', () => {
+    const infra: FileRow = { filename: 'infra/governor.cfn.yml', status: 'modified' };
+    const ticket = { number: 748, title: 't', body: '', state: 'open', labels: ['mode: afk', 'workflow: under development'], pull: false, association: 'MEMBER' };
+    const listed = '`infra/governor.cfn.yml` is on the human-only list (`infra/**`: ';
+    const facts = { files: [...FILES, infra], tickets: [ticket], rules: FACTORY_RULES };
+
+    const red = decideInCode({ ...facts, red: ['gate'] });
+    assert.ok(red?.conclusion === 'failure', JSON.stringify(red));
+    assert.equal(red.test, 8);
+    assert.equal(red.push, true);
+    assert.equal(red.person?.test, 7);
+    assert.ok(red.person?.reason.startsWith(listed), red.person?.reason);
+    const text = commentText(red, { conflict: false });
+    assert.match(text, /^Waits for a push, then a person: the required check `gate` is red on its head \(test 8\)\. A push that turns it green meets test 8, and the review runs again on the push\. Test 7 fails whatever the description says: `infra\/governor\.cfn\.yml` is on the human-only list/, text);
+    assert.match(text, /A person merges it\.$/, text);
+    assert.equal(commentKey(text), 'push, then a person');
+
+    const ci = decideInCode({ ...facts, redCi: '.github/workflows/ci.yml' });
+    assert.ok(ci?.conclusion === 'failure', JSON.stringify(ci));
+    assert.deepEqual([ci.test, ci.reason, ci.push, ci.person?.test], [8, 'the CI workflow `.github/workflows/ci.yml` is red on its head', true, 7]);
+
+    assert.equal(decideInCode(facts)?.conclusion, 'neutral', 'green checks leave it to a person');
   });
 
   test('decideInCode leaves a PR passing both to the model', () => {
