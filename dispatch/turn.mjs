@@ -826,9 +826,10 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * and counts only PRs, each with its repo. `onHeld` tells a held session
  * why, where a repo it names sets `signOff.heldMessage`, and says it waits
  * for a deploy only where a holding PR's repo turns `deployMessages` on.
- * It puts the session's held record first, only where none stands, and
- * sends nothing where one did or the put failed, so a session hears it
- * once whatever it does next. The send ends by `until`, the sweep's own end,
+ * It names each PR `owner/repo#n` where the session names more than one
+ * served repo, and `#n` otherwise. It puts the session's held record
+ * first, only where none stands, and sends nothing where one did or the
+ * put failed, so a session hears it once whatever it does next. The send ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
  * before `until`, it writes no record, and a later sweep tells the session.
  *
@@ -881,7 +882,10 @@ const heldBy = (deps, served, send, until) => {
         const config = configIn(served, pr.repo);
         return config !== undefined && turnsOn(config, 'deployMessages');
       });
-      const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
+      // A session that names more than one served repo hears each PR with
+      // its repo, since a bare number reads as the repo it is working in.
+      const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
+      const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages, qualified }) }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
@@ -1369,8 +1373,11 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * closing, and asks for the sign-off where nothing else holds it. With it
    * on, the message names the repo's deploy targets a push to the default
    * branch `mergedInto` starts, read from its workflows at the merge, or
-   * none where that read fails, logged at warn. Where it reads none, no
-   * deploy message will come, and the merge is closing.
+   * none where that read fails, logged at warn. A target whose push paths
+   * the merged PR's changed files leave out is not named; where those
+   * files cannot be read, logged at warn, the paths filter none out.
+   * Where it reads none, no deploy message will come, and the merge is
+   * closing.
    *
    * @param {string} text
    * @param {boolean} closing
@@ -1385,8 +1392,17 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
     /** @type {string[] | null} */
     let targets = null;
+    /** @type {string[] | undefined} */
+    let files;
+    if (on !== undefined) {
+      try {
+        files = (await (await getReader()).pullFiles(on)).flatMap((f) => (f.previous === undefined ? [f.filename] : [f.filename, f.previous]));
+      } catch (error) {
+        deps.log('dispatch-merge-files', { level: 'warn', repo, on, error: messageOf(error) });
+      }
+    }
     try {
-      targets = await deployTargets(await getReader(), mergedAt, mergedInto);
+      targets = await deployTargets(await getReader(), mergedAt, mergedInto, files);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }

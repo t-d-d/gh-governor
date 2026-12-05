@@ -52,13 +52,16 @@ export const untilAsked = (deployMessages) => `stays open until governor asks yo
 /**
  * The one message a session gets the first time the sweep holds it: its
  * reply signed off, but an open PR names it. It says the session waits for
- * a deploy only where a holding PR's repo turns deploy messages on.
+ * a deploy only where a holding PR's repo turns deploy messages on. Each PR
+ * is named `#n`, or `owner/repo#n` where `qualified` is set, as it is for a
+ * session that names more than one served repo: a bare number there reads
+ * as the session's own repo's.
  *
- * @param {readonly number[]} prs
- * @param {{ deployMessages?: boolean }} [options]
+ * @param {readonly HeldBy[]} prs
+ * @param {{ deployMessages?: boolean, qualified?: boolean }} [options]
  */
-export const heldMessage = (prs, { deployMessages = false } = {}) => {
-  const named = prs.map((pr) => `#${pr}`).join(', ');
+export const heldMessage = (prs, { deployMessages = false, qualified = false } = {}) => {
+  const named = prs.map((pr) => `${qualified ? pr.repo : ''}#${pr.number}`).join(', ');
   return [
     `Governor read your sign-off, but this session was not archived: ${prs.length === 1 ? 'pull request' : 'pull requests'} ${named}, whose body names this session, ${prs.length === 1 ? 'is' : 'are'} still open.`,
     `This session ${untilAsked(deployMessages)} Until then, governor sends you its reviews, conflicts and CI runs.`,

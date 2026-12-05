@@ -481,7 +481,7 @@ describe('routeEvent — a mention', () => {
 
   test('a quote reply whose own words fit but leave too little room for the quote says the quote was left out', () => {
     const quote = Array.from({ length: 60 }, (_, i) => `> Line ${i} of the session's long post.`).join('\n');
-    const remark = `My reply starts here. ${'y'.repeat(1_430)}`;
+    const remark = `My reply starts here. ${'y'.repeat(1_400)}`;
     const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@claude ${remark}` }));
     assert.ok(fire.prompt.includes(remark), 'the whole reply stays');
     assert.doesNotMatch(fire.prompt, /Line 0 of the session's long post/);
@@ -2780,6 +2780,13 @@ describe('routeEvent: the issue review\'s fire', () => {
       issuesEvent('closed'),
     ]) {
       assert.deepEqual(ticketFires(payload), [], `${payload.action} ${JSON.stringify((payload as { changes?: unknown }).changes ?? null)}`);
+    }
+  });
+
+  test('a title change carrying a body field with no string old body, or an old body equal to the new, queues none', () => {
+    for (const body of [{}, { from: null }, { from: 7 }, { from: 'Body.' }]) {
+      const payload = issuesEvent('edited', { changes: { title: { from: 'Old' }, body } });
+      assert.deepEqual(ticketFires(payload), [], JSON.stringify(body));
     }
   });
 

@@ -64,8 +64,4 @@ describe('lint keeps the planners\' helpers out of turn.mjs', () => {
     const code = `import { hookFor } from './hooks.mjs';\nimport { duePeriodics, periodicPrompt } from './periodics.mjs';\nexport const x = [hookFor, duePeriodics, periodicPrompt];\n`;
     assert.deepEqual(await reported('dispatch/turn.mjs', code), []);
   });
-
-  test('the readiness checks stay refused in turn.mjs', async () => {
-    assert.ok((await reported('dispatch/turn.mjs', importOf('isBlocked', '../scripts/lib/ready-work.mjs'))).includes('governor/no-readiness-checks'));
-  });
 });

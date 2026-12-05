@@ -6296,7 +6296,8 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     const text = h.messages[0]!.text;
     assert.match(text, /not archived/);
-    assert.match(text, /#587/);
+    assert.match(text, /pull request #587,/, 'a session that names one repo is told the bare number');
+    assert.doesNotMatch(text, /acme\/factory#587/, text);
     assert.match(text, /stays open until governor asks you to sign off/);
     assert.match(text, /merges and its change deploys, or .*closes/);
     assert.deepEqual([...h.heldTold], ['session_01OWNER']);
@@ -6378,7 +6379,7 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(sweep.held, ['session_01OWNER']);
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     const text = h.messages[0]!.text;
-    assert.match(text, /#587/);
+    assert.match(text, /pull request t-d-d\/askme-mcp#587,/, 'a session that names two served repos is told the PR with its repo');
     assert.match(text, /stays open until governor asks you to sign off, once the pull request merges or closes\./);
     assert.doesNotMatch(text, /deploy/, text);
     assert.deepEqual(h.countsAsked.map((c) => c.subject), [`${OTHER}#587`], 'the PR counts under its own repo');
@@ -8514,6 +8515,57 @@ describe('run — every served repo', () => {
       const off = askmeMerge({ deployMessages: true }, { 'deploy.yml': deploy });
       await run({ ...merged, mergedInto: 'trunk' }, off.deps as never);
       assert.match((off.messages[0] as { text: string }).text, /Signing off\./);
+    });
+
+    // A deploy filtered to paths the merge does not touch never runs for it:
+    // no deploy message will come, so the merge is closing.
+    test('where the merge changes no file a deploy workflow\'s push paths pick, asks the session to sign off and claims no deploy', async () => {
+      const infra = deploy.replace('branches: [main]\n', 'branches: [main]\n    paths: [\'infra/**\']\n');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': infra });
+      const asked: number[] = [];
+      const base = h.deps.reader as unknown as (token: string, appId: number, repo: string) => Record<string, unknown>;
+      (h.deps as { reader: unknown }).reader = (token: string, appId: number, repo: string) => ({
+        ...base(token, appId, repo),
+        pullFiles: async (n: number) => {
+          asked.push(n);
+          return [{ filename: 'docs/guide.md', status: 'modified' }];
+        },
+      });
+      await run({ ...merged, mergedInto: 'main' }, h.deps as never);
+      const text = (h.messages[0] as { text: string }).text;
+      assert.deepEqual(asked, [12]);
+      assert.match(text, /Signing off\./);
+      assert.doesNotMatch(text, /deploys to|tells you as each/, text);
+    });
+
+    // A rename leaves its old path changed too, as GitHub's filter reads it.
+    test('names a deploy target whose push paths the merge touches, a rename by the path it left', async () => {
+      const infra = deploy.replace('branches: [main]\n', 'branches: [main]\n    paths: [\'infra/**\']\n');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': infra });
+      const base = h.deps.reader as unknown as (token: string, appId: number, repo: string) => Record<string, unknown>;
+      (h.deps as { reader: unknown }).reader = (token: string, appId: number, repo: string) => ({
+        ...base(token, appId, repo),
+        pullFiles: async () => [{ filename: 'docs/stack.md', status: 'renamed', previous: 'infra/stack.md' }],
+      });
+      await run({ ...merged, mergedInto: 'main' }, h.deps as never);
+      assert.match((h.messages[0] as { text: string }).text, /deploys to governor/);
+    });
+
+    // The changed files only narrow the targets: a read of them that fails
+    // names the targets as though every path were touched.
+    test('where the changed files cannot be read, names the targets regardless of their paths, logged at warn', async () => {
+      const infra = deploy.replace('branches: [main]\n', 'branches: [main]\n    paths: [\'infra/**\']\n');
+      const h = askmeMerge({ deployMessages: true }, { 'deploy.yml': infra });
+      const base = h.deps.reader as unknown as (token: string, appId: number, repo: string) => Record<string, unknown>;
+      (h.deps as { reader: unknown }).reader = (token: string, appId: number, repo: string) => ({
+        ...base(token, appId, repo),
+        pullFiles: async () => {
+          throw new Error('GET /pulls/12/files failed: 502');
+        },
+      });
+      await run({ ...merged, mergedInto: 'main' }, h.deps as never);
+      assert.match((h.messages[0] as { text: string }).text, /deploys to governor/);
+      assert.ok(h.logged.some((l) => l.event === 'dispatch-merge-files' && l.level === 'warn' && /502/.test(String(l.error))), JSON.stringify(h.logged));
     });
 
     test('where the workflows cannot be read, names no target and still asks for no sign-off, logged at warn', async () => {

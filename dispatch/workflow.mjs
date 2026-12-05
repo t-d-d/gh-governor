@@ -62,7 +62,7 @@
 import { byMerge } from './coverage.mjs';
 import { NO_WORKFLOWS, isCi } from './repo-config.mjs';
 import { short } from './runs.mjs';
-import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget } from './webhook/fire.mjs';
+import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget, upTo } from './webhook/fire.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
 import { linkWords, listed, rolesOf, rolesText, titleLink } from './roles.mjs';
@@ -378,7 +378,7 @@ const planCi = async (run, coverage, prompts) => {
       reason: null,
       notes: [],
       unnamed: [],
-      triage: { prompt: triageText(run, pulls, failed, prompts), sessionName: oneLine(`${name} red ${short(headSha)}: ${pulls.length} merges`).slice(0, 100) },
+      triage: { prompt: triageText(run, pulls, failed, prompts), sessionName: upTo(oneLine(`${name} red ${short(headSha)}: ${pulls.length} merges`), 100) },
       range,
       stale: null,
       advance,
@@ -390,7 +390,7 @@ const planCi = async (run, coverage, prompts) => {
       reason: null,
       notes: [],
       unnamed: [],
-      triage: { prompt: bumpTriageText(run, bump, failed, prompts), sessionName: oneLine(`${name} red #${bump.number} ${bump.title}`).slice(0, 100) },
+      triage: { prompt: bumpTriageText(run, bump, failed, prompts), sessionName: upTo(oneLine(`${name} red #${bump.number} ${bump.title}`), 100) },
       range,
       stale: null,
       advance,
@@ -410,7 +410,7 @@ const planCi = async (run, coverage, prompts) => {
       text,
       fallback: {
         prompt: `${text}\nThe session that wrote PR #${pr.number} is gone; this fix is yours.\n${UNATTENDED}`,
-        sessionName: oneLine(`${name} red #${pr.number} ${pr.title}`).slice(0, 100),
+        sessionName: upTo(oneLine(`${name} red #${pr.number} ${pr.title}`), 100),
         issue: pr.number,
       },
     });
@@ -450,7 +450,7 @@ const planTarget = async (run, coverage, prompts, workflows) => {
       reason: null,
       notes: [],
       unnamed: [],
-      triage: { prompt: prodTriageText(run, target, end, workflows, sorted, failed, prompts), sessionName: oneLine(`${deploy.charAt(0).toUpperCase()}${deploy.slice(1)} deploy red ${short(headSha)}: ${sorted.length} merge${sorted.length === 1 ? '' : 's'}`).slice(0, 100) },
+      triage: { prompt: prodTriageText(run, target, end, workflows, sorted, failed, prompts), sessionName: upTo(oneLine(`${deploy.charAt(0).toUpperCase()}${deploy.slice(1)} deploy red ${short(headSha)}: ${sorted.length} merge${sorted.length === 1 ? '' : 's'}`), 100) },
       range,
       stale: null,
       advance,
