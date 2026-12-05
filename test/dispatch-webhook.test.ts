@@ -2783,6 +2783,13 @@ describe('routeEvent: the issue review\'s fire', () => {
     }
   });
 
+  test('a title change carrying a body field with no string old body, or an old body equal to the new, queues none', () => {
+    for (const body of [{}, { from: null }, { from: 7 }, { from: 'Body.' }]) {
+      const payload = issuesEvent('edited', { changes: { title: { from: 'Old' }, body } });
+      assert.deepEqual(ticketFires(payload), [], JSON.stringify(body));
+    }
+  });
+
   test('an issue naming no number queues none', () => {
     assert.deepEqual(ticketFires(issuesEvent('opened', { issue: { title: 'No number', body: 'x' } })), []);
   });
