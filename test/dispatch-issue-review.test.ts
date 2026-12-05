@@ -25,6 +25,7 @@ import { check } from '../checker/config-check.mjs';
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { importClosure } from './helpers/imports.ts';
+import type { PathDeps } from './helpers/test-deps.ts';
 
 const REPO = 'acme/factory';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -1218,7 +1219,7 @@ describe('run: an issueReview fire through the turn', () => {
     const comments: Array<{ issue: number, body: string }> = [];
     const added: string[] = [];
     const runs: unknown[] = [];
-    const deps = {
+    const deps: PathDeps = {
       github: {
         owners: ['acme'],
         installations: async () => [{ account: 'acme', repos: [REPO] }],
