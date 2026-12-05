@@ -686,6 +686,17 @@ export const upTo = (text, limit) => {
   return text.slice(0, end);
 };
 
+/**
+ * How many characters `text` holds, counted in code points, so an emoji
+ * outside the Basic Multilingual Plane counts once rather than as two
+ * UTF-16 units. An emoji built of several code points, such as a flag or
+ * a family joined by zero-width joiners, still counts once per code point.
+ * The notes on a cut text report this count to a person.
+ *
+ * @param {string} text
+ */
+export const chars = (text) => [...text].length;
+
 /** The most characters of a title an `unblocked` fire carries. */
 export const TITLE_LIMIT = 200;
 

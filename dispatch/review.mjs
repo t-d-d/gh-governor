@@ -85,7 +85,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { DEPENDABOT, FIRE_BUDGET, UNATTENDED, authorKind, build, fireWeight, lets } from './webhook/fire.mjs';
+import { DEPENDABOT, FIRE_BUDGET, UNATTENDED, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
 import { asksOwner, commentKey, commentText, sentence } from './webhook/review-comment.mjs';
 import { HANDOFF, oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
@@ -211,7 +211,8 @@ export const ownerMessage = ({ pull, text, acts }) => {
   let message = fire(text);
   for (let limit = text.length; fireWeight(message) > FIRE_BUDGET && limit > 1;) {
     limit = Math.floor(limit / 2);
-    message = fire(`${text.slice(0, limit).trimEnd()}… [${text.length - limit} more characters in the comment on the PR]`);
+    const kept = upTo(text, limit);
+    message = fire(`${kept.trimEnd()}… [${chars(text.slice(kept.length))} more characters in the comment on the PR]`);
   }
   return message;
 };

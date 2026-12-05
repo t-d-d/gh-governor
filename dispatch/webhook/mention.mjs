@@ -76,7 +76,7 @@
  */
 
 import { SPEC_OWNER_DUTY, askedOf, rolesText, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, chars, upTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
@@ -182,17 +182,6 @@ const cut = (text, limit) => {
   const kept = upTo(text, limit);
   return `${kept}\n[… ${chars(text.slice(kept.length))} more characters at the URL above]`;
 };
-
-/**
- * How many characters `text` holds, counted in code points, so an emoji
- * outside the Basic Multilingual Plane counts once rather than as two
- * UTF-16 units. An emoji built of several code points, such as a flag or
- * a family joined by zero-width joiners, still counts once per code point.
- * The notes on a cut body report this count to a person.
- *
- * @param {string} text
- */
-const chars = (text) => [...text].length;
 
 /**
  * A remark's leading quote, its `>` lines and the blank lines among them,
