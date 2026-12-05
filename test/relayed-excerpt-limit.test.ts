@@ -76,13 +76,13 @@ const cutQuoteExcerpt = (message: string) => {
   const first = lines.findIndex((l) => l.startsWith('> > q'));
   assert.ok(first >= 0, 'the message quotes the quote');
   assert.ok(lines.some((l) => /^> > \[… \d+ more characters of the quote at the URL above\]$/.test(l)), 'the quote is cut, not dropped');
-  const last = lines.findLastIndex((l) => l.startsWith('> r'));
+  const last = lines.map((l) => l.startsWith('> r')).lastIndexOf(true);
   assert.ok(last > first, 'the reply follows the quote');
   return lines.slice(first, last + 1).map((l) => l.replace(/^> ?/, '')).join('\n');
 };
 
 describe('a relayed excerpt whose quote is cut stays within its limit', () => {
-  for (const [quoteLength, replyLength] of [[2000, 1300], [2000, 400], [20000, 1200]]) {
+  for (const [quoteLength, replyLength] of [[2000, 1300], [2000, 400], [20000, 1200]] as const) {
     test(`a quote of ${quoteLength} characters before a reply of ${replyLength}`, () => {
       const kept = cutQuoteExcerpt(messageFor(`> ${'q'.repeat(quoteLength - 2)}\n\n${'r'.repeat(replyLength)}`));
       assert.ok(kept.length <= EXCERPT_CHARS, `${kept.length} characters kept`);
