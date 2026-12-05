@@ -76,7 +76,7 @@
  */
 
 import { SPEC_OWNER_DUTY, askedOf, rolesText, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, upTo, wordsUpTo } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SIGN_POSTS, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo, wordsUpTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
@@ -728,7 +728,10 @@ export const editWords = (from, to) => {
   let i = 0;
   while (i < old.length && i < now.length && old[i] === now[i]) i += 1;
   if (i === old.length && i === now.length) return '';
-  const start = Math.max(0, i - EDIT_LEAD);
+  let start = Math.max(0, i - EDIT_LEAD);
+  // Long words before the change would push the first changed word past the
+  // cut and leave only words the old body holds too, so lead words give way.
+  while (start < i && now.slice(start, i + 1).join(' ').length > POST_WORDS_CHARS) start += 1;
   return wordsUpTo(now.slice(start, start + POST_WORDS));
 };
 

@@ -1091,8 +1091,9 @@ const parseMessage = (e, event) => {
 export const POST_WORDS_CHARS = 400;
 
 /**
- * A post's first {@link POST_WORDS} words, lower-cased, letters and digits
- * only, joined by single spaces. Quoting, markdown and a shell's escaping
+ * A post's first {@link POST_WORDS} words, or as many of them as fit in
+ * {@link POST_WORDS_CHARS}, lower-cased, letters and digits only, joined by
+ * single spaces. Quoting, markdown and a shell's escaping
  * fall away, so the words a session handed a tool call read the same as
  * the post GitHub sends back.
  *
@@ -1106,8 +1107,8 @@ export const postWords = (text, count = POST_WORDS) => wordsUpTo(wordsOf(text).s
  * `words` joined by single spaces, as many whole words as fit in
  * {@link POST_WORDS_CHARS}. A word cut in half matches no post, since a
  * post's words are looked for with a space on each side. Where even the
- * first word does not fit, it is cut on a character, as before: an empty
- * string would match every post.
+ * first word does not fit, it is cut on a character: an empty string would
+ * match every post.
  *
  * @param {string[]} words
  * @returns {string}

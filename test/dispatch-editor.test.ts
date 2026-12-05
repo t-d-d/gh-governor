@@ -673,4 +673,14 @@ describe('a post\'s first words are cut on a whole word, so a long post still ma
     assert.ok(words.length > 0 && words.length <= POST_WORDS_CHARS);
     assert.ok(held(LONG, words), words);
   });
+
+  test('editWords keeps the first changed word where long words lead up to it, so the old body does not hold them', () => {
+    const lead = wordsOf(LONG).slice(0, 9).join(' ');
+    const from = `${lead} before`;
+    const to = `${lead} after${'x'.repeat(60)}`;
+    const words = editWords(from, to);
+    assert.ok(words.length > 0 && words.length <= POST_WORDS_CHARS);
+    assert.ok(held(to, words), words);
+    assert.ok(!held(from, words), words);
+  });
 });
