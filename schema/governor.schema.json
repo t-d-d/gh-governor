@@ -868,7 +868,7 @@
       "additionalProperties": false
     },
     "prReview": {
-      "description": "The PR review: its prompt, and the lists it checks a PR against. Needs `prompt` when on.",
+      "description": "The PR review: its prompt, and the lists it checks a PR against. The review concludes `success`, `failure` or `neutral`, and the `governor` check takes the conclusion's name: a success merges where `merge` is on, a failure waits for the author session's edit, claim or push, and a neutral waits for a person. Needs `prompt` when on.",
       "type": "object",
       "properties": {
         "enabled": {
@@ -892,7 +892,7 @@
           ]
         },
         "prompt": {
-          "description": "Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { \"file\": \"<path>\" }.",
+          "description": "Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { \"file\": \"<path>\" }. The frame defines the three conclusions, and the prompt says which fits a PR. A prompt still written for a pass or a fail gets what it got before: every test met is `success`, a first failed test an edit can meet is `failure`, and one no edit can meet is `neutral`.",
           "anyOf": [
             {
               "type": "string",
@@ -1102,7 +1102,7 @@
         },
         "merge": {
           "default": true,
-          "description": "Whether a pass merges the PR. With false, a pass posts its comment and a success check, and the owner merges. Default true.",
+          "description": "Whether a `success` merges the PR. With false, a success posts its comment and a success check, and the owner merges. A `failure` or a `neutral` never merges. Default true.",
           "type": "boolean"
         }
       },

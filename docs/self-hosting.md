@@ -69,7 +69,7 @@ Under your account's or organisation's **Settings → Developer settings → Git
 
    and create its ready label, `mode: afk`.
 
-   You can also turn `prReview` on, as this repo does. Give its section a `prompt`, which it needs when on, and sets `"merge": false`, since `merge` is true unless set. Then a pass only posts a comment and a `governor` check, and you still merge every pull request, so governor never passes a change to its own code with nobody looking. A pull request cannot review itself either: the review runs the image deployed from main and reads its checklist from main. This repo's checklist is `.claude/skills/pr-review/SKILL.md`. Each review is a `claude -p` run on the stored login, so it draws on the same usage limit as the sessions.
+   You can also turn `prReview` on, as this repo does. Give its section a `prompt`, which it needs when on, and set `"merge": false` if you want to merge every pull request yourself, since `merge` is true unless set. Then a success only posts a comment and a `governor` check. This repo leaves `merge` on, has its checklist conclude `success` only for a change that simplifies the code and keeps its behaviour, and puts its own rules, workflows and stack on the human-only list, so governor never merges a change to its own rules with nobody looking. A pull request cannot review itself either: the review runs the image deployed from main and reads its checklist from main. This repo's checklist is `.claude/skills/pr-review/SKILL.md`. Each review is a `claude -p` run on the stored login, so it draws on the same usage limit as the sessions.
 
 ### 3. Create an AWS account and apply the bootstrap stack
 

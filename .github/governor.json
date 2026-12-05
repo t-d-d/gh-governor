@@ -9,8 +9,17 @@
   "conflicts": {},
   "prReview": {
     "prompt": { "file": ".claude/skills/pr-review/SKILL.md" },
+    "humanOnly": [
+      { "glob": "/CLAUDE.md", "reason": "the instructions every session in this repo follows" },
+      { "glob": ".claude/**", "reason": "the skills, rules and settings every session runs, this review's checklist among them" },
+      { "glob": ".github/governor.json", "reason": "governor's settings for this repo, this review's own among them" },
+      { "glob": ".github/workflows/**", "reason": "the gate and the deploy from main" },
+      { "glob": ".github/actions/**", "reason": "the actions the workflows run" },
+      { "glob": "infra/**", "reason": "the stack governor runs in, with its IAM and its alarms" },
+      { "glob": "docs/constraints/**", "reason": "the rules in force: changing what one means needs an issue the owner agrees to" }
+    ],
     "tickets": { "forbid": [{ "labels": ["type: prd"] }] },
-    "merge": false
+    "merge": true
   },
   "hooks": {
     "sessions": {

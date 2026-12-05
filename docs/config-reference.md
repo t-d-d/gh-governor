@@ -168,14 +168,14 @@ A merge into the default branch tells each PR it left conflicted.
 
 ## `prReview`
 
-The PR review: its prompt, and the lists it checks a PR against. Needs `prompt` when on.
+The PR review: its prompt, and the lists it checks a PR against. The review concludes `success`, `failure` or `neutral`, and the `governor` check takes the conclusion's name: a success merges where `merge` is on, a failure waits for the author session's edit, claim or push, and a neutral waits for a person. Needs `prompt` when on.
 
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `prReview.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
 | `prReview.model` | string |  | The model for the review's model run, in place of the file's `model`. |
 | `prReview.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the review's model run, in place of the file's `effort`. |
-| `prReview.prompt` | text, or `{ "file": "<path>" }` |  | Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { "file": "&lt;path>" }. |
+| `prReview.prompt` | text, or `{ "file": "<path>" }` |  | Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { "file": "&lt;path>" }. The frame defines the three conclusions, and the prompt says which fits a PR. A prompt still written for a pass or a fail gets what it got before: every test met is `success`, a first failed test an edit can meet is `failure`, and one no edit can meet is `neutral`. |
 | `prReview.humanOnly` | list of object (`glob`, `reason`, `unless`) | `[]` | Paths a PR may not change without a person: a PR changing a matching path waits for one, unless every ticket it closes carries one of the entry's `unless` labels and the PR is not from a session governor started. Default none. |
 | `prReview.humanOnly[].glob` | string, required |  | The paths a PR may not change without a person, as a glob. |
 | `prReview.humanOnly[].reason` | string, required |  | Why a person must see a change to these paths, which the review says. |
@@ -194,7 +194,7 @@ The PR review: its prompt, and the lists it checks a PR against. Needs `prompt` 
 | `prReview.requireChecks[].name` | string, required |  | The check run's name. |
 | `prReview.requireChecks[].app` | string, required |  | The slug of the GitHub App that must post it, such as `github-actions` or `github-code-scanning`: lowercase letters, digits and hyphens, the last part of its `github.com/apps/<slug>` page. A run of the name from any other App, and a commit status of the name, does not count. |
 | `prReview.waitForCi` | boolean | `true` | Whether the review waits for the `workflows.ci` run at the PR's head: one red fails it for a push, one not finished, or none at the head, holds it with `governor` in progress. Set it false where the CI workflow does not run on pull requests, such as one that runs only on a push to the default branch; the review then reads no workflow runs, and still reads the required checks and `requireChecks`. A red CI run on the default branch still drives `ciMessages`. Default true. |
-| `prReview.merge` | boolean | `true` | Whether a pass merges the PR. With false, a pass posts its comment and a success check, and the owner merges. Default true. |
+| `prReview.merge` | boolean | `true` | Whether a `success` merges the PR. With false, a success posts its comment and a success check, and the owner merges. A `failure` or a `neutral` never merges. Default true. |
 
 ## `heartbeat`
 

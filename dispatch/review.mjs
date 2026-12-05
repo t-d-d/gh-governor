@@ -9,7 +9,8 @@
  * (`readFacts`), ask the checklist (dispatch/checklist.mjs, with the
  * model as its `judge`), and act.
  *
- * - A pass merges with a merge commit, pinned to the head the review read,
+ * - The checklist concludes `success`, `failure` or `neutral`. A success
+ *   (a pass, below) merges with a merge commit, pinned to the head the review read,
  *   once GitHub has computed the PR's mergeable state, then says so in a
  *   comment: a merge GitHub refuses leaves no
  *   marker, so the next fire reads the PR again. A conflict is a comment
@@ -17,10 +18,10 @@
  *   whose `review.merge` is false, a pass is the comment alone, and
  *   nothing merges: the owner does. Nothing approves.
  * - Every answer is also the `governor` check run on the head reviewed
- *   (`CHECK`), which a ruleset can require: `success` for a pass,
- *   `failure` for a conflict and for any fail the author session meets,
- *   `neutral` where only a person can act. GitHub counts `neutral` as
- *   passing, so a fail the session owes is never `neutral`. A required
+ *   (`CHECK`), which a ruleset can require, named for the conclusion:
+ *   `success`, `failure` for a failure, which the author session meets, and
+ *   for a conflict, and `neutral` where only a person can act. GitHub counts
+ *   `neutral` as passing, so a failure the session owes is never `neutral`. A required
  *   check not finished is the check in progress, an author the repo's
  *   `trust.review` leaves out is `neutral`, and a review that does not finish is
  *   `failure`, and so is a PR a review of every open PR ran out of time
@@ -47,11 +48,12 @@
  *   (`dependabotAnswer`), not the checklist, and passes like any.
  *   Its conflict is no comment: Dependabot rebases its own PRs, and the
  *   rebase's push is reviewed.
- * - A fail is a comment naming the test and what would meet it, and, when
- *   no edit can, that a person merges it. A first test the author session
- *   meets (an edit, a claim) beside a later one no edit meets says both:
- *   the session's part first, then the person's.
- * - A fail on the same test and editable as the last review's, or a
+ * - A failure is a comment naming the test and what would meet it. A
+ *   neutral says that a person merges it and why, naming its test only
+ *   where it has one. A first test the author session meets (an edit, a
+ *   claim) beside a later one no edit meets says both: the session's part
+ *   first, then the person's.
+ * - A comment saying the same as the last review's, less the reason, or a
  *   conflict after a conflict, edits that comment in place, words and
  *   marker, instead of posting again.
  * - No run but the CI workflow's at the head holds a merge (an earlier
@@ -66,7 +68,7 @@
  * passes a PR. A head and body the verdict names are not read twice. A
  * pass at an earlier head is reused at a new one where the digest is the
  * same: the tests decided in code run again, and only the model's answer
- * is kept. A fail is never reused. A missing item reuses nothing.
+ * is kept. A failure or a neutral is never reused. A missing item reuses nothing.
  *
  * The comment and the check are the record people read, and the relay
  * sends the comment to no session (webhook/mention.mjs). The review
@@ -75,9 +77,9 @@
  * a `message` fire for the PR's owner as `ownerOf` finds it
  * (dispatch/deliveries.mjs), so the send and any takeover run under a turn
  * of their own. Only a verdict that asks the session for work
- * (`asksOwner`), a fail an edit, a claim or a push meets and a conflict,
- * carries the fallback that takes a gone session's PR over; a pass or a
- * wait on a person reaches a live owner and starts nobody. A comment
+ * (`asksOwner`), a failure and a conflict, carries the fallback that takes
+ * a gone session's PR over; a success or a neutral reaches a live owner and
+ * starts nobody. A comment
  * edited in place tells nobody again, unless a message is owed: at a new
  * head or body it then sends the comment as it now reads in its place.
  *
@@ -421,7 +423,7 @@ export const readFacts = async (reader, pull, started) => {
 const bumpAnswer = async (reader, pull, list, red, redCi) => {
   const [files, commits] = await Promise.all([reader.pullFiles(pull.number), reader.pullCommits(pull.number)]);
   const answer = dependabotAnswer({ files, commits, list });
-  return answer.answer === 'pass' ? checksFailure(red, redCi) ?? answer : answer;
+  return answer.conclusion === 'success' ? checksFailure(red, redCi) ?? answer : answer;
 };
 
 /**
@@ -632,7 +634,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     reviewed.answer = answer;
 
     let conflict = false;
-    if (answer.answer === 'pass') {
+    if (answer.conclusion === 'success') {
       /** @type {boolean | null} */
       let mergeable = null;
       for (let read = 0; read < MERGEABLE_READS && mergeable === null; read += 1) {
@@ -648,13 +650,13 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       if (conflict && bump) return skip(`#${number} conflicts with ${base}: Dependabot rebases its own PRs, and the rebase's push is reviewed`);
     }
 
-    let outcome = /** @type {Outcome} */ (answer.answer === 'pass' ? (conflict ? 'conflict' : review.merge ? 'merged' : 'passed') : 'commented');
+    let outcome = /** @type {Outcome} */ (answer.conclusion === 'success' ? (conflict ? 'conflict' : review.merge ? 'merged' : 'passed') : 'commented');
     const text = commentText(answer, { conflict, merge: review.merge });
     const marker = reviewMarker(pull.headSha, bodySha, readSha);
     const acts = asksOwner(answer, { conflict });
-    // A fail only a person meets is `neutral`, which passes a required
-    // check: never one the author session can act on.
-    await check(answer.answer === 'pass' && !conflict ? 'success' : acts ? 'failure' : 'neutral', firstSentence(text), text);
+    // The check is the conclusion's name. A conflict is the author
+    // session's to push, so `failure`: `neutral` passes a required check.
+    await check(answer.conclusion === 'success' && !conflict ? 'success' : acts ? 'failure' : 'neutral', firstSentence(text), text);
     if (outcome === 'merged') {
       const done = await reader.merge(number, { sha: pull.headSha });
       if (!done.merged) throw new Error(`GitHub did not merge #${number}`);
@@ -693,7 +695,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       headSha: pull.headSha,
       bodySha,
       readSha,
-      pass: answer.answer === 'pass' && readSha !== null ? { reason: answer.reason, at: answer.reused ?? pull.headSha } : null,
+      pass: answer.conclusion === 'success' && readSha !== null ? { reason: answer.reason, at: answer.reused ?? pull.headSha } : null,
       again: key === 'push',
       ...(owed === null ? {} : { owed }),
     });

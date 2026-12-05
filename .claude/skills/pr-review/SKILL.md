@@ -38,8 +38,11 @@ its sections.
    loose end with no issue number fails.
 
 7. **No changed file is on the human-only list.** The list is
-   `prReview.humanOnly` in `.github/governor.json`, and it is empty here. Governor
-   checks this in code.
+   `prReview.humanOnly` in `.github/governor.json`: the paths a merge nobody
+   saw must not change, which are `CLAUDE.md`, `.claude/`,
+   `.github/governor.json`, the workflows and actions under `.github/`,
+   `infra/` and `docs/constraints/`. Governor checks this in code, and a pull
+   request changing one waits for the owner.
 
 8. **No required status check is red on its head.** Governor checks this in
    code, and a push that turns the check green meets it.
@@ -53,9 +56,22 @@ waits for a person.
 
 ## The answer
 
-`pass`, or `fail` with the first failed test's number, one sentence saying
-what the description would need to state to meet it, and whether any edit to
-the description can make the pull request pass.
+The review concludes `success`, `failure` or `neutral`. Governor merges a
+`success`, and the owner merges the rest.
+
+- **`success`** is only for a pull request that meets every test and whose
+  description shows that it simplifies the code and changes no behaviour.
+  Read that from the description in whatever form it takes. The Adds /
+  removes section and its net line are where a description usually says so.
+  Its reason says what shows it.
+- **`neutral`** is for a pull request that meets every test and is not such
+  a change: the reason names what it changes, and the owner merges it. It is
+  also for a first failed test no edit to the description can meet, naming
+  that test.
+- **`failure`** is for a first failed test an edit to the description can
+  meet, naming the test and the edit. A description that meets every test
+  but does not say enough to tell whether the change only simplifies the code
+  is `failure` on test 2: its Outcome needs to say whether behaviour changes.
 
 ## By hand
 

@@ -16,15 +16,16 @@ export const SKILL = '# PR review\n\nThe checklist.';
 /** The dispatcher's App. */
 export const APP_ID = 5075844;
 
-export type Answer = { answer: 'pass' | 'fail'; test?: number; reason: string; editable?: boolean; person?: { test: number; reason: string } };
+/** The model's answer, as the schema holds it. */
+export type Answer = { conclusion: 'success' | 'failure' | 'neutral'; test?: number; reason: string; person?: { test: number; reason: string } };
 
 /** What `claude -p --output-format json --json-schema` prints for an answer. */
 export const cliOutput = (answer: Answer, sessionId = 'sess-1') => JSON.stringify({
   type: 'result', subtype: 'success', is_error: false, result: JSON.stringify(answer), session_id: sessionId, structured_output: answer,
 });
 
-export const PASS: Answer = { answer: 'pass', reason: 'closes #748 as written, every criterion answered at merge, nothing left open' };
-export const IAM: Answer = { answer: 'fail', test: 3, reason: 'the change adds an IAM grant', editable: false };
+export const PASS: Answer = { conclusion: 'success', reason: 'closes #748 as written, every criterion answered at merge, nothing left open' };
+export const IAM: Answer = { conclusion: 'neutral', test: 3, reason: 'the change adds an IAM grant' };
 
 export type FileRow = { filename: string; status: string; previous?: string };
 export type TicketRow = { number: number; title: string; body: string; state: string; labels: string[]; pull: boolean };
