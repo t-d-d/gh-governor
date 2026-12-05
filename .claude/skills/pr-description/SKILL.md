@@ -39,28 +39,27 @@ comments, and add no sections. Aim for about 200 words before *Left for
 later*. Every sentence must make sense to someone who has not opened the
 diff.
 
-**Outcome.** Two or three sentences. What is true after merge that was not
-before, for a user, an agent or a developer. State the effect, not the
-diagnosis. Where the change corrects a behaviour, name the old behaviour
-and the new one.
+**Outcome.** One sentence, two at most. Most readers skim, and this is
+the sentence they keep, so it carries both halves: what is true after merge
+that was not before, and what that buys. Keep it near 25 words. State the
+effect, not the diagnosis, and leave how it works to *Adds / removes*.
+Where the change corrects a behaviour, name the old behaviour and the new
+one.
 
-Then one sentence on what the change buys, written so the owner could
-decide the merge on it. Name who gains, and what they no longer do, wait
-for or get wrong. "Cleaner" and "more consistent" name no gain. A fixed
-fault is its own gain, so do not say it twice. A change to tests,
-structure or tooling needs the sentence most: its effect alone reads as
-churn.
+What it buys is who gains, and what they no longer do, wait for or get
+wrong. "Cleaner" and "more consistent" name no gain. A fixed fault is its
+own gain, so do not say it twice. A change to tests, structure or tooling
+needs the gain most: its effect alone reads as churn.
 
-**Steps.** Where the ticket is one step of longer work, end *Outcome* with
-a line saying so. It is a step when it has a parent issue or a
-`Blocked by:` line, when an open ticket is blocked by it, or when it
-finishes what an earlier ticket left for later. The line names:
+**Steps.** Where the ticket is one step of longer work, add one line under
+that sentence, two short sentences at most. It is a step when it has a
+parent issue or a `Blocked by:` line, when an open ticket is blocked by
+it, or when it finishes what an earlier ticket left for later. The line
+names:
 
-- the issue the work started from, and what is true once the last step
-  merges;
-- the step after this one;
-- anything this step alone leaves worse until a later step lands, and the
-  ticket that ends it.
+- which step this is, and the issue the work started from;
+- the next step, and what is true once the last one merges;
+- anything this step alone leaves worse until then.
 
 A ticket that stands alone gets no such line.
 
@@ -127,8 +126,9 @@ Run the `unslop` skill over the result.
 
 1. Could a reader who has not opened the diff say in one sentence what
    this adds to the system and what it costs?
-2. Could the owner say from *Outcome* alone why this is worth merging,
-   and, where it is a step, what follows it?
+2. Does the first sentence of *Outcome*, read alone, say what changed and
+   why it is worth merging? Where this is a step, does the next line say
+   what follows it?
 3. Is the first sentence of *Drift* the thing most likely to make the
    owner stop the merge?
 4. Does every acceptance criterion appear in the table, and does every
@@ -141,10 +141,8 @@ An illustration of the shape, not a real pull request.
 > Closes #12
 >
 > ## Outcome
-> A served repo can name its own sign-off ask. A `signOff` key in its
-> `prompts` replaces the sentence governor writes under each message.
-> Until now every repo got the default. A repo whose sessions end their
-> work another way no longer gets an ask that does not fit it.
+> A served repo can write its own sign-off ask, so the ask fits how its
+> sessions end their work. Until now every repo got the default.
 >
 > ## Adds / removes
 > - Adds the `signOff` prompt key to the config file's schema.
@@ -167,9 +165,9 @@ An illustration of the shape, not a real pull request.
 A step's *Outcome*, from a pull request that changes only tests:
 
 > ## Outcome
-> The turn tests write their fakes in the groups the turn takes them in.
-> A change to the turn's deps now edits the tests in the same shape, with
-> no helper to keep in step. This is the second of three steps from #40,
-> which grouped the deps: once #42 merges, a misplaced fake fails the
-> types in every turn test. Until then one passes unnoticed in the four
-> smaller files.
+> The turn tests use the turn's own deps shape, so a deps change no
+> longer needs a helper kept in step.
+>
+> This is step 2 of 3 from #40. After #42, a misplaced fake fails the
+> types in every turn test, and until then one passes unnoticed in four
+> files.
