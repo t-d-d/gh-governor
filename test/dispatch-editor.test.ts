@@ -28,7 +28,7 @@ import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.m
 import { EDIT_AFTER_MS, EDIT_BEFORE_MS, candidatesOf, editMaybeText, editNudgeText, editedBody, editedText, ownerLine, searchEditor, shellCommands, tellEditor } from '../dispatch/editor.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 
@@ -420,7 +420,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
     const plan = await planTicket(fire(), ctx) as any;
     assert.deepEqual(sent.map((s) => s.session), [BUILDER]);
     assert.ok(sent[0]!.text.includes(EDIT_BUILDER));
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
   });
 
   test('an unclaimed ticket\'s owner that made the edit hears nothing', async () => {
@@ -508,7 +508,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
     assert.match(ownerOf(sent)!.text, /another session made the edit/i);
     assert.doesNotMatch(ownerOf(sent)!.text, /may be your own|governor tells it/i);
     assert.deepEqual([...told], []);
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
   });
 
   test('with sessionRules off, undecided candidates are not told the edit may be theirs', async () => {
@@ -529,7 +529,7 @@ describe('planTicket: a body edit that leaves the owner link in place', () => {
   test('a nudge that faults fails the turn', async () => {
     const { ctx } = context({ edited: { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, fails: [WRITER] });
     const plan = await planTicket(fire(), ctx) as any;
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 });
 

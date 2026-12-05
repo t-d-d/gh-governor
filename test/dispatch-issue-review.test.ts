@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_PATH, readConfig, resolveFiles, turnsOn } from '../dispatch/repo-config.mjs';
 import { bodyDigest } from '../dispatch/pr-body.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
 import { turnDeps } from './helpers/turn-deps.ts';
 import { cliResult } from '../dispatch/cli-answer.mjs';
@@ -840,7 +840,7 @@ describe('reviewIssue: a run that does not answer', () => {
       assert.match(h.comments[0]!.body, /^Second review/);
       const line = h.logged.find((l) => l.event === 'dispatch-issue-review' && l.review === 'triage');
       assert.equal(line?.level, 'error');
-      assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 1);
+      assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 1);
     }
   });
 
@@ -849,7 +849,7 @@ describe('reviewIssue: a run that does not answer', () => {
     const h = harness({ reviews: [{ name: 'triage', when: {} }, { name: 'second', when: {} }], comment: async () => { calls += 1; if (calls === 1) throw Object.assign(new Error('POST failed: 403'), { status: 403 }); } });
     const result = await h.review();
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed', 'commented']);
-    assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 1);
+    assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 1);
   });
 
   test('a run the session limit stops posts nothing, does not alarm, and no later review runs', async () => {
@@ -859,7 +859,7 @@ describe('reviewIssue: a run that does not answer', () => {
     assert.equal(h.runs.length, 1);
     assert.deepEqual(h.comments, []);
     assert.ok(h.logged.filter((l) => l.event === 'dispatch-issue-review').every((l) => l.level !== 'error'));
-    assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 0);
+    assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 0);
   });
 
   test('the weekly limit is a fault', async () => {
@@ -894,7 +894,7 @@ describe('fitness: issue-reviews.md, the loop guard stops a review that keeps fa
     assert.match(stop!.body, /Deleting this comment/);
     const line = h.logged.find((l) => l.event === 'dispatch-issue-review-loop');
     assert.deepEqual(line, { event: 'dispatch-issue-review-loop', level: 'error', repo: REPO, issue: 501, review: 'triage', count: 5 });
-    assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 0);
+    assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 0);
   });
 
   test('the fourth failure in a row, or a fifth run that does not fail, posts no guard', async () => {
@@ -988,7 +988,7 @@ describe('fitness: issue-reviews.md, the loop guard stops a review that keeps fa
     const line = h.logged.find((l) => l.event === 'dispatch-issue-review-loop');
     assert.equal(line?.level, 'error');
     assert.match(String(line?.error), /403/);
-    assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 1);
+    assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 1);
   });
 });
 
@@ -1079,7 +1079,7 @@ describe('fitness: issue-reviews.md, a conclusion applies the labels the repo na
       assert.deepEqual(h.comments.map((c) => c.body.split(' review:')[0]), ['Scope']);
       const line = h.logged.find((l) => l.event === 'dispatch-issue-review' && l.review === 'triage');
       assert.equal(line?.level, 'error');
-      assert.equal(exitCodeFor({ kind: 'issueReview', reviews: result.reviews } as never), 1);
+      assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 1);
       refuse = false;
       h.edit({ body: `${BODY}\n\nEdited.` });
       const again = await h.review();
@@ -1256,7 +1256,7 @@ describe('run: an issueReview fire through the turn', () => {
     assert.deepEqual(added, triage.conclusions.success);
     assert.deepEqual(result.reviews?.map((r) => r.outcome), ['commented']);
     assert.equal(comments.length, 1);
-    assert.equal(exitCodeFor(result as never), 0);
+    assert.equal(turnExitCode(result as never), 0);
   });
 
   test('each review\'s run is handed the review\'s own model and effort, then the file\'s, and the built-in model with no effort where the file sets none', async () => {

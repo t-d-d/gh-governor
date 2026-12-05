@@ -24,7 +24,7 @@ import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { correctionText, planPrEdit, prEditText } from '../dispatch/take.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 
@@ -253,7 +253,7 @@ describe('planPrEdit', () => {
     assert.equal(sent[1]!.text, correctionText(12, 'edit-pr', OWNER));
     assert.deepEqual(sent[1]!.opts.on, [12]);
     assert.equal(plan.answer.kind, 'prEdit');
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
     // A second such edit: the link is written back again, and the editor told nothing.
     const again = context({ told });
     await planPrEdit(fire(), again.ctx);
@@ -266,7 +266,7 @@ describe('planPrEdit', () => {
     const plan = await planPrEdit(fire(), ctx) as any;
     assert.deepEqual(writes, []);
     assert.deepEqual(to(sent), [OWNER]);
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
     assert.ok(logged.some((l) => l.event === 'dispatch-take' && /owns the PR/.test(String(l.outcome))));
   });
 
@@ -281,7 +281,7 @@ describe('planPrEdit', () => {
       const plan = await planPrEdit(fire(), ctx) as any;
       assert.deepEqual(writes, [], name);
       assert.deepEqual(to(sent), [OWNER], name);
-      assert.equal(exitCodeFor(plan.answer), 0, name);
+      assert.equal(turnExitCode(plan.answer), 0, name);
       if (name !== 'moved on') assert.ok(logged.some((l) => l.event === 'dispatch-relink' && l.level === 'error'), name);
     }
   });
@@ -290,16 +290,16 @@ describe('planPrEdit', () => {
     const held = context({ capped: [OWNER] });
     const heldPlan = await planPrEdit(fire(), held.ctx) as any;
     assert.deepEqual([held.writes, to(held.sent)], [[], [OWNER]]);
-    assert.equal(exitCodeFor(heldPlan.answer), 0);
+    assert.equal(turnExitCode(heldPlan.answer), 0);
     const faulted = context({ fails: [OWNER] });
     const plan = await planPrEdit(fire(), faulted.ctx) as any;
     assert.deepEqual([faulted.writes, to(faulted.sent)], [[], [OWNER]]);
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 
   test('a correction that faults fails the turn', async () => {
     const { ctx } = context({ fails: [EDITOR] });
     const plan = await planPrEdit(fire(), ctx) as any;
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 });

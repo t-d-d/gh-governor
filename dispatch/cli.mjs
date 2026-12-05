@@ -12,12 +12,12 @@
  * task, and the lane behind it, at a few cents an hour.
  *
  * The one line the stack alarms on is `dispatch-failed`: the metric filter
- * counts it, whether the turn threw, proved nothing, started nothing it was
- * asked to start, or ran out of time. A message an archived session
- * refused, with no fallback tried and no event the receiver queued it for,
- * still exits 1 for the by-hand caller, but logs `dispatch-result`: the dispatcher reached
- * the session, and nothing about it needs an operator. Any other fault in
- * the same turn, such as an unread repo, still logs `dispatch-failed`.
+ * counts it, whether the turn threw, proved nothing, had a fault, or ran out
+ * of time. A quiet fault (a message an archived session refused, with no
+ * fallback tried and no event the receiver queued it for) still exits 1 for
+ * the by-hand caller, but logs `dispatch-result`: the dispatcher reached the
+ * session, and nothing about it needs an operator. Any other fault in the
+ * same turn, such as an unread repo, still logs `dispatch-failed`.
  */
 
 import { isCliEntry } from '../scripts/lib/cli-entry.mjs';
@@ -35,40 +35,16 @@ import { FIRE_VARIABLE } from './webhook/fire.mjs';
 export { DEADLINE_MS };
 
 /**
- * What the process exits with, 0 when:
- * - a probe: it proved the runtime;
- * - a message: the session took it; or, refusing, its fallback started,
- *   and for a takeover the PR body's link now names it; or the session the
- *   PR body names now took it; or the PR had closed so nothing started; or
- *   a session gone since refused a message about an event on an issue or
- *   PR the receiver queued it for, with no fallback (`archived` and
- *   `event`); or the push was the session's own;
- * - a workflow, job or branch run: no send faulted (taken, or refused by a
- *   gone session), every fallback or triage session started, and every
- *   ticket label was read and added;
- * - a review: every PR came to an outcome (a merge GitHub refused, an
- *   answer outside the checklist or a failed read is a fault; a run the
- *   login's session limit refused is not);
- * - an issue review: every review that ran posted its comment (a failed
- *   run, an answer outside the schema or a refused comment is a fault; a
- *   run the login's session limit refused is not);
- * - a conflicts check: every PR was checked;
- * - an unblocked fire for a claimed ticket: its session took the message,
- *   or is gone; for a not-ready ticket's owner, the same, unless the spec
- *   session that replaced a gone owner started nothing;
- * - a fire: not every launch failed, and every served repo's config file
- *   was read; a summons sent to the live session that owns its PR, that
- *   the send did not fault, nor the lookup for that session fail. A fire with nothing
- *   to start is a success, as the heartbeat rule says;
- * - a turn its repo's config file refused: not served, or a switch turned
- *   off, is as designed;
- * - a periodics fire: every periodic's record and window was read, and no
- *   launch of a periodic it brought due failed.
- * In any kind, every governor heartbeat block the turn changed was read and
- * written (`heartbeatUnwritten`), and no repo's part of the turn failed
- * (`unread`), refusal or not.
+ * What the process exits with: a probe's proof, else 1 where the turn has a
+ * fault, 0 where it has none. In any kind, a governor heartbeat block the
+ * turn changed and did not write (`heartbeatUnwritten`), or a repo whose
+ * part of the turn failed (`unread`), is a fault, refusal or not. A turn its
+ * repo's config file refused (not served, or a switch turned off) is as
+ * designed. Past those, what counts as a fault is the fire kind's own, in
+ * its entry in `FIRE_KINDS` (dispatch/turn.mjs), and the turn hands back the
+ * list as `faults`: this reads only how many.
  *
- * @param {{ kind: string, ok?: boolean, answered?: boolean | null, archived?: boolean, event?: string, skipped?: string | null, relinked?: boolean | null, detail?: string, dispatched?: Array<{ outcome: string }>, sessionUrl?: string | null, error?: string | null, fallback?: { outcome: string, sessionUrl: string | null } | null, deliveries?: Array<{ ok: boolean, refused: boolean, capped?: boolean, fallback: { outcome: string } | null }>, triage?: { outcome: string } | null, labels?: { failed: unknown[] } | null, cursor?: { moved: boolean } | { held: number } | { error: string } | null, reviews?: Array<{ outcome: string, loop?: { error?: string }, untold?: string }>, checks?: Array<{ outcome: string }>, refusal?: string, unread?: unknown[], heartbeatUnwritten?: unknown[], messaged?: { ok: boolean, refused?: boolean, capped?: boolean, skipped?: string | null, fallback?: { outcome: string } | null } | null, offered?: { ok: boolean, refused: boolean, capped?: boolean, fallback: { outcome: string } | null }, took?: { ok: boolean, refused: boolean, capped?: boolean, fallback: { outcome: string } | null }, nudged?: Array<{ ok: boolean, refused: boolean, capped?: boolean, fallback: { outcome: string } | null }>, capped?: boolean }} result
+ * @param {{ kind: string, ok?: boolean, refusal?: string, unread?: unknown[], heartbeatUnwritten?: unknown[], faults?: import('./faults.mjs').Fault[], [field: string]: unknown }} result
  * @returns {0 | 1}
  */
 export const exitCodeFor = (result) => {
@@ -79,72 +55,7 @@ export const exitCodeFor = (result) => {
   // write, fails the turn of any kind, refused or not.
   if ((result.unread?.length ?? 0) > 0) return 1;
   if (typeof result.refusal === 'string') return 0;
-  /**
-   * A send's fault: the CLI never answered, answered anything but the
-   * session gone, or its fallback started nothing. A send held at the
-   * ceiling is none: its first logs `dispatch-message-capped`, which pages
-   * once, and a failed turn would page again for each held send.
-   *
-   * @param {{ ok: boolean, refused?: boolean, capped?: boolean, fallback?: { outcome: string } | null }} d
-   */
-  const faultedSend = (d) => !d.ok && d.capped !== true && (!d.refused || d.fallback?.outcome === 'failed');
-  // A refusal with no fallback is a gone session, which owes a deploy check
-  // nothing and waits on no branch run.
-  if (result.kind === 'workflow' || result.kind === 'job' || result.kind === 'branch-run') {
-    const faulted = (result.deliveries ?? []).some(faultedSend)
-      || result.triage?.outcome === 'failed'
-      || (result.labels?.failed.length ?? 0) > 0
-      || (result.cursor != null && 'error' in result.cursor);
-    return faulted ? 1 : 0;
-  }
-  if (result.kind === 'review' || result.kind === 'issueReview' || result.kind === 'conflicts') {
-    const outcomes = result.kind === 'conflicts' ? result.checks ?? [] : result.reviews ?? [];
-    // A loop guard's comment that did not post leaves the review standing,
-    // and the operator is told. So does a PR review's message to the PR's
-    // owner that could not be queued: its comment stands, and nobody heard it.
-    return outcomes.some((r) => r.outcome === 'failed' || /** @type {{ loop?: { error?: string } }} */ (r).loop?.error !== undefined || /** @type {{ untold?: string }} */ (r).untold !== undefined) ? 1 : 0;
-  }
-  // A hook fire sent into its open session: the send is the turn.
-  if (result.kind === 'hook' && result.messaged != null) return result.messaged.ok || result.messaged.capped === true ? 0 : 1;
-  // An unblocked fire's message to a claimed ticket's session, or to a
-  // not-ready ticket's owner: a gone session is told enough, unless the spec
-  // session in its place started nothing.
-  if (result.kind === 'unblocked' && result.messaged != null) return faultedSend(result.messaged) ? 1 : 0;
-  // A ticket fire's messages to a claimed ticket's spec owner and builders:
-  // the planner hands back a send that faulted where one did, so the turn
-  // fails on it, and a gone session is told enough.
-  if (result.kind === 'ticket' && result.messaged != null) return faultedSend(result.messaged) ? 1 : 0;
-  // The offer of an ownerless issue to the session that commented on it: a
-  // send that faulted fails the turn, and a gone session is told enough.
-  if (result.kind === 'offer') return result.messaged != null && faultedSend(result.messaged) ? 1 : 0;
-  // A PR body edit that moved its session link: the owner's notice or the
-  // editor's correction that faulted fails the turn, and a gone session is
-  // told enough.
-  if (result.kind === 'prEdit') return result.messaged != null && faultedSend(result.messaged) ? 1 : 0;
-  // A summons sent to the live session that owns its PR: a send that
-  // faulted, or a lookup that failed, fails the turn, as a message's does.
-  // No live owner is no fault: the summons was judged as before.
-  if (result.kind === 'dispatch' && result.messaged != null && result.messaged.skipped == null && faultedSend(result.messaged)) return 1;
-  if (result.kind === 'message') {
-    // A takeover's session whose link the PR body did not take: the body
-    // still names the archived owner, so the operator is told.
-    if (result.relinked === false) return 1;
-    // The offer that followed an issue owner's refusal faulted.
-    if (result.offered !== undefined && faultedSend(result.offered)) return 1;
-    // The take's confirmation or the correction that followed a body edit faulted.
-    if (result.took !== undefined && faultedSend(result.took)) return 1;
-    // A nudge to a body edit's editor, or to a candidate, faulted.
-    if ((result.nudged ?? []).some((n) => faultedSend(n))) return 1;
-    // A refusal of a message about an event, with no fallback: the session
-    // is gone, and owed nothing.
-    return result.ok || result.capped === true || result.skipped != null || (result.archived === true && result.event != null)
-      || (result.fallback != null && result.fallback.outcome !== 'failed') ? 0 : 1;
-  }
-  const dispatched = result.dispatched ?? [];
-  // A periodics fire's launches are one repo's, and a failed one holds the
-  // rest: it fails the turn even after another started.
-  if (result.kind === 'periodics') return dispatched.some((d) => d.outcome === 'failed') ? 1 : 0;
-  return dispatched.length > 0 && dispatched.every((d) => d.outcome === 'failed') ? 1 : 0;
+  return (result.faults?.length ?? 0) > 0 ? 1 : 0;
 };
 
 /**
@@ -199,11 +110,12 @@ const oneTurn = async (eventOf, tag, { run: turn, deps, log, exit, schedule, can
     built = deps();
     const result = await turn(eventOf(), { ...built, task: { claims, unrecorded, threw: (error) => { thrown = { error }; } } });
     const code = exitCodeFor(result);
-    // A message into an archived session exits 1 for its caller, but the
-    // dispatcher did not fail: the send counts as taken for the alarm, so
-    // any other fault in the turn still fails it.
-    const archived = 'archived' in result && result.archived === true;
-    const failed = code === 1 && (!archived || exitCodeFor({ ...result, ok: true }) === 1);
+    // A quiet fault, a message into an archived session, exits 1 for its
+    // caller, but the dispatcher did not fail: the alarm reads the turn
+    // without it, so any other fault in the turn still fails it.
+    /** @type {import('./faults.mjs').Fault[]} */
+    const faults = 'faults' in result && Array.isArray(result.faults) ? result.faults : [];
+    const failed = code === 1 && exitCodeFor({ ...result, faults: faults.filter((f) => f.quiet !== true) }) === 1;
     log(failed ? 'dispatch-failed' : 'dispatch-result', { ...result, ...tag(code) });
     return code;
   } catch (error) {

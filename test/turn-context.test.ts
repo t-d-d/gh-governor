@@ -1,12 +1,12 @@
 /**
- * The fire kinds that start sessions (schedule, hook, unblocked and dispatch)
- * move out of `turnFor` into planners of their own, each called as
- * `(invocation, ctx)`. Before they move, `turnFor` builds that
- * `ctx`, one `TurnContext`, and the four branches read the turn's values
- * from it alone: the readers, the configs, the served repos, the prompts,
- * the delivery, the state, the launcher's `start`, the clock, the log and
- * the cap. A branch that reaches past it to `deps` or to one of `turnFor`'s
- * closures holds something a planner could not be handed.
+ * Each fire kind sits in one entry of `FIRE_KINDS` (dispatch/turn.mjs),
+ * whose handler is called as `(fire, ctx)`. `turnFor` builds that `ctx`
+ * once, and the handlers read the turn's values from it alone: the readers,
+ * the configs, the served repos, the prompts, the delivery, the state, the
+ * launcher's `start`, the clock, the log and the cap. A handler that reaches
+ * past it to `deps` holds something a handler in a module of its own could
+ * not be handed. The kinds that start sessions are each their planner's
+ * call, through `planned`, which hands every plan to `launchPlan`.
  */
 
 import { test, describe } from 'node:test';
@@ -18,117 +18,108 @@ import { nodes, parseJs } from './helpers/ast.ts';
 const PATH = 'dispatch/turn.mjs';
 const TURN = readFileSync(PATH, 'utf8');
 
-/** What the branches reach only through the context: `deps`, and the closures and scope `turnFor` holds them in. */
-const PAST_CONTEXT = new Set([
-  'deps', 'readerFor', 'getReader', 'configOf', 'served', 'bare', 'prompts', 'delivery', 'start', 'beats',
-  'login', 'finder', 'sessionsFinder', 'budgeted',
-]);
+/** The initializer of the top-level `const` named `name` in `file`. */
+const constOf = (file: ts.SourceFile, name: string) => {
+  const found = nodes(file).map((n) => (ts.isVariableDeclaration(n) && n.name.getText() === name ? n.initializer : undefined)).find((e) => e !== undefined);
+  assert.ok(found, `${PATH} declares ${name}`);
+  return found;
+};
 
-/** `turnFor`'s arrow function. */
+/** `turnFor`'s arrow function body. */
 const turnForOf = (file: ts.SourceFile) => {
-  const fn = nodes(file).map((n) => (ts.isVariableDeclaration(n) && n.name.getText() === 'turnFor' ? n.initializer : undefined)).find((e) => e !== undefined);
-  assert.ok(fn && ts.isArrowFunction(fn) && ts.isBlock(fn.body), `${PATH} has turnFor with a body`);
+  const fn = constOf(file, 'turnFor');
+  assert.ok(ts.isArrowFunction(fn) && ts.isBlock(fn.body), `${PATH} has turnFor with a body`);
   return fn.body;
 };
 
-/** The if-else chain in `turnFor` that plans the schedule, hook, unblocked and dispatch fires. */
-const branchesOf = (body: ts.Block) => {
-  const found = body.statements.filter((s): s is ts.IfStatement => ts.isIfStatement(s) && s.expression.getText() === 'invocation.kind === \'schedule\'');
-  assert.equal(found.length, 1, 'turnFor has one if-else chain that starts at the schedule fire');
-  const chain = found[0]!;
-  let text = '';
-  for (let at: ts.Statement | undefined = chain; at !== undefined && ts.isIfStatement(at); at = at.elseStatement) text += `${at.expression.getText()}\n`;
-  for (const kind of ['hook', 'unblocked', 'dispatch']) assert.match(text, new RegExp(`'${kind}'`), `the chain carries the ${kind} branch`);
-  return chain;
+/** `FIRE_KINDS`'s object literal. */
+const tableOf = (file: ts.SourceFile) => {
+  let table = constOf(file, 'FIRE_KINDS');
+  while (ts.isParenthesizedExpression(table) || ts.isSatisfiesExpression(table) || ts.isAsExpression(table)) table = table.expression;
+  assert.ok(ts.isObjectLiteralExpression(table), 'FIRE_KINDS is an object literal');
+  return table;
 };
 
-/** Whether `id` names a variable, rather than a property read off something or a property's key. */
-const isReference = (id: ts.Identifier) => {
-  const parent = id.parent;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === id) return false;
-  if (ts.isPropertyAssignment(parent) && parent.name === id) return false;
-  // A name the branch binds for itself is its own, not the closure's.
-  if ((ts.isBindingElement(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent)) && parent.name === id) return false;
-  // The key of `{ prompts: own } = ctx` names a property of ctx, not the closure.
-  if (ts.isBindingElement(parent) && parent.propertyName === id) return false;
-  return true;
+/** The text of `kind`'s entry's `handle` in `text`. */
+const handleOf = (text: string, kind: string) => {
+  const entry = tableOf(parseJs(PATH, text)).properties.find((p) => p.name !== undefined && p.name.getText().replace(/'/g, '') === kind);
+  assert.ok(entry && ts.isPropertyAssignment(entry) && ts.isObjectLiteralExpression(entry.initializer), `FIRE_KINDS has a ${kind} entry`);
+  const handle = entry.initializer.properties.find((p) => p.name?.getText() === 'handle');
+  assert.ok(handle && ts.isPropertyAssignment(handle), `the ${kind} entry has a handle`);
+  return handle.initializer.getText();
 };
 
-/** Each reference in `text`'s branches to something the context should carry, as `line: name`. */
+/** The handlers `FIRE_KINDS` names: its entries' `handle` values, and the top-level functions they name. */
+const handlersOf = (file: ts.SourceFile) => {
+  const named = new Set<string>();
+  const bodies: ts.Node[] = [];
+  for (const entry of tableOf(file).properties) {
+    if (!ts.isPropertyAssignment(entry) || !ts.isObjectLiteralExpression(entry.initializer)) continue;
+    for (const p of entry.initializer.properties) {
+      if (!ts.isPropertyAssignment(p) || p.name.getText() !== 'handle') continue;
+      bodies.push(p.initializer);
+      for (const id of nodes(p.initializer).filter(ts.isIdentifier)) named.add(id.text);
+    }
+  }
+  for (const s of file.statements) {
+    if (!ts.isVariableStatement(s)) continue;
+    for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && named.has(d.name.text) && d.initializer !== undefined) bodies.push(d.initializer);
+  }
+  return bodies;
+};
+
+/** Each reference to `deps` in the handlers in `text`, as `line: deps`. */
 const pastContext = (text: string) => {
   const file = parseJs(PATH, text);
-  const chain = branchesOf(turnForOf(file));
-  return nodes(chain)
-    .filter((n): n is ts.Identifier => ts.isIdentifier(n) && PAST_CONTEXT.has(n.text) && isReference(n))
+  return handlersOf(file)
+    .flatMap((body) => nodes(body))
+    .filter((n): n is ts.Identifier => ts.isIdentifier(n) && n.text === 'deps' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n))
     .map((n) => `${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${n.text}`);
 };
 
-/** `TURN` with `statement` put at the top of the schedule branch. */
-const intoSchedule = (statement: string) => {
-  const chain = branchesOf(turnForOf(parseJs(PATH, TURN)));
-  assert.ok(ts.isBlock(chain.thenStatement));
-  const at = chain.thenStatement.getStart() + 1;
-  return TURN.slice(0, at) + `\n    ${statement}\n` + TURN.slice(at);
+/** `TURN` with `statement` put at the top of the `handleBranchRun` handler. */
+const intoHandler = (statement: string) => {
+  const at = TURN.indexOf('{', TURN.indexOf('const handleBranchRun = ')) + 1;
+  return TURN.slice(0, at) + `\n  ${statement}\n` + TURN.slice(at);
 };
 
-describe('turnFor builds one TurnContext for the fire kinds that start sessions', () => {
+describe('turnFor builds one context, and every kind\'s handler reads the turn through it', () => {
   test('turnFor declares ctx once', () => {
     const body = turnForOf(parseJs(PATH, TURN));
     const declared = nodes(body).filter((n) => ts.isVariableDeclaration(n) && n.name.getText() === 'ctx');
     assert.equal(declared.length, 1);
   });
 
-  test('the schedule, hook, unblocked and dispatch branches reach deps and the turn\'s closures only through ctx', () => {
+  test('no handler the table names reads deps', () => {
+    assert.ok(handlersOf(parseJs(PATH, TURN)).length > 10, 'the check reads the handlers');
     assert.deepEqual(pastContext(TURN), []);
   });
 
-  test('a branch that reads deps, a closure or a destructured value past ctx fails the check', () => {
-    for (const statement of ['deps.log(\'x\', {});', 'void readerFor(\'acme/factory\');', 'void prompts;', 'const { log } = deps;', 'void { prompts };']) {
-      assert.equal(pastContext(intoSchedule(statement)).length, 1, statement);
+  test('a handler that reads deps fails the check', () => {
+    for (const statement of ['deps.log(\'x\', {});', 'const { log } = deps;']) {
+      assert.equal(pastContext(intoHandler(statement)).length, 1, statement);
     }
   });
 
   test('a read through ctx passes the check', () => {
-    for (const statement of ['ctx.log(\'x\', {});', 'void ctx.readerFor(\'acme/factory\');', 'const { log, prompts } = ctx;', 'const { prompts: own } = ctx;']) {
-      assert.deepEqual(pastContext(intoSchedule(statement)), [], statement);
+    for (const statement of ['ctx.log(\'x\', {});', 'const { log } = ctx;']) {
+      assert.deepEqual(pastContext(intoHandler(statement)), [], statement);
     }
   });
 });
 
-/** The statements of the branch in `turnFor`'s chain whose condition is `kind`'s. */
-const branchOf = (text: string, kind: string) => {
-  for (let at: ts.Statement | undefined = branchesOf(turnForOf(parseJs(PATH, text))); at !== undefined && ts.isIfStatement(at); at = at.elseStatement) {
-    if (at.expression.getText() !== `invocation.kind === '${kind}'`) continue;
-    assert.ok(ts.isBlock(at.thenStatement));
-    return at.thenStatement.statements.map((s) => s.getText());
-  }
-  assert.fail(`turnFor's chain has no ${kind} branch`);
-};
+describe('the schedule, hook, unblocked and dispatch entries are one planner call each', () => {
+  const PLANNERS = { hook: 'planHook', unblocked: 'planUnblocked', dispatch: 'planDispatch', periodics: 'planPeriodics' };
 
-/** `TURN` with `statement` put at the top of `kind`'s branch. */
-const intoBranch = (kind: string, statement: string) => {
-  // The schedule branch opens the chain, so no `else` comes before it.
-  if (kind === 'schedule') return intoSchedule(statement);
-  const at = TURN.indexOf('{', TURN.indexOf(`} else if (invocation.kind === '${kind}')`, TURN.indexOf('const turnFor = '))) + 1;
-  return TURN.slice(0, at) + `\n    ${statement}\n` + TURN.slice(at);
-};
-
-describe('turnFor\'s schedule, hook, unblocked and dispatch branches are one planner call each', () => {
-  const PLANNERS = { schedule: 'planSweep', hook: 'planHook', unblocked: 'planUnblocked', dispatch: 'planDispatch' };
-  /** Whether `kind`'s branch in `text` is its planner's call alone. */
-  const oneCall = (text: string, kind: string, planner: string) => {
-    const statements = branchOf(text, kind);
-    return statements.length === 1 && statements[0] === `planned = await ${planner}(invocation, ctx);`;
-  };
-
-  test('each branch hands the fire and ctx to its planner, and does nothing else', () => {
-    for (const [kind, planner] of Object.entries(PLANNERS)) assert.ok(oneCall(TURN, kind, planner), kind);
+  test('each entry hands the fire and ctx to its planner, and does nothing else', () => {
+    for (const [kind, planner] of Object.entries(PLANNERS)) assert.equal(handleOf(TURN, kind), `planned(${planner})`, kind);
+    // A schedule fire is the sweep's plan, or a close's queue, which starts nothing.
+    assert.match(handleOf(TURN, 'schedule'), /planned\(planSweep\)\(fire, ctx\)/);
   });
 
-  test('a branch that plans anything itself fails the check', () => {
-    for (const [kind, planner] of Object.entries(PLANNERS)) {
-      assert.equal(oneCall(intoBranch(kind, 'plan.push(entry);'), kind, planner), false, kind);
-    }
+  test('an entry that plans anything itself fails the check', () => {
+    const text = TURN.replace('handle: planned(planHook),', 'handle: (fire, ctx) => { plan.push(entry); return planned(planHook)(fire, ctx); },');
+    assert.notEqual(handleOf(text, 'hook'), 'planned(planHook)');
   });
 });
 
@@ -141,7 +132,7 @@ const declaredAtTop = (body: ts.Block) => body.statements
   .flatMap((s) => s.declarationList.declarations)
   .flatMap((d) => (ts.isIdentifier(d.name) ? [d.name.text] : nodes(d.name).filter(ts.isIdentifier).map((n) => n.text)));
 
-describe('turnFor hands every plan to launchPlan, and keeps none of its state', () => {
+describe('every plan goes to launchPlan, and turnFor keeps none of its state', () => {
   test('turnFor declares none of the shared variables', () => {
     const declared = declaredAtTop(turnForOf(parseJs(PATH, TURN)));
     assert.deepEqual(declared.filter((name) => SHARED.includes(name)), []);
@@ -154,8 +145,10 @@ describe('turnFor hands every plan to launchPlan, and keeps none of its state', 
     assert.deepEqual(declaredAtTop(turnForOf(parseJs(PATH, text))).filter((name) => SHARED.includes(name)), ['swept']);
   });
 
-  test('turnFor calls launchPlan once', () => {
-    const calls = nodes(turnForOf(parseJs(PATH, TURN))).filter((n) => ts.isCallExpression(n) && n.expression.getText() === 'launchPlan');
+  test('turn.mjs calls launchPlan once, in planned', () => {
+    const file = parseJs(PATH, TURN);
+    const calls = nodes(file).filter((n) => ts.isCallExpression(n) && n.expression.getText() === 'launchPlan');
     assert.equal(calls.length, 1);
+    assert.equal(nodes(constOf(file, 'planned')).filter((n) => ts.isCallExpression(n) && n.expression.getText() === 'launchPlan').length, 1);
   });
 });

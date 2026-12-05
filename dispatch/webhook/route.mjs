@@ -27,7 +27,7 @@
  * payload's name, which carries the label it earns and the commit it built
  * (`shippingJob` in fire.mjs); the task labels the tickets the job shipped
  * and tells their sessions (dispatch/coverage.mjs and `ticketsOf` in
- * dispatch/turn.mjs).
+ * dispatch/workflow.mjs).
  * The receiver holds no GitHub token and reads no file, so the task reads
  * the run, the jobs, the PRs, the run before and the workflow file.
  * A scheduled run on the default branch that went red, of any workflow, queues a

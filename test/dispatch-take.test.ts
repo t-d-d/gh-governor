@@ -26,7 +26,7 @@ import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.m
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { correctionText, takeText } from '../dispatch/take.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
@@ -303,7 +303,7 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     assert.equal(correction.length, 1);
     assert.equal(correction[0]!.text, correctionText(7, 'edit-owned', OWNER));
     assert.deepEqual(correction[0]!.opts.on, [7]);
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
     // A second such edit: the link is written back again, and the editor told nothing.
     const again = context({ told });
     await planTicket(editFire(), again.ctx);
@@ -390,7 +390,7 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
       const plan = await planTicket(editFire(), ctx) as any;
       assert.deepEqual(writes, [], name);
       assert.deepEqual(sent.filter((s) => s.session === EDITOR), [], name);
-      assert.equal(exitCodeFor(plan.answer), 0, name);
+      assert.equal(turnExitCode(plan.answer), 0, name);
       if (name !== 'moved on') assert.ok(logged.some((l) => l.event === 'dispatch-spec-owner' && l.level === 'error'), name);
     }
   });
@@ -402,13 +402,13 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     const faulted = context({ fails: [OWNER] });
     const plan = await planTicket(editFire({ labels: ['mode: afk'] }), faulted.ctx) as any;
     assert.deepEqual([faulted.writes, to(faulted.sent)], [[], [OWNER]]);
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 
   test('a correction that faults fails the turn', async () => {
     const { ctx } = context({ fails: [EDITOR] });
     const plan = await planTicket(editFire({ labels: ['mode: afk'] }), ctx) as any;
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 
   // #624: the builders are told once the take is settled, naming the right spec owner.
@@ -456,7 +456,7 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     for (const fails of [[BUILDER], [OWNER]]) {
       const { ctx, sent } = context({ archived: [OWNER].filter((s) => !fails.includes(s)), fails });
       const plan = await planTicket(editFire(), ctx) as any;
-      assert.equal(exitCodeFor(plan.answer), 1, fails[0]);
+      assert.equal(turnExitCode(plan.answer), 1, fails[0]);
       assert.equal(toBuilder(sent).length, 1, fails[0]);
     }
   });

@@ -656,7 +656,7 @@ describe('fitness: a ticket\'s roles are found one way (ticket-roles.md)', () =>
     assert.deepEqual(writers, ['dispatch/webhook/roles-text.mjs']);
   });
 
-  for (const path of ['dispatch/ticket-fire.mjs', 'dispatch/dispatch-fire.mjs', 'dispatch/turn.mjs', 'dispatch/unblocked-fire.mjs', 'dispatch/told.mjs']) {
+  for (const path of ['dispatch/ticket-fire.mjs', 'dispatch/dispatch-fire.mjs', 'dispatch/workflow.mjs', 'dispatch/unblocked-fire.mjs', 'dispatch/told.mjs']) {
     test(`${path} finds a ticket's roles with rolesOf`, () => {
       assert.match(source(path), /\brolesOf\(\{/);
     });
