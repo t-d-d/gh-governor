@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cliEnv, sqsFires, realDeps } from '../dispatch/real-deps.mjs';
+import { cliEnv, sqsFires, realDeps, repoGithubs } from '../dispatch/real-deps.mjs';
 
 
 const ACCOUNT = { accountUuid: 'acc-1', organizationUuid: 'org-1' };
@@ -333,3 +333,47 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
   });
 });
 
+
+/**
+ * Each repo's GitHub (`repoGithubs`, dispatch/real-deps.mjs) builds its
+ * reader with the App id from the App's secret, which lets the reader tell
+ * governor's own comments from another App's, and with the token minted for
+ * that repo. A fake `taskGithub` records what each reader is built with.
+ */
+describe('repoGithubs', () => {
+  const fakeGithub = () => {
+    const built: Array<{ token: string, appId: number, repo: string }> = [];
+    const minted: string[] = [];
+    const github = {
+      githubToken: async (repo: string) => { minted.push(repo); return `ghs_${repo}`; },
+      reader: (token: string, appId: number, repo: string) => {
+        built.push({ token, appId, repo });
+        return { token, appId, repo };
+      },
+      configFile: async () => null,
+    };
+    return { built, minted, github };
+  };
+
+  test("builds each repo's reader with the App id and that repo's own token", async () => {
+    const { built, minted, github } = fakeGithub();
+    const repo = repoGithubs({ app: async () => ({ appId: '4242', privateKey: 'pem' }), github: github as never });
+    const acme = repo('acme/factory');
+    const other = repo('acme/other');
+    await other.token();
+    await acme.reader();
+    await other.reader();
+    assert.deepEqual(built, [
+      { token: await acme.token(), appId: 4242, repo: 'acme/factory' },
+      { token: await other.token(), appId: 4242, repo: 'acme/other' },
+    ]);
+    assert.notEqual(await acme.token(), await other.token());
+    assert.deepEqual(minted, ['acme/other', 'acme/factory'], "each repo's token is minted once, however often its reader and token are asked for");
+  });
+
+  test("refuses a secret whose appId is not an App ID", async () => {
+    const { github } = fakeGithub();
+    const repo = repoGithubs({ app: async () => ({ appId: 'nope' }), github: github as never });
+    await assert.rejects(repo('acme/factory').reader(), /not an App ID/);
+  });
+});

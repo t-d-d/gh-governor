@@ -614,8 +614,9 @@ const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\
 
 /**
  * Everything governor reads off a body or a remark, from one parse of its
- * quotes. Each of the receiver's fire functions reads a remark and the body
- * it is on once, and passes the reads on.
+ * quotes. It keeps nothing between calls: the receiver reads a delivery's
+ * remark and the body it is on once each, and hands the reads to the fire
+ * functions that take them (`deliveryReads`, mention.mjs).
  *
  * @param {unknown} body
  * @returns {Post}

@@ -8272,7 +8272,7 @@ describe('run — every served repo', () => {
               return {
                 ...own,
                 readyIssues: async (labels: string[]) => {
-                  read.push(`${repo} ready ${labels.join(',')} as ${token}`);
+                  read.push(`${repo} ready ${labels.join(',')}`);
                   return repo === REPO ? (factoryIssues ?? await own.readyIssues()) : askmeIssues;
                 },
                 ticket: async (n: number) => ({ number: n, title: `Issue ${n}`, body: '', state: 'open', labels: repo === REPO ? [READY, 'mode: afk'] : ['mode: afk'], pull: false, association: 'MEMBER' }),
@@ -8314,7 +8314,7 @@ describe('run — every served repo', () => {
     assert.deepEqual((h.launches[1] as unknown as { environment: string }).environment, FACTORY_ENV);
     assert.match(h.launches[0]!.prompt, new RegExp(`in ${ASKME}`));
     assert.deepEqual(result.dispatched.map((d) => d.issue), [2, 7, 9]);
-    assert.ok(h.read.includes(`${ASKME} ready mode: afk as ghs_${ASKME}`), h.read.join('; '));
+    assert.ok(h.read.includes(`${ASKME} ready mode: afk`), h.read.join('; '));
   });
 
   // A pickup session that stops at its check has no PR to close, so the

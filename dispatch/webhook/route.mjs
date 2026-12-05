@@ -110,7 +110,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { HOOK_KEY_STALE, HOOK_PER_HOUR, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
-import { MENTION, MENTION_EVENTS, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
+import { MENTION, MENTION_EVENTS, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, deliveryReads, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
 import { oneLine } from './wording.mjs';
 import { droppedBy } from './switches.mjs';
 import { pastReadingBound } from './subscribe.mjs';
@@ -789,9 +789,15 @@ const routeFor = ({ event, payload, appId, relay, bodies }) => {
  */
 const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   const trust = { appId, ...(relay === undefined ? {} : { relay }), ...(bodies === undefined ? {} : { bodies }) };
+  // The remark, the body it is on and an edit's old body, each read once
+  // and shared by every fire function an `issues` or remark delivery calls:
+  // `readPost` keeps nothing between calls. A `pull_request` delivery's
+  // fire functions still read the PR's body for themselves.
+  const reading = () => ({ ...trust, reads: deliveryReads({ event, payload, ...trust }) });
   const main = defaultBranch(payload);
   const unbranched = nothing(`${event} delivery names no default branch: no run or merge on it to read`);
   if (event === 'issues') {
+    const read = reading();
     const number = payload?.issue?.number;
     const action = payload?.action;
     const label = payload?.label?.name;
@@ -816,16 +822,16 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     }
     // The selection's fire, where there is one, beside the owner's,
     // and a label's issue review fire.
-    if (selection !== null) return both(both(both(selection, issueEventFires(payload, trust)), ticketFires({ event, payload, ...trust })), labelReviewFire(payload));
-    if (action === 'reopened') return both(both(issueEventFires(payload, trust), ticketFires({ event, payload, ...trust })), issueReviewFire(payload));
-    if (action === 'labeled' || action === 'unlabeled') return both(issueEventFires(payload, trust), labelReviewFire(payload));
-    const mentioned = mentionFires({ event, payload, ...trust }) ?? nothing(`issues ${action}: nothing to select from`);
+    if (selection !== null) return both(both(both(selection, issueEventFires(payload, read)), ticketFires({ event, payload, ...read })), labelReviewFire(payload));
+    if (action === 'reopened') return both(both(issueEventFires(payload, read), ticketFires({ event, payload, ...read })), issueReviewFire(payload));
+    if (action === 'labeled' || action === 'unlabeled') return both(issueEventFires(payload, read), labelReviewFire(payload));
+    const mentioned = mentionFires({ event, payload, ...read }) ?? nothing(`issues ${action}: nothing to select from`);
     // An issue opened is counted on a fire of its own, beside any summons.
     const counted = action === 'opened' ? count(mentioned) : mentioned;
     const reviewed = both(counted, issueReviewFire(payload));
     // A body edit: the spec owner's message, or on a claimed ticket the
     // ticket fire in its place, settled by the claim label.
-    return action === 'edited' ? both(both(reviewed, bodyEditFires(payload, trust)), ticketFires({ event, payload, ...trust })) : reviewed;
+    return action === 'edited' ? both(both(reviewed, bodyEditFires(payload, read)), ticketFires({ event, payload, ...read })) : reviewed;
   }
   if (event === 'issue_dependencies') return unlinkedFire(payload);
   if (event === 'pull_request') {
@@ -844,8 +850,9 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     return event === 'check_run' ? finishedCheckReview(payload, main, appId) : finalStatusReview(payload, main);
   }
   if (MENTION_EVENTS.has(String(event))) {
-    const written = mentionFires({ event, payload, ...trust }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no owner`);
-    return event === 'issue_comment' ? both(both(written, ticketFires({ event, payload, ...trust })), offerFires({ event, payload, ...trust })) : written;
+    const read = reading();
+    const written = mentionFires({ event, payload, ...read }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no owner`);
+    return event === 'issue_comment' ? both(both(written, ticketFires({ event, payload, ...read })), offerFires({ event, payload, ...read })) : written;
   }
   return nothing(`${event ?? 'unnamed'} event: not one the dispatcher acts on`);
 };

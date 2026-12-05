@@ -495,8 +495,9 @@ describe('fitness: a body names a session to route by only through relayedBody (
     // The one read of an issue's body outside the gate is the mention check on its opening.
     assert.equal([...text.matchAll(/readPost\(issue\?\.body\)/g)].length, 1, 'an issue body read outside the owner module');
     assert.doesNotMatch(text, /readPost\([^)]*\)\.owner/, 'an owner read off a body outside the owner module');
-    assert.match(text, /ownerNamed\(on, bodies/);
-    assert.match(text, /ownerNamed\(issue, bodies/);
+    // A delivery's PR or issue, and an edit's old body, are read once each, the whole read kept (`deliveryReads`).
+    assert.match(text, /readOwned\(on, bodies, \{ appId \}\)/);
+    assert.match(text, /readOwned\(on, bodies, \{ appId, body: from \}\)/);
     assert.match(text, /ownerNamed\(pr, bodies/);
   });
 });
