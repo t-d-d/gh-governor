@@ -50,7 +50,10 @@ const LOGIN = JSON.stringify({
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
-const COSTS: Answer = { answer: 'fail', test: 3, reason: 'the description names no cost for the new module', editable: true };
+const COSTS: Answer = { conclusion: 'failure', test: 3, reason: 'the description names no cost for the new module' };
+
+/** A neutral naming a doubt and no failed test, as this repo's checklist concludes for a change that is not a simplification. */
+const DOUBT: Answer = { conclusion: 'neutral', reason: 'the description says the change alters how a review is answered, so it is not a simplification' };
 
 type Thread = { id: number; body: string; created_at: string; ours: boolean };
 
@@ -1257,7 +1260,7 @@ describe('run — a fail said already', () => {
   // Worded as before #780, so a comment already posted still matches a fail on its test.
   const said = 'Waits for a person: the change adds an IAM grant (test 3). No edit to the description meets this one. A person merges it.';
 
-  test('the same test and editable moves the marker in the existing comment to the head and body just reviewed', async () => {
+  test('the same test and conclusion moves the marker in the existing comment to the head and body just reviewed', async () => {
     const h = harness({ answers: [IAM], thread: [{ id: 41, body: marked(said, MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
     const result = await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
@@ -1265,7 +1268,7 @@ describe('run — a fail said already', () => {
     assert.deepEqual(h.commentEdits, [{ id: 41, body: asked(textOf(IAM)) }]);
   });
 
-  test('the same test and editable, reworded, edits the existing comment to the new words and posts nothing', async () => {
+  test('the same test and conclusion, reworded, edits the existing comment to the new words and posts nothing', async () => {
     const reworded: Answer = { ...IAM, reason: 'it grants a new IAM permission to the task role' };
     const h = harness({ answers: [reworded], thread: [{ id: 41, body: marked(said, MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
     const result = await review({ kind: 'review', pr: 767 }, h);
@@ -1274,7 +1277,7 @@ describe('run — a fail said already', () => {
     assert.deepEqual(h.commentEdits, [{ id: 41, body: asked(textOf(reworded)) }]);
   });
 
-  test('a different test, or the same test with a different editable, is a new comment', async () => {
+  test('a different test, or the same test with a different conclusion, is a new comment', async () => {
     for (const answer of [{ ...IAM, test: 5 }, COSTS] as Answer[]) {
       const h = harness({ answers: [answer], thread: [{ id: 41, body: marked(said, MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
       const result = await review({ kind: 'review', pr: 767 }, h);
@@ -1285,7 +1288,7 @@ describe('run — a fail said already', () => {
   });
 
   test('a fail after a conflict comment is a new comment', async () => {
-    const conflict = textOf({ answer: 'pass', reason: 'closes #748 as written' }, true);
+    const conflict = textOf({ conclusion: 'success', reason: 'closes #748 as written' }, true);
     const h = harness({ answers: [IAM], thread: [{ id: 41, body: marked(conflict, MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
     const result = await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['commented']);
@@ -1295,7 +1298,7 @@ describe('run — a fail said already', () => {
 });
 
 describe('run — a conflict said already', () => {
-  const said = textOf({ answer: 'pass', reason: 'closes #748 as written' }, true);
+  const said = textOf({ conclusion: 'success', reason: 'closes #748 as written' }, true);
 
   test('a conflict after a conflict comment, reworded, edits that comment to the new words and posts nothing', async () => {
     const h = harness({ pulls: { 767: pullRow({ mergeable: false }) }, thread: [{ id: 41, body: marked(said, HEAD, 'an older body'), created_at: 't', ours: true }], verdicts: { 767: itemAt(HEAD, { bodySha: sha256('an older body') }) } });
@@ -1380,6 +1383,17 @@ describe('run: a pass reused at a new head', () => {
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['passed']);
     assert.deepEqual(h.checkRuns.map((c) => [c.sha, c.state]), [[LATER, 'success']]);
     assert.match(h.comments[0]!.body, new RegExp(`Reuses the answer given at ${EARLIER}: .*\\n\\n<!-- governor:pr-review ${LATER} `));
+  });
+
+  test('a neutral at an earlier head is never reused: the model is asked again at the new head', async () => {
+    const earlier = await reviewedAt(EARLIER, { pulls: { 767: pullRow({ headSha: EARLIER }) }, answers: [DOUBT] });
+    assert.match(earlier, /^Waits for a person: /);
+    assert.equal(items.get(earlier)!.pass, null, 'the verdict offers nothing for reuse');
+    const h = harness({ ...seen(earlier) });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.equal(h.judged.length, 1, 'the model is asked');
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['merged']);
+    assert.doesNotMatch(h.comments[0]!.body, /Reuses the answer/);
   });
 
   test('a quoted file the same at the base and the head reuses the pass', async () => {
@@ -2034,7 +2048,7 @@ describe('run — a review of every open PR', () => {
   });
 
   test('only the CLI\'s own refusal is a limit: an answer quoting one is a fault', async () => {
-    const quoted = JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: JSON.stringify({ answer: 'maybe', reason: 'You\'ve hit your session limit' }) });
+    const quoted = JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: JSON.stringify({ conclusion: 'maybe', reason: 'You\'ve hit your session limit' }) });
     const h = harness({ answers: () => quoted });
     const result = await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
@@ -2109,6 +2123,61 @@ describe('fitness: a pass merges only where merge is on, and approves nothing (p
   });
 });
 
+describe('run — a neutral naming a doubt and no failed test', () => {
+  test('it posts a neutral check and a comment naming the doubt and no test, merges nothing where merge is on, and asks the author session for nothing', async () => {
+    const h = harness({ answers: [DOUBT] });
+    const turn = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(turn.reviews.map((r) => r.outcome), ['commented']);
+    assert.deepEqual(h.merges, []);
+    assert.deepEqual(h.writes, ['check neutral', 'comment']);
+    const said = h.comments[0]!.body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '');
+    assert.equal(said, `Waits for a person: ${DOUBT.reason}. A person merges it.`);
+    assert.doesNotMatch(said, /test \d/);
+    assert.deepEqual(ownerFires(h).map((f) => [f.kind, f.fallback]), [['message', undefined]], 'a live owner hears it, and no fallback takes the PR over');
+  });
+
+  test('a doubt reworded edits its comment in place, and a doubt after a test-numbered wait is a new comment', () => {
+    assert.equal(commentKey(textOf(DOUBT)), 'a person');
+    assert.equal(commentKey(textOf({ ...DOUBT, reason: 'it is not a simplification' })), 'a person');
+    assert.notEqual(commentKey(textOf(DOUBT)), commentKey(textOf(IAM)));
+    assert.equal(asksOwner(DOUBT as Parameters<typeof asksOwner>[0], { conflict: false }), false);
+  });
+});
+
+/**
+ * A served repo wrote its prompt for the old answer, pass or fail with an
+ * editable flag. Governor's frame maps it onto the three conclusions, so
+ * the repo gets the comment, check and merge it got before. The model is
+ * faked at its boundary, answering as the frame tells it to.
+ */
+describe('fitness: a prompt in the old words gets the comment, check and merge it got before (pr-review.md)', () => {
+  const OLD = 'Review the pull request from its description and the tickets it closes. Answer each test in order.\n\n1. Every ticket it closes is open and ready.\n2. It says what the change does.\n3. It says what the change costs, and the cost is nothing a person should decide.\n\nAnswer pass, or fail with the number of the first test that failed and one sentence saying what the PR would need to meet it, and whether any edit to the description can make the PR pass.';
+
+  test('the frame ahead of the old prompt maps a pass to success, a fail an edit meets to failure, and one no edit meets to neutral', async () => {
+    const h = tagalong({}, { prompt: OLD });
+    await reviewTagalong(h);
+    assert.ok(h.judged[0]!.system.startsWith(`${PR_FRAME}\n\n${OLD}`), h.judged[0]!.system);
+    assert.match(PR_FRAME, /every test met is `success`, a first failed test an edit to the description can meet is `failure`, and one no edit can meet is `neutral`/);
+  });
+
+  test('each old answer, as the frame maps it, gets the same comment, check and merge as before', async () => {
+    const cases: Array<[Answer, boolean, string, string[], RegExp]> = [
+      [PASS, true, 'merged', ['check success', 'merge', 'comment'], new RegExp(`^Passes the PR review: ${PASS.reason}\\.\\n`)],
+      [PASS, false, 'passed', ['check success', 'comment'], new RegExp(`^Passes the PR review: ${PASS.reason}\\. The repo's owner merges it\\.\\n`)],
+      [COSTS, true, 'commented', ['check failure', 'comment'], /^Waits for a description edit: the description names no cost for the new module \(test 3\)\. An edit to the description meets it, and the review runs again on the edit\.\n/],
+      [IAM, true, 'commented', ['check neutral', 'comment'], /^Waits for a person: the change adds an IAM grant \(test 3\)\. No edit to the description makes it pass\. A person merges it\.\n/],
+    ];
+    for (const [answer, merge, outcome, writes, comment] of cases) {
+      const name = `${answer.conclusion}, merge ${merge}`;
+      const h = tagalong({ answers: [answer] }, { prompt: OLD, merge });
+      const turn = await reviewTagalong(h);
+      assert.deepEqual(turn.reviews.map((r) => r.outcome), [outcome], name);
+      assert.deepEqual(h.writes, writes, name);
+      assert.match(h.comments[0]!.body, comment, name);
+    }
+  });
+});
+
 /**
  * The `governor` check: the review's verdict where a ruleset can require
  * it. `neutral` passes a required check, so only a pull request handed to
@@ -2132,6 +2201,7 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     add('an edit, then a person', harness({ pulls: { 767: pullRow({ body: PROSE }) }, files: [...FILES, HOOK] }), 'failure');
     add('a claim, then a person', harness({ tickets: { 748: { labels: ['mode: afk', 'type: nfr', 'workflow: ready for development'] } }, files: [HOOK] }), 'failure');
     add('a person', harness({ answers: [IAM] }), 'neutral');
+    add('a doubt, naming no test', harness({ answers: [DOUBT] }), 'neutral');
     for (const [name, h, state, go] of cases) {
       await go();
       const said = h.comments[0]!.body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '');
@@ -2667,7 +2737,7 @@ describe('run — any served repo\'s review', () => {
 describe('the comment\'s parts', () => {
   test('a reused pass names the head the answer was given at, whether it merges, the owner merges it, or it conflicts', () => {
     const at = 'e'.repeat(40);
-    const passes = { answer: 'pass', reason: 'closes #748 as written. Nothing is left open', reused: at } as const;
+    const passes = { conclusion: 'success', reason: 'closes #748 as written. Nothing is left open', reused: at } as const;
     for (const conflict of [false, true]) {
       for (const merge of [false, true]) {
         const text = commentText(passes, { conflict, merge });
@@ -2678,14 +2748,14 @@ describe('the comment\'s parts', () => {
     }
   });
 
-  test('commentKey names a fail comment by its test and editable, and a conflict comment as one, never by the reason', () => {
+  test('commentKey names a fail comment by its test and conclusion, and a conflict comment as one, never by the reason', () => {
     const quoting: Answer = { ...IAM, reason: 'the grant (test 2). No edit to the description meets it' };
     assert.notEqual(commentKey(textOf(IAM)), null);
     assert.equal(commentKey(textOf(IAM)), commentKey(textOf(quoting)));
     assert.notEqual(commentKey(textOf(IAM)), commentKey(textOf(COSTS)));
     assert.notEqual(commentKey(textOf(IAM)), commentKey(textOf({ ...IAM, test: 7 })));
     assert.notEqual(commentKey(textOf(PASS, true)), null);
-    assert.equal(commentKey(textOf(PASS, true)), commentKey(textOf({ answer: 'pass', reason: 'every criterion is answered at merge' }, true)));
+    assert.equal(commentKey(textOf(PASS, true)), commentKey(textOf({ conclusion: 'success', reason: 'every criterion is answered at merge' }, true)));
     assert.notEqual(commentKey(textOf(PASS, true)), commentKey(textOf(IAM)));
     assert.notEqual(commentKey(textOf(PASS, true)), commentKey(textOf(COSTS)));
     assert.equal(commentKey(mergeConflictText({ mainSha: MOVED, merged: 793 })), commentKey(textOf(PASS, true)), 'a merge to main\'s conflict is the same conflict');
@@ -2693,20 +2763,20 @@ describe('the comment\'s parts', () => {
   });
 
   test('a claim fail has its own key, and its owner acts on it', () => {
-    const claim = { answer: 'fail', test: 1, reason: 'the ticket it closes, #748, is `workflow: ready for development`', editable: true, claim: true };
+    const claim = { conclusion: 'failure', test: 1, reason: 'the ticket it closes, #748, is `workflow: ready for development`', claim: true };
     const text = commentText(claim as never, { conflict: false });
     assert.notEqual(commentKey(text), null);
     assert.equal(commentKey(text), commentKey(commentText({ ...claim, reason: 'reworded' } as never, { conflict: false })));
-    assert.notEqual(commentKey(text), commentKey(textOf({ answer: 'fail', test: 1, reason: 'x', editable: true })));
-    assert.notEqual(commentKey(text), commentKey(textOf({ answer: 'fail', test: 1, reason: 'x', editable: false })));
+    assert.notEqual(commentKey(text), commentKey(textOf({ conclusion: 'failure', test: 1, reason: 'x' })));
+    assert.notEqual(commentKey(text), commentKey(textOf({ conclusion: 'neutral', test: 1, reason: 'x' })));
     assert.equal(asksOwner(claim as never, { conflict: false }), true);
   });
 
   test('a fail whose first test the session meets and whose later test a person meets has its own key, and its owner acts on it', () => {
     const later = { test: 7, reason: '`dispatch/review.mjs` is on the human-only list (`dispatch/**`: the dispatcher)' };
-    const edit = { answer: 'fail', test: 1, reason: 'the body closes #12 (`Closes #12`) below its top lines', editable: false, person: later };
-    const claim = { answer: 'fail', test: 1, reason: 'the ticket it closes, #748, is still `workflow: ready for development`: nobody claimed it', editable: false, claim: true, person: later };
-    const plain = [textOf({ answer: 'fail', test: 1, reason: 'x', editable: true }), textOf({ answer: 'fail', test: 1, reason: 'x', editable: false }), commentText({ ...claim, person: undefined } as never, { conflict: false }), textOf(PASS, true)];
+    const edit = { conclusion: 'failure', test: 1, reason: 'the body closes #12 (`Closes #12`) below its top lines', person: later };
+    const claim = { conclusion: 'failure', test: 1, reason: 'the ticket it closes, #748, is still `workflow: ready for development`: nobody claimed it', claim: true, person: later };
+    const plain = [textOf({ conclusion: 'failure', test: 1, reason: 'x' }), textOf({ conclusion: 'neutral', test: 1, reason: 'x' }), commentText({ ...claim, person: undefined } as never, { conflict: false }), textOf(PASS, true)];
     for (const owed of [edit, claim]) {
       const text = commentText(owed as never, { conflict: false });
       assert.notEqual(commentKey(text), null, text);
@@ -2715,9 +2785,9 @@ describe('the comment\'s parts', () => {
       assert.equal(asksOwner(owed as never, { conflict: false }), true, text);
     }
     assert.notEqual(commentKey(commentText(edit as never, { conflict: false })), commentKey(commentText(claim as never, { conflict: false })));
-    assert.equal(asksOwner({ answer: 'fail', test: 1, reason: 'x', editable: false }, { conflict: false }), false, 'a person\'s alone');
-    assert.equal(asksOwner({ answer: 'fail', test: 1, reason: 'x', editable: true }, { conflict: false }), true, 'an edit');
-    assert.equal(asksOwner({ answer: 'fail', test: 8, reason: 'x', editable: false, push: true }, { conflict: false }), true, 'a push');
+    assert.equal(asksOwner({ conclusion: 'neutral', test: 1, reason: 'x' }, { conflict: false }), false, 'a person\'s alone');
+    assert.equal(asksOwner({ conclusion: 'failure', test: 1, reason: 'x' }, { conflict: false }), true, 'an edit');
+    assert.equal(asksOwner({ conclusion: 'failure', test: 8, reason: 'x', push: true }, { conflict: false }), true, 'a push');
     assert.equal(asksOwner(PASS as never, { conflict: false }), false, 'a pass');
     assert.equal(asksOwner(PASS as never, { conflict: true }), true, 'a conflict');
   });
@@ -2728,13 +2798,13 @@ describe('the comment\'s parts', () => {
     assert.match(commentText(COSTS as never, { conflict: false }), /^Waits for a description edit: the description names no cost for the new module \(test 3\)\./);
     const person = { test: 7, reason: '`dispatch/review.mjs` is on the human-only list (`dispatch/**`: the dispatcher)' };
     assert.equal(
-      commentText({ answer: 'fail', test: 1, reason: 'the body closes #12 (`Closes #12`) below its top lines', editable: false, person } as never, { conflict: false }),
+      commentText({ conclusion: 'failure', test: 1, reason: 'the body closes #12 (`Closes #12`) below its top lines', person } as never, { conflict: false }),
       'Waits for a description edit, then a person: the body closes #12 (`Closes #12`) below its top lines (test 1). An edit to the description meets test 1, and the review runs again on the edit. Test 7 fails whatever the description says: `dispatch/review.mjs` is on the human-only list (`dispatch/**`: the dispatcher). A person merges it.',
     );
   });
 
   test('commentText on a first failed test an edit meets, blocked by a later one no edit meets, does not call the first unmeetable', async () => {
-    const blocked = { answer: 'fail', test: 1, reason: 'the body closes #748, which is no issue in this repository, and dispatch/review.mjs is on the human-only list (test 7)', editable: false };
+    const blocked = { conclusion: 'neutral', test: 1, reason: 'the body closes #748, which is no issue in this repository, and dispatch/review.mjs is on the human-only list (test 7)' };
     const text = commentText(blocked as never, { conflict: false });
     assert.match(text, /^Waits for a person: /);
     assert.doesNotMatch(text, /meets this one/);

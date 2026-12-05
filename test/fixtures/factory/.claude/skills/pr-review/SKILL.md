@@ -39,9 +39,11 @@ human-only list.
 
 ## The answer
 
-`pass`, or `fail` with the first failed test's number, one sentence saying
-what the description would need to state to meet it, and whether any edit to
-the description can make the PR pass.
+`success` when the PR meets every test. `failure` when an edit to the
+description can meet the first failed test: its number, and one sentence
+saying what the description would need to state. `neutral` when no edit can:
+the first failed test's number, and one sentence saying why a person must
+merge it.
 
 ## By hand
 

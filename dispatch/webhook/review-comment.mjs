@@ -82,28 +82,37 @@ const REUSED_SINCE = ': nothing the model reads has changed since.';
  */
 const reusedText = (sha) => `${REUSES}${sha}${REUSED_SINCE}`;
 
+/** A neutral's fixed opening, and its close. */
+const NEUTRAL = 'Waits for a person: ';
+const A_PERSON = 'A person merges it.';
+
 /** The openings of a fail whose first test the author session meets and a later one only a person does. */
 const CLAIM_THEN = 'Waits for its ticket to be claimed, then a person: ';
 const EDIT_THEN = 'Waits for a description edit, then a person: ';
 
 /**
- * What the comment says: a pass, a pass left for the owner to merge
- * (`merge` false), a pass that conflicts, a fail an
- * edit can meet, a ticket the author session claims, a red required check
- * its push meets, a fail only a person can. A fail with `person` says the
- * session's part (the edit or the claim) first, then the later test that
- * waits for a person.
+ * What the comment says: a success, a success left for the owner to merge
+ * (`merge` false), a success that conflicts, a failure an edit meets, a
+ * ticket the author session claims, a red required check its push meets,
+ * and a neutral, which waits for a person and names its failed test only
+ * where it has one. A failure with `person` says the session's part (the
+ * edit or the claim) first, then the later test that waits for a person.
  *
  * @param {import('../checklist.mjs').Answer} answer
  * @param {{ conflict: boolean, merge?: boolean }} options
  */
 export const commentText = (answer, { conflict, merge = true }) => {
-  if (answer.answer === 'pass') {
+  if (answer.conclusion === 'success') {
     const reason = answer.reused === undefined ? sentence(answer.reason) : `${sentence(answer.reason)} ${reusedText(answer.reused)}`;
     if (conflict) return `${CONFLICT} ${reason}`;
     return merge ? `${PASSES}${reason}` : `${PASSES}${reason} ${OWNER_MERGES}`;
   }
   const reason = answer.reason.trim().replace(/[.!?]$/, '');
+  if (answer.conclusion === 'neutral') {
+    return answer.test === undefined
+      ? `${NEUTRAL}${reason}. ${A_PERSON}`
+      : `${NEUTRAL}${reason} (test ${answer.test}). No edit to the description makes it pass. ${A_PERSON}`;
+  }
   const { person } = answer;
   const then = person ? ` Test ${person.test} fails whatever the description says: ${sentence(person.reason)} A person merges it.` : '';
   if (answer.claim) {
@@ -111,18 +120,18 @@ export const commentText = (answer, { conflict, merge = true }) => {
   }
   if (answer.push) return `${PUSH}${reason} (test ${answer.test}). A push that turns it green meets it, and the review runs again on the push.`;
   if (person) return `${EDIT_THEN}${reason} (test ${answer.test}). An edit to the description meets test ${answer.test}, and the review runs again on the edit.${then}`;
-  return answer.editable
-    ? `Waits for a description edit: ${reason} (test ${answer.test}). An edit to the description meets it, and the review runs again on the edit.`
-    : `Waits for a person: ${reason} (test ${answer.test}). No edit to the description makes it pass. A person merges it.`;
+  return `Waits for a description edit: ${reason} (test ${answer.test}). An edit to the description meets it, and the review runs again on the edit.`;
 };
 
 const FAIL = /^Waits for (a description edit|a person): [\s\S]* \(test (\d+)\)\. (?:An|No) edit to the description (?:meets|makes it pass)/;
+const DOUBT = /^Waits for a person: [\s\S]*\. A person merges it\.$/;
 const EDIT_THEN_FAIL = /^Waits for a description edit, then a person: [\s\S]* \(test (\d+)\)\. An edit to the description meets test \1,/;
 
 /**
  * What a comment says, less the model's reason: a fail's test and whether
  * an edit meets it, `claim` for a claim, either with `then a person` when a
- * later test waits for one, `conflict` for a conflict, the review's or a
+ * later test waits for one, `a person` for a neutral naming no test,
+ * `conflict` for a conflict, the review's or a
  * merge to main's, or null for any other comment. The reason is free text and
  * rewords on every run, so two comments on the same key say the same
  * thing: a review that finds the conflict a merge's comment already told
@@ -139,22 +148,20 @@ export const commentKey = (text) => {
   const owed = EDIT_THEN_FAIL.exec(text);
   if (owed) return `test ${owed[1]}, an edit meets it, then a person`;
   const found = FAIL.exec(text);
-  return found ? `test ${found[2]}, ${found[1] === 'a person' ? 'no edit' : 'an edit'} meets it` : null;
+  if (found) return `test ${found[2]}, ${found[1] === 'a person' ? 'no edit' : 'an edit'} meets it`;
+  return DOUBT.test(text) ? 'a person' : null;
 };
 
 /**
- * Whether the review's answer asks the owner session for work: a fail an
- * edit meets, a ticket to claim, either of those beside a later test only
- * a person meets, a red required check its push meets, or a pass that
- * conflicts. A pass, and a fail with nothing but a person's part, ask
- * nothing of it. Only an answer that asks carries the fallback that takes
- * a gone session's PR over, and only such a fail is the `governor`
- * check's `failure` rather than `neutral` (dispatch/review.mjs). It reads
- * the answer, never the comment's words.
+ * Whether the review's answer asks the owner session for work: a failure
+ * (an edit, a claim or a push, beside a later test only a person meets or
+ * not), or a success that conflicts. A success, and a neutral, ask nothing
+ * of it. Only an answer that asks carries the fallback that takes a gone
+ * session's PR over, and only such an answer is the `governor` check's
+ * `failure` rather than `neutral` (dispatch/review.mjs). It reads the
+ * answer, never the comment's words.
  *
  * @param {import('../checklist.mjs').Answer} answer
  * @param {{ conflict: boolean }} options
  */
-export const asksOwner = (answer, { conflict }) => (answer.answer === 'pass'
-  ? conflict
-  : answer.claim === true || answer.push === true || answer.person !== undefined || answer.editable);
+export const asksOwner = (answer, { conflict }) => (answer.conclusion === 'success' ? conflict : answer.conclusion === 'failure');

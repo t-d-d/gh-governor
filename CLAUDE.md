@@ -34,8 +34,8 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 - Run the `pre-push` skill before every push. It ends by raising the pull request.
 - The pull request body follows the `pr-description` skill.
 - Nothing deploys except a green merge to main. Never deploy by hand.
-- The owner merges. Do not merge your own pull request.
-- Governor reviews this repo's pull requests against `.claude/skills/pr-review/SKILL.md`, with merge off. A pass posts a comment and a `governor` check, and the owner still merges, so governor never passes a change to its own code with nobody looking. The review runs the image deployed from main and reads its checklist from main, so a pull request cannot review itself. When the review fails, fix your pull request description. Where the failure lies in a ticket the review names, comment on that ticket saying what it needs, and leave its body to its spec owner.
+- Do not merge your own pull request.
+- Governor reviews this repo's pull requests against `.claude/skills/pr-review/SKILL.md`, with merge on. It concludes `success` only for a pull request whose description shows that it simplifies the code and changes no behaviour, and governor merges that one. Any other pull request that meets the checklist is `neutral`, and the owner merges it. A pull request that changes `CLAUDE.md`, `.claude/`, `.github/governor.json`, the workflows or actions, `infra/` or `docs/constraints/` waits for the owner whatever its description says, so governor never merges a change to its own rules with nobody looking. The review runs the image deployed from main and reads its checklist from main, so a pull request cannot review itself. When the review concludes `failure`, fix your pull request description. Where the failure lies in a ticket the review names, comment on that ticket saying what it needs, and leave its body to its spec owner.
 
 ## Issues
 

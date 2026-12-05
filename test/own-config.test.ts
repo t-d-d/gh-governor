@@ -13,6 +13,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { humanOnlyHits } from '../dispatch/checklist.mjs';
 import { readFileSync } from 'node:fs';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { shippingLabelsOf, ticketLabelOf } from '../dispatch/labels.mjs';
@@ -58,18 +59,29 @@ test('this repo\'s deploy workflow carries the two marks its deploy messages and
   assert.deepEqual(await shippingLabelsOf(text, async (file) => own(`.github/workflows/${file}`)), ['deployed: governor']);
 });
 
-test('this repo\'s review never merges, forbids closing a PRD, and reads its checklist from a file here', async () => {
+test('this repo\'s review merges only what governor\'s checklist concludes success for, holds its own rules for the owner, forbids closing a PRD, and reads its checklist from a file here', async () => {
   const read = readConfig(own(CONFIG_PATH));
   assert.ok(read.ok, JSON.stringify(read));
   const review = read.config.review;
   assert.ok(review !== undefined);
-  // `merge` is true unless set, so the file must say false: the owner merges.
-  assert.equal(review.merge, false);
+  assert.equal(review.merge, true);
+  // A merge nobody saw must not change these: each path waits for the owner.
+  for (const path of ['CLAUDE.md', '.claude/skills/pr-review/SKILL.md', '.claude/settings.json', '.github/governor.json', '.github/workflows/gate.yml', '.github/actions/alarm-hook/action.yml', 'infra/governor.cfn.yml', 'docs/constraints/pr-review.md']) {
+    assert.ok(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly).length === 1, `${path} is on the human-only list`);
+  }
+  for (const path of ['dispatch/review.mjs', 'docs/serving-a-repo.md', 'test/CLAUDE.md']) {
+    assert.deepEqual(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly), [], `${path} is not`);
+  }
+  assert.ok(review.humanOnly.every((e) => e.unless.length === 0), 'no label waives a path');
   assert.deepEqual(review.tickets.forbid, [{ labels: ['type: prd'], unless: [] }]);
   assert.deepEqual(review.checklist, { file: '.claude/skills/pr-review/SKILL.md' });
   const resolved = await resolveFiles(read.config, async (path) => own(path));
   assert.ok(resolved.ok, JSON.stringify(resolved));
   const checklist = resolved.config.review?.checklist ?? '';
+  // Only a change that simplifies the code and keeps its behaviour merges with nobody looking.
+  assert.match(checklist, /\*\*`success`\*\* is only for a pull request that meets every test and whose\s+description shows that it simplifies the code and changes no behaviour/);
+  assert.match(checklist, /\*\*`neutral`\*\* is for a pull request that meets every test and is not such\s+a change/);
+  assert.doesNotMatch(checklist, /`pass`|`fail`|editable/);
   // Tests 1, 7 and 8 are decided in code, and a fail comment names them too.
   for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(checklist, new RegExp(`^${n}\\. `, 'm'), `the checklist numbers test ${n}`);
 });

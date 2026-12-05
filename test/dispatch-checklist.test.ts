@@ -122,7 +122,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
 
   test('a change to a human-only path fails test 7 with the path and the list\'s reason for it, and the model is not asked', async () => {
     const h = await ask({ files: [...FILES, { filename: 'dispatch/review.mjs', status: 'modified' }] });
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'neutral');
     assert.deepEqual(h.judged, [], 'the CLI is not run');
     const text = h.text;
     assert.match(text, person);
@@ -141,13 +141,13 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     const h = await ask({ body: 'Adds a thing.\n\nhttps://claude.ai/code/session_01OWNER' });
     assert.equal(h.judged.length, 1);
     assert.match(h.judged[0]!.prompt, /closes no ticket/i);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 
   test('a body closing no ticket still fails test 7 on a human-only path, for a person', async () => {
     const h = await ask({ body: 'Adds a thing.', files: [{ filename: 'docs/constraints/promotion-gate.md', status: 'added' }] });
     assert.deepEqual(h.judged, []);
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'neutral');
     const reason = h.text;
     assert.match(reason, person);
     assert.match(reason, /docs\/constraints\/promotion-gate\.md[\s\S]*\(test 7\)/);
@@ -159,7 +159,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     assert.equal(h.judged.length, 1);
     assert.match(h.judged[0]!.prompt, /#### #748: /);
     assert.match(h.judged[0]!.prompt, /#### #754: /);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 
   test('a closing keyword beside an issue number below the top `Closes #N` lines fails test 1 for an edit, whatever that issue\'s state', async () => {
@@ -174,8 +174,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
         const h = await ask({ body, tickets: { 840: ticket } });
         const why = `${words} ${JSON.stringify(ticket)}`;
         assert.deepEqual(h.judged, [], why);
-        assert.equal(h.answer.answer, 'fail', why);
-        assert.equal(h.answer.answer, 'fail', why);
+        assert.equal(h.answer.conclusion, 'failure', why);
         const text = h.text;
         assert.match(text, edit, text);
         assert.ok(text.includes(`\`${words}\``), text);
@@ -226,7 +225,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
       const h = await ask({ body });
       assert.equal(h.judged.length, 1, body);
       assert.match(h.judged[0]!.prompt, /#### #748: /);
-      assert.equal(h.answer.answer, 'pass');
+      assert.equal(h.answer.conclusion, 'success');
     }
   });
 
@@ -240,7 +239,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
   test('each ticket a body closes is held to test 1: one failing fails the PR, naming it', async () => {
     const h = await ask({ body: 'Closes #748 and fixes #754.', tickets: { 754: { state: 'closed' } } });
     assert.deepEqual(h.judged, []);
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'neutral');
     const reason = h.text;
     assert.match(reason, person);
     assert.match(reason, /#754[\s\S]*\(test 1\)/);
@@ -265,7 +264,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     ]) {
       const h = await ask({ tickets: { 748: ticket } });
       assert.deepEqual(h.judged, [], JSON.stringify(ticket));
-      assert.equal(h.answer.answer, 'fail', JSON.stringify(ticket));
+      assert.equal(h.answer.conclusion, 'neutral', JSON.stringify(ticket));
       assert.match(h.text, person, JSON.stringify(ticket));
       assert.match(h.text, /#748[\s\S]*\(test 1\)/, JSON.stringify(ticket));
     }
@@ -275,7 +274,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     for (const ref of [`https://github.com/${REPO}/issues/748`, `${REPO}#748`]) {
       const h = await ask({ body: `Closes ${ref}\n\nAdds a thing.`, tickets: { 748: { state: 'closed' } } });
       assert.deepEqual(h.judged, [], ref);
-      assert.equal(h.answer.answer, 'fail', ref);
+      assert.equal(h.answer.conclusion, 'neutral', ref);
       assert.match(h.text, /#748[\s\S]*\(test 1\)/, ref);
     }
   });
@@ -304,7 +303,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     const files = Array.from({ length: FILES_LISTED }, (_, i) => ({ filename: `src/gen/f${i}.ts`, status: 'added' }));
     const h = await ask({ files });
     assert.deepEqual(h.judged, []);
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'neutral');
     const reason = h.text;
     assert.match(reason, person);
     assert.match(reason, /\(test 7\)/);
@@ -328,7 +327,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     test('passes test 1 and goes to the model: it carries a workflow and a mode label', async () => {
       const h = await ask({ tickets: { 748: adr(LINE) } });
       assert.equal(h.judged.length, 1);
-      assert.equal(h.answer.answer, 'pass');
+      assert.equal(h.answer.conclusion, 'success');
     });
 
     test('an ADR without a readied workflow label, or without a mode label, fails test 1, and no edit meets it', async () => {
@@ -353,7 +352,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
       const labels = ['mode: hitl', 'type: adr', 'workflow: under development'];
       const named = await ask({ tickets: { 748: adr(LINE, labels) }, files: [CONSTRAINT, { filename: 'dispatch/review.mjs', status: 'modified' }] });
       assert.equal(named.judged.length, 1);
-      assert.equal(named.answer.answer, 'pass');
+      assert.equal(named.answer.conclusion, 'success');
       const unnamed = await ask({ tickets: { 748: adr(LINE, labels) }, files: [CONSTRAINT, { filename: 'docs/constraints/auth.md', status: 'added' }] });
       assert.deepEqual(unnamed.judged, []);
       assert.match(unnamed.text, /docs\/constraints\/auth\.md[\s\S]*\(test 7\)/);
@@ -367,7 +366,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
       ] as const) {
         const h = await ask({ tickets: { 748: adr(first) }, files: [...files] });
         assert.equal(h.judged.length, 1, first);
-        assert.equal(h.answer.answer, 'pass', first);
+        assert.equal(h.answer.conclusion, 'success', first);
       }
     });
 
@@ -397,7 +396,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
         files: [CONSTRAINT, { filename: 'docs/constraints/deploy-gates.md', status: 'modified' }],
       });
       assert.equal(h.judged.length, 1);
-      assert.equal(h.answer.answer, 'pass');
+      assert.equal(h.answer.conclusion, 'success');
     });
 
     test('a readied ADR clears its constraint files while another ticket the body closes fails test 1 an edit meets', async () => {
@@ -440,7 +439,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
         assert.equal(h.judged.length, 1, mode);
         assert.deepEqual(h.judged[0]!.schema, ANSWER_SCHEMA, mode);
         assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/, mode);
-        assert.equal(h.answer.answer, 'pass', mode);
+        assert.equal(h.answer.conclusion, 'success', mode);
       }
     });
 
@@ -448,7 +447,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
       const h = await ask({ tickets: { 748: worked('MODE: HUMAN', 'Workflow: Under Development') }, files: LISTED });
       assert.equal(h.judged.length, 1);
       assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/);
-      assert.equal(h.answer.answer, 'pass');
+      assert.equal(h.answer.conclusion, 'success');
     });
 
     test('its constraint files keep their rule: changing what one means takes an ADR, not a person', async () => {
@@ -473,7 +472,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     test('several, all worked by their person, clear the list together', async () => {
       const h = await ask({ body: 'Closes #748. Closes #754.', tickets: { 748: worked('mode: human'), 754: worked('mode: hitl') }, files: LISTED });
       assert.equal(h.judged.length, 1);
-      assert.equal(h.answer.answer, 'pass');
+      assert.equal(h.answer.conclusion, 'success');
     });
 
     // The label says who should work the ticket, not who did: a summons on
@@ -491,7 +490,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     test('from a session a person started, or a body naming none, it still clears the list', async () => {
       for (const body of [BODY, 'Closes #748.\n\nWorked by hand.']) {
         const h = await ask({ body, tickets: { 748: worked('mode: hitl') }, files: LISTED, started: ['https://claude.ai/code/session_01OTHER'] });
-        assert.equal(h.answer.answer, 'pass', body);
+        assert.equal(h.answer.conclusion, 'success', body);
       }
       const unnamed = await ask({ body: 'Closes #748.', tickets: { 748: worked('mode: hitl') }, files: LISTED, started: 'unreachable' });
       assert.deepEqual(unnamed.sessionsRead, [], 'a body naming no session asks the table nothing');
@@ -504,7 +503,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     test('where no label waives a listed path, the table is not read, and a read that would fail fails nothing', async () => {
       const unlisted = await ask({ tickets: { 748: worked('mode: hitl') }, files: [{ filename: 'src/app.ts', status: 'modified' }], started: 'AccessDeniedException' });
       assert.deepEqual(unlisted.sessionsRead, [], 'no listed path: nothing to waive');
-      assert.equal(unlisted.answer.answer, 'pass');
+      assert.equal(unlisted.answer.conclusion, 'success');
       const afk = await ask({ tickets: { 748: worked('mode: afk') }, files: LISTED, started: 'AccessDeniedException' });
       assert.deepEqual(afk.sessionsRead, [], 'an afk ticket waives nothing');
       assert.match(afk.text, /\(test 7\)/);
@@ -546,7 +545,7 @@ describe('tests 1 and 7, decided in code before any model call', () => {
     assert.equal(h.judged.length, 1);
     assert.ok(h.judged[0]!.system.startsWith(`${PR_FRAME}\n\n${SKILL}`), 'the frame and the skill are the system prompt');
     assert.match(h.judged[0]!.system, /Tests 1 and 7 are already decided/);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 });
 
@@ -562,7 +561,7 @@ describe('a constraint file the code leaves to the model', () => {
   const BEFORE = '# Billing\n\n- No steering (plain-browser Apple-billed users get the URL).';
   const AFTER = '# Billing\n\n- No steering (Apple-billed users outside the Apple shell get the URL).';
   const texts = { [`${MERGE_BASE}:${PATH}`]: BEFORE, [`${HEAD}:${PATH}`]: AFTER };
-  const MEANING: Answer = { answer: 'fail', test: 7, reason: `\`${PATH}\` adds an exception inside a store shell`, editable: true };
+  const MEANING: Answer = { conclusion: 'failure', test: 7, reason: `\`${PATH}\` adds an exception inside a store shell` };
 
   test('a modified constraint file no ADR names goes to the model with its text at the merge base and at the head, and passes', async () => {
     const h = await ask({ files: [...FILES, EDIT], texts });
@@ -576,13 +575,12 @@ describe('a constraint file the code leaves to the model', () => {
     // Before is the merge base, not main's tip: what main gained since is not the PR's.
     assert.deepEqual(h.baseReads, [['main', HEAD]]);
     assert.deepEqual([...h.fileReads].sort(), [`${HEAD}:${PATH}`, `${MERGE_BASE}:${PATH}`]);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 
   test('a change the model finds alters a rule waits for a person on test 7, whatever it said of an edit, and the owner hears it with no fallback', async () => {
     const h = await ask({ files: [EDIT], texts, answers: [MEANING] });
-    assert.equal(h.answer.answer, 'fail');
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'neutral');
     const text = h.text;
     assert.match(text, person);
     assert.match(text, /\(test 7\)/);
@@ -662,10 +660,9 @@ describe('a model-judged edit beside a later test no edit meets', () => {
   const texts = { [`${MERGE_BASE}:${PATH}`]: '# Billing\n\n- A rule.', [`${HEAD}:${PATH}`]: '# Billing\n\n- Another rule.' };
 
   test('an edit on test 2 and a cost test 3 refuses: the edit, then the person, and the owner session hears it', async () => {
-    const answer: Answer = { answer: 'fail', test: 2, reason: CRITERION, editable: false, person: { test: 3, reason: IAM.reason } };
+    const answer: Answer = { conclusion: 'failure', test: 2, reason: CRITERION, person: { test: 3, reason: IAM.reason } };
     const h = await ask({ answers: [answer] });
-    assert.equal(h.answer.answer, 'fail');
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'failure');
     const text = h.text;
     assert.match(text, EDIT_THEN, text);
     assert.ok(text.includes(`${CRITERION} (test 2). An edit to the description meets test 2`), text);
@@ -674,7 +671,7 @@ describe('a model-judged edit beside a later test no edit meets', () => {
   });
 
   test('an edit on test 2 and a constraint file whose rule changes: the edit, then the person on test 7, and the owner session hears it', async () => {
-    const answer: Answer = { answer: 'fail', test: 2, reason: CRITERION, editable: false, person: { test: 7, reason: `\`${PATH}\` changes a rule` } };
+    const answer: Answer = { conclusion: 'failure', test: 2, reason: CRITERION, person: { test: 7, reason: `\`${PATH}\` changes a rule` } };
     const h = await ask({ files: [{ filename: PATH, status: 'modified' }], texts, answers: [answer] });
     assert.deepEqual(h.judged[0]!.schema, CONSTRAINT_ANSWER_SCHEMA);
     const text = h.text;
@@ -703,12 +700,12 @@ describe('the state of the tickets a PR names', () => {
   test('a ticket still `ready for development` fails test 1, and the author session is told to claim it', async () => {
     const h = await ask({ tickets: { 748: { labels: ['mode: afk', 'type: nfr', 'workflow: ready for development'] } } });
     assert.deepEqual(h.judged, []);
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'failure');
     const text = h.text;
     assert.match(text, /^Waits for its ticket to be claimed: /);
     assert.match(text, /#748[\s\S]*\(test 1\)/);
     assert.match(text, /workflow: under development/);
-    assert.equal(h.answer.answer, 'fail');
+    assert.equal(h.answer.conclusion, 'failure');
     const fires = ownerFires(h);
     assert.deepEqual(fires.map((f) => [f.kind, f.fallback !== undefined]), [['message', true]], 'the owner session hears it');
   });
@@ -743,7 +740,7 @@ describe('the state of the tickets a PR names', () => {
     for (const [pr, named] of [[767, 773], [773, 767]] as const) {
       const h = await ask({ pull: pr === 767 ? pullRow() : other, open });
       assert.deepEqual(h.judged, [], String(pr));
-      assert.equal(h.answer.answer, 'fail', String(pr));
+      assert.equal(h.answer.conclusion, 'neutral', String(pr));
       const reason = h.text;
       assert.match(reason, person, String(pr));
       assert.match(reason, new RegExp(`#${named}[\\s\\S]*#748|#748[\\s\\S]*#${named}`), reason);
@@ -754,7 +751,7 @@ describe('the state of the tickets a PR names', () => {
   test('another open PR closing a different ticket, or naming this one without a closing keyword, is no duplicate', async () => {
     const h = await ask({ open: [{ number: 767, draft: false, body: BODY }, { number: 773, draft: false, body: 'Closes #754. Builds on #748.' }] });
     assert.equal(h.judged.length, 1);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 
   const VERIFIED = (owner: string, later = 'None.') => `Closes #748\n\nAdds it.\n\n## Verification\n\n| Acceptance criterion | Answered by | Green at |\n|---|---|---|\n| It reviews | \`test/x.test.ts\` after #822 | merge |\n| It runs nightly | nothing yet | ${owner} |\n\n## Left for later\n\n${later}\n\nhttps://claude.ai/code/session_01OWNER`;
@@ -783,7 +780,7 @@ describe('the state of the tickets a PR names', () => {
     const body = VERIFIED('#859', '- #865 the prod run.');
     const h = await ask({ body, tickets: { 822: { state: 'closed' } } });
     assert.equal(h.judged.length, 1);
-    assert.equal(h.answer.answer, 'pass');
+    assert.equal(h.answer.conclusion, 'success');
   });
 
   test('a closed owner with a human-only path waits for the owner\'s edit, then a person on test 7, and the owner session hears it', async () => {
@@ -817,7 +814,7 @@ describe('the state of the tickets a PR names', () => {
     assert.match(closed.text, /^Waits for a description edit: [\s\S]*#865[\s\S]*\(test 6\)/);
     const open = await ask({ body: ticketless('- #865 the prod run.') });
     assert.equal(open.judged.length, 1);
-    assert.equal(open.answer.answer, 'pass');
+    assert.equal(open.answer.conclusion, 'success');
   });
 
   test('the open PRs are read only when the body closes a ticket', async () => {
@@ -887,7 +884,7 @@ describe('the claim check reads a closing ticket by the shared ready-label rule'
   test('a ready, unclaimed ticket with no excluded label is still told to claim it', () => {
     for (const [labels, on] of [[FACTORY_RULES.labels, ['mode: afk', 'workflow: ready for development']], [own, ['mode: afk']]] as const) {
       const answer = decideInCode({ files: [], tickets: [ticket([...on])], rules: { ...noRules, labels } });
-      assert.ok(answer?.answer === 'fail', JSON.stringify(answer));
+      assert.ok(answer?.conclusion === 'failure', JSON.stringify(answer));
       assert.equal(answer.test, 1);
       assert.equal(answer.claim, true);
       assert.match(answer.reason, /#748, is not yet `[^`]+`: nobody claimed it/);
@@ -900,13 +897,12 @@ describe('the checklist\'s parts', () => {
     const ticket = { number: 748, title: 'T', body: '', state: 'open', labels: ['mode: afk', 'type: nfr', 'workflow: under development'], pull: false, association: 'MEMBER' };
     const prose = [{ number: 840, text: 'fixed #840' }];
     const answer = decideInCode({ files: [], tickets: [ticket], rules: { ...FACTORY_RULES, humanOnly: [] }, prose });
-    assert.ok(answer?.answer === 'fail', JSON.stringify(answer));
+    assert.ok(answer?.conclusion === 'failure', JSON.stringify(answer));
     assert.equal(answer.test, 1);
-    assert.equal(answer.editable, true);
     assert.ok(answer.reason.includes('`fixed #840`'), answer.reason);
     const closed = decideInCode({ files: [], tickets: [{ ...ticket, state: 'closed' }], rules: { ...FACTORY_RULES, humanOnly: [] }, prose });
-    assert.ok(closed?.answer === 'fail', JSON.stringify(closed));
-    assert.equal(closed.editable, false);
+    assert.ok(closed?.conclusion === 'neutral', JSON.stringify(closed));
+    assert.equal(closed.test, 1);
     assert.match(closed.reason, /#748/);
   });
 
@@ -917,17 +913,17 @@ describe('the checklist\'s parts', () => {
       assert.equal(decideInCode({ files, tickets: [ticket(mode)], rules: FACTORY_RULES }), null, mode);
       assert.deepEqual(constraintsLeft(files, [ticket(mode)], FACTORY_RULES), ['docs/constraints/auth.md'], `${mode}: the model still reads the constraint file`);
       const added = decideInCode({ files: [{ filename: 'docs/constraints/auth.md', status: 'added' }], tickets: [ticket(mode)], rules: FACTORY_RULES });
-      assert.equal(added?.answer === 'fail' && added.test, 7, mode);
+      assert.equal(added?.conclusion === 'neutral' && added.test, 7, mode);
     }
-    assert.equal(decideInCode({ files, tickets: [ticket('mode: afk')], rules: FACTORY_RULES })?.answer, 'fail');
-    assert.equal(decideInCode({ files, tickets: [], rules: FACTORY_RULES })?.answer, 'fail', 'closing no ticket clears nothing');
+    assert.equal(decideInCode({ files, tickets: [ticket('mode: afk')], rules: FACTORY_RULES })?.conclusion, 'neutral');
+    assert.equal(decideInCode({ files, tickets: [], rules: FACTORY_RULES })?.conclusion, 'neutral', 'closing no ticket clears nothing');
   });
 
   test('parseReview takes the structured output, or the JSON in the result text, and refuses anything else', () => {
     assert.deepEqual(parseReview(cliOutput(IAM, 's9')), { sessionId: 's9', answer: IAM });
-    const fenced = JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: 'Here:\n```json\n{"answer":"pass","reason":"fine"}\n```' });
-    assert.deepEqual(parseReview(fenced).answer, { answer: 'pass', reason: 'fine' });
-    assert.throws(() => parseReview(JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: '{"answer":"fail","test":9,"reason":"x","editable":true}' })), /test/);
+    const fenced = JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: 'Here:\n```json\n{"conclusion":"success","reason":"fine"}\n```' });
+    assert.deepEqual(parseReview(fenced).answer, { conclusion: 'success', reason: 'fine' });
+    assert.throws(() => parseReview(JSON.stringify({ type: 'result', is_error: false, session_id: 's', result: '{"conclusion":"failure","test":9,"reason":"x"}' })), /test/);
     assert.throws(() => parseReview(''), /answer/);
     // Tests 1 and 7 are the code's: a model naming either is off the checklist it was given.
     for (const t of [1, 7]) {
@@ -1020,7 +1016,7 @@ describe('the checklist\'s parts', () => {
   });
 
   test('parseReview takes test 7 only under the schema that leaves constraint files to the model', () => {
-    const MEANING = { answer: 'fail' as const, test: 7, reason: 'a rule changes', editable: false };
+    const MEANING = { conclusion: 'failure' as const, test: 7, reason: 'a rule changes' };
     assert.deepEqual(parseReview(cliOutput(MEANING), CONSTRAINT_ANSWER_SCHEMA).answer, MEANING);
     assert.deepEqual(parseReview(cliOutput(IAM), CONSTRAINT_ANSWER_SCHEMA).answer, IAM);
     for (const t of [1, 8]) assert.throws(() => parseReview(cliOutput({ ...MEANING, test: t }), CONSTRAINT_ANSWER_SCHEMA), /test/, `test ${t}`);
@@ -1028,11 +1024,42 @@ describe('the checklist\'s parts', () => {
     assert.deepEqual([CONSTRAINT_ANSWER_SCHEMA.properties.test.minimum, CONSTRAINT_ANSWER_SCHEMA.properties.test.maximum], [2, 7]);
   });
 
+  test('the schema, the frame and the stdin text name success, failure and neutral, and none names pass, fail or editable', () => {
+    const prompt = reviewPrompt({ pull: pullRow({ title: 'T', body: 'B' }), files: [], tickets: [] });
+    for (const schema of [ANSWER_SCHEMA, CONSTRAINT_ANSWER_SCHEMA]) {
+      assert.deepEqual(schema.properties.conclusion.enum, ['success', 'failure', 'neutral']);
+      assert.deepEqual(schema.required, ['conclusion', 'reason']);
+      assert.doesNotMatch(JSON.stringify(schema), /\b(pass|fail|editable)\b/);
+    }
+    for (const [name, text] of [['the frame', PR_FRAME], ['the stdin text', prompt], ['the suffix', DECIDED_IN_CODE], ['the suffix for quoted files', CONSTRAINTS_LEFT]] as const) {
+      for (const word of ['success', 'failure', 'neutral']) if (name !== 'the suffix' && name !== 'the suffix for quoted files') assert.ok(text.includes(word), `${name} names ${word}`);
+      assert.doesNotMatch(text, /\b(pass|fail|editable)\b/i, name);
+    }
+    assert.match(PR_FRAME, /Conclude it only for a doubt you can name, never because you cannot tell\./);
+    assert.match(PR_FRAME, /A description too unclear to judge is `failure`/);
+  });
+
+  test('a model failure on test 7 is a neutral: no edit to the description changes a quoted file\'s text', async () => {
+    const PATH = 'docs/constraints/billing-store-cards.md';
+    const texts = { [`${MERGE_BASE}:${PATH}`]: '# A', [`${HEAD}:${PATH}`]: '# B' };
+    const h = await ask({ files: [{ filename: PATH, status: 'modified' }], texts, answers: [{ conclusion: 'failure', test: 7, reason: 'a rule changes' }] });
+    assert.deepEqual(h.answer, { conclusion: 'neutral', test: 7, reason: 'a rule changes' });
+  });
+
+  test('parseReview takes a neutral with or without a failed test, and refuses an answer with no conclusion it knows', () => {
+    const doubt = { conclusion: 'neutral' as const, reason: 'it changes behaviour, so a person reads it' };
+    assert.deepEqual(parseReview(cliOutput(doubt)).answer, doubt);
+    assert.deepEqual(parseReview(cliOutput({ ...doubt, test: 3 })).answer, { ...doubt, test: 3 });
+    assert.throws(() => parseReview(cliOutput({ ...doubt, test: 9 })), /test/);
+    assert.throws(() => parseReview(cliOutput({ conclusion: 'failure', reason: 'x' })), /test/, 'a failure names its test');
+    for (const old of [{ answer: 'pass', reason: 'fine' }, { answer: 'fail', test: 3, reason: 'x', editable: true }, { conclusion: 'pass', reason: 'fine' }]) {
+      assert.throws(() => parseReview(cliOutput(old as never)), /conclusion/, JSON.stringify(old));
+    }
+  });
+
   test('parseReview takes a later test only a person meets beside the first, later than it and on the schema\'s list, and refuses anything else', () => {
-    const answer = { answer: 'fail' as const, test: 2, reason: 'no criterion is answered', editable: false, person: { test: 3, reason: 'the change adds an IAM grant' } };
+    const answer = { conclusion: 'failure' as const, test: 2, reason: 'no criterion is answered', person: { test: 3, reason: 'the change adds an IAM grant' } };
     assert.deepEqual(parseReview(cliOutput(answer)).answer, answer);
-    // The first test is the session's to meet; the whole answer is not editable.
-    assert.deepEqual(parseReview(cliOutput({ ...answer, editable: true })).answer, answer);
     const constraint = { ...answer, person: { test: 7, reason: 'a rule changes' } };
     assert.deepEqual(parseReview(cliOutput(constraint), CONSTRAINT_ANSWER_SCHEMA).answer, constraint);
     for (const person of [{ test: 2, reason: 'x' }, { test: 1, reason: 'x' }, { test: 7, reason: 'x' }, { test: 3.5, reason: 'x' }, { test: 3, reason: ' ' }, { test: 3 }, 'test 3']) {
@@ -1040,7 +1067,7 @@ describe('the checklist\'s parts', () => {
     }
     assert.throws(() => parseReview(cliOutput({ ...answer, test: 4, person: { test: 4, reason: 'x' } })), /person/);
     assert.throws(() => parseReview(cliOutput({ ...answer, person: { test: 8, reason: 'x' } }), CONSTRAINT_ANSWER_SCHEMA), /person/);
-    assert.deepEqual(parseReview(cliOutput({ answer: 'pass', reason: 'fine', person: { test: 3, reason: 'x' } } as never)).answer, { answer: 'pass', reason: 'fine' });
+    assert.deepEqual(parseReview(cliOutput({ conclusion: 'success', reason: 'fine', person: { test: 3, reason: 'x' } })).answer, { conclusion: 'success', reason: 'fine' });
     for (const [schema, last] of [[ANSWER_SCHEMA, 6], [CONSTRAINT_ANSWER_SCHEMA, 7]] as const) {
       const { person } = schema.properties;
       assert.deepEqual([person.properties.test.minimum, person.properties.test.maximum, person.required], [3, last, ['test', 'reason']]);
@@ -1066,11 +1093,11 @@ describe('the checklist\'s parts', () => {
     assert.match(prompt, /closes no ticket/i);
   });
 
-  test('reviewPrompt asks whether an edit makes the PR pass, not whether it meets the first failed test alone', () => {
+  test('reviewPrompt asks for a conclusion: a later test no edit meets beside an edit is a failure with a person, and a first test no edit meets is neutral', () => {
     const prompt = reviewPrompt({ pull: pullRow(), files: [], tickets: [] });
-    assert.match(prompt, /"editable": <whether an edit to the description can make the PR pass/);
-    assert.match(prompt, /false when a later test also fails that no edit can meet/i);
-    assert.match(prompt, /the reason names that later test/i);
+    assert.match(prompt, /"conclusion": "success" \| "failure" \| "neutral"/);
+    assert.match(prompt, /a later test fails that no edit can meet[^\n]*conclude failure/i);
+    assert.match(prompt, /When no edit meets the first failed test, conclude neutral/);
     // A hitl ticket or an ADR fails test 1, never a later test; test 3's unmeetable costs are the skill's whole list.
     assert.doesNotMatch(prompt, /later test[^\n]*(hitl|ADR)/);
     assert.match(prompt, /later test[^\n]*test 3/);
@@ -1218,7 +1245,7 @@ describe('the Dependabot list', () => {
 
   test('a bump of manifests on the list, every commit Dependabot\'s and verified, passes, naming the files', () => {
     const answer = dependabotAnswer({ files: modified('package.json', 'package-lock.json'), commits: [COMMIT], list: FACTORY_REVIEW.dependabot });
-    assert.equal(answer.answer, 'pass');
+    assert.equal(answer.conclusion, 'success');
     assert.match(answer.reason, /`package\.json`, `package-lock\.json`/);
   });
 
@@ -1239,14 +1266,13 @@ describe('the Dependabot list', () => {
       [{ files: [], commits: [COMMIT] }, 'no file'],
     ] as const) {
       const answer = dependabotAnswer({ ...facts, files: [...facts.files], commits: [...facts.commits], list: FACTORY_REVIEW.dependabot });
-      assert.equal(answer.answer, 'fail', named);
-      assert.deepEqual([answer.answer === 'fail' && answer.test, answer.answer === 'fail' && answer.editable], [7, false], named);
+      assert.deepEqual([answer.conclusion, answer.conclusion !== 'success' && answer.test], ['neutral', 7], named);
       assert.ok(answer.reason.includes(named), answer.reason);
       assert.match(commentText(answer, { conflict: false }), /^Waits for a person: .* A person merges it\.$/s);
     }
   });
 
   test('an empty list holds every bump for a person', () => {
-    assert.equal(dependabotAnswer({ files: modified('package-lock.json'), commits: [COMMIT], list: [] }).answer, 'fail');
+    assert.equal(dependabotAnswer({ files: modified('package-lock.json'), commits: [COMMIT], list: [] }).conclusion, 'neutral');
   });
 });
