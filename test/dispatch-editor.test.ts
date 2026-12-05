@@ -22,7 +22,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { handle } from '../dispatch/webhook/route.mjs';
-import { parseFire, postWords } from '../dispatch/webhook/fire.mjs';
+import { POST_WORDS_CHARS, parseFire, postWords, wordsOf } from '../dispatch/webhook/fire.mjs';
 import { editWords } from '../dispatch/webhook/mention.mjs';
 import { EDIT_BUILDER, EDIT_SPEC_OWNER, editClosedBuilder } from '../dispatch/webhook/wording.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
@@ -653,5 +653,34 @@ describe('candidatesOf', () => {
       { id: 'cse_01NOTIME', session_status: 'SESSION_STATUS_IDLE', config: { sources: [{ url: `https://github.com/${REPO}` }] } },
     ];
     assert.deepEqual(candidatesOf(rows, REPO, AT).map((c) => c.session), [OWNER, 'https://claude.ai/code/session_01EDGE']);
+  });
+});
+
+describe('a post\'s first words are cut on a whole word, so a long post still matches the call that wrote it', () => {
+  // A run of letters and digits such as a hash: 16 of them come to more than POST_WORDS_CHARS.
+  const HASH = 'a1b2c3d4e5'.repeat(4);
+  const LONG = Array.from({ length: 20 }, (_, i) => `${HASH}${i}`).join(' ');
+  const held = (text: string, words: string) => ` ${wordsOf(text).join(' ')} `.includes(` ${words} `);
+
+  test('postWords keeps only whole words that fit', () => {
+    const words = postWords(LONG);
+    assert.ok(words.length > 0 && words.length <= POST_WORDS_CHARS);
+    assert.ok(held(LONG, words), words);
+  });
+
+  test('editWords keeps only whole words that fit', () => {
+    const words = editWords('', LONG);
+    assert.ok(words.length > 0 && words.length <= POST_WORDS_CHARS);
+    assert.ok(held(LONG, words), words);
+  });
+
+  test('editWords keeps the first changed word where long words lead up to it, so the old body does not hold them', () => {
+    const lead = wordsOf(LONG).slice(0, 9).join(' ');
+    const from = `${lead} before`;
+    const to = `${lead} after${'x'.repeat(60)}`;
+    const words = editWords(from, to);
+    assert.ok(words.length > 0 && words.length <= POST_WORDS_CHARS);
+    assert.ok(held(to, words), words);
+    assert.ok(!held(from, words), words);
   });
 });
