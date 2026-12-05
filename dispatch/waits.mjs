@@ -16,8 +16,8 @@
  * told how to make a ticket wait ({@link waitPrompt}). Where the file also
  * sets `waits.label`, the filer adds that label with the line, so GitHub
  * lists every waiting ticket by it, and the hourly fire takes it off each
- * open ticket whose date has passed ({@link clearWaitLabels}), before that
- * fire's sweep. The same fire adds it to each ready ticket its sweep read
+ * open ticket whose date has passed, or that has no line and got the label
+ * from governor ({@link clearWaitLabels}), before that fire's sweep. The same fire adds it to each ready ticket its sweep read
  * that lacks it and that its line holds, by a date still to come or a line
  * governor cannot read ({@link addWaitLabels}), so a ticket whose filer
  * forgot the label still shows it. Governor adds it nowhere else, and keeps
@@ -128,24 +128,31 @@ export const WAIT_LABEL = 'dispatch-wait-label';
 
 /**
  * @typedef {{
- *   readyIssues: (labels: readonly string[]) => Promise<Array<{ number: number, wait?: import('../scripts/lib/ready-work.mjs').Wait | undefined }>>,
+ *   readyIssues: (labels: readonly string[]) => Promise<Array<{ number: number, labels?: readonly string[], wait?: import('../scripts/lib/ready-work.mjs').Wait | undefined }>>,
  *   removeLabel: (n: number, label: string) => Promise<void>,
+ *   labelAdds: (n: number) => Promise<Array<{ label: string, ours?: boolean }>>,
  * }} LabelReader
  *   The open issues carrying every label named, each with what its
- *   `Blocked until:` line says, and a label's removal.
+ *   `Blocked until:` line says, a label's removal, and an issue's label
+ *   additions, oldest first, each saying whether governor's App made it.
  */
 
 /**
  * The hourly fire's pass over one repo's wait label: list the open issues
  * carrying it, and take it off each whose line is readable and whose date
- * has passed. A ticket whose date is still to come, whose line cannot be
- * read, or that has no line keeps the label, since a repo may use the same
- * label for waits a routine clears. A label GitHub says is already gone
- * counts as cleared.
+ * has passed. A ticket whose date is still to come or whose line cannot be
+ * read keeps the label. A ticket with no line loses it only where its
+ * newest add of the label, in any case, was governor's App
+ * ({@link addWaitLabels}), read from its label events: its filer deleted
+ * the line governor added the label for. Where a person added it last, or
+ * no add of it is on record, it stays, since a repo may use the same label
+ * for waits a routine clears. A label GitHub says is already gone counts as
+ * cleared.
  *
- * A list that cannot be read, or a removal that fails, is logged at error
- * and returned in `unread`, and the next fire tries again. The other
- * removals still go.
+ * A list or a ticket's label events that cannot be read, or a removal that
+ * fails, is logged at error and returned in `unread`, and the next fire
+ * tries again. The other tickets still go, and the event reads go side by
+ * side.
  *
  * @param {{ reader: LabelReader, repo: string, label: string, now: number, log: (event: string, context?: Record<string, unknown>) => void }} args
  * @returns {Promise<{ cleared: number[], unread: Array<{ repo: string, error: string }> }>}
@@ -164,18 +171,38 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
     log(WAIT_LABEL, { level: 'error', repo, label, error: message, reason: 'the tickets carrying the wait label could not be listed, so the next fire tries again' });
     return { cleared, unread: [{ repo, error: `wait label: ${message}` }] };
   }
-  const ended = rows.filter(({ wait }) => wait !== undefined && 'until' in wait && !isWaiting({ wait }, now));
-  for (const { number, wait } of ended) {
-    const until = wait !== undefined && 'until' in wait ? wait.until : undefined;
+  /** @type {Array<{ number: number, until?: string | undefined, why: 'date' | 'ours' }>} */
+  const freed = rows
+    .filter(({ wait }) => wait !== undefined && 'until' in wait && !isWaiting({ wait }, now))
+    .map(({ number, wait }) => ({ number, until: wait !== undefined && 'until' in wait ? wait.until : undefined, why: /** @type {const} */ ('date') }));
+  // A ticket with no line: the label comes off only where governor's App
+  // added it last. Its events are read only where the row shows the label,
+  // so a list that answers with other tickets costs no reads.
+  const same = (/** @type {string} */ name) => name.toLowerCase() === label.toLowerCase();
+  const lineless = await Promise.all(rows.filter(({ wait, labels }) => wait === undefined && (labels ?? []).some(same)).map(async ({ number }) => {
+    try {
+      const adds = (await reader.labelAdds(number)).filter((add) => same(add.label));
+      return adds.at(-1)?.ours === true ? number : null;
+    } catch (error) {
+      const message = messageOf(error);
+      log(WAIT_LABEL, { level: 'error', repo, issue: number, label, error: message, reason: 'it has no Blocked until: line and its label events could not be read, so the label stays and the next fire tries again' });
+      unread.push({ repo, error: `wait label #${number}: ${message}` });
+      return null;
+    }
+  }));
+  for (const number of lineless) if (number !== null) freed.push({ number, why: 'ours' });
+  for (const { number, until, why } of freed) {
+    const outcome = why === 'date' ? 'removed: its date has passed' : 'removed: it has no Blocked until: line and governor added it';
     try {
       await reader.removeLabel(number, label).catch((error) => {
         if (/** @type {{ status?: number }} */ (error)?.status !== 404) throw error;
       });
       cleared.push(number);
-      log(WAIT_LABEL, { repo, issue: number, label, until, outcome: 'removed: its date has passed' });
+      log(WAIT_LABEL, { repo, issue: number, label, until, outcome });
     } catch (error) {
       const message = messageOf(error);
-      log(WAIT_LABEL, { level: 'error', repo, issue: number, label, until, error: message, reason: 'its date has passed and the label stays, so the next fire tries again' });
+      const reason = why === 'date' ? 'its date has passed and the label stays, so the next fire tries again' : 'it has no line and governor added the label, which stays, so the next fire tries again';
+      log(WAIT_LABEL, { level: 'error', repo, issue: number, label, until, error: message, reason });
       unread.push({ repo, error: `wait label #${number}: ${message}` });
     }
   }

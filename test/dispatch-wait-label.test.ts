@@ -1,9 +1,10 @@
 /**
  * The wait label: with a repo's `waits.label` set, the hourly fire takes the
  * label off each open ticket whose `Blocked until:` date has passed. It
- * leaves it on a ticket whose date is still to come, whose line governor
- * cannot read, or that has no line, since a repo may use the same label for
- * waits a routine clears. The same fire adds the label to each ready ticket
+ * leaves it on a ticket whose date is still to come or whose line governor
+ * cannot read. A ticket with no line loses it only where governor's App
+ * added it last, since a repo may use the same label for waits a routine
+ * clears. The same fire adds the label to each ready ticket
  * its sweep read that its line holds and that lacks the label.
  *
  * Where the turn runs the pass, before its sweep, is test/dispatch-turn.test.ts.
@@ -31,6 +32,7 @@ const readerOf = (rows: Row[], over: Record<string, unknown> = {}) => {
   const reader = {
     readyIssues: async (labels: readonly string[]) => { asked.push([...labels]); return rows; },
     removeLabel: async (issue: number, label: string) => { removed.push({ issue, label }); },
+    labelAdds: async (_issue: number): Promise<Array<{ label: string; at: string; actor: string; ours?: boolean }>> => [],
     ...over,
   };
   return { reader, asked, removed };
@@ -64,6 +66,59 @@ describe('clearWaitLabels: the hourly fire\'s pass over a repo\'s wait label', (
     const result = await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
     assert.deepEqual(removed, []);
     assert.deepEqual(result, { cleared: [], unread: [] });
+  });
+
+  test('takes the label off a ticket with no line where governor\'s App added it last, and reads no events for a ticket with a line', async () => {
+    logged.length = 0;
+    const read: number[] = [];
+    const { reader, removed } = readerOf([row(7, 'The line was deleted.'), row(8, 'Blocked until: next week')], {
+      labelAdds: async (issue: number) => { read.push(issue); return [{ label: LABEL.toUpperCase(), at: '2026-09-20T00:00:00Z', actor: 'governor-app[bot]', ours: true }]; },
+    });
+    const result = await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
+    assert.deepEqual(read, [7]);
+    assert.deepEqual(removed, [{ issue: 7, label: LABEL }]);
+    assert.deepEqual(result, { cleared: [7], unread: [] });
+    assert.match(String(logged.find((l) => l.context?.issue === 7)?.context?.outcome), /governor added it/);
+  });
+
+  test('leaves the label on a ticket with no line where a person added it last, or where no add of it is on record', async () => {
+    const adds: Record<number, Array<{ label: string; at: string; actor: string; ours: boolean }>> = {
+      7: [{ label: LABEL, at: '2026-09-20T00:00:00Z', actor: 'octocat', ours: false }],
+      8: [
+        { label: LABEL, at: '2026-09-18T00:00:00Z', actor: 'governor-app[bot]', ours: true },
+        { label: LABEL, at: '2026-09-20T00:00:00Z', actor: 'octocat', ours: false },
+      ],
+      9: [{ label: 'enhancement', at: '2026-09-20T00:00:00Z', actor: 'governor-app[bot]', ours: true }],
+    };
+    const { reader, removed } = readerOf([row(7, 'No line.'), row(8, 'No line.'), row(9, 'No line.')], {
+      labelAdds: async (issue: number) => adds[issue] ?? [],
+    });
+    const result = await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
+    assert.deepEqual(removed, []);
+    assert.deepEqual(result, { cleared: [], unread: [] });
+  });
+
+  test('reads no events for a row that does not show the label', async () => {
+    const read: number[] = [];
+    const { reader, removed } = readerOf([{ number: 7, labels: ['enhancement'] }], {
+      labelAdds: async (issue: number) => { read.push(issue); return [{ label: LABEL, at: '2026-09-20T00:00:00Z', actor: 'governor-app[bot]', ours: true }]; },
+    });
+    await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
+    assert.deepEqual(read, []);
+    assert.deepEqual(removed, []);
+  });
+
+  test('a ticket whose label events cannot be read keeps the label, logged at error and returned as unread, and the others still go', async () => {
+    logged.length = 0;
+    const { reader, removed } = readerOf([row(7, 'No line.'), row(8, 'Blocked until: 2026-09-20')], {
+      labelAdds: async () => { throw new Error('HTTP 502'); },
+    });
+    const result = await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
+    assert.deepEqual(removed, [{ issue: 8, label: LABEL }]);
+    assert.deepEqual(result.cleared, [8]);
+    assert.equal(result.unread.length, 1);
+    assert.match(result.unread[0]!.error, /wait label #7: HTTP 502/);
+    assert.equal(logged.find((l) => l.context?.issue === 7)?.context?.level, 'error');
   });
 
   test('a list that cannot be read is logged at error and returned as unread; nothing is removed', async () => {

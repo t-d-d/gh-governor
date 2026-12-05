@@ -3405,6 +3405,17 @@ describe('run: the bare fire clears the wait label at the date', () => {
     assert.deepEqual(h.calls.filter((c) => c.includes(WAIT_LABEL) && c.startsWith('label ')), []);
   });
 
+  test('the label comes off a ticket with no line where governor\'s App added it last, and stays where a person did', async () => {
+    const h = labelTurn({ waiting: [row(7, 'The line was deleted.', ['enhancement', WAIT_LABEL]), row(8, 'Waits on the vendor.', ['enhancement', WAIT_LABEL])] });
+    const reader = h.deps.reader;
+    h.deps.reader = ((...a: unknown[]) => ({
+      ...(reader as (...b: unknown[]) => Record<string, unknown>)(...a),
+      labelAdds: async (n: number) => [{ label: WAIT_LABEL, at: '2026-09-20T00:00:00Z', actor: n === 7 ? 'governor-app[bot]' : 'octocat', ours: n === 7 }],
+    })) as never;
+    await run({ source: 'aws.events' }, h.deps as never);
+    assert.deepEqual(h.calls.filter((c) => c.includes(WAIT_LABEL) && c.startsWith('label ')), [`label #7 -${WAIT_LABEL}`]);
+  });
+
   test('a ticket whose date is still to come is not started by the sweep, though it carries the ready labels', async () => {
     const h = labelTurn({ ready: [row(7, 'Blocked until: 2026-10-01', READY)] });
     await run({ source: 'aws.events' }, h.deps as never);
