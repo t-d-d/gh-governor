@@ -25,8 +25,11 @@ import { handle } from '../dispatch/webhook/route.mjs';
 import { POST_WORDS_CHARS, parseFire, postWords, wordsOf } from '../dispatch/webhook/fire.mjs';
 import { editWords } from '../dispatch/webhook/mention.mjs';
 import { EDIT_BUILDER, EDIT_SPEC_OWNER, editClosedBuilder } from '../dispatch/webhook/wording.mjs';
+import { messageText } from '../dispatch/message-text.mjs';
+import { said } from './helpers/message-text.ts';
+import { rolesText } from '../dispatch/webhook/roles-text.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
-import { EDIT_AFTER_MS, EDIT_BEFORE_MS, candidatesOf, editMaybeText, editNudgeText, editedBody, editedText, ownerLine, searchEditor, shellCommands, tellEditor } from '../dispatch/editor.mjs';
+import { EDIT_AFTER_MS, EDIT_BEFORE_MS, candidatesOf, editMaybeText, editNudgeText, editedBody, ownerLine, searchEditor, shellCommands, tellEditor } from '../dispatch/editor.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
@@ -89,7 +92,7 @@ describe('the receiver: a body edit carries its time, page and first words', () 
   test('the spec owner\'s message on an unclaimed ticket carries the edit, and round-trips', async () => {
     const [message] = (await handled(edited(['mode: afk']))).filter((f) => f.kind === 'message');
     assert.deepEqual(message!.edited, EDIT);
-    assert.match(message!.text, /may be your own/);
+    assert.match(said(message), /may be your own/);
     assert.deepEqual(parseFire(message), message);
   });
 
@@ -263,8 +266,9 @@ describe('searchEditor', () => {
   });
 });
 
-describe('ownerLine and editedText', () => {
-  const TEXT = `The body of issue #7 was edited.\n\n${EDIT_SPEC_OWNER}`;
+describe('ownerLine, and the owner\'s message of a body edit', () => {
+  const edit = { what: 'edit', ref: { number: 7, title: 'An issue', url: 'https://github.com/acme/factory/issues/7' }, by: 't-d-d' } as const;
+  const head = `The body of [#7 An issue](https://github.com/acme/factory/issues/7) was edited by t-d-d.\n\n${rolesText({ issue: 0, owner: null, builders: [] }, { role: 'spec owner', merged: false })}\n\n`;
   test('the owner hears today\'s line where nothing was searched, that another session made the edit where one was found, and otherwise that it may still be its own', () => {
     assert.equal(ownerLine(null), EDIT_SPEC_OWNER);
     assert.equal(ownerLine({ by: 'unknown', reason: 'x' }), EDIT_SPEC_OWNER);
@@ -294,9 +298,9 @@ describe('ownerLine and editedText', () => {
     assert.doesNotMatch(plain, /governor tells it/i);
     assert.match(author, /governor tells it/i);
     assert.equal(ownerLine({ by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 1, unread: 0 } }, false), person);
-    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, false), `The body of issue #7 was edited.\n\n${plain}`);
-    assert.equal(editedText(TEXT, null), TEXT);
-    assert.equal(editedText(TEXT, { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 0, unread: 0 } }), `The body of issue #7 was edited.\n\n${person}`);
+    assert.equal(messageText(edit, { edited: { by: 'other', found: { searched: true, editor: WRITER, maybe: [], candidates: 1, unread: 0 } }, asks: false }), `${head}${plain}`);
+    assert.equal(messageText(edit, { edited: null }), `${head}${EDIT_SPEC_OWNER}`);
+    assert.equal(messageText(edit, { edited: { by: 'other', found: { searched: true, editor: null, maybe: [], candidates: 0, unread: 0 } } }), `${head}${person}`);
   });
 });
 

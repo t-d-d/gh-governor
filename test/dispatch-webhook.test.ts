@@ -17,6 +17,7 @@ import { subscribeLine } from './helpers/subscribe-line.ts';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
 import { FIRE_BUDGET, RELAY, SIGN_POSTS, UNATTENDED, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
 import { UNSIGNED } from '../dispatch/webhook/mention.mjs';
+import { written } from './helpers/message-text.ts';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';
 import { hookItem } from './helpers/hook-item.ts';
@@ -366,11 +367,11 @@ describe('routeEvent — a mention', () => {
   const messageOf = (event: string, payload: unknown) => {
     const decision = route({ event, payload, owners: OWNERS });
     assert.equal(decision.fire?.kind, 'message', decision.reason);
-    return { fire: decision.fire as { kind: 'message', authors: [], session: string, text: string, fallback?: { prompt: string, sessionName: string, issue: number } }, reason: decision.reason };
+    return { fire: written(decision.fire) as { kind: 'message', authors: [], session: string, text: string, fallback?: { prompt: string, sessionName: string, issue: number } }, raw: decision.fire, reason: decision.reason };
   };
 
   test('a comment on a PR a session wrote is a message into that session, carrying the prompt and a fallback', () => {
-    const { fire, reason } = messageOf('issue_comment', commentEvent({ issue: prIssue(`## Outcome\n\nThe grant.${footer}`) }));
+    const { fire, raw, reason } = messageOf('issue_comment', commentEvent({ issue: prIssue(`## Outcome\n\nThe grant.${footer}`) }));
     assert.equal(fire.session, SESSION_LINK);
     assert.match(fire.text, /\[#724 Grant the public InvokeFunction\]\(https:\/\/github\.com\/acme\/factory\/pull\/724\)/);
     assert.match(fire.text, /issuecomment-77/);
@@ -378,7 +379,7 @@ describe('routeEvent — a mention', () => {
     assert.match(String(fire.fallback?.prompt), /session that wrote this PR is gone/, 'and is told to take the PR over, footer included');
     assert.match(String(fire.fallback?.sessionName), /#724/);
     assert.equal(fire.fallback?.issue, 724, 'the PR number, so the turn can mark it and find the mark');
-    assert.doesNotThrow(() => parseFire(fire), 'what the receiver queues, the task accepts');
+    assert.doesNotThrow(() => parseFire(raw), 'what the receiver queues, the task accepts');
     assert.match(reason, /session_01PRSESSIONXYZ/);
   });
 
@@ -532,9 +533,9 @@ describe('routeEvent — a mention', () => {
 
   test('a payload naming no PR number still queues a fire the task accepts, with no issue to mark', () => {
     const { number: _number, ...noNumber } = prIssue(`The PR.${footer}`);
-    const { fire } = messageOf('issue_comment', commentEvent({ issue: noNumber }));
+    const { fire, raw } = messageOf('issue_comment', commentEvent({ issue: noNumber }));
     assert.equal(fire.fallback?.issue, undefined);
-    assert.doesNotThrow(() => parseFire(fire));
+    assert.doesNotThrow(() => parseFire(raw));
   });
 
   test('the dispatcher\'s own marker on the PR, left by a fallback, messages nothing', () => {
@@ -701,7 +702,7 @@ describe('routeEvent — owners', () => {
   const messages = (event: string, payload: unknown) => {
     const { fires, reason } = routeEvent({ event, payload, owners: OWNERS, appId: APP_ID });
     for (const { fire } of fires) assert.doesNotThrow(() => parseFire(fire), `the task accepts ${JSON.stringify(fire).slice(0, 80)}`);
-    return { all: fires, sent: fires.filter((f) => f.fire.kind === 'message').map((f) => ({ ...(f.fire as Message), key: f.key })), reason };
+    return { all: fires, sent: fires.filter((f) => f.fire.kind === 'message').map((f) => ({ ...(written(f.fire) as Message), key: f.key })), reason };
   };
 
   // The body carries a leftover subscribe line for REVIEWER, which names
@@ -859,14 +860,14 @@ describe('routeEvent — owners', () => {
     test('a merge names no deploy target and claims no deploy, and carries the merge commit, or the base branch without one', () => {
       const pr = { ...pullRequest, body: unnamed };
       const SHA = 'c'.repeat(40);
-      const [merged] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'trunk' } }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { mergedAt?: string }>;
-      assert.equal(merged!.mergedAt, SHA);
+      const [merged] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'trunk' } }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { about: { merge?: { at: string, into?: string } } }>;
+      assert.equal(merged!.about.merge?.at, SHA);
       assert.match(merged!.text, /was merged/);
       assert.doesNotMatch(merged!.text, /dev|prod|deploy/i, merged!.text);
-      const [bare] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, base: { ref: 'trunk' } }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { mergedAt?: string }>;
-      assert.equal(bare!.mergedAt, 'trunk');
-      const [closed] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: false }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { mergedAt?: string }>;
-      assert.equal(closed!.mergedAt, undefined);
+      const [bare] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, base: { ref: 'trunk' } }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { about: { merge?: { at: string, into?: string } } }>;
+      assert.equal(bare!.about.merge?.at, 'trunk');
+      const [closed] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: false }, sender: member, repository: { full_name: REPO } }) as Array<ByBranch & { about: { merge?: { at: string, into?: string } } }>;
+      assert.equal(closed!.about.merge?.at, undefined);
     });
 
     // A stacked PR merged into a branch other than the default starts no
@@ -876,15 +877,15 @@ describe('routeEvent — owners', () => {
       const pr = { ...pullRequest, body: unnamed };
       const SHA = 'c'.repeat(40);
       const repository = { full_name: REPO, default_branch: 'trunk' };
-      const [stacked] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'claude/below' } }, sender: member, repository }) as Array<ByBranch & { mergedAt?: string, mergedInto?: string }>;
+      const [stacked] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'claude/below' } }, sender: member, repository }) as Array<ByBranch & { about: { merge?: { at: string, into?: string } } }>;
       assert.equal(stacked!.closing, true);
-      assert.equal(stacked!.mergedAt, undefined);
-      assert.equal(stacked!.mergedInto, undefined);
+      assert.equal(stacked!.about.merge?.at, undefined);
+      assert.equal(stacked!.about.merge?.into, undefined);
       assert.match(stacked!.text, /was merged/);
-      const [landed] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'trunk' } }, sender: member, repository }) as Array<ByBranch & { mergedAt?: string, mergedInto?: string }>;
+      const [landed] = branchFires('pull_request', { action: 'closed', pull_request: { ...pr, merged: true, merge_commit_sha: SHA, base: { ref: 'trunk' } }, sender: member, repository }) as Array<ByBranch & { about: { merge?: { at: string, into?: string } } }>;
       assert.equal(landed!.closing, undefined);
-      assert.equal(landed!.mergedAt, SHA);
-      assert.equal(landed!.mergedInto, 'trunk');
+      assert.equal(landed!.about.merge?.at, SHA);
+      assert.equal(landed!.about.merge?.into, 'trunk');
     });
 
     test('a mention on it still summons a fresh session, and queues no lookup beside it', () => {
@@ -1795,7 +1796,7 @@ describe('routeEvent — the Unattended line', () => {
   type Fire = { kind: string; text?: string; prompt?: string; session?: string; byBranch?: true; fallback?: { prompt: string } };
   const firesOf = (event: string, payload: unknown) => routeEvent({ event, payload, owners: OWNERS, appId: APP_ID }).fires.map(({ fire }) => {
     assert.doesNotThrow(() => parseFire(fire), `the task accepts ${JSON.stringify(fire).slice(0, 80)}`);
-    return fire as Fire;
+    return written(fire) as Fire;
   });
 
   const relays: Array<[string, string, unknown, string[]?]> = [

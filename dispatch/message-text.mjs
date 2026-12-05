@@ -1,0 +1,184 @@
+/**
+ * What a `message` fire the receiver queued tells its session, written
+ * once, here, from the fire's facts (`About`, dispatch/webhook/fire.mjs)
+ * and what only the task knows: the repo's deploy targets, read at the
+ * merge, and who made a body edit, from the editor search.
+ *
+ * The receiver holds no token and reads a copy of the repo's config that
+ * can lag, so it says what happened and the task says what it means. A
+ * post's excerpt is the receiver's cut of the post's own body, which the
+ * session reads as it is.
+ *
+ * Pure: no I/O. The message turn (dispatch/message-fire.mjs) calls it.
+ */
+
+import { askedOf, rolesText, titleLink } from './webhook/roles-text.mjs';
+import { UNATTENDED, quoted } from './webhook/fire.mjs';
+import { HANDOFF, UNSIGNED, oneLine } from './webhook/wording.mjs';
+import { deployNote } from './merge-notice.mjs';
+import { ownerLine } from './editor.mjs';
+
+/**
+ * @typedef {import('./webhook/fire.mjs').About} About
+ * @typedef {import('./webhook/fire.mjs').Ref} Ref
+ * @typedef {import('./webhook/fire.mjs').Writer} Writer
+ * @typedef {{ deployedLabels: boolean, targets: readonly string[] | null }} Deploys
+ *   A merge's deploys to come, in a repo with deploy messages on: whether
+ *   its shipping jobs label the tickets, and its targets, or null where
+ *   governor could not read them (dispatch/merge-notice.mjs).
+ * @typedef {{ deploys?: Deploys | null | undefined, edited?: import('./editor.mjs').EditFound | null, asks?: boolean }} Known
+ *   What the task knows beside the fire. `deploys`: a merge's deploys, or
+ *   null where none will come. `edited`: who made a body edit, as the
+ *   editor search found it, or null where nothing was searched. `asks`:
+ *   whether governor asks the editor to comment instead (`sessionRules`).
+ */
+
+const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), a reply on the thread, or nothing. Do not open a new branch or PR.';
+
+/**
+ * The first line of a message to a PR's owner: what was written on its PR.
+ *
+ * @param {string} what
+ */
+const heading = (what) => `A ${what} on your pull request.`;
+
+/**
+ * An issue or a PR as a message names it: a Markdown link on its number,
+ * then its title.
+ *
+ * @param {Ref} ref
+ */
+const refLine = (ref) => titleLink(`#${ref.number}`, ref.title, String(ref.url));
+
+/**
+ * Who wrote a post, as the line above its quote names them.
+ *
+ * @param {Writer} author
+ */
+const byLine = (author) => `${author.login ?? 'someone'} (${author.kind})`;
+
+/**
+ * The excerpt of a post as the message carries it, quoted line by line. An
+ * empty excerpt quotes nothing.
+ *
+ * @param {string} excerpt
+ */
+const relayed = (excerpt) => (excerpt === '' ? '' : quoted(excerpt));
+
+/**
+ * The role lines of the session an issue's body names, which holds no
+ * other role the receiver could see.
+ *
+ * @param {{ duty?: boolean, notice?: boolean }} [asked]
+ */
+const specOwnerLines = (asked) => rolesText({ issue: 0, owner: null, builders: [] }, { role: 'spec owner', merged: false }, asked);
+
+/**
+ * What a merge's message says of what comes next: the deploys, in a repo
+ * with deploy messages on that has any, or that nothing else is left.
+ *
+ * @param {Deploys | null | undefined} deploys
+ */
+const afterMerge = (deploys) => {
+  const done = 'Nothing else on it is left to do unless its thread says so.';
+  return deploys == null ? done : `${done}\n\n${deployNote(deploys)}`;
+};
+
+/**
+ * What a message about an issue's event says happened.
+ *
+ * @param {Extract<About, { what: 'issue' }>} about
+ */
+const issueEvent = ({ action, label, target, reason, by }) => {
+  if (target !== undefined) return `reached ${target}, labelled "${label}" by ${by}`;
+  const what = {
+    labeled: `was labelled "${label}"`,
+    unlabeled: `lost the label "${label}"`,
+    closed: `was closed${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}`,
+    reopened: 'was reopened',
+  }[action];
+  return `${what} by ${by}`;
+};
+
+/**
+ * The message, before what a session's unsigned post adds.
+ *
+ * @param {About} about
+ * @param {Known} known
+ * @returns {string}
+ */
+const said = (about, { deploys, edited = null, asks = true }) => {
+  switch (about.what) {
+    case 'comment':
+      return about.pr
+        ? [heading('comment'), '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt), '', OWN_PR].join('\n')
+        : ['A comment on an issue.', '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt), '', specOwnerLines(askedOf('comment', about.open))].join('\n');
+    case 'review comment':
+      return [
+        heading('review comment'),
+        '',
+        `${refLine(about.ref)}, head branch "${about.head}"`,
+        `[Review comment](${about.url}) by ${byLine(about.author)} on ${oneLine(about.path)} line ${about.line ?? '?'}:`,
+        relayed(about.excerpt),
+        '',
+        OWN_PR,
+      ].join('\n');
+    case 'review':
+      return [
+        heading('review'),
+        '',
+        `${refLine(about.ref)}, head branch "${about.head}"`,
+        `[Review](${about.url}) by ${byLine(about.author)}, state ${about.state}:`,
+        relayed(about.excerpt),
+        '',
+        OWN_PR,
+      ].join('\n');
+    case 'push':
+      return [
+        'A push to your pull request.',
+        '',
+        `${refLine(about.ref)}, head branch "${about.head}"`,
+        `Pushed by ${about.by}: ${about.compare}`,
+        '',
+        'Someone else pushed to your branch: pull it before you push again, and decide whether it needs anything from you.',
+      ].join('\n');
+    case 'close':
+      return [
+        `Your pull request was ${about.merged ? 'merged' : 'closed without merging'}.`,
+        '',
+        `${refLine(about.ref)}, ${about.merged ? 'merged' : 'closed'} by ${about.by}`,
+        '',
+        about.merged ? afterMerge(deploys) : 'Nothing on it is left to do unless its thread says so.',
+      ].join('\n');
+    case 'issue':
+      return [`${refLine(about.ref)} ${issueEvent(about)}.`, '', specOwnerLines(askedOf('notice', about.open))].join('\n');
+    case 'edit':
+      return `The body of ${refLine(about.ref)} was edited by ${about.by}.\n\n${specOwnerLines()}\n\n${ownerLine(edited, asks)}`;
+    default:
+      throw new Error(`no message for ${JSON.stringify(/** @type {{ what?: unknown }} */ (about).what)}`);
+  }
+};
+
+/**
+ * What the session is told of `about`, from the fire's facts and what the
+ * task knows besides ({@link Known}). A session's post naming no session
+ * ends with what tells the reader it may be its own ({@link UNSIGNED}).
+ *
+ * @param {About} about
+ * @param {Known} [known]
+ * @returns {string}
+ */
+export const messageText = (about, known = {}) => {
+  const text = said(about, known);
+  return 'unsigned' in about && about.unsigned === true ? `${text}\n\n${UNSIGNED}` : text;
+};
+
+/**
+ * The prompt of the fresh session that takes a PR over where its owner
+ * refuses as archived: the message, then the hand-over, then the line that
+ * says nobody is at it.
+ *
+ * @param {About} about
+ * @returns {string}
+ */
+export const takeoverPrompt = (about) => `${said(about, {})}\n${HANDOFF}\n${UNATTENDED}`;

@@ -18,6 +18,7 @@ import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import { said } from './helpers/message-text.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -104,8 +105,8 @@ describe('the receiver: a ticket\'s body edit reaches its roles', () => {
     assert.deepEqual(more, []);
     assert.equal(message!.session, SPEC);
     assert.equal(message!.on, 7);
-    assert.match(message!.text, /may be your own/);
-    assert.match(message!.text, /read the body again before you next edit it/i);
+    assert.match(said(message), /may be your own/);
+    assert.match(said(message), /read the body again before you next edit it/i);
   });
 
   test('a body edit on a ticket with no labels reaches its spec owner', async () => {

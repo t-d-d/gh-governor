@@ -24,6 +24,7 @@ import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import { said } from './helpers/message-text.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -118,7 +119,7 @@ describe('the receiver: an unsigned post and a close', () => {
     for (const [event, payload] of [['issue_comment', prComment()], ['pull_request_review', review()]] as const) {
       const fires = await handled(event, payload);
       assert.deepEqual(fires.map((f) => f.kind), ['message'], event);
-      assert.ok(String(fires[0]!.text).endsWith(`\n\n${UNSIGNED}`), event);
+      assert.ok(said(fires[0]).endsWith(`\n\n${UNSIGNED}`), event);
       assert.equal(fires[0]!.unsigned, undefined, event);
       assert.deepEqual(parseFire(JSON.parse(JSON.stringify(fires[0]))), fires[0]);
     }

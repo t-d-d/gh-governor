@@ -9,6 +9,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { DISPATCHER_LABEL, GITHUB_SOURCE, QUOTE_NOTE, fromDispatcher } from '../dispatch/deliveries.mjs';
+import { written } from './helpers/message-text.ts';
 
 const REPO = 'acme/factory';
 const OWNERS = ['acme'];
@@ -32,7 +33,7 @@ const review = (body: string) => ({ id: 2, body, state: 'commented', html_url: `
 
 type Fire = { kind: string, text?: string, prompt?: string, session?: string, fallback?: { prompt: string } };
 const firesOf = (event: string, payload: Record<string, unknown>) =>
-  routeEvent({ event, payload: { repository: { full_name: REPO }, ...payload }, owners: OWNERS, appId: APP_ID }).fires.map((f) => f.fire as Fire);
+  routeEvent({ event, payload: { repository: { full_name: REPO }, ...payload }, owners: OWNERS, appId: APP_ID }).fires.map((f) => written(f.fire) as Fire);
 const messageTo = (event: string, payload: Record<string, unknown>) => {
   const fire = firesOf(event, payload).find((f) => f.kind === 'message' && f.session === SESSION);
   assert.ok(fire, `a message to ${SESSION}`);

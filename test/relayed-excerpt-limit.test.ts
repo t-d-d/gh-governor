@@ -9,6 +9,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
+import { written } from './helpers/message-text.ts';
 
 const REPO = 'acme/factory';
 const SESSION = 'https://claude.ai/code/session_01PRSESSIONXYZ';
@@ -25,7 +26,7 @@ const messageFor = (body: string, issue = prIssue) => {
     payload: { repository: { full_name: REPO }, action: 'created', issue, comment: { id: 1, body, html_url: `${issue.html_url}#issuecomment-1`, user: alice, author_association: 'OWNER' } },
     owners: ['acme'],
     appId: 5075844,
-  }).fires.map((f) => f.fire as { kind: string, session?: string, text?: string });
+  }).fires.map((f) => written(f.fire) as { kind: string, session?: string, text?: string });
   const fire = fires.find((f) => f.kind === 'message' && f.session === SESSION);
   assert.ok(fire, `a message to ${SESSION}`);
   return String(fire.text);

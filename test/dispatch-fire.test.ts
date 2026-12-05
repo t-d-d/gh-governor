@@ -244,18 +244,42 @@ describe('a subscriber\'s message invocation', () => {
     assert.deepEqual(parseFire({ ...base, event: 'close', merged: 'yes' }), { ...base, event: 'close' });
   });
 
-  test('keeps the ref a merge landed at, and refuses one that is no ref', () => {
-    const fire = { ...base, on: 724, event: 'close', mergedAt: 'c'.repeat(40) };
-    assert.deepEqual(parseFire(fire), fire);
-    assert.deepEqual(parseFire({ ...base, on: 724, event: 'close', mergedAt: 'trunk' }), { ...base, on: 724, event: 'close', mergedAt: 'trunk' });
-    for (const mergedAt of ['', 'a b', 7, true]) assert.throws(() => parseFire({ ...base, event: 'close', mergedAt }), /mergedAt/, String(mergedAt));
+  // What a message the receiver queues is about: facts, not text, which the task writes from.
+  const about = { kind: 'message', authors: [], session: 'session_01ABC', on: 724, event: 'close' };
+  const close = { what: 'close', ref: { number: 724, title: 'The fix', url: 'https://github.com/acme/factory/pull/724' }, merged: true, by: 'bob' };
+
+  test('keeps the ref a merge landed at and the branch it landed on, and refuses one that is no ref or a branch beside none', () => {
+    for (const merge of [{ at: 'c'.repeat(40) }, { at: 'trunk' }, { at: 'c'.repeat(40), into: 'trunk' }]) {
+      const fire = { ...about, about: { ...close, merge } };
+      assert.deepEqual(parseFire(fire), fire);
+    }
+    for (const merge of [{ at: '' }, { at: 'a b' }, { at: 7 }, { into: 'trunk' }, { at: 'trunk', into: 'a b' }, 'trunk']) {
+      assert.throws(() => parseFire({ ...about, about: { ...close, merge } }), /merge/, JSON.stringify(merge));
+    }
+    assert.throws(() => parseFire({ ...about, about: { ...close, merged: false, merge: { at: 'trunk' } } }), /merge/);
   });
 
-  test('keeps the default branch a merge landed on, beside its ref, and refuses one that is no branch or stands alone', () => {
-    const fire = { ...base, on: 724, event: 'close', mergedAt: 'c'.repeat(40), mergedInto: 'trunk' };
-    assert.deepEqual(parseFire(fire), fire);
-    for (const mergedInto of ['', 'a b', 7, true]) assert.throws(() => parseFire({ ...base, event: 'close', mergedAt: 'c'.repeat(40), mergedInto }), /mergedInto/, String(mergedInto));
-    assert.throws(() => parseFire({ ...base, event: 'close', mergedInto: 'trunk' }), /mergedInto/);
+  test('carries its text or what it is about, not both nor neither, and a takeover only beside what it is about', () => {
+    assert.throws(() => parseFire({ ...about, text: 'hi', about: close }), /not both/);
+    assert.throws(() => parseFire({ ...about }), /text or what it is about/);
+    assert.throws(() => parseFire({ ...about, about: close, fallback: { prompt: 'hi' } }), /takeover/);
+    assert.throws(() => parseFire({ ...base, takeover: {} }), /fallback/);
+    const remark = { ...about, event: 'comments', about: { what: 'comment', ref: { number: 724 }, pr: true, open: true, author: { kind: 'MEMBER' }, excerpt: '' }, takeover: { sessionName: '@claude #724 The fix' } };
+    assert.deepEqual(parseFire(remark), remark);
+  });
+
+  test('refuses what it is about where a fact its kind needs is missing or of another type', () => {
+    for (const bad of [
+      { ...close, what: 'everything' },
+      { ...close, ref: 724 },
+      { ...close, ref: { number: '724' } },
+      { ...close, merged: 'yes' },
+      { what: 'comment', ref: {}, pr: true, open: true, author: { kind: 'someone' }, excerpt: '' },
+      { what: 'comment', ref: {}, pr: true, open: true, author: { kind: 'MEMBER' } },
+      { what: 'issue', ref: {}, action: 'edited', open: true },
+      { what: 'push', ref: {} },
+      { what: 'review comment', ref: {}, path: 'a', line: 0, author: { kind: 'MEMBER' }, excerpt: '' },
+    ]) assert.throws(() => parseFire({ ...about, about: bad }), /about/, JSON.stringify(bad));
   });
 
   test('refuses an event outside the vocabulary, an on that is not a number, and a commit that is not one', () => {

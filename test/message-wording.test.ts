@@ -19,6 +19,7 @@ import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { DEPLOYED_MARKER, deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { LABEL_PREFIX } from '../dispatch/webhook/fire.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
+import { said } from './helpers/message-text.ts';
 
 const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
 const BUILDER = 'https://claude.ai/code/session_01BUILDER';
@@ -37,7 +38,7 @@ describe('a PR\'s close', () => {
       head: { ref: 'fix', sha: 'a'.repeat(40) }, base: { ref: 'main' },
     };
     const { fires } = pullRequestFires({ action: 'closed', pull_request: pr, sender: { login: 'bob', type: 'User' }, repository: { full_name: 'acme/factory', default_branch: 'main' } });
-    return JSON.stringify(fires.map((f) => f.fire));
+    return JSON.stringify(fires.map((f) => said(f.fire)));
   };
 
   test('says who merged it, so the login does not read as the PR\'s author', () => {
@@ -192,7 +193,7 @@ describe('an issue or PR named with its title', () => {
       head: { ref: 'fix', sha: 'a'.repeat(40) }, base: { ref: 'main' },
     };
     const { fires } = pullRequestFires({ action: 'closed', pull_request: pr, sender: { login: 'bob', type: 'User' }, repository: { full_name: 'acme/factory', default_branch: 'main' } });
-    assert.match(JSON.stringify(fires.map((f) => f.fire)), /\[#12 The fix\]\(https:\/\/github\.com\/acme\/factory\/pull\/12\), merged by bob/);
+    assert.match(JSON.stringify(fires.map((f) => said(f.fire))), /\[#12 The fix\]\(https:\/\/github\.com\/acme\/factory\/pull\/12\), merged by bob/);
   });
 });
 

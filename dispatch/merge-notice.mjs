@@ -1,9 +1,10 @@
 /**
  * What a session told its PR merged hears about the deploys to come.
  *
- * The receiver builds the merge's message from the payload, and cannot read
- * the repo's file or workflows, so its text says nothing of deploys. The
- * task reads the repo's switches: where `deployMessages` is off, no deploy
+ * The receiver cannot read the repo's file or workflows, so its fire says
+ * only where the merge landed, and the task writes the merge's message
+ * (dispatch/message-text.mjs). The task reads the repo's switches: where
+ * `deployMessages` is off, no deploy
  * message will come, and the merge asks the session to sign off as a close
  * does. Where it is on, the message names the repo's own deploy targets,
  * the `deployed:` labels its shipping jobs earn (`shippingLabelsOf`,
@@ -220,7 +221,7 @@ export const deployTargets = async (reader, ref, branch, files) => {
 };
 
 /**
- * The paragraph a merge's message gains in a repo with deploy messages on.
+ * The paragraph a merge's message ends with in a repo with deploy messages on.
  * `targets`: the repo's deploy targets, or null where governor could not
  * read them; none read names none.
  *
