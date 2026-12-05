@@ -23,7 +23,8 @@ export type TestDeps = {
 
 /**
  * {@link TestDeps} for a test that drives one path of the turn, and so leaves
- * out the members that path never reads. Every group is still named in full,
+ * out the members that path never reads. `log` is a member, not a group, so it
+ * stays as it is. Every group is still named in full,
  * so a fake under the wrong group or a misspelt name still fails tsc.
  */
-export type PathDeps = { [Group in keyof TestDeps]: Partial<TestDeps[Group]> };
+export type PathDeps = { [Group in keyof TestDeps]: Group extends 'log' ? TestDeps[Group] : Partial<TestDeps[Group]> };
