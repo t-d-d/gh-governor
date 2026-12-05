@@ -211,8 +211,10 @@ const overlaid = (deps: TestDeps, over: Over): TestDeps => {
     const own = base(name);
     const given = mine(name);
     const token = given.token ?? own.token;
-    const under = <A extends unknown[], T>(read: ((...args: A) => Promise<T>) | undefined) => (read === undefined ? undefined : async (...args: A) => { await token(); return read(...args); });
-    return { token, reader: under(given.reader) ?? own.reader, configFile: under(given.configFile) ?? own.configFile };
+    // A token `over` gives guards the repo's own reader and config file too,
+    // so a token that fails fails every read under it, as the real one's does.
+    const under = <A extends unknown[], T>(read: (...args: A) => Promise<T>) => async (...args: A) => { await token(); return read(...args); };
+    return { token, reader: under(given.reader ?? own.reader), configFile: under(given.configFile ?? own.configFile) };
   };
   return {
     github: { ...deps.github, ...over.github, repo },

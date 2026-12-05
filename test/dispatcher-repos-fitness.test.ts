@@ -115,8 +115,8 @@ const depsOver = (fetch: typeof globalThis.fetch) => {
     github: {
       owners: ['acme', 't-d-d'],
       installations: async (): Promise<Array<{ account: string; repos: string[] }>> => { throw new Error('a fire naming its repo lists no installations'); },
-      // One repo's GitHub, real over `fetch`: its token minted once, its
-      // reader and its config file read under it.
+      // One repo's GitHub, real over `fetch`: its reader and its config
+      // file read under one fake token.
       repo: (repo: string) => {
         const token = 'ghs_t';
         return {
