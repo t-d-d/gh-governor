@@ -2,7 +2,7 @@ Closes #
 
 ## Outcome
 
-<!-- Two or three sentences: what is true after merge that was not before. -->
+<!-- Two or three sentences: what is true after merge that was not before. Then what that buys, and for whom. Where this is one step of longer work: the issue it started from, the step after this one, and what this step leaves worse until then. -->
 
 ## Adds / removes
 

@@ -40,6 +40,26 @@ before, for a user, an agent or a developer. State the effect, not the
 diagnosis. Where the change corrects a behaviour, name the old behaviour
 and the new one.
 
+Then one sentence on what the change buys, written so the owner could
+decide the merge on it. Name who gains, and what they no longer do, wait
+for or get wrong. "Cleaner" and "more consistent" name no gain. A fixed
+fault is its own gain, so do not say it twice. A change to tests,
+structure or tooling needs the sentence most: its effect alone reads as
+churn.
+
+**Steps.** Where the ticket is one step of longer work, end *Outcome* with
+a line saying so. It is a step when it has a parent issue or a
+`Blocked by:` line, when an open ticket is blocked by it, or when it
+finishes what an earlier ticket left for later. The line names:
+
+- the issue the work started from, and what is true once the last step
+  merges;
+- the step after this one;
+- anything this step alone leaves worse until a later step lands, and the
+  ticket that ends it.
+
+A ticket that stands alone gets no such line.
+
 **Adds / removes.** One line per thing the system gains or loses: a
 module, a route, a tool field, a dependency, a permission, a stored item,
 a test tier. Removals count. Then one net line: simpler or more complex,
@@ -103,9 +123,11 @@ Run the `unslop` skill over the result.
 
 1. Could a reader who has not opened the diff say in one sentence what
    this adds to the system and what it costs?
-2. Is the first sentence of *Drift* the thing most likely to make the
+2. Could the owner say from *Outcome* alone why this is worth merging,
+   and, where it is a step, what follows it?
+3. Is the first sentence of *Drift* the thing most likely to make the
    owner stop the merge?
-3. Does every acceptance criterion appear in the table, and does every
+4. Does every acceptance criterion appear in the table, and does every
    row that is not green at merge say who checks it or which issue owns it?
 
 ## Example
@@ -117,7 +139,8 @@ An illustration of the shape, not a real pull request.
 > ## Outcome
 > A served repo can name its own sign-off ask. A `signOff` key in its
 > `prompts` replaces the sentence governor writes under each message.
-> Until now every repo got the default.
+> Until now every repo got the default. A repo whose sessions end their
+> work another way no longer gets an ask that does not fit it.
 >
 > ## Adds / removes
 > - Adds the `signOff` prompt key to the config file's schema.
@@ -136,3 +159,13 @@ An illustration of the shape, not a real pull request.
 >
 > ## Left for later
 > None.
+
+A step's *Outcome*, from a pull request that changes only tests:
+
+> ## Outcome
+> The turn tests write their fakes in the groups the turn takes them in.
+> A change to the turn's deps now edits the tests in the same shape, with
+> no helper to keep in step. This is the second of three steps from #40,
+> which grouped the deps: once #42 merges, a misplaced fake fails the
+> types in every turn test. Until then one passes unnoticed in the four
+> smaller files.
