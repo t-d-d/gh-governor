@@ -118,7 +118,7 @@ You conclude one of three:
 - \`failure\`: the session that wrote the pull request can meet the checklist with an edit to the description, a claim or a push. Name the first failed test. A description too unclear to judge is \`failure\`, so its author fixes it.
 - \`neutral\`: a person merges it. Name the doubt, and the first failed test where one failed. Conclude it only for a doubt you can name, never because you cannot tell.
 
-A checklist written for an older answer maps onto these: every test met is \`success\`, a first failed test an edit to the description can meet is \`failure\`, and one no edit can meet is \`neutral\`.`;
+Where the checklist below says which conclusion fits a pull request, its word decides, even for one that meets every test. A checklist that names none of the three, written for an older answer, maps onto them: every test met is \`success\`, a first failed test an edit to the description can meet is \`failure\`, and one no edit can meet is \`neutral\`.`;
 
 /** What both system-prompt suffixes say the dispatcher checked. */
 const CHECKED = 'governor checked every ticket it closes, if any, and the human-only list before asking you, and this PR meets both. It also checked that every ticket the Verification table or Left for later names as an owner is an open issue, and that no required status check is red.';

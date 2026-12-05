@@ -1036,6 +1036,9 @@ describe('the checklist\'s parts', () => {
       assert.doesNotMatch(text, /\b(pass|fail|editable)\b/i, name);
     }
     assert.match(PR_FRAME, /Conclude it only for a doubt you can name, never because you cannot tell\./);
+    // A checklist that gives neutral to a PR meeting every test is not overruled by the mapping for older checklists.
+    assert.match(PR_FRAME, /Where the checklist below says which conclusion fits a pull request, its word decides, even for one that meets every test\./);
+    assert.match(PR_FRAME, /A checklist that names none of the three, written for an older answer, maps onto them: every test met is `success`/);
     assert.match(PR_FRAME, /A description too unclear to judge is `failure`/);
   });
 

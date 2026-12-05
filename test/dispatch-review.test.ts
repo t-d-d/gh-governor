@@ -2123,7 +2123,7 @@ describe('fitness: a pass merges only where merge is on, and approves nothing (p
   });
 });
 
-describe('run — a neutral naming a doubt and no failed test', () => {
+describe('run: a neutral naming a doubt and no failed test', () => {
   test('it posts a neutral check and a comment naming the doubt and no test, merges nothing where merge is on, and asks the author session for nothing', async () => {
     const h = harness({ answers: [DOUBT] });
     const turn = await review({ kind: 'review', pr: 767 }, h);
