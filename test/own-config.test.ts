@@ -10,13 +10,16 @@
  * rules waits for the owner on the human-only list. A pull request cannot
  * review itself either: the review runs the image deployed from main and
  * reads its checklist from main (CLAUDE.md, Branches and pull requests).
+ * Its `mode` issue review readies a new ticket that is obvious, and labels
+ * the rest as waiting for an edit or for a person
+ * (.github/issue-review/mode.md).
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { humanOnlyHits } from '../dispatch/checklist.mjs';
 import { readFileSync } from 'node:fs';
-import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
+import { CONFIG_PATH, readConfig, resolveFiles, turnsOn } from '../dispatch/repo-config.mjs';
 import { shippingLabelsOf, ticketLabelOf } from '../dispatch/labels.mjs';
 import { blockIn, rulesFile } from '../dispatch/session-rules.mjs';
 
@@ -85,4 +88,33 @@ test('this repo\'s review merges only what governor\'s checklist concludes succe
   assert.doesNotMatch(checklist, /`pass`|`fail`|editable/);
   // Tests 1, 7 and 8 are decided in code, and a fail comment names them too.
   for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(checklist, new RegExp(`^${n}\\. `, 'm'), `the checklist numbers test ${n}`);
+});
+
+test('this repo\'s mode issue review readies a ticket only on a success, skips a ticket a person holds, and reads its checklist from a file here', async () => {
+  // A success readies a ticket with no person reading it, so the review's
+  // labels are held to pickup's.
+  const read = readConfig(own(CONFIG_PATH));
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.ok(turnsOn(read.config, 'issueReviews'));
+  const reviews = read.config.issueReviews?.reviews ?? [];
+  assert.deepEqual(reviews.map((r) => r.name), ['mode']);
+  const [review] = reviews;
+  assert.ok(review !== undefined);
+  const { ready, claim, exclude } = read.config.labels;
+  const lower = (labels: string[]) => labels.map((label) => label.toLowerCase()).sort();
+  assert.deepEqual(lower(review.conclusions.success), lower(ready));
+  // A ticket that waits says for whom, and neither label readies it.
+  assert.deepEqual(review.conclusions.failure, ['mode: needs edit']);
+  assert.deepEqual(review.conclusions.neutral, ['mode: needs a person']);
+  // A claimed ticket is being built, and a hold label is a person's.
+  for (const label of [claim, ...exclude]) assert.ok(lower(review.when.exclude ?? []).includes(label.toLowerCase()), `the review skips a ticket labelled ${label}`);
+  // Only authors governor sets going by itself: the review's default.
+  assert.equal(review.when.by, undefined);
+  assert.equal(review.byLabel, undefined);
+  assert.deepEqual(review.prompt, { file: '.github/issue-review/mode.md' });
+  const resolved = await resolveFiles(read.config, async (path) => own(path));
+  assert.ok(resolved.ok, JSON.stringify(resolved));
+  const checklist = resolved.config.issueReviews?.reviews[0]?.prompt ?? '';
+  assert.match(checklist, /pass only a ticket that is obvious/);
+  assert.match(checklist, /From round 3 on, conclude `neutral`/);
 });

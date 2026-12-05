@@ -23,7 +23,7 @@ This repo's [governor.json](../.github/governor.json) turns on `pickup`, `summon
 ## The loop
 
 1. **A PRD.** Each feature starts as an issue labelled `type: prd`. The owner shapes it and its technical design, and approves both. The PRD holds the problem, goals, non-goals, user journeys, acceptance criteria, the tickets that deliver it, and which constraint files change meaning. Non-goals bind: a session does not build one. [#185](https://github.com/t-d-d/gh-governor/issues/185), the PRD for `Blocked until:` waits, is a typical one.
-2. **A ticket.** Each ticket is an issue with its own acceptance criteria. Labelling it `mode: afk` hands it to governor. A ticket labelled `mode: human` is the owner's, such as a secret to set or an AWS setting to change.
+2. **A ticket.** Each ticket is an issue with its own acceptance criteria. Labelling it `mode: afk` hands it to governor. The owner adds the label, or governor's `mode` issue review does for a ticket that is obvious: it reads each new ticket against `.github/issue-review/mode.md`, and labels the rest `mode: needs edit` or `mode: needs a person`. A ticket labelled `mode: human` is the owner's, such as a secret to set or an AWS setting to change.
 3. **Pickup.** Governor claims the ticket, starts a Claude Code cloud session on it, and comments the session's link on the ticket.
 4. **Context.** The session reads [CLAUDE.md](../CLAUDE.md), then runs the `fetch-ticket` skill: the ticket, its blockers, its PRD, the issues those cite, and the constraint files that bind the work. A ticket with an open blocker, or one that conflicts with a constraint, stops there with a comment.
 5. **Tests first.** The session writes the failing test, watches it fail for the reason it expects, and then writes the code.
