@@ -1470,7 +1470,7 @@
           "type": "boolean"
         },
         "label": {
-          "description": "A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come, whose line governor cannot read, or that has no line. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label or the claim label. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.",
+          "description": "A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come or whose line governor cannot read. It takes it off a ticket with no line only where governor's App added it last, read from the ticket's label events, and leaves it where a person did. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label or the claim label. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.",
           "type": "string",
           "minLength": 1,
           "maxLength": 50,

@@ -157,7 +157,7 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  *   addLabels: (n: number, labels: string[]) => Promise<void>,
  *   removeLabel: (n: number, label: string) => Promise<void>,
  *   labelRemovals: (n: number) => Promise<Array<{ label: string, at: string, ours: boolean }>>,
- *   labelAdds: (n: number) => Promise<Array<{ label: string, at: string, actor: string }>>,
+ *   labelAdds: (n: number) => Promise<Array<{ label: string, at: string, actor: string, ours?: boolean }>>,
  *   repoOwnerType: () => Promise<string>,
  *   outsideCollaborators: () => Promise<string[]>,
  *   ensureLabel: (name: string, description?: string) => Promise<void>,
