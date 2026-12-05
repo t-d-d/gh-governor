@@ -124,9 +124,15 @@ describe('a hung gate run fails in minutes', () => {
     // The script's own flags, with a short timeout in place of the minute so
     // this test does not wait it out, run over a file whose second test waits
     // on a promise nothing settles. A timer keeps the process alive, as a
-    // pending call would.
-    const flags = testScript().split(/\s+/).slice(1).filter((f) => !f.startsWith("'"))
-      .map((f) => (f.startsWith('--test-timeout=') ? '--test-timeout=1000' : f));
+    // pending call would. Only the script's flags are kept, so its file glob
+    // never reaches the spawned run however it is quoted. The reporter is set
+    // to tap, since the default differs between Node versions and between a
+    // terminal and a pipe.
+    const flags = [
+      ...testScript().split(/\s+/).filter((f) => f.startsWith('--'))
+        .map((f) => (f.startsWith('--test-timeout=') ? '--test-timeout=1000' : f)),
+      '--test-reporter=tap',
+    ];
     const dir = mkdtempSync(join(tmpdir(), 'hung-'));
     try {
       const file = join(dir, 'hung.test.ts');
