@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, awaitReplies, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, awaitReplies, heldMessage, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
 import { turnClock } from '../dispatch/clock.mjs';
 
@@ -600,5 +600,15 @@ describe('fitness: the sweep reads a session the list leaves out by the id gover
     });
     assert.deepEqual(archived, ['session_01LISTED']);
     assert.ok(logged.some((l) => l.event === 'dispatch-signoff' && l.level === 'error' && /ProvisionedThroughputExceeded/.test(String(l.error))), JSON.stringify(logged));
+  });
+});
+
+describe('heldMessage', () => {
+  test('names each PR by its bare number unless asked to qualify it, then as owner/repo#n', () => {
+    const prs = [{ repo: 'acme/factory', number: 587 }, { repo: 't-d-d/askme-mcp', number: 12 }];
+    assert.match(heldMessage(prs.slice(0, 1)), /pull request #587, whose body names this session, is still open\./);
+    assert.match(heldMessage(prs), /pull requests #587, #12, whose body/);
+    assert.match(heldMessage(prs, { qualified: true }), /pull requests acme\/factory#587, t-d-d\/askme-mcp#12, whose body/);
+    assert.match(heldMessage(prs.slice(1), { qualified: true }), /pull request t-d-d\/askme-mcp#12, whose body names this session, is still open\./);
   });
 });

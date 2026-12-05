@@ -6285,7 +6285,8 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     const text = h.messages[0]!.text;
     assert.match(text, /not archived/);
-    assert.match(text, /#587/);
+    assert.match(text, /pull request #587,/, 'a session that names one repo is told the bare number');
+    assert.doesNotMatch(text, /acme\/factory#587/, text);
     assert.match(text, /stays open until governor asks you to sign off/);
     assert.match(text, /merges and its change deploys, or .*closes/);
     assert.deepEqual([...h.heldTold], ['session_01OWNER']);
@@ -6367,7 +6368,7 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(sweep.held, ['session_01OWNER']);
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     const text = h.messages[0]!.text;
-    assert.match(text, /#587/);
+    assert.match(text, /pull request t-d-d\/askme-mcp#587,/, 'a session that names two served repos is told the PR with its repo');
     assert.match(text, /stays open until governor asks you to sign off, once the pull request merges or closes\./);
     assert.doesNotMatch(text, /deploy/, text);
     assert.deepEqual(h.countsAsked.map((c) => c.subject), [`${OTHER}#587`], 'the PR counts under its own repo');
