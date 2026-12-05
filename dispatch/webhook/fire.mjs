@@ -373,7 +373,7 @@ export const lastDispatch = (comments) => {
  *   `assigner`: the login that assigned the issue to the summons account,
  *   whose association the payload does not carry, so the task looks it up
  *   where `trust.start` is narrowed (dispatch/start.mjs). A summons
- *   carries one of the two, and one naming neither is refused.
+ *   carries at least one of the two, and one naming neither is refused.
  *   `ticket`: on a summons on an issue, the issue's state and labels and
  *   the spec owner its body names, read from the payload as a ticket fire's
  *   are, so the task finds the ticket's roles before it starts anyone
@@ -454,8 +454,8 @@ export const lastDispatch = (comments) => {
  *   `edited`: on an issue owner's message of a body edit, the edit
  *   ({@link BodyEdit}). The task searches for the session that made it,
  *   the owner first (dispatch/editor.mjs).
- *   A message carrying `merged`, `unsigned` or `closedAt`, marks no
- *   receiver writes any more, is refused.
+ *   A message carrying `merged`, `unsigned` or `closedAt` is refused: no
+ *   receiver writes those marks any more.
  * @typedef {{ kind: 'offer', issue: number, session: string, authors: string[] }} OfferFire
  *   A session's signed comment on an issue whose body is a session's
  *   unsigned post, which names no owner: the task offers `session` the
