@@ -1374,6 +1374,8 @@ const parseTicket = (e) => {
   if (e?.text !== undefined) refuse('text goes on no ticket fire: it carries what happened as facts');
   const about = parseAbout(e?.about, 'a ticket invocation\'s about');
   if (!TICKET_ABOUT[/** @type {'comments' | 'close' | 'edit'} */ (e?.event)](about)) refuse(`about must tell of its event, ${e?.event}, on an issue`);
+  // The roles are found for `issue`, so the facts they read name it too.
+  if (about.ref.number !== undefined && about.ref.number !== Number(e?.issue)) refuse(`about must name its issue, ${e?.issue}`);
   if (e?.state !== 'open' && e?.state !== 'closed') refuse('state must be open or closed');
   if (!Array.isArray(e?.labels) || !e.labels.every((l) => typeof l === 'string')) refuse('labels must be label names');
   for (const key of /** @type {const} */ (['builder', 'displaced'])) {

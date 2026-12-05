@@ -71,6 +71,7 @@ describe('a ticket fire carries facts, and the task writes what each role reads'
     assert.throws(() => parseFire({ ...base, event: 'edit', about: comment }), /ticket invocation/);
     assert.throws(() => parseFire({ ...base, event: 'comments', about: { ...comment, pr: true } }), /ticket invocation/);
     assert.throws(() => parseFire({ ...base, event: 'comments', about: edit }), /ticket invocation/);
+    assert.throws(() => parseFire({ ...base, event: 'comments', about: { ...comment, ref: { number: 8 } } }), /ticket invocation's about must name its issue, 7/);
     assert.throws(() => parseFire({ ...base, event: 'close', about: { what: 'issue', ref: { number: 7 }, action: 'labeled', label: 'x', open: true } }), /ticket invocation/);
   });
 });

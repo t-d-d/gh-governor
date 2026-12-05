@@ -67,7 +67,7 @@
  * starts is told in its opening prompt (`SIGN_POSTS`, fire.mjs). A
  * session's post naming no session may be the owner's, so it reaches the
  * owner, and every reader the message reaches is told so
- * ({@link UNSIGNED}). An author that reads its own post back posts nothing
+ * (`UNSIGNED`, wording.mjs). An author that reads its own post back posts nothing
  * and signs the next one. Governor does not search the sessions for who
  * wrote it. Skipping the owner instead would lose a reviewer session's remark, and an owner
  * that nothing wakes leaves its PR idle.
@@ -120,10 +120,9 @@ const VERDICTS = new Set(['approved', 'changes_requested']);
  * empty body quotes nothing.
  *
  * @param {unknown} body
- * @param {number} [limit]
  */
-const relayed = (body, limit = EXCERPT_CHARS) => {
-  const text = excerpt(body, limit);
+const relayed = (body) => {
+  const text = excerpt(body);
   return text === '' ? '' : quoted(text);
 };
 
@@ -368,7 +367,7 @@ const summonedTicket = (issue, bodies, appId, owner = ownerNamed(issue, bodies, 
  *   on a PR's head branch. `issue`: `on` is an issue, whose owner is its filer.
  *   `authors`: the kinds the fire was judged by, which the task judges again.
  *   `unsigned`: a session's post naming no session, which the message says
- *   ({@link UNSIGNED}). A session's post carries no fallback.
+ *   (`UNSIGNED`, wording.mjs). A session's post carries no fallback.
  *   `offer`: the session that signed a comment on an issue, which the
  *   owner's fire names, so the task offers it the issue should the owner
  *   refuse as archived (dispatch/offer.mjs).
@@ -445,7 +444,7 @@ const messageFire = ({ about, owner: session, poster = null, on, event, fallback
  *   is that session's own. `unsigned`: a
  *   session posted it and did not sign it (`readPost`'s `unsigned`), so the owner
  *   may have written it, and hears of it, told so
- *   ({@link UNSIGNED}).
+ *   (`UNSIGNED`, wording.mjs).
  * @returns {Fanout}
  */
 const fanOut = ({ on, owner, by, onAuthor, event, poster, about, fallback = false, commit, closing = false, byBranch = false, sessionPost = false, unsigned = false, issue = false, reason }) => {
@@ -570,6 +569,17 @@ const postOf = (row, limit) => ({
   author: writerOf(row),
   excerpt: excerpt(row?.body, limit),
 });
+
+/**
+ * A comment on an issue or a PR, as a message's facts name it, its excerpt
+ * cut to `limit` ({@link postOf}).
+ *
+ * @param {any} issue the issue or PR, as an `issue_comment` payload names it
+ * @param {any} comment
+ * @param {number} limit
+ * @returns {Extract<About, { what: 'comment' }>}
+ */
+const commentAboutOf = (issue, comment, limit) => ({ what: 'comment', ref: refOf(issue), pr: Boolean(issue?.pull_request), open: issue?.state !== 'closed', ...postOf(comment, limit) });
 
 /**
  * Who did something, by login, where the payload names one.
@@ -791,7 +801,7 @@ const WRITTEN = {
   issue_comment: ({ issue, comment }) => ({
     on: issue, pr: Boolean(issue?.pull_request), by: comment, wanted: 'created', what: 'comment', event: 'comments',
     prompt: issue?.pull_request ? prCommentPrompt : issueCommentPrompt,
-    about: (limit) => ({ what: 'comment', ref: refOf(issue), pr: Boolean(issue?.pull_request), open: issue?.state !== 'closed', ...postOf(comment, limit) }),
+    about: (limit) => commentAboutOf(issue, comment, limit),
   }),
   pull_request_review_comment: ({ pull_request: pr, comment }) => ({
     on: pr, pr: true, by: comment, wanted: 'created', what: 'review comment', event: 'comments', prompt: reviewCommentPrompt,
@@ -1143,7 +1153,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
     if (notAnUpdate({ written: comment, relay, appId }) !== null) return none;
     const post = readPost(comment?.body);
     happened = {
-      about: (limit) => ({ what: 'comment', ref: refOf(issue), pr: false, open: issue?.state !== 'closed', ...postOf(comment, limit), ...(post.unsigned ? { unsigned: /** @type {true} */ (true) } : {}) }),
+      about: (limit) => ({ ...commentAboutOf(issue, comment, limit), ...(post.unsigned ? { unsigned: /** @type {true} */ (true) } : {}) }),
       event: 'comments',
       poster: post.signer,
       closing: false,
