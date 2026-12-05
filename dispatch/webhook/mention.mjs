@@ -76,7 +76,7 @@
  */
 
 import { SPEC_OWNER_DUTY, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, upTo } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, chars, upTo, wordsUpTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
@@ -152,7 +152,13 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   const room = limit - reply.length - 2;
-  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${chars(quote)} characters at the URL above]\n\n${cut(reply, limit)}`;
+  if (room < MIN_QUOTE_CHARS) {
+    // The note takes its share of the limit, so the reply gets what is left.
+    // A limit the fire budget halved below the note's length leaves the
+    // reply nothing, since a negative cut would keep nearly all of it.
+    const note = `> [… a quote of ${chars(quote)} characters at the URL above]`;
+    return `${note}\n\n${cut(reply, Math.max(0, limit - note.length - 2))}`;
+  }
   const kept = upTo(quote, room);
   return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
 };
@@ -166,17 +172,6 @@ const cut = (text, limit) => {
   const kept = upTo(text, limit);
   return `${kept}\n[… ${chars(text.slice(kept.length))} more characters at the URL above]`;
 };
-
-/**
- * How many characters `text` holds, counted in code points, so an emoji
- * outside the Basic Multilingual Plane counts once rather than as two
- * UTF-16 units. An emoji built of several code points, such as a flag or
- * a family joined by zero-width joiners, still counts once per code point.
- * The notes on a cut body report this count to a person.
- *
- * @param {string} text
- */
-const chars = (text) => [...text].length;
 
 /**
  * A remark's leading quote, its `>` lines and the blank lines among them,
@@ -667,11 +662,12 @@ const bodyEditPrompt = ({ issue, sender }) => `The body of ${refLine(issue)} was
  * and the delivery carries no App id to tell another bot's from it. GitHub
  * has sent a title change with `changes.body` present and no string
  * `from`: governor cannot read that old body, so it is no body edit, and
- * an empty old body would read as a person's.
+ * an empty old body would read as a person's. The issue review's fire
+ * (dispatch/webhook/route.mjs) reads a body edit through this too.
  *
  * @param {any} payload
  */
-const bodyEdited = (payload) => {
+export const bodyEdited = (payload) => {
   if (payload?.action !== 'edited' || payload?.sender?.type === 'Bot') return false;
   const from = payload?.changes?.body?.from;
   return typeof from === 'string' && from !== String(payload?.issue?.body ?? '');
@@ -697,8 +693,11 @@ export const editWords = (from, to) => {
   let i = 0;
   while (i < old.length && i < now.length && old[i] === now[i]) i += 1;
   if (i === old.length && i === now.length) return '';
-  const start = Math.max(0, i - EDIT_LEAD);
-  return upTo(now.slice(start, start + POST_WORDS).join(' '), POST_WORDS_CHARS);
+  let start = Math.max(0, i - EDIT_LEAD);
+  // Long words before the change would push the first changed word past the
+  // cut and leave only words the old body holds too, so lead words give way.
+  while (start < i && now.slice(start, i + 1).join(' ').length > POST_WORDS_CHARS) start += 1;
+  return wordsUpTo(now.slice(start, start + POST_WORDS));
 };
 
 /**

@@ -1375,7 +1375,9 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * so with `deployMessages` off, and where it is on and governor reads no
    * deploy target a push to the branch the merge landed on starts. The
    * targets are read from the repo's workflows at the merge, or are null
-   * where that read fails, logged at warn.
+   * where that read fails, logged at warn. A target whose push paths the
+   * merged PR's changed files leave out is not named; where those files
+   * cannot be read, logged at warn, the paths filter none out.
    *
    * @param {{ at: string, into?: string }} merge
    * @param {number | undefined} on
@@ -1386,8 +1388,17 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     if (!turnsOn(config, 'deployMessages')) return null;
     /** @type {string[] | null} */
     let targets = null;
+    /** @type {string[] | undefined} */
+    let files;
+    if (on !== undefined) {
+      try {
+        files = (await (await getReader()).pullFiles(on)).flatMap((f) => (f.previous === undefined ? [f.filename] : [f.filename, f.previous]));
+      } catch (error) {
+        deps.log('dispatch-merge-files', { level: 'warn', repo, on, error: messageOf(error) });
+      }
+    }
     try {
-      targets = await deployTargets(await getReader(), merge.at, merge.into);
+      targets = await deployTargets(await getReader(), merge.at, merge.into, files);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }

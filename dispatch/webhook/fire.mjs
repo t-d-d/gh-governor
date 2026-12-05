@@ -714,6 +714,17 @@ export const upTo = (text, limit) => {
   return text.slice(0, end);
 };
 
+/**
+ * How many characters `text` holds, counted in code points, so an emoji
+ * outside the Basic Multilingual Plane counts once rather than as two
+ * UTF-16 units. An emoji built of several code points, such as a flag or
+ * a family joined by zero-width joiners, still counts once per code point.
+ * The notes on a cut text report this count to a person.
+ *
+ * @param {string} text
+ */
+export const chars = (text) => [...text].length;
+
 /** The most characters of a title an `unblocked` fire carries. */
 export const TITLE_LIMIT = 200;
 
@@ -1117,8 +1128,9 @@ const parseMessage = (e, event) => {
 export const POST_WORDS_CHARS = 400;
 
 /**
- * A post's first {@link POST_WORDS} words, lower-cased, letters and digits
- * only, joined by single spaces. Quoting, markdown and a shell's escaping
+ * A post's first {@link POST_WORDS} words, or as many of them as fit in
+ * {@link POST_WORDS_CHARS}, lower-cased, letters and digits only, joined by
+ * single spaces. Quoting, markdown and a shell's escaping
  * fall away, so the words a session handed a tool call read the same as
  * the post GitHub sends back.
  *
@@ -1126,7 +1138,28 @@ export const POST_WORDS_CHARS = 400;
  * @param {number} [count]
  * @returns {string}
  */
-export const postWords = (text, count = POST_WORDS) => upTo(wordsOf(text).slice(0, count).join(' '), POST_WORDS_CHARS);
+export const postWords = (text, count = POST_WORDS) => wordsUpTo(wordsOf(text).slice(0, count));
+
+/**
+ * `words` joined by single spaces, as many whole words as fit in
+ * {@link POST_WORDS_CHARS}. A word cut in half matches no post, since a
+ * post's words are looked for with a space on each side. Where even the
+ * first word does not fit, it is cut on a character: an empty string would
+ * match every post.
+ *
+ * @param {string[]} words
+ * @returns {string}
+ */
+export const wordsUpTo = (words) => {
+  let length = -1;
+  let n = 0;
+  for (const word of words) {
+    if (length + 1 + word.length > POST_WORDS_CHARS) break;
+    length += 1 + word.length;
+    n += 1;
+  }
+  return n === 0 ? upTo(words.join(' '), POST_WORDS_CHARS) : words.slice(0, n).join(' ');
+};
 
 /** How many of a post's first words a fire carries. */
 export const POST_WORDS = 16;
