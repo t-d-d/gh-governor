@@ -37,7 +37,8 @@ diff.
 
 **Outcome.** Two or three sentences. What is true after merge that was not
 before, for a user, an agent or a developer. State the effect, not the
-diagnosis.
+diagnosis. Where the change corrects a behaviour, name the old behaviour
+and the new one.
 
 **Adds / removes.** One line per thing the system gains or loses: a
 module, a route, a tool field, a dependency, a permission, a stored item,
@@ -74,6 +75,10 @@ chose to test.
 - an issue number: nothing answers it yet, and that issue owns it. The
   number appears again under *Left for later*.
 
+Where the change corrects a behaviour, the row for it names the test and
+says that it failed on the old behaviour. The review sees no diff, and
+reads that to tell a correction from a new feature.
+
 A dash is not a value. Below the table, say what was not checked and why,
 one line each.
 
@@ -82,7 +87,9 @@ waits. "None" when there is nothing.
 
 ## Not in the body
 
-- The story of the work. No "failing test first" or "the review found".
+- The story of the work. No "failing test first" or "the review found". A
+  Verification row saying its test failed on the old behaviour is a fact
+  about the change, not the story.
 - Test counts, line numbers, commit hashes. A number goes in only when it
   changes what the reader decides.
 - A file list. The diff has it.

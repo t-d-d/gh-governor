@@ -66,7 +66,8 @@ The review concludes `success`, `failure` or `neutral`. Governor merges a
     changes no behaviour, usually in Adds / removes and its net line.
   - **A correction.** All of these hold:
     - The old behaviour was not a decision. It is one only where a ticket
-      it closes or the description says someone asked for it.
+      the pull request closes, or its description, says someone asked for
+      it.
     - The new behaviour gives nothing up. The ticket says what was wrong or
       lacking in the old one, and the Outcome names no loss or added cost.
       A trade of one thing for another is not a correction.
@@ -79,10 +80,10 @@ The review concludes `success`, `failure` or `neutral`. Governor merges a
   the reason names what it changes. It is also for a first failed test no
   edit to the description can meet, naming that test.
 - **`failure`** is for a first failed test an edit to the description can
-  meet, naming the test and the edit. A description that meets every test
-  but leaves it unclear whether the change is either is `failure` on test 2:
-  its Outcome needs to say whether behaviour changes and, if so, what the
-  old behaviour was.
+  meet, naming the test and the edit. Where a description meets every test
+  but leaves it unclear whether the change is either, conclude `failure` on
+  test 2: its Outcome needs to say whether behaviour changes and, if so,
+  what the old behaviour was.
 
 ## By hand
 
