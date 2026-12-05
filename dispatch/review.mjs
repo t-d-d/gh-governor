@@ -88,7 +88,7 @@
 
 import { createHash } from 'node:crypto';
 import { DEPENDABOT, FIRE_BUDGET, UNATTENDED, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
-import { asksOwner, commentKey, commentText, sentence } from './webhook/review-comment.mjs';
+import { asksOwner, commentKey, commentText, saysPushFail, sentence } from './webhook/review-comment.mjs';
 import { HANDOFF, oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
 import { checkLabel, checklist, checksFailure, dependabotAnswer } from './checklist.mjs';
@@ -613,7 +613,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // but that fail: one in progress is a review that waited on the re-run,
     // and one saying the review did not run promises it runs again.
     const sameRed = checksFailure(checks.red, redCi);
-    if (byCommit && sameRed !== null && verdict !== null && sameHead && verdict.again && last !== null && last.text === commentText(sameRed, { conflict: false })) {
+    if (byCommit && sameRed !== null && verdict !== null && sameHead && verdict.again && last !== null && saysPushFail(last.text, sameRed)) {
       const own = await reader.ownCheck(CHECK, pull.headSha);
       if (own !== null && own.state === 'red' && own.title === firstSentence(last.text)) {
         return skip(`#${number} failed test 8 at ${pull.headSha.slice(0, 12)} on the same red checks: a check's end there changes nothing`);
@@ -696,7 +696,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       bodySha,
       readSha,
       pass: answer.conclusion === 'success' && readSha !== null ? { reason: answer.reason, at: answer.reused ?? pull.headSha } : null,
-      again: key === 'push',
+      again: answer.conclusion === 'failure' && answer.push === true,
       ...(owed === null ? {} : { owed }),
     });
     return { ...reviewed, outcome, reason: text };

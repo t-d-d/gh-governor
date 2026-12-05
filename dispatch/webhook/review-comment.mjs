@@ -92,6 +92,32 @@ const EDIT_THEN = 'Waits for a description edit, then a person: ';
 const PUSH_THEN = 'Waits for a push, then a person: ';
 
 /**
+ * A push fail's words up to any later test a person meets.
+ *
+ * @param {string} reason The reason, its closing stop taken off.
+ * @param {number} test
+ * @param {boolean} person Whether a later test waits for a person.
+ */
+const pushText = (reason, test, person) => (person
+  ? `${PUSH_THEN}${reason} (test ${test}). A push that turns it green meets test ${test}, and the review runs again on the push.`
+  : `${PUSH}${reason} (test ${test}). A push that turns it green meets it, and the review runs again on the push.`);
+
+/**
+ * Whether `text` is the comment `answer`, a push fail, posts, beside a
+ * later test only a person meets or not: the review reads its last comment
+ * to tell a check's end on the same red checks.
+ *
+ * @param {string} text
+ * @param {import('../checklist.mjs').Answer} answer
+ */
+export const saysPushFail = (text, answer) => {
+  if (answer.conclusion !== 'failure' || !answer.push) return false;
+  const reason = answer.reason.trim().replace(/[.!?]$/, '');
+  if (text === pushText(reason, answer.test, false)) return true;
+  return text.startsWith(`${pushText(reason, answer.test, true)} Test `);
+};
+
+/**
  * What the comment says: a success, a success left for the owner to merge
  * (`merge` false), a success that conflicts, a failure an edit meets, a
  * ticket the author session claims, a red required check its push meets,
@@ -119,11 +145,7 @@ export const commentText = (answer, { conflict, merge = true }) => {
   if (answer.claim) {
     return `${person ? CLAIM_THEN : CLAIM}${reason} (test ${answer.test}). The author session claims each ticket named, then pushes or edits the description, and the review runs again.${then}`;
   }
-  if (answer.push) {
-    return person
-      ? `${PUSH_THEN}${reason} (test ${answer.test}). A push that turns it green meets test ${answer.test}, and the review runs again on the push.${then}`
-      : `${PUSH}${reason} (test ${answer.test}). A push that turns it green meets it, and the review runs again on the push.`;
-  }
+  if (answer.push) return `${pushText(reason, answer.test, person !== undefined)}${then}`;
   if (person) return `${EDIT_THEN}${reason} (test ${answer.test}). An edit to the description meets test ${answer.test}, and the review runs again on the edit.${then}`;
   return `Waits for a description edit: ${reason} (test ${answer.test}). An edit to the description meets it, and the review runs again on the edit.`;
 };
