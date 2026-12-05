@@ -11,6 +11,9 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { HOOK_EVENTS, appIdOf, cachedSecret, handle, handleSchedule, routeEvent, verifySignature } from '../dispatch/webhook/route.mjs';
 import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
@@ -48,6 +51,8 @@ const route = (args: Parameters<typeof routeEvent>[0]) => {
 };
 
 const sign = (body: string, secret = SECRET) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 const issuesEvent = (action: string, over: Record<string, unknown> = {}) => ({
   action,
@@ -2781,6 +2786,23 @@ describe('routeEvent: the issue review\'s fire', () => {
     ]) {
       assert.deepEqual(ticketFires(payload), [], `${payload.action} ${JSON.stringify((payload as { changes?: unknown }).changes ?? null)}`);
     }
+  });
+
+  test('a title change carrying a body field with no string old body, or an old body equal to the new, queues none', () => {
+    for (const body of [{}, { from: null }, { from: 7 }, { from: 'Body.' }]) {
+      const payload = issuesEvent('edited', { changes: { title: { from: 'Old' }, body } });
+      assert.deepEqual(ticketFires(payload), [], JSON.stringify(body));
+    }
+  });
+
+  test('the issue review and the relay read a body edit through one helper', () => {
+    const route = readFileSync(join(ROOT, 'dispatch/webhook/route.mjs'), 'utf8');
+    const mention = readFileSync(join(ROOT, 'dispatch/webhook/mention.mjs'), 'utf8');
+    assert.match(mention, /^export const bodyEdited = /m, 'mention.mjs exports bodyEdited');
+    assert.match(route, /import \{[^}]*\bbodyEdited\b[^}]*\} from '\.\/mention\.mjs'/, 'route.mjs imports bodyEdited');
+    const fire = route.slice(route.indexOf('const issueReviewFire = '), route.indexOf('\n};\n', route.indexOf('const issueReviewFire = ')));
+    assert.match(fire, /bodyEdited\(payload\)/, 'issueReviewFire asks bodyEdited');
+    assert.doesNotMatch(fire, /changes\?\.body/, 'issueReviewFire reads no body change of its own');
   });
 
   test('an issue naming no number queues none', () => {

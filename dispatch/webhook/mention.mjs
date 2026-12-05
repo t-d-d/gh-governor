@@ -698,11 +698,12 @@ const bodyEditPrompt = ({ issue, sender }) => `The body of ${refLine(issue)} was
  * and the delivery carries no App id to tell another bot's from it. GitHub
  * has sent a title change with `changes.body` present and no string
  * `from`: governor cannot read that old body, so it is no body edit, and
- * an empty old body would read as a person's.
+ * an empty old body would read as a person's. The issue review's fire
+ * (dispatch/webhook/route.mjs) reads a body edit through this too.
  *
  * @param {any} payload
  */
-const bodyEdited = (payload) => {
+export const bodyEdited = (payload) => {
   if (payload?.action !== 'edited' || payload?.sender?.type === 'Bot') return false;
   const from = payload?.changes?.body?.from;
   return typeof from === 'string' && from !== String(payload?.issue?.body ?? '');

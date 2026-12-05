@@ -110,7 +110,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
-import { MENTION, MENTION_EVENTS, bodyEditFires, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
+import { MENTION, MENTION_EVENTS, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
 import { oneLine } from './wording.mjs';
 import { droppedBy } from './switches.mjs';
 import { pastReadingBound } from './subscribe.mjs';
@@ -609,11 +609,13 @@ const counting = (event, payload, main) => {
 /**
  * An issue opened, reopened, or edited with its body changed: a
  * `issueReview` fire naming it, so its turn runs each of the repo's issue
- * reviews the issue calls for (dispatch/issue-review.mjs). A title-only
- * edit changes nothing a review reads. A body edit a bot made is governor's
- * own (a spec session's link written), and must
- * not spend a review's round; a session edits as the owner's account, so
- * its edits still run one. Judged from the payload alone; the fire needs
+ * reviews the issue calls for (dispatch/issue-review.mjs). An edit counts
+ * only where {@link bodyEdited} reads it as a body edit, the same test the
+ * relay uses. A title-only edit changes nothing a review reads, even where
+ * GitHub sends `changes.body` with no old body. A body edit a bot made is
+ * governor's own (a spec session's link written), and must not spend a
+ * review's round; a session edits as the owner's account, so its edits
+ * still run one. Judged from the payload alone; the fire needs
  * `issueReviews`, so {@link handle} drops it where the repo's item says
  * that switch is off, and the task judges the author by `trust.review`.
  *
@@ -624,8 +626,7 @@ const issueReviewFire = (payload) => {
   const number = payload?.issue?.number;
   const action = payload?.action;
   if (!Number.isInteger(number) || number <= 0) return nothing('');
-  if (action === 'edited' && payload?.changes?.body === undefined) return nothing('');
-  if (action === 'edited' && payload?.sender?.type === 'Bot') return nothing('');
+  if (action === 'edited' && !bodyEdited(payload)) return nothing('');
   if (action !== 'opened' && action !== 'reopened' && action !== 'edited') return nothing('');
   return one({ fire: build.issueReview({ issue: number }), reason: `issue #${number} ${action}: run its issue reviews`, key: 'issueReview' });
 };
