@@ -87,7 +87,7 @@
 import { createHash } from 'node:crypto';
 import { DEPENDABOT, FIRE_BUDGET, UNATTENDED, authorKind, build, fireWeight, lets } from './webhook/fire.mjs';
 import { asksOwner, commentKey, commentText, sentence } from './webhook/review-comment.mjs';
-import { HANDOFF, oneLine } from './webhook/mention.mjs';
+import { HANDOFF, oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
 import { checkLabel, checklist, checksFailure, dependabotAnswer } from './checklist.mjs';
 import { bodyDigest, closedBy, closingTickets, foreignClosings, lastReview, namedOwners, proseClosings, reviewMarker } from './pr-body.mjs';

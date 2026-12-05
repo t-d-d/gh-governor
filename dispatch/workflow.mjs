@@ -63,7 +63,7 @@ import { byMerge } from './coverage.mjs';
 import { NO_WORKFLOWS, isCi } from './repo-config.mjs';
 import { short } from './runs.mjs';
 import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget } from './webhook/fire.mjs';
-import { oneLine } from './webhook/mention.mjs';
+import { oneLine } from './webhook/wording.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
 import { linkWords, listed, rolesOf, rolesText, titleLink } from './roles.mjs';
 import { instruction } from './prompts.mjs';

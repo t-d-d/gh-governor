@@ -48,7 +48,7 @@ import { messageOf } from '../scripts/lib/error-message.mjs';
 import { archived, reposOf } from '../scripts/lib/session-branch.mjs';
 import { EVENTS_PAGE } from '../scripts/lib/session-signoff.mjs';
 import { wordsOf } from './webhook/fire.mjs';
-import { EDIT_SPEC_OWNER } from './webhook/mention.mjs';
+import { EDIT_SPEC_OWNER } from './webhook/wording.mjs';
 import { sameSession, sessionId } from './webhook/subscribe.mjs';
 
 /** The log event for a search for a body edit's editor. */

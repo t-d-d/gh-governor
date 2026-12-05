@@ -60,7 +60,7 @@
 
 import { createHash } from 'node:crypto';
 import { UNATTENDED, build, ownerListed } from './webhook/fire.mjs';
-import { oneLine } from './webhook/mention.mjs';
+import { oneLine } from './webhook/wording.mjs';
 import { instruction } from './prompts.mjs';
 import { sessionLink, titleLink } from './roles.mjs';
 import { carriedName, carries } from './webhook/label-names.mjs';

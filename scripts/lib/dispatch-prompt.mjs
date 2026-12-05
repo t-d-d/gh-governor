@@ -8,7 +8,7 @@
 // An issue title goes through `oneLine`: GitHub titles are single-line by
 // convention but not by rule, and a newline would land in sessionName's
 // `--name` argv and push the prompt's issue number onto a line of its own.
-import { oneLine } from '../../dispatch/webhook/mention.mjs';
+import { oneLine } from '../../dispatch/webhook/wording.mjs';
 import { instruction } from '../../dispatch/prompts.mjs';
 import { untilAsked } from './session-signoff.mjs';
 
