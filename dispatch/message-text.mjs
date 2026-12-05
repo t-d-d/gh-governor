@@ -1,20 +1,22 @@
 /**
- * What a `message` fire the receiver queued tells its session, written
- * once, here, from the fire's facts (`About`, dispatch/webhook/fire.mjs)
- * and what only the task knows: the repo's deploy targets, read at the
- * merge, and who made a body edit, from the editor search.
+ * What a `message` fire the receiver queued tells its session, and what a
+ * `ticket` fire tells each of the ticket's roles, written once, here, from
+ * the fire's facts (`About`, dispatch/webhook/fire.mjs) and what only the
+ * task knows: the repo's deploy targets, read at the merge, who made a
+ * body edit, from the editor search, and a ticket's roles.
  *
  * The receiver holds no token and reads a copy of the repo's config that
  * can lag, so it says what happened and the task says what it means. A
  * post's excerpt is the receiver's cut of the post's own body, which the
  * session reads as it is.
  *
- * Pure: no I/O. The message turn (dispatch/message-fire.mjs) calls it.
+ * Pure: no I/O. The message turn (dispatch/message-fire.mjs) and the
+ * ticket turn (dispatch/ticket-fire.mjs) call it.
  */
 
 import { askedOf, rolesText, titleLink } from './webhook/roles-text.mjs';
 import { UNATTENDED, quoted } from './webhook/fire.mjs';
-import { HANDOFF, UNSIGNED, oneLine } from './webhook/wording.mjs';
+import { EDIT_BUILDER, HANDOFF, UNSIGNED, editClosedBuilder, oneLine } from './webhook/wording.mjs';
 import { deployNote } from './merge-notice.mjs';
 import { ownerLine } from './editor.mjs';
 
@@ -85,6 +87,20 @@ const afterMerge = (deploys) => {
 };
 
 /**
+ * An issue's event, in one line naming the issue as a link.
+ *
+ * @param {Extract<About, { what: 'issue' }>} about
+ */
+const issueLine = (about) => `${refLine(about.ref)} ${issueEvent(about)}.`;
+
+/**
+ * An issue's body edited, in one line naming the issue as a link.
+ *
+ * @param {Extract<About, { what: 'edit' }>} about
+ */
+const editLine = (about) => `The body of ${refLine(about.ref)} was edited by ${about.by}.`;
+
+/**
  * What a message about an issue's event says happened.
  *
  * @param {Extract<About, { what: 'issue' }>} about
@@ -101,6 +117,13 @@ const issueEvent = ({ action, label, target, reason, by }) => {
 };
 
 /**
+ * A comment on an issue: what was written, quoted under who wrote it.
+ *
+ * @param {Extract<About, { what: 'comment' }>} about
+ */
+const issueComment = (about) => ['A comment on an issue.', '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt)].join('\n');
+
+/**
  * The message, before what a session's unsigned post adds.
  *
  * @param {About} about
@@ -112,7 +135,7 @@ const said = (about, { deploys, edited = null, asks = true }) => {
     case 'comment':
       return about.pr
         ? [heading('comment'), '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt), '', OWN_PR].join('\n')
-        : ['A comment on an issue.', '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt), '', specOwnerLines(askedOf('comment', about.open))].join('\n');
+        : `${issueComment(about)}\n\n${specOwnerLines(askedOf('comment', about.open))}`;
     case 'review comment':
       return [
         heading('review comment'),
@@ -151,9 +174,9 @@ const said = (about, { deploys, edited = null, asks = true }) => {
         about.merged ? afterMerge(deploys) : 'Nothing on it is left to do unless its thread says so.',
       ].join('\n');
     case 'issue':
-      return [`${refLine(about.ref)} ${issueEvent(about)}.`, '', specOwnerLines(askedOf('notice', about.open))].join('\n');
+      return `${issueLine(about)}\n\n${specOwnerLines(askedOf('notice', about.open))}`;
     case 'edit':
-      return `The body of ${refLine(about.ref)} was edited by ${about.by}.\n\n${specOwnerLines()}\n\n${ownerLine(edited, asks)}`;
+      return `${editLine(about)}\n\n${specOwnerLines()}\n\n${ownerLine(edited, asks)}`;
     default:
       throw new Error(`no message for ${JSON.stringify(/** @type {{ what?: unknown }} */ (about).what)}`);
   }
@@ -182,3 +205,64 @@ export const messageText = (about, known = {}) => {
  * @returns {string}
  */
 export const takeoverPrompt = (about) => `${said(about, {})}\n${HANDOFF}\n${UNATTENDED}`;
+
+/**
+ * @typedef {import('./webhook/fire.mjs').TicketAbout} TicketAbout
+ * @typedef {{
+ *   roles: { issue: number, owner: string | null, builders: readonly string[] },
+ *   holder: { role: 'spec owner' | 'builder' | 'spec owner and builder', merged: boolean, session?: string },
+ *   state: 'open' | 'closed',
+ *   edited?: import('./editor.mjs').EditFound | null,
+ *   asks?: boolean,
+ * }} TicketReader
+ *   Who reads a ticket fire's message and what the task knows of the
+ *   ticket. `roles`: the ticket's spec owner and builders, as the message
+ *   names them. `holder`: the reader's role ({@link rolesText}). `state`:
+ *   the issue's after the event. `edited`: who made a body edit, as the
+ *   editor search found it, or null where nothing was searched. `asks`:
+ *   whether governor asks the editor to comment instead (`sessionRules`).
+ */
+
+/**
+ * What a body edit tells one role, under what happened. The spec owner is
+ * told what the editor search found, unless that was its own edit. A builder is told the spec changed or,
+ * on a closed ticket, to comment rather than build: a follow-up is the
+ * spec owner's to file, so a session that holds both roles hears only the
+ * spec owner's line there.
+ *
+ * @param {TicketReader} reader
+ * @returns {string[]}
+ */
+const editLines = ({ roles, holder: { role }, state, edited = null, asks = true }) => {
+  // The spec owner's own edit, as the search found it, tells it nothing.
+  const owner = role === 'builder' || edited?.by === 'owner' ? [] : [ownerLine(edited, asks)];
+  if (role === 'spec owner') return owner;
+  if (state !== 'closed') return [...owner, EDIT_BUILDER];
+  return role === 'builder' ? [editClosedBuilder(roles.issue)] : owner;
+};
+
+/**
+ * What one of a ticket's roles is told of `about`: what happened, a
+ * session's unsigned post's line, what a body edit means to the role, and
+ * the role lines ({@link rolesText}). A comment calls on each role's duty
+ * on an open ticket, a close or a reopen asks nothing, and a body edit's
+ * own lines say what it asks.
+ *
+ * @param {TicketAbout} about
+ * @param {TicketReader} reader
+ * @returns {string}
+ */
+export const ticketText = (about, reader) => {
+  const { roles, holder, state } = reader;
+  const open = state === 'open';
+  /** @type {string[]} */
+  const parts = [];
+  if (about.what === 'comment') parts.push(issueComment(about), ...(about.unsigned === true ? [UNSIGNED] : []));
+  else if (about.what === 'issue') parts.push(issueLine(about));
+  else parts.push(editLine(about));
+  const edits = about.what === 'edit' ? editLines(reader) : [];
+  if (edits.length > 0) parts.push(edits.join('\n'));
+  const asked = askedOf(about.what === 'comment' ? 'comment' : about.what === 'issue' ? 'notice' : 'own', open);
+  parts.push(rolesText(roles, holder, asked));
+  return parts.join('\n\n');
+};

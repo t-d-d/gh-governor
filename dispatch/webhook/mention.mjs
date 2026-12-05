@@ -81,7 +81,7 @@ import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
 import { authorOf, hears, ownerNamed, readOwned } from './owner.mjs';
-import { UNSIGNED, oneLine } from './wording.mjs';
+import { oneLine } from './wording.mjs';
 
 export const MENTION = '@claude';
 
@@ -110,10 +110,6 @@ export { SPEC_OWNER_DUTY };
  * @returns {string | null}
  */
 export const defaultBranch = (payload) => (isBranch(payload?.repository?.default_branch) ? payload.repository.default_branch : null);
-
-// What a message about a session's post naming no session adds
-// (wording.mjs), which a ticket fire's text still carries.
-export { UNSIGNED };
 
 /** A review with no text still says something when its state is one of these. */
 const VERDICTS = new Set(['approved', 'changes_requested']);
@@ -185,11 +181,10 @@ const splitQuote = (text) => {
 };
 
 /**
- * Whom a prompt addresses: a fresh session a mention summoned, or a
- * ticket's roles, whose lines the task adds. An owner's message carries
- * facts, and the task writes it (dispatch/message-text.mjs).
+ * A prompt addresses a fresh session a mention summoned. An owner's
+ * message and a ticket's roles' carry facts, and the task writes them
+ * (dispatch/message-text.mjs).
  *
- * @typedef {'mention' | 'ticket'} Role
  * @typedef {import('./fire.mjs').About} About
  * @typedef {import('./fire.mjs').SubscriptionEvent} SubscriptionEvent
  * @typedef {{ login?: string, type?: string }} User
@@ -483,28 +478,15 @@ const fanOut = ({ on, owner, by, onAuthor, event, poster, about, fallback = fals
  */
 export const refLine = (on) => titleLink(`#${on?.number}`, on?.title, on?.html_url);
 
-/**
- * What a relay about an issue ends with, by the recipient's role: a
- * mention's ask, or none for a ticket fire, whose roles' lines the task
- * adds (dispatch/ticket-fire.mjs).
- *
- * @param {Role} role
- * @param {string} mention what a mention asks
- * @returns {string[]}
- */
-const issueClose = (role, mention) => (role === 'ticket' ? [] : ['', mention]);
-
-/** @param {any} payload @param {Role} [role] @param {number} [limit] */
-const issueCommentPrompt = ({ issue, comment }, role = 'mention', limit = EXCERPT_CHARS) => [
-  role === 'mention' ? `An issue comment mentioned ${MENTION}.` : 'A comment on an issue.',
+/** @param {any} payload */
+const issueCommentPrompt = ({ issue, comment }) => [
+  `An issue comment mentioned ${MENTION}.`,
   '',
   refLine(issue),
   `[Comment](${comment?.html_url}) by ${byLine(comment)}:`,
-  relayed(comment?.body, limit),
-  ...issueClose(
-    role,
-    `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #${issue?.number}. If it is a question, answer it as a comment on issue #${issue?.number}.`,
-  ),
+  relayed(comment?.body),
+  '',
+  `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #${issue?.number}. If it is a question, answer it as a comment on issue #${issue?.number}.`,
 ].join('\n');
 
 /** @param {any} payload */
@@ -634,25 +616,34 @@ const mergeOf = (payload) => {
 };
 
 /**
- * An issue labelled, unlabelled, closed or reopened, in one line naming the
- * issue as a link, as a ticket fire says it before the task adds each
- * role's lines.
+ * An issue labelled, unlabelled, closed or reopened, as a message's facts
+ * name it. `target`: the deploy a `deployed: ` label added names.
  *
  * @param {any} payload
+ * @param {string | null} [target]
+ * @returns {Extract<About, { what: 'issue' }>}
  */
-const issueEventPrompt = ({ action, issue, label, sender }) => `${refLine(issue)} ${{
-  labeled: `was labelled "${label?.name}"`,
-  unlabeled: `lost the label "${label?.name}"`,
-  closed: `was closed${issue?.state_reason ? ` (${String(issue.state_reason).replace(/_/g, ' ')})` : ''}`,
-  reopened: 'was reopened',
-}[String(action)]} by ${sender?.login}.`;
+const issueAboutOf = (payload, target = null) => {
+  const issue = payload?.issue;
+  return {
+    what: 'issue',
+    ref: refOf(issue),
+    action: /** @type {import('./fire.mjs').IssueAction} */ (payload?.action),
+    ...(typeof payload?.label?.name === 'string' ? { label: payload.label.name } : {}),
+    ...(target === null ? {} : { target }),
+    ...(issue?.state_reason ? { reason: String(issue.state_reason) } : {}),
+    ...byOf(payload?.sender),
+    open: issue?.state === 'open',
+  };
+};
 
 /**
- * A ticket's body edited: what happened, before what each role is told.
+ * An issue's body edited, as a message's facts name it.
  *
  * @param {any} payload
+ * @returns {Extract<About, { what: 'edit' }>}
  */
-const bodyEditPrompt = ({ issue, sender }) => `The body of ${refLine(issue)} was edited by ${sender?.login}.`;
+const editAboutOf = (payload) => ({ what: 'edit', ref: refOf(payload?.issue), ...byOf(payload?.sender) });
 
 /**
  * Whether an `issues` delivery is a body edit that reaches a ticket's
@@ -773,7 +764,7 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
   // owed nothing (`messageFaults`, dispatch/message-fire.mjs), as with a
   // comment's message.
   const fire = messageFire({
-    about: () => ({ what: 'edit', ref: refOf(issue), ...byOf(payload?.sender) }),
+    about: () => editAboutOf(payload),
     owner,
     on: issue,
     event: 'comments',
@@ -985,16 +976,7 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
     onAuthor,
     event,
     poster: null,
-    about: () => ({
-      what: 'issue',
-      ref: refOf(issue),
-      action: /** @type {import('./fire.mjs').IssueAction} */ (action),
-      ...(typeof payload?.label?.name === 'string' ? { label: payload.label.name } : {}),
-      ...(target === null ? {} : { target }),
-      ...(issue?.state_reason ? { reason: String(issue.state_reason) } : {}),
-      ...byOf(payload?.sender),
-      open: issue?.state === 'open',
-    }),
+    about: () => issueAboutOf(payload, target),
     closing: action === 'closed' || (deployed && issue?.state === 'closed'),
     issue: true,
     reason: `issue #${issue?.number} ${deployed ? `deployed to ${target}` : action}`,
@@ -1131,7 +1113,8 @@ export const prEditFires = (payload, { relay = RELAY, bodies = relay, appId } = 
  * its body edited ({@link bodyEdited}), may queue
  * (dispatch/ticket-fire.mjs): one fire for the spec owner and
  * the builders together, which the task sends to each role, told which it
- * holds. The receiver cannot find the builders, so it queues this beside
+ * holds. It carries what happened as facts, and the task writes each
+ * role's message (dispatch/message-text.mjs). The receiver cannot find the builders, so it queues this beside
  * the spec owner's own message, and settles which goes once it knows the
  * repo's claim label. An issue with no labels cannot be claimed, and gets
  * none. What reaches no session today reaches none here either: a PR's
@@ -1151,16 +1134,16 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
   // The spec owner the body names, read only where `bodies` lets its author in.
   const { state, labels, owner = null } = summonedTicket(issue, bodies, appId);
   if (labels.length === 0) return none;
-  /** @type {{ text: (limit: number) => string, event: 'comments' | 'close' | 'edit', poster: string | null, closing: boolean, authors: string[], what: string, moved?: import('./fire.mjs').MovedLink | undefined, edited?: import('./fire.mjs').BodyEdit | null }} */
-  let about;
+  /** @type {{ about: (limit: number) => import('./fire.mjs').TicketAbout, event: 'comments' | 'close' | 'edit', poster: string | null, closing: boolean, authors: string[], what: string, moved?: import('./fire.mjs').MovedLink | undefined, edited?: import('./fire.mjs').BodyEdit | null }} */
+  let happened;
   if (event === 'issue_comment') {
     const comment = payload?.comment;
     if (payload?.action !== 'created') return none;
     if (governorComment(comment, appId)) return { fires: [], reason: governorDropped(issue.number) };
     if (notAnUpdate({ written: comment, relay, appId }) !== null) return none;
     const post = readPost(comment?.body);
-    about = {
-      text: (limit) => `${issueCommentPrompt(payload, 'ticket', limit)}${post.unsigned ? `\n\n${UNSIGNED}` : ''}`,
+    happened = {
+      about: (limit) => ({ what: 'comment', ref: refOf(issue), pr: false, open: issue?.state !== 'closed', ...postOf(comment, limit), ...(post.unsigned ? { unsigned: /** @type {true} */ (true) } : {}) }),
       event: 'comments',
       poster: post.signer,
       closing: false,
@@ -1169,8 +1152,8 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
     };
   } else if (event === 'issues' && (payload?.action === 'closed' || payload?.action === 'reopened')) {
     if (!lets(relay, onAuthor)) return none;
-    about = {
-      text: () => issueEventPrompt(payload),
+    happened = {
+      about: () => issueAboutOf(payload),
       event: 'close',
       poster: null,
       closing: payload.action === 'closed',
@@ -1179,8 +1162,8 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
     };
   } else if (event === 'issues' && bodyEdited(payload)) {
     if (!lets(relay, onAuthor)) return none;
-    about = {
-      text: () => bodyEditPrompt(payload),
+    happened = {
+      about: () => editAboutOf(payload),
       event: 'edit',
       poster: null,
       closing: false,
@@ -1192,15 +1175,15 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
   } else {
     return none;
   }
-  /** @param {string} text */
-  const fire = (text) => build.ticket({ issue: issue.number, text, event: about.event, state, labels, owner, poster: about.poster, closing: about.closing, authors: about.authors, moved: about.moved, edited: about.edited });
+  /** @param {import('./fire.mjs').TicketAbout} facts */
+  const fire = (facts) => build.ticket({ issue: issue.number, about: facts, event: happened.event, state, labels, owner, poster: happened.poster, closing: happened.closing, authors: happened.authors, moved: happened.moved, edited: happened.edited });
   let limit = EXCERPT_CHARS;
-  let built = fire(about.text(limit));
+  let built = fire(happened.about(limit));
   while (fireWeight(built) > FIRE_BUDGET && limit > 1) {
     limit = Math.floor(limit / 2);
-    built = fire(about.text(limit));
+    built = fire(happened.about(limit));
   }
-  const reason = `${about.what}: for its spec owner and, on a claimed ticket, its builders, in place of the spec owner's own message`;
+  const reason = `${happened.what}: for its spec owner and, on a claimed ticket, its builders, in place of the spec owner's own message`;
   return { fires: [{ fire: built, reason, key: 'ticket', claimed: { labels, replaces: owner === null ? null : sessionId(owner) } }], reason: '' };
 };
 

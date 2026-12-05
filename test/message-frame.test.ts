@@ -15,9 +15,10 @@ import { offerText } from '../dispatch/offer.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
 import { SIGN_POSTS } from '../dispatch/webhook/fire.mjs';
-import { UNSIGNED, issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
-import { HANDOFF } from '../dispatch/webhook/wording.mjs';
+import { issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
+import { HANDOFF, UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { said } from './helpers/message-text.ts';
+import { ticketSaid } from './helpers/ticket-about.ts';
 
 const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
 const BUILDER = 'https://claude.ai/code/session_01BUILDER';
@@ -213,12 +214,13 @@ describe('a relay about an issue to its spec owner', () => {
     assert.match(text, new RegExp(`\\[Comment\\]\\(${URL}#issuecomment-1\\) by bob \\(MEMBER\\):`));
   });
 
-  test('a ticket fire\'s text names no role: the task adds the role lines', () => {
+  test('a ticket fire carries facts, and the task writes the comment above the role lines', () => {
     const comment = { id: 1, body: 'A thought.', html_url: `${URL}#issuecomment-1`, user: { login: 'bob', type: 'User' }, author_association: 'MEMBER' };
     const { fires } = ticketFires({ event: 'issue_comment', payload: { action: 'created', issue: issue({ labels: [{ name: 'claimed' }] }), comment } });
-    const text = fires[0]?.fire.text ?? '';
-    assert.doesNotMatch(text, /subscribe|spec owner/i, text);
+    const text = ticketSaid(fires[0]?.fire);
+    assert.doesNotMatch(text, /subscribe/i, text);
     assert.match(text, new RegExp(`^A comment on an issue\\.\\n\\n\\[#7 The ticket\\]\\(${URL}\\)\\n`));
+    assert.match(text, /\n\nYou are its spec owner\.\n/);
   });
 });
 

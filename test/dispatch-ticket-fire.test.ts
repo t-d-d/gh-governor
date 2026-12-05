@@ -15,6 +15,7 @@ import { readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { COMMENT_TEXT, withAbout } from './helpers/ticket-about.ts';
 
 const REPO = 'acme/factory';
 const NOW = Date.parse('2026-11-06T12:00:00Z');
@@ -28,12 +29,12 @@ const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
 const BUILDER = 'https://claude.ai/code/session_01BUILDER';
 const PR_OWNER = 'https://claude.ai/code/session_01PROWNER';
 const MARKER = dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: BUILDER });
-const TEXT = 'A comment on an issue.\n\n[#7 A ticket](https://github.com/acme/factory/issues/7)';
+const TEXT = COMMENT_TEXT;
 const SPEC_DUTY = 'If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why.';
 
 type Sent = { session: string, text: string, opts: Record<string, unknown> };
 
-const fire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: TEXT, event: 'comments', state: 'open', labels: [CLAIM], owner: SPEC, authors: ['MEMBER'], ...over }) as never;
+const fire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket', repo: REPO, issue: 7, event: 'comments', state: 'open', labels: [CLAIM], owner: SPEC, authors: ['MEMBER'], ...over }) as never;
 
 /**
  * A `TurnContext` whose reader holds ticket 7: `comments` its thread,
@@ -174,7 +175,7 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
   // is open, since its PR's own deploy message is not sent (#543).
   test('governor\'s deploy comment on a closed claimed ticket reaches the spec owner and the merged PR\'s owner, each closing', async () => {
     const { ctx, sent } = context({ merged: 60, owners: { 60: PR_OWNER } });
-    await planTicket(fire({ state: 'closed', closing: true, text: 'Labelled `deployed: prod` by the Deliver workflow.' }), ctx);
+    await planTicket(fire({ state: 'closed', closing: true }), ctx);
     assert.deepEqual(to(sent), [SPEC, PR_OWNER]);
     assert.deepEqual(sent.map((m) => m.opts.closing), [true, true]);
     assert.ok(sent[1]!.text.includes(`You are its builder; [its spec owner](${SPEC}) writes its body.`), sent[1]!.text);

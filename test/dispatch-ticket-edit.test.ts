@@ -19,6 +19,7 @@ import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 import { said } from './helpers/message-text.ts';
+import { EDIT_TEXT, ticketSaid, withAbout } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -93,8 +94,8 @@ describe('the receiver: a ticket\'s body edit reaches its roles', () => {
     const [ticket, ...more] = ofKind(fires, 'ticket');
     assert.deepEqual(more, []);
     assert.deepEqual([ticket!.issue, ticket!.event, ticket!.state, ticket!.owner], [7, 'edit', 'open', SPEC]);
-    assert.match(ticket!.text, /body of \[#7 A ticket\]\(https:\/\/github.com\/acme\/factory\/issues\/7\) was edited by/);
-    assert.match(ticket!.text, /t-d-d/);
+    assert.match(ticketSaid(ticket), /body of \[#7 A ticket\]\(https:\/\/github.com\/acme\/factory\/issues\/7\) was edited by/);
+    assert.match(ticketSaid(ticket), /t-d-d/);
     assert.deepEqual(parseFire(ticket), ticket);
   });
 
@@ -168,8 +169,8 @@ const context = () => {
   return { ctx: ctx as never, sent };
 };
 
-const TEXT = 'The body of [#7 A ticket](https://github.com/acme/factory/issues/7) was edited by t-d-d.';
-const fire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: TEXT, event: 'edit', state: 'open', labels: [CLAIM], owner: SPEC, authors: ['OWNER'], ...over }) as never;
+const TEXT = EDIT_TEXT;
+const fire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket', repo: REPO, issue: 7, event: 'edit', state: 'open', labels: [CLAIM], owner: SPEC, authors: ['OWNER'], ...over }) as never;
 
 describe('planTicket: a body edit reaches the spec owner and the builder', () => {
   test('a body edit on a claimed ticket reaches its builder and its spec owner', async () => {

@@ -5,8 +5,9 @@
  * say which label that is (dispatch/webhook/route.mjs). The receiver holds
  * no token, so the builders are found here.
  *
- * On an unclaimed ticket the spec owner is sent the fire's text as its
- * message was before, and nothing is read from GitHub. On a claimed ticket
+ * Each role's message is written from the fire's facts
+ * (dispatch/message-text.mjs). On an unclaimed ticket the spec owner is
+ * sent its message, and nothing is read from GitHub. On a claimed ticket
  * the spec owner and each builder the one lookup finds
  * (dispatch/builders.mjs) are sent it, each told who holds both roles and
  * which it holds. A session never hears its own signed post. An unsigned
@@ -53,17 +54,17 @@
 import { carries } from './webhook/label-names.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { relayOf } from './trust.mjs';
-import { askedOf, rolesOf, rolesText } from './roles.mjs';
+import { rolesOf } from './roles.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionId } from './webhook/subscribe.mjs';
-import { EDIT_BUILDER, editClosedBuilder } from './webhook/wording.mjs';
 import { tellBuilderChange } from './told.mjs';
 import { offerIssue } from './offer.mjs';
 import { settleMove } from './take.mjs';
 import { turnsOn } from './repo-config.mjs';
-import { ownerLine, tellEditor } from './editor.mjs';
+import { tellEditor } from './editor.mjs';
+import { ticketText } from './message-text.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
 /** @typedef {import('./roles.mjs').TicketRole} TicketRole */
@@ -88,7 +89,6 @@ export const planTicket = async (invocation, ctx) => {
   // searched for either.
   const asks = turnsOn(config, 'sessionRules');
   const claimed = carries(labels, config.labels.claim);
-  const { text } = invocation;
   // A body edit that moved the owner link: under sessionRules the old
   // owner is the spec owner, and the session the new body names made the edit.
   const moved = event === 'edit' && invocation.moved !== undefined && asks ? invocation.moved : null;
@@ -100,9 +100,9 @@ export const planTicket = async (invocation, ctx) => {
   const edited = edit === null || owner === null ? null : await ctx.findEditor(issue, edit, owner);
   const ownEdit = edited?.by === 'owner';
   const about = { repo, issue, change: event, state, claimed };
-  // A close asks nothing; a reopen's and a body edit's own lines say what
-  // each role does with it.
-  const asked = askedOf(event === 'comments' ? 'comment' : event === 'close' ? 'notice' : 'own', state === 'open');
+  // Each role's message, written once from the fire's facts and what this
+  // turn found (dispatch/message-text.mjs).
+  const told = (/** @type {Parameters<typeof ticketText>[1]['roles']} */ roles, /** @type {Parameters<typeof ticketText>[1]['holder']} */ holder) => ticketText(invocation.about, { roles, holder, state, edited, asks });
   /**
    * Each send's text is written from the spec owner it names, which a take
    * changes before the builders are told.
@@ -115,25 +115,11 @@ export const planTicket = async (invocation, ctx) => {
   /** The ticket's builders, none on an unclaimed ticket. @type {string[]} */
   let builders = [];
   const own = (/** @type {string} */ session) => (poster !== undefined && sameSession(session, poster)) || (editor !== null && sameSession(session, editor));
-  // What a body edit tells each role, under what happened. The spec owner
-  // hears nothing of its own edit. A closed ticket's builder is asked to
-  // comment, not to build: a follow-up is the spec owner's to file, so a
-  // session that holds both roles hears only the spec owner's line.
-  const builderLine = (/** @type {TicketRole} */ role) => {
-    if (role === 'spec owner') return [];
-    if (state !== 'closed') return [EDIT_BUILDER];
-    return role === 'builder' ? [editClosedBuilder(issue)] : [];
-  };
-  const editLines = (/** @type {TicketRole} */ role) => {
-    if (event !== 'edit') return '';
-    const lines = [...(role === 'builder' || ownEdit ? [] : [ownerLine(edited, asks)]), ...builderLine(role)];
-    return lines.length === 0 ? '' : `\n\n${lines.join('\n')}`;
-  };
   if (!claimed) {
-    // The spec owner's message as the receiver queued it before, with no read.
+    // The spec owner alone, with no read.
     if (owner !== null && own(owner)) skipped.push(`${sessionId(owner)}'s own post`);
     else if (owner !== null && ownEdit) skipped.push(`${sessionId(owner)}, which made the edit`);
-    else if (owner !== null) sends.push({ session: owner, text: () => `${text}${editLines('spec owner')}\n\n${rolesText({ issue, owner, builders: [] }, { role: 'spec owner', merged: false }, asked)}`, role: null, owns: [] });
+    else if (owner !== null) sends.push({ session: owner, text: () => told({ issue, owner, builders: [] }, { role: 'spec owner', merged: false }), role: null, owns: [] });
   } else {
     const relay = relayOf(config);
     const reader = await ctx.readerFor(repo);
@@ -147,7 +133,7 @@ export const planTicket = async (invocation, ctx) => {
       if (role === 'builder' && throughPr) skipped.push(`${sessionId(session)}, which heard the merge that closed it through its PR`);
       else if (own(session)) skipped.push(`${sessionId(session)}'s own post`);
       else if (role === 'spec owner' && ownEdit) skipped.push(`${sessionId(session)}, which made the edit`);
-      else sends.push({ session, text: (spec) => `${text}${editLines(role)}\n\n${rolesText({ ...roles, owner: spec }, holder, asked)}`, role, owns });
+      else sends.push({ session, text: (spec) => told({ ...roles, owner: spec }, holder), role, owns });
     }
     Object.assign(about, { builders, builder: roles.by });
   }
@@ -168,8 +154,8 @@ export const planTicket = async (invocation, ctx) => {
   /** The body edit's editor's nudge, or each candidate's. @type {import('./deliveries.mjs').Delivery[]} */
   let nudged = [];
   /** Send one role its message, naming `spec` as the spec owner. */
-  const send = async (/** @type {typeof sends[number]} */ { session, text: told, role, owns }, /** @type {string | null} */ spec) => {
-    const delivered = await ctx.delivery().deliver({ session }, told(spec), {
+  const send = async (/** @type {typeof sends[number]} */ { session, text, role, owns }, /** @type {string | null} */ spec) => {
+    const delivered = await ctx.delivery().deliver({ session }, text(spec), {
       source: GITHUB_SOURCE,
       kind: 'ticket',
       on: [issue],
