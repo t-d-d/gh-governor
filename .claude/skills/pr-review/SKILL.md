@@ -17,9 +17,20 @@ its sections.
    fails, and so does one another open pull request also closes. Governor
    checks this in code before the model reads anything.
 
-2. **The Outcome is what the tickets it closes asked for.** It says what is
-   true after the merge that was not before, and that is what each ticket's
-   Change and acceptance criteria describe.
+2. **The Outcome is what the tickets it closes asked for, and says what
+   that buys.** It says what is true after the merge that was not before,
+   and that is what each ticket's Change and acceptance criteria describe.
+   It also says who gains and what they gain. A fixed fault is its own
+   gain. "Cleaner" or "more consistent" alone names none, and that
+   Outcome fails.
+
+   Where the pull request is one step of longer work, a paragraph under
+   the Outcome says which step it is, what follows it, and what this step
+   leaves worse until then. It is a step where a ticket it closes names a
+   parent or a blocker, or where Left for later names a ticket blocked on
+   this pull request. A step with no such paragraph fails. The paragraph
+   may name later tickets and what they add. No test counts that against
+   the pull request.
 
 3. **Adds / removes names nothing only the owner can do.** That means a
    secret, a repository variable, the App's settings, the claude.ai login or
@@ -69,16 +80,21 @@ The review concludes `success`, `failure` or `neutral`. Governor merges a
       the pull request closes, or its description, says someone asked for
       it.
     - The new behaviour gives nothing up. The ticket says what was wrong or
-      lacking in the old one, and the Outcome names no loss or added cost.
+      lacking in the old one, and neither the Outcome nor a step's
+      paragraph under it names a loss or added cost.
       A trade of one thing for another is not a correction.
     - Nothing outside this repo is named as reading the old behaviour. Do
       not guess at what might. The tests answer for what is inside.
     - It changes nothing else: no new option, setting or feature.
     - The Verification table names a test that failed on the old behaviour
       and passes now.
-- **`neutral`** is for a pull request that meets every test and is neither:
-  the reason names what it changes. It is also for a first failed test no
-  edit to the description can meet, naming that test.
+- **`neutral`** is for a pull request that meets every test and is neither.
+  Its reason is the decision the owner has to make, in one sentence taken
+  from the description: what the pull request buys and what it costs. The
+  cost is what Adds / removes and its net line add, and any loss Drift or
+  the step's paragraph names. Do not say only what the pull request is
+  not. It is also for a first failed test no edit to the description can
+  meet, naming that test.
 - **`failure`** is for a first failed test an edit to the description can
   meet, naming the test and the edit. Where a description meets every test
   but leaves it unclear whether the change is either, conclude `failure` on
