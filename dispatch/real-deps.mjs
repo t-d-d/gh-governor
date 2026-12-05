@@ -305,6 +305,37 @@ export const taskGithub = ({ memory, appKey, log, resends, fetch = globalThis.fe
 };
 
 /**
+ * Each repo's GitHub for the turn: its token, minted once, and the reader
+ * and file reads under it. The reader is built with the App id from the
+ * App's secret, which lets it tell governor's own comments from another
+ * App's, and with the token minted for that repo.
+ *
+ * @param {{
+ *   app: () => Promise<{ appId?: unknown }>,
+ *   github: Pick<ReturnType<typeof taskGithub>, 'githubToken' | 'reader' | 'configFile'>,
+ * }} args
+ * @returns {(repo: string) => import('./turn.mjs').RepoGithub}
+ */
+export const repoGithubs = ({ app, github }) => {
+  /** The App's id, as its secret holds it. */
+  const appId = async () => {
+    const id = Number((await app()).appId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
+    return id;
+  };
+  return (repo) => {
+    /** @type {Promise<string> | null} */
+    let token = null;
+    const tokenOf = () => (token ??= github.githubToken(repo));
+    return {
+      token: tokenOf,
+      reader: async () => github.reader(await tokenOf(), await appId(), repo),
+      configFile: async (path) => github.configFile(repo, await tokenOf(), path),
+    };
+  };
+};
+
+/**
  * The real dependencies of one turn. `memory` is what the task keeps from
  * one turn to the next (dispatch/cli.mjs makes one a task); without it the
  * turn keeps nothing past itself.
@@ -378,36 +409,11 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
   /** @param {number} ms @returns {Promise<void>} */
   const sleep = (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); });
 
-  /** The App's id, as its secret holds it. */
-  const appId = async () => {
-    const id = Number((await app()).appId);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
-    return id;
-  };
-
-  /**
-   * One repo's GitHub for the turn: its token, minted once, and the
-   * reader and file reads under it.
-   *
-   * @param {string} repo
-   * @returns {import('./turn.mjs').RepoGithub}
-   */
-  const repoGithub = (repo) => {
-    /** @type {Promise<string> | null} */
-    let token = null;
-    const tokenOf = () => (token ??= github.githubToken(repo));
-    return {
-      token: tokenOf,
-      reader: async () => github.reader(await tokenOf(), await appId(), repo),
-      configFile: async (path) => github.configFile(repo, await tokenOf(), path),
-    };
-  };
-
   return {
     github: {
       owners,
       installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
-      repo: repoGithub,
+      repo: repoGithubs({ app, github }),
       fileReads: github.fileReads,
     },
     anthropic: {
