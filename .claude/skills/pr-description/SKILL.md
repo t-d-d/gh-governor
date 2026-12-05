@@ -41,27 +41,26 @@ diff.
 
 **Outcome.** One sentence, two at most. Most readers skim, and this is
 the sentence they keep, so it carries both halves: what is true after merge
-that was not before, and what that buys. Keep it near 25 words. State the
-effect, not the diagnosis, and leave how it works to *Adds / removes*.
-Where the change corrects a behaviour, name the old behaviour and the new
-one.
+that was not before, and what that buys. Keep the first sentence near 25
+words, and a second one shorter. State the effect, not the diagnosis, and
+leave how it works to *Adds / removes*. Where the change corrects a
+behaviour, name the old behaviour and the new one.
 
 What it buys is who gains, and what they no longer do, wait for or get
 wrong. "Cleaner" and "more consistent" name no gain. A fixed fault is its
 own gain, so do not say it twice. A change to tests, structure or tooling
 needs the gain most: its effect alone reads as churn.
 
-**Steps.** Where the ticket is one step of longer work, add one line under
-that sentence, two short sentences at most. It is a step when it has a
+**Steps.** Where the ticket is one step of longer work, add a paragraph of
+its own below that, two short sentences at most. It is a step when it has a
 parent issue or a `Blocked by:` line, when an open ticket is blocked by
-it, or when it finishes what an earlier ticket left for later. The line
-names:
+it, or when it finishes what an earlier ticket left for later. It names:
 
 - which step this is, and the issue the work started from;
 - the next step, and what is true once the last one merges;
 - anything this step alone leaves worse until then.
 
-A ticket that stands alone gets no such line.
+A ticket that stands alone gets none.
 
 **Adds / removes.** One line per thing the system gains or loses: a
 module, a route, a tool field, a dependency, a permission, a stored item,
