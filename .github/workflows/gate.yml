@@ -23,6 +23,10 @@ jobs:
   gate:
     name: gate
     runs-on: ubuntu-24.04
+    # A normal run takes a few minutes. Without a limit a hang holds the check,
+    # and a deploy from main that calls this, for GitHub's six hours. npm test
+    # also gives each test file a minute, so a hung file fails by name.
+    timeout-minutes: 15
     steps:
       # The whole history, so test/starter-pin.test.ts can read the checker
       # at the commit the starter kit pins and check it is on main. On a pull

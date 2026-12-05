@@ -14,8 +14,10 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
 import { loadWorkflow } from './helpers/workflow.ts';
 
@@ -91,5 +93,70 @@ describe('the gate runs once per pull request', () => {
         .some((job) => job.uses === './.github/workflows/gate.yml'));
     assert.ok(callers.length > 0, 'some workflow calls the gate');
     assert.deepEqual(callers.filter((f) => !names(f)), []);
+  });
+});
+
+// On one pull request the gate's test step went quiet for 50 minutes until it
+// was cancelled, with nothing to say where it hung. With these two limits a
+// hung test file fails by name in a minute, and anything else that hangs the
+// job ends it well before GitHub's six-hour limit.
+//
+// On Node 22 `--test-timeout` limits each test file, run in its own process,
+// not each test: the file is cancelled while its own tests run with no limit.
+// So the run names the hung file and lists the tests in it that passed, and
+// the hung test is the next one in the file. Every file must also finish in a
+// minute; the whole suite takes well under that.
+describe('a hung gate run fails in minutes', () => {
+  const testScript = (): string =>
+    (JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: { test: string } }).scripts.test;
+
+  test('the gate job sets timeout-minutes', () => {
+    const minutes = (gate().jobs as { gate: Record<string, unknown> }).gate['timeout-minutes'];
+    assert.equal(typeof minutes, 'number', 'gate.yml job gate sets timeout-minutes');
+    assert.ok((minutes as number) >= 10 && (minutes as number) <= 30, `timeout-minutes is ${String(minutes)}`);
+  });
+
+  test('npm test passes a timeout of one minute', () => {
+    assert.match(testScript(), /(^|\s)--test-timeout=60000(\s|$)/);
+  });
+
+  test('under the test script\'s flags, a file with a test that never settles fails by name, after the tests before it', () => {
+    // The script's own flags, with a short timeout in place of the minute so
+    // this test does not wait it out, run over a file whose second test waits
+    // on a promise nothing settles. A timer keeps the process alive, as a
+    // pending call would. Only the script's flags are kept, so its file glob
+    // never reaches the spawned run however it is quoted. The reporter is set
+    // to tap, since the default differs between Node versions and between a
+    // terminal and a pipe.
+    const flags = [
+      ...testScript().split(/\s+/).filter((f) => f.startsWith('--'))
+        .map((f) => (f.startsWith('--test-timeout=') ? '--test-timeout=1000' : f)),
+      '--test-reporter=tap',
+    ];
+    const dir = mkdtempSync(join(tmpdir(), 'hung-'));
+    try {
+      const file = join(dir, 'hung.test.ts');
+      writeFileSync(file, [
+        "import { test } from 'node:test';",
+        "test('the test before the hang', () => {});",
+        "test('a promise nothing settles', async () => {",
+        '  setInterval(() => {}, 1000);',
+        '  await new Promise(() => {});',
+        '});',
+        '',
+      ].join('\n'));
+      // Without NODE_TEST_CONTEXT, which this file's own run sets, so the
+      // spawned node runs as a test runner rather than as a runner's child.
+      const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+      const run = spawnSync(process.execPath, [...flags, file], { encoding: 'utf8', env, timeout: 30_000 });
+      assert.equal(run.signal, null, 'the run ended by itself');
+      assert.notEqual(run.status, 0);
+      assert.match(run.stdout, /^\s*ok \d+ - the test before the hang$/m);
+      assert.match(run.stdout, /^not ok \d+ - .*\bhung\.test\.ts$/m);
+      assert.match(run.stdout, /test timed out after 1000ms/);
+      assert.doesNotMatch(run.stdout, /^\s*ok \d+ - a promise nothing settles$/m);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
