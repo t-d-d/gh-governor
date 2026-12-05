@@ -20,10 +20,6 @@ import assert from 'node:assert/strict';
 import { CONFIG_PATH, GENERIC_SWITCHES, SWITCHES, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { repoServed, servedRepos } from '../dispatch/repos.mjs';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
-import { turnDeps } from './helpers/turn-deps.ts';
-
-/** The turn over the flat fakes below, grouped as it takes them. */
-const run = (event: unknown, deps: Record<string, unknown>) => runTurn(event, turnDeps(deps) as never);
 import { githubReader } from '../scripts/lib/github-app.mjs';
 import { storedLogin } from '../scripts/lib/claude-login.mjs';
 import { createHmac } from 'node:crypto';
@@ -116,29 +112,41 @@ const depsOver = (fetch: typeof globalThis.fetch) => {
   let onDisk: string | null = null;
   const sleep = async () => {};
   return {
-    owners: ['acme', 't-d-d'],
-    installations: async () => { throw new Error('a fire naming its repo lists no installations'); },
-    configFile: (repo: string, token: string) => githubReader({ token, repo, fetch, sleep }).configFile(),
-    cap: 2,
-    messageCeiling: MESSAGE_CEILING,
-    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-    now: () => NOW,
-    sleep,
+    github: {
+      owners: ['acme', 't-d-d'],
+      installations: async (): Promise<Array<{ account: string; repos: string[] }>> => { throw new Error('a fire naming its repo lists no installations'); },
+      // One repo's GitHub, real over `fetch`: its reader and its config
+      // file read under one fake token.
+      repo: (repo: string) => {
+        const token = 'ghs_t';
+        return {
+          token: async () => token,
+          reader: async () => githubReader({ token, repo, appId: 1, fetch, sleep }),
+          configFile: async () => githubReader({ token, repo, fetch, sleep }).configFile(),
+        };
+      },
+    },
+    anthropic: {
+      archive: async () => ({ status: 200, body: '{}' }),
+      sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
+    },
+    cli: {
+      secret: { get: async () => storedLogin(login, { accountUuid: 'a', organizationUuid: 'o' }), put: async () => {} },
+      workspace: { prepare: () => {}, writeLogin: (t: string) => { onDisk = t; }, readLogin: () => onDisk, useAccount: () => {} },
+      launch: async (_launch: { repo: string }) => ({ status: 0, output: 'https://claude.ai/code/session_01ABC' }),
+      probe: async () => ({ ok: true, detail: '' }),
+      message: async () => ({ status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC' }) }),
+      review: async () => ({ status: 1, output: '' }),
+      transcript: async () => ({ skipped: 'none' }),
+    },
+    state: {
+      table: { cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {}, sweep: async () => null, recordSweep: async () => true, failedLaunches: async () => [], recordFailedLaunch: async () => {} },
+    },
+    lane: {} as { enqueue?: (message: { fire: Record<string, unknown> }) => Promise<string> },
+    task: {},
+    time: { now: () => NOW, sleep, launchTimeoutMs: LAUNCH_TIMEOUT_MS, messageTimeoutMs: MESSAGE_TIMEOUT_MS },
+    limits: { cap: 2, messageCeiling: MESSAGE_CEILING },
     log: () => {},
-    secret: { get: async () => storedLogin(login, { accountUuid: 'a', organizationUuid: 'o' }), put: async () => {} },
-    githubToken: async () => 'ghs_t',
-    appId: async () => 1,
-    reader: (token: string, appId: number, repo: string) => githubReader({ token, repo, appId, fetch, sleep }),
-    workspace: { prepare: () => {}, writeLogin: (t: string) => { onDisk = t; }, readLogin: () => onDisk, useAccount: () => {} },
-    launch: async () => ({ status: 0, output: 'https://claude.ai/code/session_01ABC' }),
-    probe: async () => ({ ok: true, detail: '' }),
-    message: async () => ({ status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC' }) }),
-    review: async () => ({ status: 1, output: '' }),
-    transcript: async () => ({ skipped: 'none' }),
-    archive: async () => ({ status: 200, body: '{}' }),
-    sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
-    state: { cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {}, sweep: async () => null, recordSweep: async () => true, failedLaunches: async () => [], recordFailedLaunch: async () => {} },
   };
 };
 
@@ -150,7 +158,7 @@ describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.m
     for (const fire of fires) {
       test(`${JSON.stringify(fire)} reads and writes under ${repo} alone`, async () => {
         const github = fakeGitHub(repo, file);
-        await run(fire, depsOver(github.fetch) as never).catch(() => {});
+        await runTurn(fire, depsOver(github.fetch) as never).catch(() => {});
         assert.deepEqual(github.strays, []);
         // The turn's error is swallowed: a turn that threw before reaching
         // GitHub would make no stray call and pass vacuously.
@@ -165,11 +173,10 @@ describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.m
   test('the bare schedule fire sweeps the served repos the installations list, and no other', async () => {
     const github = fakeGitHub(ASKME, ASKME_FILE);
     const launched: string[] = [];
-    await run({ kind: 'schedule' }, {
-      ...depsOver(github.fetch),
-      installations: async () => [{ account: 't-d-d', repos: [ASKME] }],
-      launch: async ({ repo }: { repo: string }) => { launched.push(repo); return { status: 0, output: 'https://claude.ai/code/session_01ABC' }; },
-    } as never);
+    const deps = depsOver(github.fetch);
+    deps.github.installations = async () => [{ account: 't-d-d', repos: [ASKME] }];
+    deps.cli.launch = async ({ repo }: { repo: string }) => { launched.push(repo); return { status: 0, output: 'https://claude.ai/code/session_01ABC' }; };
+    await runTurn({ kind: 'schedule' }, deps as never);
     assert.deepEqual(github.strays, []);
     assert.deepEqual(launched, [ASKME]);
   });
@@ -182,7 +189,9 @@ describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.m
       '/issues/41': { number: 41, title: 'The parser', state: 'closed', state_reason: 'completed' },
     });
     const queued: Array<{ fire: Record<string, unknown> }> = [];
-    await run({ kind: 'schedule', repo: FACTORY, freed: 41 }, { ...depsOver(github.fetch), enqueue: async (message: { fire: Record<string, unknown> }) => { queued.push(message); return 'm'; } } as never);
+    const deps = depsOver(github.fetch);
+    deps.lane.enqueue = async (message: { fire: Record<string, unknown> }) => { queued.push(message); return 'm'; };
+    await runTurn({ kind: 'schedule', repo: FACTORY, freed: 41 }, deps as never);
     assert.deepEqual(github.strays, []);
     assert.ok(github.seen.includes(`GET /repos/${FACTORY}/issues/41/dependencies/blocking`), github.seen.join('; '));
     assert.deepEqual(queued.map((q) => [q.fire.kind, q.fire.repo, q.fire.issue]), [['unblocked', ASKME, 2]]);
@@ -191,10 +200,9 @@ describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.m
   test('an unblocked fire calls nothing under the blocker\'s repo', async () => {
     const github = fakeGitHub(ASKME, ASKME_FILE, { '/issues/2/dependencies/blocked_by': [{ number: 41, state: 'closed', title: 'The parser', repository_url: `https://api.github.com/repos/${FACTORY}` }] });
     const launched: string[] = [];
-    await run({ kind: 'unblocked', repo: ASKME, issue: 2, blocker: { repo: FACTORY, number: 41, title: 'The parser', reason: 'completed' }, pr: { number: 52, title: 'Parse it', url: `https://github.com/${FACTORY}/pull/52` } }, {
-      ...depsOver(github.fetch),
-      launch: async ({ repo }: { repo: string }) => { launched.push(repo); return { status: 0, output: 'https://claude.ai/code/session_01ABC' }; },
-    } as never);
+    const deps = depsOver(github.fetch);
+    deps.cli.launch = async ({ repo }: { repo: string }) => { launched.push(repo); return { status: 0, output: 'https://claude.ai/code/session_01ABC' }; };
+    await runTurn({ kind: 'unblocked', repo: ASKME, issue: 2, blocker: { repo: FACTORY, number: 41, title: 'The parser', reason: 'completed' }, pr: { number: 52, title: 'Parse it', url: `https://github.com/${FACTORY}/pull/52` } }, deps as never);
     assert.deepEqual(github.strays, []);
     assert.ok(github.seen.includes(`GET /repos/${ASKME}/issues/2`), github.seen.join('; '));
     assert.deepEqual(launched, [ASKME]);
@@ -202,7 +210,7 @@ describe('fitness: a turn calls GitHub only for its fire\'s repo (served-repos.m
 
   test('the fake fails a path under another repo, so a stray call is seen', async () => {
     const github = fakeGitHub(ASKME, ASKME_FILE);
-    await run({ kind: 'schedule', repo: FACTORY }, depsOver(github.fetch) as never).catch(() => {});
+    await runTurn({ kind: 'schedule', repo: FACTORY }, depsOver(github.fetch) as never).catch(() => {});
     assert.ok(github.strays.length > 0);
   });
 });

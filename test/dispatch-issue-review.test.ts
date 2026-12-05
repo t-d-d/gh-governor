@@ -16,7 +16,6 @@ import { CONFIG_PATH, readConfig, resolveFiles, turnsOn } from '../dispatch/repo
 import { bodyDigest } from '../dispatch/pr-body.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
-import { turnDeps } from './helpers/turn-deps.ts';
 import { cliResult } from '../dispatch/cli-answer.mjs';
 import {
   DEFAULT_ISSUE_PROMPT, LINKED_BODY_LIMIT, LINKED_LIMIT, OPEN_LISTED, ISSUE_ANSWER_SCHEMA, ISSUE_FRAME,
@@ -26,7 +25,6 @@ import { check } from '../checker/config-check.mjs';
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { importClosure } from './helpers/imports.ts';
-import { APP_ID } from './helpers/dispatch-review-fixtures.ts';
 
 const REPO = 'acme/factory';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -1221,42 +1219,46 @@ describe('run: an issueReview fire through the turn', () => {
     const added: string[] = [];
     const runs: unknown[] = [];
     const deps = {
-      owners: ['acme'],
-      installations: async () => [{ account: 'acme', repos: [REPO] }],
-      configFile: async (_r: string, _t: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? config : '# A checklist.'),
-      cap: 2,
-      messageCeiling: MESSAGE_CEILING,
-      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-      messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-      now: () => Date.parse('2026-11-04T12:00:00Z'),
+      github: {
+        owners: ['acme'],
+        installations: async () => [{ account: 'acme', repos: [REPO] }],
+        repo: () => ({
+          token: async () => 'ghs_t',
+          reader: async () => ({
+            ticket: async (n: number) => ticketRow({ number: n }),
+            parentIssue: async () => null,
+            openIssues: async () => [],
+            allComments: async () => [],
+            comment: async (issue: number, body: string) => { comments.push({ issue, body }); },
+            ensureLabel: async () => {},
+            addLabels: async (_n: number, labels: string[]) => { added.push(...labels); },
+            removeLabel: async () => {},
+            openNaming: async () => [],
+          }),
+          configFile: async (path = CONFIG_PATH) => (path === CONFIG_PATH ? config : '# A checklist.'),
+        }),
+      },
+      anthropic: {
+        sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
+        archive: async () => ({ ok: true }),
+      },
+      cli: {
+        secret: { get: async () => LOGIN, put: async () => {} },
+        workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
+        launch: async () => ({ status: 0, output: '' }),
+        probe: async () => ({ ok: true, detail: '' }),
+        message: async () => ({ status: 0, output: '' }),
+        review: async (r: unknown) => { runs.push(r); return { status: 0, output: cliOutput(PASSES) }; },
+        transcript: async () => ({ skipped: 'none' }),
+      },
+      state: { table: {}, hooks: { publish: async () => true } },
+      lane: {},
+      task: {},
+      time: { now: () => Date.parse('2026-11-04T12:00:00Z'), sleep: async () => {}, launchTimeoutMs: LAUNCH_TIMEOUT_MS, messageTimeoutMs: MESSAGE_TIMEOUT_MS },
+      limits: { cap: 2, messageCeiling: MESSAGE_CEILING },
       log: () => {},
-      secret: { get: async () => LOGIN, put: async () => {} },
-      githubToken: async () => 'ghs_t',
-      appId: async () => APP_ID,
-      reader: () => ({
-        ticket: async (n: number) => ticketRow({ number: n }),
-        parentIssue: async () => null,
-        openIssues: async () => [],
-        allComments: async () => [],
-        comment: async (issue: number, body: string) => { comments.push({ issue, body }); },
-        ensureLabel: async () => {},
-        addLabels: async (_n: number, labels: string[]) => { added.push(...labels); },
-        removeLabel: async () => {},
-        openNaming: async () => [],
-      }),
-      hookTable: { publish: async () => true },
-      workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
-      launch: async () => ({ status: 0, output: '' }),
-      probe: async () => ({ ok: true, detail: '' }),
-      message: async () => ({ status: 0, output: '' }),
-      review: async (r: unknown) => { runs.push(r); return { status: 0, output: cliOutput(PASSES) }; },
-      transcript: async () => ({ skipped: 'none' }),
-      sleep: async () => {},
-      sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
-      archive: async () => ({ ok: true }),
-      state: {},
     };
-    const result = await runTurn({ kind: 'issueReview', issue: 501, repo: REPO }, turnDeps(deps) as never);
+    const result = await runTurn({ kind: 'issueReview', issue: 501, repo: REPO }, deps as never);
     return { result: result as unknown as { kind: string, refusal?: string, reviews?: Array<{ outcome: string }> }, comments, runs, added };
   };
 
