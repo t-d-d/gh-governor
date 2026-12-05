@@ -129,6 +129,64 @@ describe('a ticket\'s body edit reads its new body once for the ticket fire', ()
   });
 });
 
+/** An `issues` delivery of `action` on the claimed ticket with `body`. */
+const issueEvent = (action: string, body: string, extra: Record<string, unknown> = {}) => ({
+  action,
+  issue: { ...issue(body), state: action === 'closed' ? 'closed' : 'open', updated_at: '2026-11-06T12:00:00Z' },
+  repository: at,
+  sender: member,
+  ...extra,
+});
+
+describe('the receiver reads an issue event\'s body once, and an edit\'s old body once', () => {
+  const body = `The spec.\n\n${OWNER}${FOOTER}`;
+
+  for (const action of ['closed', 'reopened']) {
+    test(`an issue ${action}, its body naming an owner`, () => {
+      let kinds: string[] = [];
+      const seen = parsesDuring(() => { kinds = routeEvent({ event: 'issues', payload: issueEvent(action, body), owners: OWNERS, appId: APP_ID, claim: CLAIM }).fires.map((f) => f.fire.kind); });
+      assert.ok(kinds.includes('ticket'), `the ticket fire queues: ${kinds.join(', ')}`);
+      assert.equal(seen.get(body), 1, `the body was parsed ${seen.get(body) ?? 0} times`);
+    });
+  }
+
+  test('an issue labelled, its body naming an owner', () => {
+    const seen = parsesDuring(() => routeEvent({ event: 'issues', payload: issueEvent('labeled', body, { label: { name: 'triage: go' } }), owners: OWNERS, appId: APP_ID, claim: CLAIM }));
+    assert.equal(seen.get(body), 1, `the body was parsed ${seen.get(body) ?? 0} times`);
+  });
+
+  for (const [claim, kind] of [[CLAIM, 'ticket'], ['not this label', 'message']] as const) {
+    test(`a body edit that moved the owner link, ${kind === 'ticket' ? 'on a claimed ticket' : 'on an unclaimed one'}`, () => {
+      const edited = `The spec, edited.\n\n${OWNER}${FOOTER}`;
+      const from = `The spec.\n\n${OTHER}${FOOTER}`;
+      let fires: Array<{ fire: { kind: string, moved?: unknown } }> = [];
+      const seen = parsesDuring(() => { fires = routeEvent({ event: 'issues', payload: issueEvent('edited', edited, { changes: { body: { from } } }), owners: OWNERS, appId: APP_ID, claim }).fires as typeof fires; });
+      const moved = fires.filter((f) => f.fire.kind === kind);
+      assert.equal(moved.length, 1, `one ${kind} fire queues: ${fires.map((f) => f.fire.kind).join(', ')}`);
+      assert.deepEqual(moved[0]?.fire.moved, { old: 'owned', from: OTHER }, 'the moved link is read');
+      assert.equal(seen.get(edited), 1, `the new body was parsed ${seen.get(edited) ?? 0} times`);
+      assert.equal(seen.get(from), 1, `the old body was parsed ${seen.get(from) ?? 0} times`);
+    });
+  }
+
+  // A remark's edit carries the remark's old text in `changes.body.from`,
+  // not the old body of the issue or PR it is on.
+  for (const event of ['issue_comment', 'pull_request_review_comment', 'pull_request_review'] as const) {
+    test(`a ${event} edit has no old body of the issue or PR it is on`, () => {
+      const remark = { id: 9, body: `Edited.\n\n${OTHER}${FOOTER}`, user: member, author_association: 'OWNER' };
+      const on = issue(`The spec.\n\n${OWNER}${FOOTER}`);
+      const payload = {
+        action: 'edited',
+        changes: { body: { from: `Was.\n\n${OTHER}${FOOTER}` } },
+        repository: at,
+        sender: member,
+        ...(event === 'issue_comment' ? { issue: on, comment: remark } : { pull_request: on, [event === 'pull_request_review' ? 'review' : 'comment']: remark }),
+      };
+      assert.equal(deliveryReads({ event, payload, appId: APP_ID }).oldBody(), null);
+    });
+  }
+});
+
 describe('an event named for a property every object has', () => {
   for (const event of ['__proto__', 'hasOwnProperty', 'valueOf', 'constructor', 'toString']) {
     test(`${event} routes to nothing`, () => {

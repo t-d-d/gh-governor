@@ -664,27 +664,23 @@ export const editedOf = (payload) => {
 
 /**
  * Where a body edit moved the issue's owner link from, or undefined where
- * it moved nothing: the new body, read through `ownerNamed` (owner.mjs) under
+ * it moved nothing: the new body, read through `readOwned` (owner.mjs) under
  * `bodies`, names a session, and the old body (`changes.body.from`), read
- * the same way, names another session (`owned`, with it as `from`), is a
+ * the same way ({@link deliveryReads}), names another session (`owned`, with it as `from`), is a
  * session's unsigned post (`unsigned`), or is a person's (`person`). An old
  * body that is not a string moves nothing: it cannot be read. The
  * task decides by the repo's file what it means (dispatch/take.mjs).
  *
- * @param {any} payload
  * @param {string | null} to the session the new body names, read under
  *   `bodies` ({@link deliveryReads})
- * @param {readonly string[]} bodies
- * @param {number | undefined} appId
+ * @param {Reads} reads the delivery's reads, its old body among them
  * @returns {import('./fire.mjs').MovedLink | undefined}
  */
-const movedLink = (payload, to, bodies, appId) => {
-  const issue = payload?.issue;
+const movedLink = (to, reads) => {
   if (to === null) return undefined;
-  const from = payload?.changes?.body?.from;
   // An old body governor cannot read cannot show that the link moved.
-  if (typeof from !== 'string') return undefined;
-  const old = readOwned(issue, bodies, { appId, body: from });
+  const old = reads.oldBody();
+  if (old === null) return undefined;
   if (old.owner !== null) return sameSession(old.owner, to) ? undefined : { old: 'owned', from: old.owner };
   return { old: old.unsignedBody ? 'unsigned' : 'person' };
 };
@@ -700,16 +696,17 @@ const movedLink = (payload, to, bodies, appId) => {
  * Judged by the issue's author, under `relay`.
  *
  * @param {any} payload
- * @param {{ relay?: readonly string[], bodies?: readonly string[], appId?: number | undefined }} [trust]
+ * @param {{ relay?: readonly string[], appId?: number | undefined, reads: Reads }} trust
+ * `reads`: the delivery's new and old bodies ({@link deliveryReads}).
  * @returns {Fanout}
  */
-export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } = {}) => {
+export const bodyEditFires = (payload, { relay = RELAY, appId, reads }) => {
   const issue = payload?.issue;
   if (!bodyEdited(payload) || issue?.pull_request) return { fires: [], reason: '' };
   const onAuthor = authorOf(issue, appId);
   if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} body edited: no session hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   // The spec owner the body names, read only where `bodies` lets its author in.
-  const owner = ownerNamed(issue, bodies, { appId });
+  const owner = reads.body().owner;
   const reason = `issue #${issue?.number} body edited`;
   if (owner === null) return { fires: [], reason: `${reason}: its body names no spec owner` };
   // `comments`: a message about an event, so a spec owner gone since is
@@ -723,7 +720,7 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
     fallback: false,
     issue: true,
     authors: kindsOf([onAuthor]),
-    moved: movedLink(payload, owner, bodies, appId),
+    moved: movedLink(owner, reads),
     edited: editedOf(payload),
     reason,
   });
@@ -764,19 +761,22 @@ const joined = (parts) => ({
 });
 
 /**
- * @typedef {{ remark: () => import('./subscribe.mjs').Post, body: () => import('./subscribe.mjs').Post }} Reads
- * A delivery's two reads, each made when first asked for and then kept for
- * the delivery: `remark`, what was written ({@link readPost}), and `body`,
+ * @typedef {{ remark: () => import('./subscribe.mjs').Post, body: () => import('./subscribe.mjs').Post, oldBody: () => import('./subscribe.mjs').Post | null }} Reads
+ * A delivery's reads, each made when first asked for and then kept for
+ * the delivery: `remark`, what was written ({@link readPost}), `body`,
  * the PR's or issue's body it is on, as governor routes by it
- * (`readOwned`, owner.mjs). `readPost` keeps nothing between calls, so
- * route.mjs makes these once and hands them to each fire function it calls
- * on the delivery.
+ * (`readOwned`, owner.mjs), and `oldBody`, an edit's old body
+ * (`changes.body.from`) read the same way, or null where the delivery
+ * carries none as a string or the edit was to a remark. `readPost` keeps
+ * nothing between calls, so route.mjs makes these once and hands them to
+ * each fire function it calls on the delivery.
  */
 
 /**
  * One delivery's reads ({@link Reads}): the remark a comment, a review
- * comment or a review carries, and the body of the issue or PR it is on,
- * read under `bodies`. A delivery with no remark reads as the empty one.
+ * comment or a review carries, and the body of the issue or PR it is on
+ * and an edit's old body, each read under `bodies`. A delivery with no
+ * remark reads as the empty one.
  *
  * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[] }} args
  * @returns {Reads}
@@ -784,7 +784,13 @@ const joined = (parts) => ({
 export const deliveryReads = ({ event, payload, appId, relay = RELAY, bodies = relay }) => {
   const written = WRITTEN[String(event)];
   const { on, by } = written ? written(payload ?? {}) : { on: payload?.issue ?? payload?.pull_request, by: null };
-  return { remark: once(() => readPost(by?.body)), body: once(() => readOwned(on, bodies, { appId })) };
+  // A remark's edit carries the remark's old text, not the old body of what it is on.
+  const from = written ? undefined : payload?.changes?.body?.from;
+  return {
+    remark: once(() => readPost(by?.body)),
+    body: once(() => readOwned(on, bodies, { appId })),
+    oldBody: once(() => (typeof from === 'string' ? readOwned(on, bodies, { appId, body: from }) : null)),
+  };
 };
 
 /**
@@ -949,11 +955,12 @@ const addedLabel = (action, label) => (action === 'labeled' ? label?.name : null
  * Judged by the issue's author, under `relay`.
  *
  * @param {any} payload
- * @param {{ relay?: readonly string[], bodies?: readonly string[], appId?: number | undefined }} [trust]
- * `bodies`: whose body may name a session, `relay` where unset.
+ * @param {{ relay?: readonly string[], appId?: number | undefined, reads: Reads }} trust
+ * `reads`: the delivery's body, read where `bodies` lets its author in
+ * ({@link deliveryReads}).
  * @returns {Fanout}
  */
-export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId } = {}) => {
+export const issueEventFires = (payload, { relay = RELAY, appId, reads }) => {
   const action = payload?.action;
   const target = deployedTarget(addedLabel(action, payload?.label));
   const deployed = target !== null;
@@ -964,7 +971,7 @@ export const issueEventFires = (payload, { relay = RELAY, bodies = relay, appId 
   if (!lets(relay, onAuthor)) return { fires: [], reason: `issue #${issue?.number} ${action}: no owner hears of it, as it is ${unrelayed(onAuthor, 'opened')}` };
   return fanOut({
     on: issue,
-    owner: ownerNamed(issue, bodies, { appId }),
+    owner: reads.body().owner,
     by: null,
     onAuthor,
     event,
@@ -1116,12 +1123,12 @@ export const prEditFires = (payload, { relay = RELAY, bodies = relay, appId } = 
  * A comment governor's App posted reaches no session: the turn that posted
  * it told the roles itself ({@link governorComment}).
  *
- * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], reads: Reads }} args
- * `reads`: the delivery's remark and body ({@link deliveryReads}), read
- * under `bodies`, which an edit's old body is read under too.
+ * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], reads: Reads }} args
+ * `reads`: the delivery's remark, body and an edit's old body
+ * ({@link deliveryReads}).
  * @returns {{ fires: TicketQueued[], reason: string }}
  */
-export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = relay, reads }) => {
+export const ticketFires = ({ event, payload, appId, relay = RELAY, reads }) => {
   const none = { fires: [], reason: '' };
   const issue = payload?.issue;
   if (!Number.isInteger(issue?.number) || issue.number <= 0 || issue?.pull_request) return none;
@@ -1164,7 +1171,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
       closing: false,
       authors: kindsOf([onAuthor]),
       what: `issue #${issue.number} body edited`,
-      moved: movedLink(payload, owner, bodies, appId),
+      moved: movedLink(owner, reads),
       edited: editedOf(payload),
     };
   } else {
