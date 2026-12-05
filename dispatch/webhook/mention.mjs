@@ -672,13 +672,14 @@ export const editedOf = (payload) => {
  * task decides by the repo's file what it means (dispatch/take.mjs).
  *
  * @param {any} payload
+ * @param {string | null} to the session the new body names, read under
+ *   `bodies` ({@link deliveryReads})
  * @param {readonly string[]} bodies
  * @param {number | undefined} appId
  * @returns {import('./fire.mjs').MovedLink | undefined}
  */
-const movedLink = (payload, bodies, appId) => {
+const movedLink = (payload, to, bodies, appId) => {
   const issue = payload?.issue;
-  const to = ownerNamed(issue, bodies, { appId });
   if (to === null) return undefined;
   const from = payload?.changes?.body?.from;
   // An old body governor cannot read cannot show that the link moved.
@@ -722,7 +723,7 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
     fallback: false,
     issue: true,
     authors: kindsOf([onAuthor]),
-    moved: movedLink(payload, bodies, appId),
+    moved: movedLink(payload, owner, bodies, appId),
     edited: editedOf(payload),
     reason,
   });
@@ -1163,7 +1164,7 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
       closing: false,
       authors: kindsOf([onAuthor]),
       what: `issue #${issue.number} body edited`,
-      moved: movedLink(payload, bodies, appId),
+      moved: movedLink(payload, owner, bodies, appId),
       edited: editedOf(payload),
     };
   } else {

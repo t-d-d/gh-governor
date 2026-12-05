@@ -792,11 +792,12 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   // The remark and the body it is on, each read once and shared by
   // `mentionFires`, `ticketFires` and `offerFires`: `readPost` keeps nothing
   // between calls. `issueEventFires` and `bodyEditFires` still read the body
-  // for themselves.
-  const read = { ...trust, reads: deliveryReads({ event, payload, ...trust }) };
+  // for themselves, and a body edit's old body is read on its own.
+  const reading = () => ({ ...trust, reads: deliveryReads({ event, payload, ...trust }) });
   const main = defaultBranch(payload);
   const unbranched = nothing(`${event} delivery names no default branch: no run or merge on it to read`);
   if (event === 'issues') {
+    const read = reading();
     const number = payload?.issue?.number;
     const action = payload?.action;
     const label = payload?.label?.name;
@@ -849,6 +850,7 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     return event === 'check_run' ? finishedCheckReview(payload, main, appId) : finalStatusReview(payload, main);
   }
   if (MENTION_EVENTS.has(String(event))) {
+    const read = reading();
     const written = mentionFires({ event, payload, ...read }) ?? nothing(`${event} ${payload?.action}: no ${MENTION} mention and no owner`);
     return event === 'issue_comment' ? both(both(written, ticketFires({ event, payload, ...read })), offerFires({ event, payload, ...read })) : written;
   }

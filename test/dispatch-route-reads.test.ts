@@ -10,6 +10,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import commonmark from '../dispatch/webhook/vendor/commonmark.cjs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
+import { deliveryReads, ticketFires } from '../dispatch/webhook/mention.mjs';
 
 const REPO = 'acme/factory';
 const OWNERS = ['acme'];
@@ -108,4 +109,32 @@ describe('the receiver reads a remark and its body once each', () => {
     const seen = parsesDuring(() => routeEvent({ event: 'pull_request_review_comment', payload, owners: OWNERS, appId: APP_ID, claim: CLAIM }));
     once(seen, remark, body);
   });
+});
+
+describe('a ticket\'s body edit reads its new body once for the ticket fire', () => {
+  test('the moved link\'s new owner is the delivery\'s body read, not a second parse', () => {
+    const body = `The spec, edited.\n\n${OWNER}${FOOTER}`;
+    const from = `The spec.\n\n${OTHER}${FOOTER}`;
+    const payload = {
+      action: 'edited',
+      issue: { ...issue(body), updated_at: '2026-11-06T12:00:00Z' },
+      changes: { body: { from } },
+      repository: at,
+      sender: member,
+    };
+    let fires: unknown[] = [];
+    const seen = parsesDuring(() => { fires = ticketFires({ event: 'issues', payload, appId: APP_ID, reads: deliveryReads({ event: 'issues', payload, appId: APP_ID }) }).fires; });
+    assert.equal(fires.length, 1, 'the ticket fire queues');
+    assert.equal(seen.get(body), 1, `the new body was parsed ${seen.get(body) ?? 0} times`);
+  });
+});
+
+describe('an event named for a property every object has', () => {
+  for (const event of ['__proto__', 'hasOwnProperty', 'valueOf', 'constructor', 'toString']) {
+    test(`${event} routes to nothing`, () => {
+      const payload = commented(issue('A body.'), '@claude look');
+      const decision = routeEvent({ event, payload, owners: OWNERS, appId: APP_ID, claim: CLAIM });
+      assert.deepEqual(decision.fires, []);
+    });
+  }
 });
