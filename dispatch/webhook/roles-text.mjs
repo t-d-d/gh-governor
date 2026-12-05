@@ -32,6 +32,14 @@ export const mergedNote = (issue) => `Your PR, which closed #${issue}, has merge
 /** What a ticket's builder is told where a comment calls on it. */
 export const BUILDER_DUTY = 'As its builder you build it, on its branch and PR, and do not edit its body: act on what bears on the build, and record where your work differs from the body in your PR description.';
 
+/**
+ * What a session that is both a ticket's spec owner and its builder is told
+ * where a comment calls on it, in place of both lines above: the builder's
+ * line forbids the body edit the spec owner's line allows, so one line says
+ * both roles' duties without that clash.
+ */
+export const SPEC_OWNER_BUILDER_DUTY = `${SPEC_OWNER_DUTY} Build it on its branch and PR: act on what bears on the build, and record where your work differs from the body in your PR description.`;
+
 /** What a message that asks nothing of a role holder says, in place of a duty line. */
 export const NOTHING_ASKED = 'Nothing is asked of you.';
 
@@ -110,7 +118,8 @@ const buildersLinked = (others, first = 'another builder') => (others.length ===
  * What a message about a ticket adds under what happened: the role the
  * recipient (`holder`) holds, with a link to each session that holds the
  * other role. `duty`: the event calls on the role, a comment on an open
- * ticket, so each role the recipient holds gets its duty line. `notice`:
+ * ticket, so the recipient gets its role's duty line, one line for a
+ * session that holds both roles. `notice`:
  * the message asks nothing of the recipient, and says so. A message that
  * asks something of its own passes neither, and says nothing more. A
  * builder whose PR has merged is told so, and acts on the message only
@@ -135,8 +144,7 @@ export const rolesText = ({ issue, owner, builders }, { role, merged, session },
   else if (role === 'builder') first = `You are its builder; ${specOwner}.${also}`;
   else first = `You are its spec owner and its builder.${also}`;
   const lines = [first];
-  if (duty && role !== 'builder') lines.push(SPEC_OWNER_DUTY);
-  if (duty && role !== 'spec owner') lines.push(BUILDER_DUTY);
+  if (duty) lines.push(role === 'spec owner' ? SPEC_OWNER_DUTY : role === 'builder' ? BUILDER_DUTY : SPEC_OWNER_BUILDER_DUTY);
   if (role !== 'spec owner' && merged) lines.push(mergedNote(issue));
   if (notice && !duty) lines.push(NOTHING_ASKED);
   return lines.join('\n');

@@ -401,6 +401,17 @@ describe('run — a review fire, end to end', () => {
     assert.doesNotMatch(h.comments[0]!.body, /A person merges it/);
   });
 
+  test('a check title cut at 200 characters keeps no lone surrogate when the cut falls inside a pair', async () => {
+    const prefix = 'Waits for a description edit: ';
+    // The cut at 199 units falls between the halves of the emoji.
+    const reason = `${'r'.repeat(199 - prefix.length - 1)}😀 and more`;
+    const h = harness({ answers: [{ ...COSTS, reason }] });
+    await review({ kind: 'review', pr: 767 }, h);
+    const title = h.checkRuns[0]!.title;
+    assert.doesNotMatch(title, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    assert.equal(title, `${prefix}${'r'.repeat(199 - prefix.length - 1)}…`);
+  });
+
   test('a fail no edit can meet says a person merges it', async () => {
     const h = harness({ answers: [IAM] });
     await review({ kind: 'review', pr: 767 }, h);

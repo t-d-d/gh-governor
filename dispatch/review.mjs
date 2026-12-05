@@ -204,7 +204,7 @@ export const ownerMessage = ({ pull, text, acts }) => {
       on: pull.number,
       authors: [],
       fallback: acts
-        ? { prompt: [said, '', HANDOFF, ASKS, UNATTENDED].join('\n'), sessionName: oneLine(`PR review #${pull.number} ${pull.title}`).slice(0, 100), issue: pull.number }
+        ? { prompt: [said, '', HANDOFF, ASKS, UNATTENDED].join('\n'), sessionName: upTo(oneLine(`PR review #${pull.number} ${pull.title}`), 100), issue: pull.number }
         : undefined,
     });
   };
@@ -256,7 +256,7 @@ const RUNS_AGAIN = 'A push or an edit to the description runs it again.';
 const firstSentence = (text) => {
   const end = /[.!?](?=\s|$)/.exec(text);
   const first = end === null ? text.trim() : text.slice(0, end.index + 1).trim();
-  return first.length <= TITLE_CHARS ? first : `${first.slice(0, TITLE_CHARS - 1).trimEnd()}…`;
+  return first.length <= TITLE_CHARS ? first : `${upTo(first, TITLE_CHARS - 1).trimEnd()}…`;
 };
 
 /** The `owner/repo` a PR's URL names, or undefined. @param {string} url */
