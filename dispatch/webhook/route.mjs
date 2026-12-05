@@ -789,8 +789,10 @@ const routeFor = ({ event, payload, appId, relay, bodies }) => {
  */
 const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   const trust = { appId, ...(relay === undefined ? {} : { relay }), ...(bodies === undefined ? {} : { bodies }) };
-  // The remark and the body it is on, each read once for every fire
-  // function below that needs them: `readPost` keeps nothing between calls.
+  // The remark and the body it is on, each read once and shared by
+  // `mentionFires`, `ticketFires` and `offerFires`: `readPost` keeps nothing
+  // between calls. `issueEventFires` and `bodyEditFires` still read the body
+  // for themselves.
   const read = { ...trust, reads: deliveryReads({ event, payload, ...trust }) };
   const main = defaultBranch(payload);
   const unbranched = nothing(`${event} delivery names no default branch: no run or merge on it to read`);
