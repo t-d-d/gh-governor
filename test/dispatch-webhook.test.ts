@@ -481,7 +481,7 @@ describe('routeEvent — a mention', () => {
 
   test('a quote reply whose own words fit but leave too little room for the quote says the quote was left out', () => {
     const quote = Array.from({ length: 60 }, (_, i) => `> Line ${i} of the session's long post.`).join('\n');
-    const remark = `My reply starts here. ${'y'.repeat(1_430)}`;
+    const remark = `My reply starts here. ${'y'.repeat(1_400)}`;
     const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@claude ${remark}` }));
     assert.ok(fire.prompt.includes(remark), 'the whole reply stays');
     assert.doesNotMatch(fire.prompt, /Line 0 of the session's long post/);

@@ -168,7 +168,11 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   const room = limit - reply.length - 2;
-  if (room < MIN_QUOTE_CHARS) return `> [… a quote of ${chars(quote)} characters at the URL above]\n\n${cut(reply, limit)}`;
+  if (room < MIN_QUOTE_CHARS) {
+    // The note takes its share of the limit, so the reply gets what is left.
+    const note = `> [… a quote of ${chars(quote)} characters at the URL above]`;
+    return `${note}\n\n${cut(reply, limit - note.length - 2)}`;
+  }
   const kept = upTo(quote, room);
   return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
 };
