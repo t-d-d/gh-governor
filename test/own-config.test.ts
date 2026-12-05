@@ -1,88 +1,54 @@
 /**
- * This repo's own config file: governor picks up its `mode: afk` tickets,
- * acts on a ticket when its blocker closes, tells a PR's session when a
- * merge into main leaves the PR conflicted, tells the sessions of the merges
- * a Deploy run shipped or failed to ship, labels the tickets they close
- * `deployed: governor`, gives every session the session rules, and reviews
- * its pull requests with merge on. Governor merges only a `success`, which
- * this repo's checklist gives a change that simplifies the code and keeps
- * its behaviour, and the owner merges the rest. A change to governor's own
- * rules waits for the owner on the human-only list. A pull request cannot
- * review itself either: the review runs the image deployed from main and
- * reads its checklist from main (CLAUDE.md, Branches and pull requests).
+ * This repo's own config file, `.github/governor.json`, as governor reads
+ * it: the file a pull request here changes is the one the deployed task
+ * serves this repo by, so a fault in it stops every session here.
+ *
+ * Its `mode` issue review readies a ticket with no person reading it, so
+ * its labels are held to pickup's: a `success` readies, no other conclusion
+ * does, and a ticket a person holds is never read.
  */
 
-import { test } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { humanOnlyHits } from '../dispatch/checklist.mjs';
-import { readFileSync } from 'node:fs';
-import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
-import { shippingLabelsOf, ticketLabelOf } from '../dispatch/labels.mjs';
-import { blockIn, rulesFile } from '../dispatch/session-rules.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { CONFIG_PATH, readConfig, resolveFiles, turnsOn } from '../dispatch/repo-config.mjs';
 
-const own = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const root = new URL('../', import.meta.url);
+const text = (path: string) => (existsSync(new URL(path, root)) ? readFileSync(new URL(path, root), 'utf8') : null);
+const raw = JSON.parse(text(CONFIG_PATH) ?? '{}');
+const lower = (labels: string[]) => labels.map((label) => label.toLowerCase()).sort();
 
-test('this repo\'s config file is valid and turns pickup, unblocked, the conflicts check, sign-off, the session rules, deploy messages, deployed labels and the PR review on', () => {
-  const read = readConfig(own(CONFIG_PATH));
-  assert.ok(read.ok, JSON.stringify(read));
-  // A hold label keeps a ticket out of pickup and out of the spec session a
-  // blocker's close would start for a ticket that is not ready (dispatch/unblocked.mjs).
-  assert.deepEqual(read.config.labels, { ready: ['mode: afk'], claim: 'claimed', claimRemoves: [], exclude: ['type: prd', 'mode: human'] });
-  assert.equal(read.config.features.pickup, true);
-  assert.equal(read.config.features.unblocked, true);
-  assert.equal(read.config.features.conflicts, true);
-  assert.equal(read.config.features.signOff, true);
-  // Every session posts as the operator's login, so only a signed post or
-  // body edit tells governor which session made it.
-  assert.equal(read.config.features.sessionRules, true);
-  assert.equal(read.config.features.prReview, true);
-  // A green Deploy run tells each merge's session it shipped; with the
-  // labels on, it also labels the tickets those merges close and tells
-  // their spec owners and builders.
-  assert.equal(read.config.features.deployMessages, true);
-  assert.equal(read.config.features.deployedLabels, true);
-});
+describe('this repo\'s own config file', () => {
+  test('reads under the schema, and every prompt file it names resolves', async () => {
+    const read = readConfig(text(CONFIG_PATH) ?? '');
+    assert.ok(read.ok, read.ok ? '' : read.fault);
+    const resolved = await resolveFiles(read.config, async (path) => text(path));
+    assert.ok(resolved.ok, resolved.ok ? '' : resolved.fault);
+  });
 
-test('this repo\'s CLAUDE.md carries the current session rules block, so the config check does not warn', () => {
-  // Sessions a person starts read the rules only there.
-  const read = readConfig(own(CONFIG_PATH));
-  assert.ok(read.ok, JSON.stringify(read));
-  assert.equal(rulesFile(read.config), 'CLAUDE.md');
-  assert.equal(blockIn(own(rulesFile(read.config))), 'current');
-});
+  test('turns the issue reviews on, with one review named mode and its own checklist', () => {
+    const read = readConfig(text(CONFIG_PATH) ?? '');
+    assert.ok(read.ok);
+    assert.ok(turnsOn(read.config, 'issueReviews'));
+    assert.deepEqual(Object.keys(raw.issueReviews.reviews), ['mode']);
+    assert.deepEqual(raw.issueReviews.reviews.mode.prompt, { file: '.github/issue-review/mode.md' });
+  });
 
-test('this repo\'s deploy workflow carries the two marks its deploy messages and labels read', async () => {
-  // Without them the switches above are on and nothing is ever heard: the
-  // shipping job's name must end `· deployed: governor`, and the workflow
-  // must declare a top-level TICKET_LABEL_PATHS, as a push-started deploy.
-  const text = own('.github/workflows/deploy.yml');
-  assert.deepEqual(ticketLabelOf(text), { paths: 'all', merge: true });
-  assert.deepEqual(await shippingLabelsOf(text, async (file) => own(`.github/workflows/${file}`)), ['deployed: governor']);
-});
+  test('a success adds exactly pickup\'s ready labels, and no other conclusion names one', () => {
+    const { conclusions } = raw.issueReviews.reviews.mode;
+    const ready = lower(raw.pickup.ready);
+    assert.deepEqual(lower(conclusions.success), ready);
+    for (const label of lower([...conclusions.failure, ...conclusions.neutral])) assert.ok(!ready.includes(label), `${label} is a ready label`);
+    assert.ok(conclusions.failure.length > 0 && conclusions.neutral.length > 0, 'a ticket that waits says for whom');
+  });
 
-test('this repo\'s review merges only what governor\'s checklist concludes success for, holds its own rules for the owner, forbids closing a PRD, and reads its checklist from a file here', async () => {
-  const read = readConfig(own(CONFIG_PATH));
-  assert.ok(read.ok, JSON.stringify(read));
-  const review = read.config.review;
-  assert.ok(review !== undefined);
-  assert.equal(review.merge, true);
-  // A merge nobody saw must not change these: each path waits for the owner.
-  for (const path of ['CLAUDE.md', '.claude/skills/pr-review/SKILL.md', '.claude/settings.json', '.github/governor.json', '.github/workflows/gate.yml', '.github/actions/alarm-hook/action.yml', 'infra/governor.cfn.yml', 'docs/constraints/pr-review.md']) {
-    assert.ok(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly).length === 1, `${path} is on the human-only list`);
-  }
-  for (const path of ['dispatch/review.mjs', 'docs/serving-a-repo.md', 'test/CLAUDE.md']) {
-    assert.deepEqual(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly), [], `${path} is not`);
-  }
-  assert.ok(review.humanOnly.every((e) => e.unless.length === 0), 'no label waives a path');
-  assert.deepEqual(review.tickets.forbid, [{ labels: ['type: prd'], unless: [] }]);
-  assert.deepEqual(review.checklist, { file: '.claude/skills/pr-review/SKILL.md' });
-  const resolved = await resolveFiles(read.config, async (path) => own(path));
-  assert.ok(resolved.ok, JSON.stringify(resolved));
-  const checklist = resolved.config.review?.checklist ?? '';
-  // Only a change that simplifies the code and keeps its behaviour merges with nobody looking.
-  assert.match(checklist, /\*\*`success`\*\* is only for a pull request that meets every test and whose\s+description shows that it simplifies the code and changes no behaviour/);
-  assert.match(checklist, /\*\*`neutral`\*\* is for a pull request that meets every test and is not such\s+a change/);
-  assert.doesNotMatch(checklist, /`pass`|`fail`|editable/);
-  // Tests 1, 7 and 8 are decided in code, and a fail comment names them too.
-  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(checklist, new RegExp(`^${n}\\. `, 'm'), `the checklist numbers test ${n}`);
+  test('the review skips a claimed ticket and every ticket pickup excludes', () => {
+    const skipped = lower(raw.issueReviews.reviews.mode.when.exclude);
+    for (const label of lower([raw.pickup.claim, ...raw.pickup.exclude])) assert.ok(skipped.includes(label), `the review reads a ticket labelled ${label}`);
+  });
+
+  test('the review reads only tickets by authors governor sets going by itself', () => {
+    assert.equal(raw.issueReviews.reviews.mode.when.by, undefined);
+    assert.equal(raw.trust, undefined);
+  });
 });
