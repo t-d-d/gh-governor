@@ -42,7 +42,7 @@ const DELIVERIES: Array<[string, string, Record<string, unknown>]> = [
 /** Sentences a session reads that the receiver used to write into the fire. */
 const PROSE = [/your pull request/i, /A comment on/, /Nothing (else )?on it/, /spec owner/i, /governor/i, /left to do/, EDIT_SPEC_OWNER, HANDOFF, UNATTENDED];
 
-describe('fitness: a message fire carries facts, and the task writes its text (ticket-roles.md)', () => {
+describe('a message fire carries facts, and the task writes its text', () => {
   test('no message fire the receiver queues carries text, a fallback prompt or a sentence a session reads, but the excerpt of the post', () => {
     for (const [what, event, payload] of DELIVERIES) {
       const sent = messages(event, payload);
