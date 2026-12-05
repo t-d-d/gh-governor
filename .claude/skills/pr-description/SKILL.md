@@ -23,6 +23,10 @@ touched. Do not fill it from memory of the session. Read the diff once
 more before writing, and read the issue again from GitHub: an issue edited
 after you picked it up changes what the pull request must meet.
 
+For the step line, read what the issue is part of: the parent its body
+names, its blockers, and the tickets it blocks
+(`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocking`).
+
 ## Title
 
 Imperative and specific. It says what changes, and for whom. "Refuse an
@@ -35,10 +39,28 @@ comments, and add no sections. Aim for about 200 words before *Left for
 later*. Every sentence must make sense to someone who has not opened the
 diff.
 
-**Outcome.** Two or three sentences. What is true after merge that was not
-before, for a user, an agent or a developer. State the effect, not the
-diagnosis. Where the change corrects a behaviour, name the old behaviour
-and the new one.
+**Outcome.** One sentence, two at most. Most readers skim, and this is
+the sentence they keep, so it carries both halves: what is true after merge
+that was not before, and what that buys. Keep the first sentence near 25
+words, and a second one shorter. State the effect, not the diagnosis, and
+leave how it works to *Adds / removes*. Where the change corrects a
+behaviour, name the old behaviour and the new one.
+
+What it buys is who gains, and what they no longer do, wait for or get
+wrong. "Cleaner" and "more consistent" name no gain. A fixed fault is its
+own gain, so do not say it twice. A change to tests, structure or tooling
+needs the gain most: its effect alone reads as churn.
+
+**Steps.** Where the ticket is one step of longer work, add a paragraph of
+its own below that, two short sentences at most. It is a step when it has a
+parent issue or a `Blocked by:` line, when an open ticket is blocked by
+it, or when it finishes what an earlier ticket left for later. It names:
+
+- which step this is, and the issue the work started from;
+- the next step, and what is true once the last one merges;
+- anything this step alone leaves worse until then.
+
+A ticket that stands alone gets none.
 
 **Adds / removes.** One line per thing the system gains or loses: a
 module, a route, a tool field, a dependency, a permission, a stored item,
@@ -103,9 +125,12 @@ Run the `unslop` skill over the result.
 
 1. Could a reader who has not opened the diff say in one sentence what
    this adds to the system and what it costs?
-2. Is the first sentence of *Drift* the thing most likely to make the
+2. Does the first sentence of *Outcome*, read alone, say what changed and
+   why it is worth merging? Where this is a step, does the next line say
+   what follows it?
+3. Is the first sentence of *Drift* the thing most likely to make the
    owner stop the merge?
-3. Does every acceptance criterion appear in the table, and does every
+4. Does every acceptance criterion appear in the table, and does every
    row that is not green at merge say who checks it or which issue owns it?
 
 ## Example
@@ -115,9 +140,8 @@ An illustration of the shape, not a real pull request.
 > Closes #12
 >
 > ## Outcome
-> A served repo can name its own sign-off ask. A `signOff` key in its
-> `prompts` replaces the sentence governor writes under each message.
-> Until now every repo got the default.
+> A served repo can write its own sign-off ask, so the ask fits how its
+> sessions end their work. Until now every repo got the default.
 >
 > ## Adds / removes
 > - Adds the `signOff` prompt key to the config file's schema.
@@ -136,3 +160,13 @@ An illustration of the shape, not a real pull request.
 >
 > ## Left for later
 > None.
+
+A step's *Outcome*, from a pull request that changes only tests:
+
+> ## Outcome
+> The turn tests use the turn's own deps shape, so a deps change no
+> longer needs a helper kept in step.
+>
+> This is step 2 of 3 from #40. After #42, a misplaced fake fails the
+> types in every turn test, and until then one passes unnoticed in four
+> files.
