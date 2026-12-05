@@ -767,9 +767,9 @@ const joined = (parts) => ({
  * the PR's or issue's body it is on, as governor routes by it
  * (`readOwned`, owner.mjs), and `oldBody`, an edit's old body
  * (`changes.body.from`) read the same way, or null where the delivery
- * carries none as a string. `readPost` keeps nothing between calls, so
- * route.mjs makes these once and hands them to each fire function it calls
- * on the delivery.
+ * carries none as a string or the edit was to a remark. `readPost` keeps
+ * nothing between calls, so route.mjs makes these once and hands them to
+ * each fire function it calls on the delivery.
  */
 
 /**
@@ -784,7 +784,8 @@ const joined = (parts) => ({
 export const deliveryReads = ({ event, payload, appId, relay = RELAY, bodies = relay }) => {
   const written = WRITTEN[String(event)];
   const { on, by } = written ? written(payload ?? {}) : { on: payload?.issue ?? payload?.pull_request, by: null };
-  const from = payload?.changes?.body?.from;
+  // A remark's edit carries the remark's old text, not the old body of what it is on.
+  const from = written ? undefined : payload?.changes?.body?.from;
   return {
     remark: once(() => readPost(by?.body)),
     body: once(() => readOwned(on, bodies, { appId })),

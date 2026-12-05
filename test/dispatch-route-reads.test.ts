@@ -168,6 +168,23 @@ describe('the receiver reads an issue event\'s body once, and an edit\'s old bod
       assert.equal(seen.get(from), 1, `the old body was parsed ${seen.get(from) ?? 0} times`);
     });
   }
+
+  // A remark's edit carries the remark's old text in `changes.body.from`,
+  // not the old body of the issue or PR it is on.
+  for (const event of ['issue_comment', 'pull_request_review_comment', 'pull_request_review'] as const) {
+    test(`a ${event} edit has no old body of the issue or PR it is on`, () => {
+      const remark = { id: 9, body: `Edited.\n\n${OTHER}${FOOTER}`, user: member, author_association: 'OWNER' };
+      const on = issue(`The spec.\n\n${OWNER}${FOOTER}`);
+      const payload = {
+        action: 'edited',
+        changes: { body: { from: `Was.\n\n${OTHER}${FOOTER}` } },
+        repository: at,
+        sender: member,
+        ...(event === 'issue_comment' ? { issue: on, comment: remark } : { pull_request: on, [event === 'pull_request_review' ? 'review' : 'comment']: remark }),
+      };
+      assert.equal(deliveryReads({ event, payload, appId: APP_ID }).oldBody(), null);
+    });
+  }
 });
 
 describe('an event named for a property every object has', () => {

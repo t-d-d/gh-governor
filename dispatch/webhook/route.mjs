@@ -790,8 +790,9 @@ const routeFor = ({ event, payload, appId, relay, bodies }) => {
 const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   const trust = { appId, ...(relay === undefined ? {} : { relay }), ...(bodies === undefined ? {} : { bodies }) };
   // The remark, the body it is on and an edit's old body, each read once
-  // and shared by every fire function the delivery calls: `readPost` keeps
-  // nothing between calls.
+  // and shared by every fire function an `issues` or remark delivery calls:
+  // `readPost` keeps nothing between calls. A `pull_request` delivery's
+  // fire functions still read the PR's body for themselves.
   const reading = () => ({ ...trust, reads: deliveryReads({ event, payload, ...trust }) });
   const main = defaultBranch(payload);
   const unbranched = nothing(`${event} delivery names no default branch: no run or merge on it to read`);
