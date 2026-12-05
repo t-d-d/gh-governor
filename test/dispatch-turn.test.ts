@@ -50,6 +50,7 @@ import { CONNECTOR_MISSING, ROUTINE_REFUSED } from '../dispatch/turn.mjs';
 import { CAP_ZERO_REASON } from '../dispatch/launch-plan.mjs';
 import { UNCOUNTED_READY_MARKER } from '../dispatch/uncounted.mjs';
 import { ROUTINE_ANSWER, RoutinesApiError } from '../dispatch/routines.mjs';
+import type { RepoFake, TestDeps } from './helpers/test-deps.ts';
 
 const REPO = 'acme/factory';
 /** The factory's own config file (dispatch/repo-config.mjs): every feature on, and the factory's prompts. */
@@ -165,22 +166,6 @@ const issue = (number: number) => ({
 });
 
 type Launch = { prompt: string; sessionName: string; model: string; effort?: string; repo?: string; environment?: string; branch?: string };
-
-/** One repo's GitHub as the turn takes it (dispatch/turn.mjs `RepoGithub`). */
-type RepoFake = { token: () => Promise<string>; reader: () => Promise<any>; configFile: (path?: string) => Promise<string | null> };
-
-/** A turn's deps in the groups it takes them in (dispatch/turn.mjs `Deps`), each fake loosely typed. */
-type TestDeps = {
-  github: { owners: string[]; installations: any; fileReads?: any; repo: (repo: string) => RepoFake };
-  anthropic: { sessions: any; archive: any; routines: any; environments?: any; uuid: any };
-  cli: { workspace: any; secret: any; launch: any; message: any; review?: any; refreshLogin?: any; probe: any; transcript?: any };
-  state: { table: any; hooks: any };
-  lane: { fires?: any; enqueue?: any };
-  task: { claims?: any; unrecorded?: any; threw?: any };
-  time: { now: any; sleep: any; launchTimeoutMs: number; messageTimeoutMs: number };
-  limits: { cap: number; messageCeiling: number };
-  log: any;
-};
 
 /**
  * Fakes a test lays over the harness's, group by group. `github.repo` gives

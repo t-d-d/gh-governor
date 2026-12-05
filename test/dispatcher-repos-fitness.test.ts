@@ -42,6 +42,7 @@ import { conflictMessage } from '../dispatch/conflicts.mjs';
 import { MESSAGE_RUN_URL as RUN_URL, MESSAGE_SHA as SHA, FACTORY_WORKFLOWS, coverageOver as coverageOf, mergedPull as pull } from './helpers/dispatch-workflows.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import type { PathDeps } from './helpers/test-deps.ts';
 
 const FACTORY = 'acme/factory';
 const ASKME = 't-d-d/askme-mcp';
@@ -107,7 +108,7 @@ const fakeGitHub = (repo: string, file: string, routes: Record<string, unknown> 
 };
 
 /** The turn's dependencies with GitHub real over `fetch`, everything else a fake. */
-const depsOver = (fetch: typeof globalThis.fetch) => {
+const depsOver = (fetch: typeof globalThis.fetch): PathDeps => {
   const login = JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-a', refreshToken: 'sk-ant-ort01-r', expiresAt: NOW + 3_600_000, scopes: ['user:profile', 'user:inference', 'user:sessions:claude_code'] } });
   let onDisk: string | null = null;
   const sleep = async () => {};

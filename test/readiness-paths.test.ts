@@ -29,6 +29,7 @@ import { WAIT_UNREADABLE_MARKER } from '../dispatch/waits.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { storedLogin } from '../scripts/lib/claude-login.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import type { PathDeps } from './helpers/test-deps.ts';
 
 const REPO = 'acme/factory';
 const FILE = factoryFile(CONFIG_PATH);
@@ -134,7 +135,7 @@ const readerOf = (s: State, ticketAt: (n: number) => ReturnType<typeof ticketOf>
  * the ones it launches. Each error the turn logs lands in `errors`: a stub
  * that throws would otherwise read as a path that does nothing.
  */
-const depsOf = (reader: unknown, launches: string[], messages: string[], errors: string[]) => ({
+const depsOf = (reader: unknown, launches: string[], messages: string[], errors: string[]): PathDeps => ({
   github: {
     owners: ['acme'],
     installations: async () => [{ account: 'acme', repos: [REPO] }],

@@ -1,0 +1,44 @@
+/**
+ * The turn tests' deps types refuse a fake under a group or name the turn
+ * does not take. Each `@ts-expect-error` below fails `npm run types` if the
+ * type stops refusing it, so these checks run under tsc, not node.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import type { PathDeps, TestDeps } from './helpers/test-deps.ts';
+
+const group = { sessions: null, archive: null, routines: null, uuid: null };
+
+describe('test deps: a misplaced fake fails tsc', () => {
+  test('PathDeps refuses a member under the wrong group, and an unknown group', () => {
+    const misplaced: PathDeps = {
+      github: {},
+      anthropic: {},
+      // @ts-expect-error enqueue belongs under lane, not cli
+      cli: { enqueue: async () => 'm-1' },
+      state: {}, lane: {}, task: {}, time: {}, limits: {}, log: () => {},
+    };
+    const unknown: PathDeps = {
+      github: {}, anthropic: {}, cli: {}, state: {}, lane: {}, task: {}, time: {}, limits: {}, log: () => {},
+      // @ts-expect-error the turn takes no group named clis
+      clis: {},
+    };
+    assert.ok(misplaced && unknown);
+  });
+
+  test('TestDeps refuses a misspelt member', () => {
+    const misspelt: TestDeps = {
+      github: { owners: [], installations: null, repo: () => ({ token: async () => 't', reader: async () => null, configFile: async () => null }) },
+      // @ts-expect-error the anthropic group has sessions, not session
+      anthropic: { ...group, session: null },
+      cli: { workspace: null, secret: null, launch: null, message: null, probe: null },
+      state: { table: null, hooks: null },
+      lane: {}, task: {},
+      time: { now: null, sleep: null, launchTimeoutMs: 1, messageTimeoutMs: 1 },
+      limits: { cap: 1, messageCeiling: 1 },
+      log: null,
+    };
+    assert.ok(misspelt);
+  });
+});

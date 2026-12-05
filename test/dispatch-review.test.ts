@@ -30,6 +30,7 @@ import { ownerMessage } from '../dispatch/review.mjs';
 import { APP_ID, BODY, DEPENDABOT_COMMIT, FILES, HEAD, IAM, MERGE_BASE, PASS, REPO, SKILL, cliOutput, dependabotRow, pullRow } from './helpers/dispatch-review-fixtures.ts';
 import type { Answer, FileRow, Pull, PullCommit, TicketRow } from './helpers/dispatch-review-fixtures.ts';
 import { factoryFile } from './helpers/factory.ts';
+import type { PathDeps } from './helpers/test-deps.ts';
 import { switched } from './helpers/governor-file.ts';
 import { githubReader } from '../scripts/lib/github-app.mjs';
 import { BOT, REVIEW, authorKind, lets } from '../dispatch/trust.mjs';
@@ -254,7 +255,7 @@ const harness = (over: {
       return over.merge ? over.merge() : { merged: true, sha: 'm' };
     },
   };
-  const deps = {
+  const deps: PathDeps = {
     github: {
       owners: ['acme'],
       installations: async () => [{ account: 'acme', repos: [REPO] }],
