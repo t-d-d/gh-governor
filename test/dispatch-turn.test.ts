@@ -812,13 +812,19 @@ describe('run — governor records each session it starts', () => {
         },
       },
     });
-    // The first read once turnFor is done (the wait for replies), not one inside it.
-    const readLogin = h.deps.workspace.readLogin;
-    h.deps.workspace.readLogin = () => {
-      if (recording && !String(new Error().stack).includes('turnFor')) throw new Error('the login on disk could not be read');
-      return readLogin();
-    };
-    await assert.rejects(run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, { ...h.deps, unrecorded } as never), /could not be read/);
+    const thrown: unknown[] = [];
+    const deps: Record<string, unknown> = { ...h.deps, unrecorded, threw: (error: unknown) => { thrown.push(error); } };
+    // The sweep's archive is read by the turn itself, past the launch, with nothing to catch it.
+    const archive = deps.archive;
+    Object.defineProperty(deps, 'archive', {
+      enumerable: true,
+      get: () => {
+        if (recording) throw new Error('the archive could not be read');
+        return archive;
+      },
+    });
+    await assert.rejects(run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, deps as never), /archive could not be read/);
+    assert.equal(thrown.length, 1, 'the turn itself threw, not its store-back');
     assert.deepEqual(written, [ABC], 'the record landed before the turn rejected');
     assert.equal(unrecorded.size, 0);
   });

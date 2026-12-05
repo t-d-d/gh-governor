@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, awaitReplies, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, SWEEP_COST_MS, awaitReplies, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
 import { turnClock } from '../dispatch/clock.mjs';
 
@@ -252,6 +252,21 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
     assert.deepEqual(expired.archived, []);
     assert.equal(expired.read.length, 0);
     assert.match(String(expired.sweep.skipped), /expired/);
+  });
+
+  test('a token whose refresh leaves too little of the turn for the sweep sweeps nothing', async () => {
+    let now = NOW;
+    const clock = turnClock(() => now);
+    // The refresh runs the CLI, and here leaves only half a sweep's cost.
+    const token = async () => {
+      now = clock.latest(SWEEP_COST_MS) + SWEEP_COST_MS / 2;
+      return 'sk-ant-oat01-b';
+    };
+    const listed: string[] = [];
+    const late = await sweepOver([row('cse_01CLOUD')], { cse_01CLOUD: cloudSignedOff }, { clock, now: () => now, token, list: async (t: string) => { listed.push(t); return [row('cse_01CLOUD')]; } });
+    assert.deepEqual(late.archived, []);
+    assert.deepEqual(listed, []);
+    assert.match(String(late.sweep.skipped), /too late in the turn/);
   });
 
   test('stops reading candidates once its window has passed, and counts the rest as deferred', async () => {

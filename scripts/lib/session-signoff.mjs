@@ -456,7 +456,8 @@ export const accessToken = (login, now) => {
  * away. The access token is the turn's login's (`token`,
  * dispatch/turn-login.mjs), which refreshes an expired one once a turn; a
  * token it refuses sweeps nothing, and so does an empty `repos`, without
- * listing the sessions. Nothing here throws: a sweep that cannot run says
+ * listing the sessions. The turn's time left is checked before and after
+ * the token, since its refresh runs the CLI. Nothing here throws: a sweep that cannot run says
  * why in `skipped`.
  *
  * @param {{
@@ -485,7 +486,8 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
     return { ...sweep, skipped: reason };
   };
   if (repos.length === 0) return skip('no served repo turns sign-off on');
-  if (!clock.canStart(SWEEP_COST_MS)) return skip(`too late in the turn: a sweep may take ${SWEEP_COST_MS} ms, more than the turn has left`);
+  const tooLate = `too late in the turn: a sweep may take ${SWEEP_COST_MS} ms, more than the turn has left`;
+  if (!clock.canStart(SWEEP_COST_MS)) return skip(tooLate);
   /** @type {string} */
   let token;
   try {
@@ -493,6 +495,8 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
   } catch (error) {
     return skip(messageOf(error));
   }
+  // The token may have run the CLI to refresh it, which takes time.
+  if (!clock.canStart(SWEEP_COST_MS)) return skip(tooLate);
   const served = new Set(repos.map((repo) => repo.toLowerCase()));
   /** Each candidate's id and the served repos its row names. @type {Array<{ id: string, named: string[] }>} */
   let candidates;
