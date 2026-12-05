@@ -789,10 +789,9 @@ const routeFor = ({ event, payload, appId, relay, bodies }) => {
  */
 const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
   const trust = { appId, ...(relay === undefined ? {} : { relay }), ...(bodies === undefined ? {} : { bodies }) };
-  // The remark and the body it is on, each read once and shared by
-  // `mentionFires`, `ticketFires` and `offerFires`: `readPost` keeps nothing
-  // between calls. `issueEventFires` and `bodyEditFires` still read the body
-  // for themselves, and a body edit's old body is read on its own.
+  // The remark, the body it is on and an edit's old body, each read once
+  // and shared by every fire function the delivery calls: `readPost` keeps
+  // nothing between calls.
   const reading = () => ({ ...trust, reads: deliveryReads({ event, payload, ...trust }) });
   const main = defaultBranch(payload);
   const unbranched = nothing(`${event} delivery names no default branch: no run or merge on it to read`);
@@ -822,16 +821,16 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     }
     // The selection's fire, where there is one, beside the owner's,
     // and a label's issue review fire.
-    if (selection !== null) return both(both(both(selection, issueEventFires(payload, trust)), ticketFires({ event, payload, ...read })), labelReviewFire(payload));
-    if (action === 'reopened') return both(both(issueEventFires(payload, trust), ticketFires({ event, payload, ...read })), issueReviewFire(payload));
-    if (action === 'labeled' || action === 'unlabeled') return both(issueEventFires(payload, trust), labelReviewFire(payload));
+    if (selection !== null) return both(both(both(selection, issueEventFires(payload, read)), ticketFires({ event, payload, ...read })), labelReviewFire(payload));
+    if (action === 'reopened') return both(both(issueEventFires(payload, read), ticketFires({ event, payload, ...read })), issueReviewFire(payload));
+    if (action === 'labeled' || action === 'unlabeled') return both(issueEventFires(payload, read), labelReviewFire(payload));
     const mentioned = mentionFires({ event, payload, ...read }) ?? nothing(`issues ${action}: nothing to select from`);
     // An issue opened is counted on a fire of its own, beside any summons.
     const counted = action === 'opened' ? count(mentioned) : mentioned;
     const reviewed = both(counted, issueReviewFire(payload));
     // A body edit: the spec owner's message, or on a claimed ticket the
     // ticket fire in its place, settled by the claim label.
-    return action === 'edited' ? both(both(reviewed, bodyEditFires(payload, trust)), ticketFires({ event, payload, ...read })) : reviewed;
+    return action === 'edited' ? both(both(reviewed, bodyEditFires(payload, read)), ticketFires({ event, payload, ...read })) : reviewed;
   }
   if (event === 'issue_dependencies') return unlinkedFire(payload);
   if (event === 'pull_request') {

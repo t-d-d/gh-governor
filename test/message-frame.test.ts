@@ -198,7 +198,8 @@ describe('the standing line', () => {
 
 describe('a relay about an issue to its spec owner', () => {
   test('a close names the spec owner\'s role, links the issue, and asks nothing', () => {
-    const { fires } = issueEventFires({ action: 'closed', issue: issue({ state: 'closed', state_reason: 'completed' }), sender: member });
+    const payload = { action: 'closed', issue: issue({ state: 'closed', state_reason: 'completed' }), sender: member };
+    const { fires } = issueEventFires(payload, { reads: deliveryReads({ event: 'issues', payload }) });
     const text = said(fires[0]?.fire);
     assert.equal(text, `[#7 The ticket](${URL}) was closed (completed) by alice.\n\nYou are its spec owner.\nNothing is asked of you.`);
     assert.doesNotMatch(text, /subscribe/i);
