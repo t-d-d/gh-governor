@@ -2,8 +2,9 @@
  * A quote reply too long to relay whole drops its quote first. Where the
  * quote goes whole, a note in front says so, and the reply is cut to the
  * limit less that note and its blank line, so the excerpt stays within the
- * limit. The note a cut puts after the kept text, naming what it left out,
- * is not counted, as for every cut body.
+ * limit. Where the quote is cut instead, the note after the kept quote counts
+ * against the limit too. The note a cut puts after a reply or a plain body,
+ * naming what it left out, is not counted, as for every cut body.
  */
 
 import { test, describe } from 'node:test';
@@ -64,4 +65,28 @@ describe('a relayed excerpt whose quote is dropped whole stays within its limit'
     const longest = Math.max(0, ...(message.match(/r+/g) ?? []).map((run) => run.length));
     assert.ok(longest < EXCERPT_CHARS, `${longest} characters of the reply kept`);
   });
+});
+
+/**
+ * The excerpt a message quotes, unquoted, where its quote is cut: from the
+ * quote's first line to the reply's last.
+ */
+const cutQuoteExcerpt = (message: string) => {
+  const lines = message.split('\n');
+  const first = lines.findIndex((l) => l.startsWith('> > q'));
+  assert.ok(first >= 0, 'the message quotes the quote');
+  assert.ok(lines.some((l) => /^> > \[… \d+ more characters of the quote at the URL above\]$/.test(l)), 'the quote is cut, not dropped');
+  const last = lines.map((l) => l.startsWith('> r')).lastIndexOf(true);
+  assert.ok(last > first, 'the reply follows the quote');
+  return lines.slice(first, last + 1).map((l) => l.replace(/^> ?/, '')).join('\n');
+};
+
+describe('a relayed excerpt whose quote is cut stays within its limit', () => {
+  for (const [quoteLength, replyLength] of [[2000, 1300], [2000, 400], [20000, 1200]] as const) {
+    test(`a quote of ${quoteLength} characters before a reply of ${replyLength}`, () => {
+      const kept = cutQuoteExcerpt(messageFor(`> ${'q'.repeat(quoteLength - 2)}\n\n${'r'.repeat(replyLength)}`));
+      assert.ok(kept.length <= EXCERPT_CHARS, `${kept.length} characters kept`);
+      assert.match(kept, new RegExp(`\\n\\nr{${replyLength}}$`));
+    });
+  }
 });
