@@ -140,7 +140,11 @@ const byLine = (row) => `${row?.user?.login ?? 'someone'} (${authorKind({ author
  * @param {number} [limit]
  */
 const excerpt = (body, limit = EXCERPT_CHARS) => {
-  const text = String(body ?? '').trim();
+  const raw = String(body ?? '').trim();
+  if (raw.length <= limit) return raw;
+  // A long run of blank lines would use up the limit and push the words
+  // after it out, so each run counts as one blank line.
+  const text = raw.replace(/\n(?:[ \t\r]*\n){2,}/g, '\n\n');
   if (text.length <= limit) return text;
   const { quote, reply } = splitQuote(text);
   if (!quote || !reply) return cut(text, limit);
