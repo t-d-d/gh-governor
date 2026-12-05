@@ -117,7 +117,15 @@ const VERDICTS = new Set(['approved', 'changes_requested']);
  * @param {number} [limit]
  */
 const excerpt = (body, limit = EXCERPT_CHARS) => {
-  const text = String(body ?? '').trim();
+  const raw = String(body ?? '').trim();
+  if (raw.length <= limit) return raw;
+  // A long run of blank lines would use up the limit and push the words
+  // after it out, so each run counts as one blank line. Inside a quote a
+  // blank line is a line of bare `>` markers, as GitHub's quote reply
+  // writes one, and a run of those counts as one such line.
+  const text = raw
+    .replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n')
+    .replace(/(^|\n)([^\S\n]*>(?:[^\S\n]|>)*)(?:\n[^\S\n]*>(?:[^\S\n]|>)*)+(?=\n|$)/g, (_, start, line) => `${start}${line.trimEnd()}`);
   if (text.length <= limit) return text;
   const { quote, reply } = splitQuote(text);
   if (!quote || !reply) return cut(text, limit);
