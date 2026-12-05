@@ -37,6 +37,10 @@ describe('a run of blank lines inside a relayed body counts as one blank line', 
     { name: 'a run inside a quote', body: `> a${run}> b\n\nreply`, relayed: '> > a\n>\n> > b\n>\n> reply' },
     { name: 'a run inside a reply', body: `reply start${run}reply end`, relayed: '> reply start\n>\n> reply end' },
     { name: 'a run of lines holding only spaces inside a reply', body: `reply start${'\n  '.repeat(800)}\nreply end`, relayed: '> reply start\n>\n> reply end' },
+    { name: 'a run of lines holding only no-break spaces inside a reply', body: `reply start${'\n '.repeat(800)}\nreply end`, relayed: '> reply start\n>\n> reply end' },
+    // GitHub's quote reply marks a blank line of the quoted post with a bare `>`.
+    { name: 'a run of bare quote markers inside a quote', body: `> a\n${'>\n'.repeat(800)}> b\n\nreply`, relayed: '> > a\n> >\n> > b\n>\n> reply' },
+    { name: 'a run of nested quote markers holding spaces inside a quote', body: `> > a\n${'> > \n'.repeat(400)}> > b\n\nreply`, relayed: '> > > a\n> > >\n> > > b\n>\n> reply' },
   ];
   for (const { name, body, relayed } of cases) {
     test(name, () => {
