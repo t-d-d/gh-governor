@@ -367,8 +367,8 @@ export const lastDispatch = (comments) => {
  *   repo's `trust.task` and refuses, with one comment on `on`, where it is
  *   left out; a summons on a PR a live session owns goes to that session
  *   and reads no `trust.task` (dispatch/dispatch-fire.mjs). A summons on what governor's own
- *   App opened carries none, as every list lets it in; so does a fire queued
- *   before the receiver named it. `writer`: the association of who wrote
+ *   App opened carries none, as every list lets it in, and no other summons
+ *   leaves it out. `writer`: the association of who wrote
  *   the summons, which the task judges by the repo's `trust.start`.
  *   `assigner`: the login that assigned the issue to the summons account,
  *   whose association the payload does not carry, so the task looks it up
