@@ -812,13 +812,19 @@ describe('run — governor records each session it starts', () => {
         },
       },
     });
-    // The first read once turnFor is done (the wait for replies), not one inside it.
-    const readLogin = h.deps.workspace.readLogin;
-    h.deps.workspace.readLogin = () => {
-      if (recording && !String(new Error().stack).includes('turnFor')) throw new Error('the login on disk could not be read');
-      return readLogin();
-    };
-    await assert.rejects(run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, { ...h.deps, unrecorded } as never), /could not be read/);
+    const thrown: unknown[] = [];
+    const deps: Record<string, unknown> = { ...h.deps, unrecorded, threw: (error: unknown) => { thrown.push(error); } };
+    // The sweep's archive is read by the turn itself, past the launch, with nothing to catch it.
+    const archive = deps.archive;
+    Object.defineProperty(deps, 'archive', {
+      enumerable: true,
+      get: () => {
+        if (recording) throw new Error('the archive could not be read');
+        return archive;
+      },
+    });
+    await assert.rejects(run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, deps as never), /archive could not be read/);
+    assert.equal(thrown.length, 1, 'the turn itself threw, not its store-back');
     assert.deepEqual(written, [ABC], 'the record landed before the turn rejected');
     assert.equal(unrecorded.size, 0);
   });
@@ -835,19 +841,24 @@ describe('run — governor records each session it starts', () => {
         },
       },
     });
-    const readLogin = h.deps.workspace.readLogin;
-    h.deps.workspace.readLogin = () => {
-      if (recording && !String(new Error().stack).includes('turnFor')) throw new Error('the login on disk could not be read');
-      return readLogin();
-    };
     let settled = false;
     let told = () => {};
     const handed = new Promise<void>((r) => { told = r; });
-    void run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, { ...h.deps, threw: (error: unknown) => { thrown.push(error); told(); } } as never).finally(() => { settled = true; });
+    const deps: Record<string, unknown> = { ...h.deps, threw: (error: unknown) => { thrown.push(error); told(); } };
+    // The sweep's archive is read by the turn itself, past the launch, with nothing to catch it.
+    const archive = deps.archive;
+    Object.defineProperty(deps, 'archive', {
+      enumerable: true,
+      get: () => {
+        if (recording) throw new Error('the archive could not be read');
+        return archive;
+      },
+    });
+    void run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, deps).finally(() => { settled = true; });
     await handed;
     await new Promise((r) => { setImmediate(r); });
     assert.equal(thrown.length, 1, 'the error is handed over while the record still hangs');
-    assert.match(String((thrown[0] as Error).message), /could not be read/);
+    assert.match(String((thrown[0] as Error).message), /archive could not be read/);
     assert.equal(settled, false, 'the turn still waits for its record');
   });
 });
@@ -6683,7 +6694,7 @@ describe('run — sessions that signed off', () => {
     assert.match((await outcome(async () => { throw new Error('socket hang up'); })).kept[0]!.error, /socket hang up/);
   });
 
-  test('an expired access token sweeps nothing: the next turn that runs the CLI has a fresh one', async () => {
+  test('an expired access token the turn\'s refresh does not save sweeps nothing', async () => {
     const h = harness();
     h.deps.secret.get = async () => LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1));
     h.rows.push(sessionRow('cse_01DONE'));
@@ -6691,6 +6702,24 @@ describe('run — sessions that signed off', () => {
     const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
     assert.deepEqual(h.archives, []);
     assert.match(String(sweep.skipped), /expired/);
+  });
+
+  test('an expired access token is refreshed once through the turn\'s login, and the sweep runs under the refreshed one', async () => {
+    const h = harness({
+      secret: { get: async () => storedLogin(LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1)), ACCOUNT), put: async (text: string) => { h.stored.push(text); } },
+      refreshLogin: async () => {
+        h.calls.push('refreshLogin');
+        h.setLoginOnDisk(REFRESHED);
+        return { status: 0, output: '{"result":"OK"}' };
+      },
+    });
+    h.rows.push(sessionRow('cse_01DONE'));
+    h.pages.set('cse_01DONE', cloudSignedOff);
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.deepEqual(sweep.archived, ['session_01DONE']);
+    assert.deepEqual(h.archives.map((a) => a.token), ['sk-ant-oat01-b']);
+    assert.equal(h.calls.filter((c) => c === 'refreshLogin').length, 1, h.calls.join('; '));
+    assert.deepEqual(h.stored, [SECRET_REFRESHED]);
   });
 
   test('a sessions list that fails never fails the turn', async () => {
@@ -6881,6 +6910,26 @@ describe('run — waiting for the replies to its messages', () => {
     };
     const sweep = sweepOf(await run(MESSAGE, h.deps as never));
     assert.equal(sweep.skipped, null, JSON.stringify(h.logged.filter((l) => String(l.event).startsWith('dispatch-signoff'))));
+  });
+
+  test('an expired token is refreshed once through the turn\'s login, and the wait reads the replies under the refreshed one', async () => {
+    const { h, clock } = quiet();
+    h.deps.secret.get = async () => storedLogin(LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1)), ACCOUNT);
+    (h.deps as unknown as { refreshLogin: unknown }).refreshLogin = async () => {
+      h.calls.push('refreshLogin');
+      h.setLoginOnDisk(REFRESHED);
+      return { status: 0, output: '{"result":"OK"}' };
+    };
+    const sleep = h.deps.sleep;
+    h.deps.sleep = async (ms: number) => {
+      await sleep(ms);
+      h.pages.set('cse_01ABC', replied(clock.get(), `Deployed.\n\n${SIGN_OFF}`));
+    };
+    const sweep = sweepOf(await run(MESSAGE, h.deps as never));
+    assert.equal(waits(h.slept), 1);
+    assert.deepEqual(sweep.archived, ['session_01ABC']);
+    assert.ok(h.eventsRead.length > 0 && h.eventsRead.every((r) => r.token === 'sk-ant-oat01-b'), JSON.stringify(h.eventsRead));
+    assert.equal(h.calls.filter((c) => c === 'refreshLogin').length, 1, h.calls.join('; '));
   });
 
   test('a login the sweep cannot use means no wait: the sweep would skip anyway', async () => {
@@ -7338,6 +7387,27 @@ describe('run — a PR whose body names no session', () => {
     assert.match(messages[0]!.text, /Also open in acme\/factory and naming you: \[#889\]\(https:\/\/github\.com\/acme\/factory\/pull\/889\)\./);
     assert.doesNotMatch(messages[0]!.text, /#895/);
     assert.doesNotMatch(messages[0]!.text, /Signing off/);
+  });
+
+  test('a lookup under an expired token refreshes it once through the turn\'s login and reaches the session on the head branch', async () => {
+    const expired = LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1));
+    const api = sessionsApi([local], onBranch);
+    const h = harness({
+      reader: unnamedReader(),
+      sessions: api.sessions,
+      secret: { get: async () => storedLogin(expired, ACCOUNT), put: async (text: string) => { h.stored.push(text); } },
+      refreshLogin: async () => {
+        h.calls.push('refreshLogin');
+        h.setLoginOnDisk(REFRESHED);
+        return { status: 0, output: '{"result":"OK"}' };
+      },
+    });
+    const result = await run(messageFire(remark().fires), h.deps as never) as { ok: boolean };
+    assert.deepEqual(h.messages.map((m) => m.session), [LOCAL]);
+    assert.equal(result.ok, true);
+    assert.ok(api.asked.includes('list sk-ant-oat01-b'), JSON.stringify(api.asked));
+    assert.ok(!api.asked.includes('list sk-ant-oat01-a'), 'never under the expired token');
+    assert.equal(h.calls.filter((c) => c === 'refreshLogin').length, 1, h.calls.join('; '));
   });
 
   test('a lookup that cannot run is a failed turn that messages nobody: an expired token, a refused list', async () => {

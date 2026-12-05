@@ -70,7 +70,7 @@ const fakes = (over: {
   send?: (m: Message, until: number) => Promise<Answer>;
   launch?: (l: Launch, until: number) => Promise<Started>;
   reader?: Record<string, unknown>;
-  sessions?: (asking: string) => Find;
+  sessions?: (asking: string) => Promise<Find>;
   now?: () => number;
   launchTimeoutMs?: number;
   repo?: string;
@@ -122,7 +122,7 @@ const fakes = (over: {
       untils.push(until);
       return over.launch ? over.launch(l, until) : { outcome: 'dispatched', sessionUrl: FRESH };
     },
-    sessions: over.sessions ?? ((asking: string) => { asked.push(asking); return async () => null; }),
+    sessions: over.sessions ?? (async (asking: string) => { asked.push(asking); return async () => null; }),
     now: over.now ?? (() => NOW),
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     sleep: async (ms: number) => { slept.push(ms); },
@@ -515,7 +515,7 @@ describe('deliver — with a fallback', () => {
     const f = fakes({
       send: async (m) => (m.session === 'session_01OLD' ? archived(m) : accepted('session_01LIVE')),
       reader: { pull: markedAt(NOW - 60 * 60_000) },
-      sessions: () => async (branch: string) => (branch === 'claude/branch-724' ? LIVE : null),
+      sessions: async () => async (branch: string) => (branch === 'claude/branch-724' ? LIVE : null),
     });
     const told = await f.deliver({ session: 'session_01OLD' }, 'a later remark', { fallback: onPr, takeover: true });
     assert.deepEqual(f.sent.map((m) => m.session), ['session_01OLD', LIVE]);
@@ -979,7 +979,7 @@ describe('deliver — to the owner of a PR', () => {
     ...over,
   });
   /** A finder that knows which local session holds each branch, recording what it was asked. */
-  const holding = (owners: Record<string, string>, asked: Array<{ branch: string; bridgeOnly?: boolean }> = []) => () => async (branch: string, options: { bridgeOnly?: boolean } = {}) => {
+  const holding = (owners: Record<string, string>, asked: Array<{ branch: string; bridgeOnly?: boolean }> = []) => async () => async (branch: string, options: { bridgeOnly?: boolean } = {}) => {
     asked.push({ branch, ...options });
     return owners[branch] ?? null;
   };
@@ -1027,7 +1027,7 @@ describe('deliver — to the owner of a PR', () => {
   });
 
   test('a PR with no head branch has no owner to look for', async () => {
-    const f = fakes({ reader: unnamed({ pull: async (n: number) => ({ number: n, body: UNNAMED, head: '', defaultBranch: 'main', open: true }) }), sessions: () => { throw new Error('not asked'); } });
+    const f = fakes({ reader: unnamed({ pull: async (n: number) => ({ number: n, body: UNNAMED, head: '', defaultBranch: 'main', open: true }) }), sessions: async () => { throw new Error('not asked'); } });
     const told = await f.deliver({ pr: PR }, 'Why?');
     assert.equal(told.skipped, `no live session holds PR #${PR}'s head branch`);
   });
@@ -1052,7 +1052,7 @@ describe('deliver — to the owner of a PR', () => {
   });
 
   test('a body that has named its session since the fire was queued: that session is told, and the finder is not asked', async () => {
-    const f = fakes({ reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, association: 'OWNER' }) }), sessions: () => { throw new Error('not asked'); } });
+    const f = fakes({ reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, association: 'OWNER' }) }), sessions: async () => { throw new Error('not asked'); } });
     await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
     assert.deepEqual(f.sent.map((m) => m.session), ['https://claude.ai/code/session_01NAMED']);
   });
@@ -1066,15 +1066,15 @@ describe('deliver — to the owner of a PR', () => {
   });
 
   test('where the file\'s relay lets NONE in, the same body names its session', async () => {
-    const f = fakes({ relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT', 'NONE'], reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, author: 'drive-by', association: 'NONE' }) }), sessions: () => { throw new Error('not asked'); } });
+    const f = fakes({ relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT', 'NONE'], reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, author: 'drive-by', association: 'NONE' }) }), sessions: async () => { throw new Error('not asked'); } });
     await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
     assert.deepEqual(f.sent.map((m) => m.session), ['https://claude.ai/code/session_01NAMED']);
   });
 
   test('a lookup that cannot run is an error, and nobody is messaged: a token it cannot use, a refused list, a PR it cannot read', async () => {
     const cases = [
-      { sessions: () => { throw new Error('cannot ask which session holds x: the access token expired'); }, reader: unnamed(), error: /expired/ },
-      { sessions: () => async () => { throw new Error('GET /v1/code/sessions: 401 unauthorized'); }, reader: unnamed(), error: /401/ },
+      { sessions: async () => { throw new Error('cannot ask which session holds x: the access token expired'); }, reader: unnamed(), error: /expired/ },
+      { sessions: async () => async () => { throw new Error('GET /v1/code/sessions: 401 unauthorized'); }, reader: unnamed(), error: /401/ },
       { sessions: holding({}), reader: unnamed({ pull: async () => { throw new Error('GET /pulls/4492 failed: 502'); } }), error: /502/ },
     ];
     for (const { error, ...over } of cases) {
@@ -1108,7 +1108,7 @@ describe('deliver — to the owner of a PR', () => {
 
   test('a local owner\'s standing that the sessions API refuses says so, and is not taken for GitHub\'s rate limit', async () => {
     let finds = 0;
-    const sessions = () => async (branch: string) => {
+    const sessions = async () => async (branch: string) => {
       finds += 1;
       if (finds > 1) throw Object.assign(new Error('GET /v1/code/sessions/cse_01OLDER: 429 rate limit exceeded'), { status: 429, rateLimited: true });
       return branch === BRANCH ? LOCAL : null;
@@ -1151,7 +1151,7 @@ describe('deliver: a PR whose body links an archived session', () => {
     pull: async (n: number) => ({ number: n, body: PR_BODY, head: BRANCH, defaultBranch: 'main', open: true, association: 'OWNER' }),
     ...over,
   });
-  const onBranch = (owners: Record<string, string>) => () => async (branch: string) => owners[branch] ?? null;
+  const onBranch = (owners: Record<string, string>) => async () => async (branch: string) => owners[branch] ?? null;
   const takeover = { prompt: 'p', sessionName: 's', issue: PR };
   const goneOld = async (m: Message): Promise<Answer> => (m.session === OLD || m.session === 'session_01OLD' ? archived(m) : accepted('session_01LIVE'));
 
@@ -1198,7 +1198,7 @@ describe('deliver: a PR whose body links an archived session', () => {
   });
 
   test('with strict, a branch lookup that fails after the owner answers archived fails the delivery', async () => {
-    const f = fakes({ send: archived, reader: reader(), sessions: () => async () => { throw new Error('GET /v1/code/sessions: 503'); } });
+    const f = fakes({ send: archived, reader: reader(), sessions: async () => async () => { throw new Error('GET /v1/code/sessions: 503'); } });
     const told = await f.deliver({ session: 'session_01OLD' }, 'Why?', { owns: [PR], on: [PR], strict: true });
     assert.deepEqual(told.fallback, { outcome: 'failed', sessionUrl: null });
   });
@@ -1212,7 +1212,7 @@ describe('deliver: a PR whose body links an archived session', () => {
   });
 
   test('a branch lookup that fails starts nothing beside a session that may be live, and fails the fallback', async () => {
-    const f = fakes({ send: archived, reader: reader(), sessions: () => async () => { throw new Error('GET /v1/code/sessions: 503'); } });
+    const f = fakes({ send: archived, reader: reader(), sessions: async () => async () => { throw new Error('GET /v1/code/sessions: 503'); } });
     const told = await f.deliver({ session: 'session_01OLD' }, 'Why?', { fallback: takeover, takeover: true, on: [PR] });
     assert.deepEqual(f.launches, []);
     assert.deepEqual(told.fallback, { outcome: 'failed', sessionUrl: null });
@@ -1220,7 +1220,7 @@ describe('deliver: a PR whose body links an archived session', () => {
   });
 
   test('a PR whose body links a live session reaches it, even where a newer session holds the branch', async () => {
-    const f = fakes({ reader: reader(), sessions: () => { throw new Error('not asked'); } });
+    const f = fakes({ reader: reader(), sessions: async () => { throw new Error('not asked'); } });
     await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
     assert.deepEqual(f.sent.map((m) => m.session), [OLD]);
     assert.deepEqual(f.edits, []);
@@ -1279,7 +1279,7 @@ describe('deliver: the ceiling on one session\'s messages about one subject in a
   test('a message to a PR\'s owner counts against that PR', async () => {
     const f = fakes({
       reader: { pull: async (n: number) => ({ number: n, body: 'no link', head: 'claude/x', defaultBranch: 'main', open: true }) },
-      sessions: () => async () => 'session_01LIVE',
+      sessions: async () => async () => 'session_01LIVE',
     });
     await f.deliver({ pr: 12 }, 'the review', { kind: 'review' });
     assert.deepEqual(f.counted, [{ session: 'session_01LIVE', subject: 'acme/factory#12', kind: 'review' }]);

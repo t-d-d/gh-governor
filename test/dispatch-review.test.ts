@@ -621,6 +621,18 @@ describe('run — what reaches the owner session', () => {
     assert.ok(short.text.includes('Waits for a description edit: name the cost (test 3).'), 'a comment that fits is sent whole');
   });
 
+  test('a comment cut to fit is cut on a character, and the note counts an emoji once', () => {
+    const pull = { number: 767, title: 'Run the PR review from the dispatcher', html_url: `https://github.com/${REPO}/pull/767` };
+    // One unit before the emoji puts the first halved cut between the two halves of a pair.
+    const text = `a${'😀'.repeat(40000)}`;
+    const fire = ownerMessage({ pull, text, acts: true });
+    assert.ok(fireWeight(fire) <= FIRE_BUDGET, `${fireWeight(fire)} bytes`);
+    assert.doesNotMatch(fire.text, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
+    const kept = [...(fire.text.match(/a(😀*)…/u)?.[1] ?? '')].length;
+    assert.ok(kept > 0, 'some of the comment is kept');
+    assert.match(fire.text, new RegExp(`… \\[${40000 - kept} more characters in the comment on the PR\\]`));
+  });
+
   test('the dedup id is the comment\'s and its turn\'s: another comment, or the same one posted later, queues again', async () => {
     const a = harness({ answers: [COSTS] });
     await review({ kind: 'review', pr: 767 }, a);

@@ -828,6 +828,17 @@ describe('reviewIssue: what the model reads', () => {
     assert.match(prompt, /left out/i);
     assert.deepEqual(h.openReads, [OPEN_LISTED]);
   });
+  test('a linked body is cut on a character, and the note counts an emoji once', async () => {
+    // One unit before the emoji puts the cut between the two halves of a pair.
+    const body = `a${'😀'.repeat(LINKED_BODY_LIMIT)}`;
+    const h = harness({ ticket: { body: `${BODY}\n\n#600` }, issues: { 600: { title: 'L600', body } } });
+    await h.review();
+    const { prompt } = h.runs[0]!;
+    assert.doesNotMatch(prompt, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
+    const kept = [...(prompt.match(/a(😀+)\n\n\[/u)?.[1] ?? '')].length;
+    assert.equal(kept, Math.floor((LINKED_BODY_LIMIT - 1) / 2), 'the cap\'s worth of whole emoji');
+    assert.match(prompt, new RegExp(`\\[${LINKED_BODY_LIMIT - kept} more characters left out\\]`));
+  });
 });
 
 describe('reviewIssue: a run that does not answer', () => {
