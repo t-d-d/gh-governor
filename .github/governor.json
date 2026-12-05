@@ -21,6 +21,19 @@
     "tickets": { "forbid": [{ "labels": ["type: prd"] }] },
     "merge": true
   },
+  "issueReviews": {
+    "reviews": {
+      "mode": {
+        "when": { "exclude": ["claimed", "type: prd", "mode: human"] },
+        "prompt": { "file": ".github/issue-review/mode.md" },
+        "conclusions": {
+          "success": ["mode: afk"],
+          "failure": ["mode: needs edit"],
+          "neutral": ["mode: needs a person"]
+        }
+      }
+    }
+  },
   "hooks": {
     "sessions": {
       "operator": { "prompt": { "file": ".github/hooks/operator.md" }, "keyVersion": 1, "perHour": 4 }
