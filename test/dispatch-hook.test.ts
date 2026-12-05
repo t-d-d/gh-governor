@@ -427,12 +427,6 @@ describe('handle: the hourly cap', () => {
     assert.deepEqual(counts, [{ repo: REPO, hook: HOOK, at: NOW, cap: 7, signature: hex }]);
   });
 
-  test('an item written before perHour had a ceiling is held to the ceiling, so an hour\'s item never outgrows DynamoDB', async () => {
-    const { deps, counts } = counter({ listedHooks: async () => new Map([[HOOK, { keyVersion: 1, perHour: 50_000 }]]) });
-    assert.equal((await handle(fire(TEXT), deps)).statusCode, 202);
-    assert.equal(counts[0]?.cap, HOOK_PER_HOUR_MAX);
-  });
-
   test('a repo with no item yet is capped at 20', async () => {
     const { deps, counts } = counter();
     assert.equal((await handle(fire(TEXT), deps)).statusCode, 202);
@@ -624,7 +618,7 @@ describe('the hook table', () => {
   });
 
   test('a malformed cap is a failed read', async () => {
-    for (const perHour of [{ S: '20' }, { M: { 'operator-prod': { N: '20' } } }, { M: { 'operator-prod': { N: '0' }, 'operator-dev': { N: '5' } } }, { M: { 'operator-prod': { N: '2.5' }, 'operator-dev': { N: '5' } } }, { M: { 'operator-prod': { S: '20' }, 'operator-dev': { N: '5' } } }]) {
+    for (const perHour of [{ S: '20' }, { M: { 'operator-prod': { N: '20' } } }, { M: { 'operator-prod': { N: '0' }, 'operator-dev': { N: '5' } } }, { M: { 'operator-prod': { N: '2.5' }, 'operator-dev': { N: '5' } } }, { M: { 'operator-prod': { S: '20' }, 'operator-dev': { N: '5' } } }, { M: { 'operator-prod': { N: String(HOOK_PER_HOUR_MAX + 1) }, 'operator-dev': { N: '5' } } }]) {
       await assert.rejects(hookTable(client(() => ({ Item: { ...ITEM, perHour } })) as never, 'T').listed(REPO), /malformed/, JSON.stringify(perHour));
     }
   });

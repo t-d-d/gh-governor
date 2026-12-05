@@ -281,7 +281,7 @@ const sessionName = (number, title) => upTo(oneLine(`${MENTION} #${number} ${tit
  * @param {any} on
  * @param {string} reason
  * @param {number | undefined} appId
- * @param {{ writer?: string, assigner?: string, ticket?: import('./fire.mjs').SummonedTicket }} by
+ * @param {({ writer: string, assigner?: undefined } | { assigner: string, writer?: undefined }) & { ticket?: import('./fire.mjs').SummonedTicket }} by
  * @returns {Queued}
  */
 const summons = (facts, on, reason, appId, by) => {
@@ -855,7 +855,9 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
     if (assignedToClaude) {
       if (payload?.sender?.type === 'Bot') return { fires: [], reason: `a bot (${payload.sender.login ?? 'unnamed'}) cannot summon a session` };
       const reason = `issue #${issue?.number} assigned to claude`;
+      // The assigner is who set the summons going: with no login to judge by trust.start, nothing starts.
       const assigner = typeof payload?.sender?.login === 'string' && LOGIN.test(payload.sender.login) ? payload.sender.login : undefined;
+      if (assigner === undefined) return { fires: [], reason: `${reason} by a sender with no login to judge` };
       return { fires: [summons(bodySummonsOf(issue), issue, reason, appId, { assigner, ticket: summonedTicket(issue, bodies, appId) })], reason };
     }
     if (action !== 'opened') return null;
