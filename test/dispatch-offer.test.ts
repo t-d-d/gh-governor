@@ -23,7 +23,7 @@ import { readPost, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { readConfig, switchOf, SWITCHES, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { offerText, planOffer } from '../dispatch/offer.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
@@ -330,10 +330,10 @@ describe('planOffer: an issue a session filed unsigned, offered to the session t
   test('a send that fails without a refusal fails the turn; a refusal or a held send does not', async () => {
     const failed = context({ fails: true });
     const plan = await planOffer(offerFire(), failed.ctx) as any;
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
     const gone = context({ archived: [COMMENTER] });
-    assert.equal(exitCodeFor((await planOffer(offerFire(), gone.ctx) as any).answer), 0);
-    assert.equal(exitCodeFor({ kind: 'offer', messaged: { ok: false, refused: false, capped: true, fallback: null } } as never), 0);
+    assert.equal(turnExitCode((await planOffer(offerFire(), gone.ctx) as any).answer), 0);
+    assert.equal(turnExitCode({ kind: 'offer', messaged: { ok: false, refused: false, capped: true, fallback: null } } as never), 0);
   });
 });
 
@@ -346,7 +346,7 @@ describe('planTicket: a claimed ticket whose spec owner refuses as archived', ()
     assert.deepEqual(sent.map((s) => s.session), [SPEC, BUILDER, COMMENTER]);
     assert.equal(sent[2]!.text, offerText(OFFERED, 'archived'));
     assert.equal(sent[2]!.opts.kind, 'offer');
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
   });
 
   test('on an unclaimed ticket, the same', async () => {
@@ -363,7 +363,7 @@ describe('planTicket: a claimed ticket whose spec owner refuses as archived', ()
     const plan = await planTicket(ticketFire({ labels: ['mode: afk'] }), ctx) as any;
     assert.deepEqual(sent.map((s) => s.session), [SPEC, COMMENTER]);
     assert.ok(sent[1]!.text.startsWith(`Nobody owns [#7](${OFFERED.url}): `), sent[1]!.text);
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
     assert.ok(logged.some((l) => l.event === 'dispatch-offer' && l.level === 'warn' && String(l.error).includes('502')), JSON.stringify(logged));
   });
 
@@ -390,6 +390,6 @@ describe('planTicket: a claimed ticket whose spec owner refuses as archived', ()
       return { ...d, deliver: async (to: { session: string }, text: string, opts: Record<string, unknown>) => (to.session === COMMENTER ? { ok: false, answered: false, refused: false, sessionUrl: null, error: 'boom', fallback: null, dropped: null, skipped: null, relinked: null } : d.deliver(to, text, opts)) };
     };
     const plan = await planTicket(ticketFire(), ctx) as any;
-    assert.equal(exitCodeFor(plan.answer), 1);
+    assert.equal(turnExitCode(plan.answer), 1);
   });
 });

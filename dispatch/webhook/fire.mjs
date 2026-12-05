@@ -67,7 +67,7 @@ import { measureNames, measureOf } from './measures.mjs';
  * `labels` an issue labelled or unlabelled but for a `deployed: ` label
  * added, `ci` and `deploys` the runs on main after a PR merged
  * (dispatch/workflow.mjs). On an issue, `deploys` is a `deployed: ` label
- * added (`ticketsOf` in dispatch/turn.mjs), which its owner does not hear
+ * added (`ticketsOf` in dispatch/workflow.mjs), which its owner does not hear
  * of here, as with `labels`. The names are the words a `governor:subscribe`
  * line once used, kept so a message queued under them still parses.
  */

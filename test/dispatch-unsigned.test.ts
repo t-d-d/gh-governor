@@ -21,7 +21,7 @@ import { parseFire } from '../dispatch/webhook/fire.mjs';
 import { UNSIGNED } from '../dispatch/webhook/mention.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 
@@ -196,7 +196,7 @@ describe('planTicket: an unsigned comment and a close', () => {
       assert.ok(sent.length >= 1);
       assert.ok(sent.some((s) => s.session === OWNER));
       for (const s of sent) assert.ok(s.text.includes(UNSIGNED), s.session);
-      assert.equal(exitCodeFor(plan.answer), 0);
+      assert.equal(turnExitCode(plan.answer), 0);
     }
   });
 

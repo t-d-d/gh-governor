@@ -39,6 +39,6 @@ describe('fitness: a counted event queues a periodics fire of its own, started t
     assert.deepEqual(callers, ['periodics.mjs']);
     const turn = readFileSync(join(dir, 'turn.mjs'), 'utf8');
     for (const gone of ['eventPeriodics', 'startPeriodics', 'EVENT_PERIODIC_WINDOW_MS', 'invocation.counted']) assert.ok(!turn.includes(gone), gone);
-    assert.match(turn, /planPeriodics\(invocation, ctx\)/, 'the periodics fire has a planner, whose plan launchPlan starts');
+    assert.match(turn, /handle: planned\(planPeriodics\)/, 'the periodics fire has a planner, whose plan launchPlan starts');
   });
 });

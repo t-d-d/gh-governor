@@ -62,11 +62,14 @@
 import { byMerge } from './coverage.mjs';
 import { NO_WORKFLOWS, isCi } from './repo-config.mjs';
 import { short } from './runs.mjs';
-import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED } from './webhook/fire.mjs';
+import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget } from './webhook/fire.mjs';
 import { oneLine } from './webhook/mention.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
-import { linkWords, listed, rolesText, titleLink } from './roles.mjs';
+import { linkWords, listed, rolesOf, rolesText, titleLink } from './roles.mjs';
 import { instruction } from './prompts.mjs';
+import { relayOf } from './trust.mjs';
+import { deployedComment } from './webhook/deployed-comment.mjs';
+import { messageOf } from '../scripts/lib/error-message.mjs';
 
 /**
  * @typedef {Record<string, string | undefined>} Prompts A served repo's config file's prompts (dispatch/prompts.mjs).
@@ -475,7 +478,7 @@ const planTarget = async (run, coverage, prompts, workflows) => {
 
 /**
  * @typedef {{ ticket: number, title: string, url: string, repo: string, prs: number[], roles: import('./roles.mjs').TicketRoles }} ShippedTicket
- *   A ticket a green deploy commented on (dispatch/turn.mjs): its repo,
+ *   A ticket a green deploy commented on (`labelTickets`): its repo,
  *   the PRs it shipped that close it, and its roles
  *   as every path finds them (`rolesOf`, dispatch/roles.mjs).
  */
@@ -568,3 +571,161 @@ export const withTickets = (plan, tickets) => {
  * @param {Prompts} [prompts]
  */
 export const redRunPrompt = (facts, prompts = {}) => [facts, '', instruction(prompts, 'redScheduledRun'), UNATTENDED].join('\n');
+
+/**
+ * @typedef {{ label: string | null, tickets: Array<{ ticket: number, prs: number[] }>, reason: string | null, range: import('./coverage.mjs').Range | null }} LabelPlan
+ */
+
+/**
+ * The label a shipping job that succeeded on main adds, and the tickets it
+ * adds it to, or why none, read off what the job covers
+ * (dispatch/coverage.mjs): each ticket a merged PR its paths pick closes,
+ * as GitHub reads the PR body (a `Closes #N` at the top or in prose). A run
+ * fire names no label: a run earns none, its shipping jobs do. Labels are
+ * only added; nothing is backfilled.
+ *
+ * @param {import('./webhook/fire.mjs').WorkflowFire | import('./webhook/fire.mjs').JobFire} invocation
+ * @param {import('./coverage.mjs').Coverage} coverage
+ * @returns {LabelPlan}
+ */
+export const ticketsOf = (invocation, coverage) => {
+  if (invocation.kind !== 'job') return { label: null, tickets: [], reason: `${invocation.name} run ${invocation.runId} ended ${invocation.conclusion}: a run earns no label, its shipping jobs do`, range: null };
+  const { workflow: name, runId, label } = invocation;
+  const { range } = coverage;
+  if (coverage.reason !== null || range === null) return { label, tickets: [], reason: coverage.reason, range };
+  // A label needs a merge to close a ticket.
+  if (coverage.merges.length === 0) return { label, tickets: [], reason: `${name} run ${runId} shipped no merge since run ${range.baseline.id}`, range };
+  /** @type {Map<number, number[]>} */
+  const tickets = new Map();
+  for (const pr of coverage.picked) {
+    for (const ticket of coverage.closes.get(pr.number) ?? []) tickets.set(ticket, [...(tickets.get(ticket) ?? []), pr.number]);
+  }
+  return {
+    label,
+    tickets: [...tickets].map(([ticket, prs]) => ({ ticket, prs })),
+    reason: tickets.size === 0 ? `${name} run ${runId}: no merge it shipped closes a ticket its paths pick` : null,
+    range,
+  };
+};
+
+/**
+ * The tickets a shipping job on main shipped get the label its name carries
+ * ({@link ticketsOf}). A `dispatch-labels` line says what was added, or why
+ * nothing was. A write that failed is kept, not thrown: the job's messages
+ * are still to send, and the turn's faults report it (`workflowFaults`,
+ * dispatch/workflow-fire.mjs).
+ *
+ * @param {import('./webhook/fire.mjs').WorkflowFire | import('./webhook/fire.mjs').JobFire} invocation
+ * @param {import('./turn.mjs').Reader} reader
+ * @param {import('./coverage.mjs').Coverage} coverage
+ * @param {{ log: (event: string, context?: Record<string, unknown>) => void }} deps
+ * @param {Record<string, unknown>} about
+ * @returns {Promise<{ label: string, added: number[], failed: Array<{ ticket: number, error: string }>, commented: Commented[] } | null>}
+ *   `commented`: each ticket the turn commented on, as read before its label.
+ */
+export const labelTickets = async (invocation, reader, coverage, deps, about) => {
+  const plan = ticketsOf(invocation, coverage);
+  if (plan.label === null || plan.tickets.length === 0) {
+    if (invocation.kind === 'job') deps.log('dispatch-labels', { ...about, label: plan.label, ...(plan.range ?? {}), reason: plan.reason });
+    return null;
+  }
+  const target = deployedTarget(plan.label);
+  // The one comment each newly labelled ticket gets; a label that names no
+  // target, or a run, gets none.
+  const note = target !== null && invocation.kind === 'job' ? deployedComment({ target, workflow: invocation.workflow, url: invocation.url, commit: invocation.commit }) : null;
+  const added = [];
+  /** @type {Commented[]} */
+  const commented = [];
+  const failed = [];
+  for (const { ticket, prs } of plan.tickets) {
+    // Whether the ticket had the label before this turn: one that did was
+    // told already, by the turn that added it.
+    /** @type {boolean | null} */
+    let had = null;
+    /** @type {import('../scripts/lib/github-app.mjs').TicketRow | null} */
+    let row = null;
+    if (note !== null) {
+      try {
+        row = await reader.ticket(ticket);
+        had = row.labels.includes(plan.label);
+      } catch (error) {
+        failed.push({ ticket, error: messageOf(error) });
+        deps.log('dispatch-labels', { ...about, label: plan.label, ticket, prs, error: `could not read its labels, so no comment: ${messageOf(error)}` });
+      }
+    }
+    try {
+      await reader.addLabels(ticket, [plan.label]);
+      added.push(ticket);
+    } catch (error) {
+      failed.push({ ticket, error: messageOf(error) });
+      deps.log('dispatch-labels', { ...about, label: plan.label, ticket, prs, error: messageOf(error) });
+      continue;
+    }
+    if (had !== false || note === null || row === null) continue;
+    try {
+      await reader.comment(ticket, note);
+      commented.push({ ticket, prs, row });
+    } catch (error) {
+      failed.push({ ticket, error: messageOf(error) });
+      deps.log('dispatch-labels', { ...about, label: plan.label, ticket, prs, error: `comment refused: ${messageOf(error)}` });
+    }
+  }
+  deps.log('dispatch-labels', { ...about, label: plan.label, ...plan.range, added, commented: commented.map((c) => c.ticket) });
+  return { label: plan.label, added, failed, commented };
+};
+
+/**
+ * @typedef {{ ticket: number, prs: number[], row: import('../scripts/lib/github-app.mjs').TicketRow }} Commented
+ *   A ticket a shipping job commented on, the PRs it shipped that close it,
+ *   and the ticket as read before the turn labelled it.
+ */
+
+/**
+ * The roles of each ticket a green deploy owes its news (`tickets`), found
+ * as every path finds a ticket's roles (`rolesOf`, dispatch/roles.mjs): the
+ * spec owner its body names, read under the repo's `trust.relay` with a
+ * ticket governor's App filed let in as the receiver lets it in, and on a
+ * claimed ticket each builder the one lookup finds. Each ticket is looked up once a turn. A ticket
+ * the turn commented on is read as it was before its label; any other is
+ * read again. A read that fails names nobody: it is returned as failed, so
+ * the turn holds its cursor and the next turn looks again.
+ *
+ * @param {number[]} tickets
+ * @param {{ invocation: import('./webhook/fire.mjs').WorkflowFire | import('./webhook/fire.mjs').JobFire, repo: string, coverage: import('./coverage.mjs').Coverage, commented: Commented[], reader: import('./turn.mjs').Reader, config: import('./repo-config.mjs').RepoConfig, ownerOf: (pr: number) => Promise<{ session: string | null }> }} ctx
+ * @returns {Promise<{ found: ShippedTicket[], failed: Array<{ ticket: number, error: string }>, skipped: number[] }>}
+ *   `skipped`: each ticket no PR of the range closes, which names nobody.
+ */
+export const shippedRolesOf = async (tickets, { invocation, repo, coverage, commented, reader, config, ownerOf }) => {
+  /** @type {ShippedTicket[]} */
+  const found = [];
+  /** @type {Array<{ ticket: number, error: string }>} */
+  const failed = [];
+  /** @type {number[]} */
+  const skipped = [];
+  if (tickets.length === 0) return { found, failed, skipped };
+  const relay = relayOf(config);
+  const { claim } = config.labels;
+  const shipped = new Map(ticketsOf(invocation, coverage).tickets.map((t) => [t.ticket, t.prs]));
+  for (const ticket of tickets) {
+    const prs = shipped.get(ticket) ?? commented.find((c) => c.ticket === ticket)?.prs ?? [];
+    if (prs.length === 0) {
+      skipped.push(ticket);
+      continue;
+    }
+    try {
+      const row = commented.find((c) => c.ticket === ticket)?.row ?? await reader.ticket(ticket);
+      const roles = await rolesOf({ issue: ticket, relay, claim, ticket: row, reader, ownerOf });
+      found.push({ ticket, title: row.title, url: `https://github.com/${repo}/issues/${ticket}`, repo, prs, roles });
+    } catch (error) {
+      failed.push({ ticket, error: messageOf(error) });
+    }
+  }
+  return { found, failed, skipped };
+};
+
+/**
+ * How many turns may fail to send one session a range's news before the
+ * range gives up on it and the cursor moves past: a session that
+ * answers 5xx every time otherwise holds the cursor for good.
+ */
+export const WORKFLOW_SEND_TRIES = 3;

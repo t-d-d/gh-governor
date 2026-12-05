@@ -2,7 +2,7 @@
  * The launches a planner planned, started in turn: `planSweep`
  * (dispatch/sweep.mjs), `planHook` (dispatch/hooks.mjs), `planPeriodics` (dispatch/periodics-fire.mjs), `planUnblocked`
  * (dispatch/unblocked-fire.mjs) and `planDispatch` (dispatch/dispatch-fire.mjs)
- * each hand `turnFor` (dispatch/turn.mjs) a `Plan`, and `launchPlan` starts
+ * each hand `planned` (dispatch/turn.mjs) a `Plan`, and `launchPlan` starts
  * it: the claims, the turn's clock, each launch through the launcher's
  * `start`, the record each launch moves, the markers and releases, the
  * plan's `done`, and the stranded-claim lines.

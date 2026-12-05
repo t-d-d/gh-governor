@@ -35,6 +35,7 @@
  * limit or a failed resend for the turn's later sends.
  */
 
+import { LAUNCH_TIMEOUT_MS } from './clock.mjs';
 import { instruction } from './prompts.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
 import { commitSession } from './branch-run.mjs';
@@ -340,6 +341,13 @@ export const TAKEOVER_HOLD_MS = 2 * 60 * 60 * 1000;
 
 /** How many launch budgets one delivery's send and fallback launch share. */
 export const DELIVER_LAUNCHES = 2;
+
+/**
+ * One delivery's budget: its send and a fallback launch together. A
+ * quick send leaves the launch its full budget; a slow one cuts
+ * it short, and a launch cut short is a thrown turn with the login stored.
+ */
+export const DELIVER_BUDGET_MS = DELIVER_LAUNCHES * LAUNCH_TIMEOUT_MS;
 
 /**
  * The CLI's answer to `-p --cloud <session>` under `--output-format json`:

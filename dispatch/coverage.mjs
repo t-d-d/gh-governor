@@ -1,7 +1,7 @@
 /**
  * What a shipping job, or a red run, on the repo's default branch covers,
  * the branch the fire names: the
- * one reading that both the label write (dispatch/turn.mjs `ticketsOf`) and
+ * one reading that both the label write (dispatch/workflow.mjs `ticketsOf`) and
  * the messages (dispatch/workflow.mjs) consume. It reads, once each, the
  * run's workflow file, its jobs where they are needed, the runs before it,
  * the label's cursor, the baseline, the merges since and the PRs they

@@ -1,7 +1,7 @@
 /**
  * What a workflow file declares about the deploy target it ships to:
  * the reader dispatch/coverage.mjs reads a run's file through.
- * The label write (dispatch/turn.mjs `ticketsOf`) and the messages
+ * The label write (dispatch/workflow.mjs `ticketsOf`) and the messages
  * (dispatch/workflow.mjs) both consume what coverage makes of it.
  *
  * The label is the shipping job's to name: its name ends ` · deployed:

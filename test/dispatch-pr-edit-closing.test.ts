@@ -25,7 +25,7 @@ import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs
 import { SWITCHES, readConfig, turnsOn, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planPrEdit } from '../dispatch/take.mjs';
 import { planClosingPr } from '../dispatch/ticket-fire.mjs';
-import { exitCodeFor } from '../dispatch/cli.mjs';
+import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 
@@ -216,7 +216,7 @@ describe('planPrEdit with a closing reference: the owner is settled before the c
     assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OWNER, displaced: BUILDER });
     assert.deepEqual(plan.answer.announced, [7]);
     assert.equal(plan.answer.kind, 'prEdit');
-    assert.equal(exitCodeFor(plan.answer), 0);
+    assert.equal(turnExitCode(plan.answer), 0);
   });
 
   test('a live owner that builds the ticket already: no dispatch comment', async () => {

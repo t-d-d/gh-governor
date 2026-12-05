@@ -832,7 +832,8 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
   const reason = `issue #${issue?.number} body edited`;
   if (owner === null) return { fires: [], reason: `${reason}: its body names no spec owner` };
   // `comments`: a message about an event, so a spec owner gone since is
-  // owed nothing (dispatch/cli.mjs), as with a comment's message.
+  // owed nothing (`messageFaults`, dispatch/message-fire.mjs), as with a
+  // comment's message.
   const fire = messageFire({
     prompt: () => `${bodyEditPrompt(payload)}\n\n${specOwnerLines()}\n\n${EDIT_SPEC_OWNER}`,
     owner,

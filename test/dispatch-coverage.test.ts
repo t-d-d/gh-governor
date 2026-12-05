@@ -12,7 +12,7 @@ import { coverageOf } from '../dispatch/coverage.mjs';
 import { RELAY } from '../dispatch/webhook/fire.mjs';
 import { BASELINE_READS_MAX, RUNS_PAGES_MAX, STALE_RUNS_PAUSES_MS } from '../dispatch/runs.mjs';
 import { RUNS_PER_PAGE } from '../scripts/lib/github-app.mjs';
-import { ticketsOf } from '../dispatch/turn.mjs';
+import { ticketsOf } from '../dispatch/workflow.mjs';
 import { FACTORY_WORKFLOWS, WORKFLOW_PATHS, workflowFile } from './helpers/dispatch-workflows.ts';
 
 const REPO = 'acme/factory';
