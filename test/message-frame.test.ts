@@ -15,7 +15,8 @@ import { offerText } from '../dispatch/offer.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
 import { SIGN_POSTS } from '../dispatch/webhook/fire.mjs';
-import { HANDOFF, UNSIGNED, issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
+import { UNSIGNED, issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
+import { HANDOFF } from '../dispatch/webhook/wording.mjs';
 
 const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
 const BUILDER = 'https://claude.ai/code/session_01BUILDER';

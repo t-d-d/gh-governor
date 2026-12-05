@@ -58,7 +58,7 @@ import { fireRepoOf } from './repos.mjs';
 import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionId } from './webhook/subscribe.mjs';
-import { EDIT_BUILDER, editClosedBuilder } from './webhook/mention.mjs';
+import { EDIT_BUILDER, editClosedBuilder } from './webhook/wording.mjs';
 import { tellBuilderChange } from './told.mjs';
 import { offerIssue } from './offer.mjs';
 import { settleMove } from './take.mjs';

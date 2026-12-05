@@ -1173,6 +1173,15 @@ describe('the task\'s modules in the image', () => {
     assert.ok(copied.includes('dispatch/webhook/fire.mjs'), copied.join(', '));
     assert.equal(copied.includes('dispatch/webhook/route.mjs'), false, 'route.mjs is the receiver\'s');
   });
+
+  // The task takes the wording it shares with the receiver from wording.mjs,
+  // so a change to how the receiver turns a delivery into fires cannot
+  // break a task module that wanted only a sentence.
+  test('copies the shared wording and not the receiver\'s fan-out', () => {
+    const copied = copiedPaths();
+    assert.ok(copied.includes('dispatch/webhook/wording.mjs'), copied.join(', '));
+    assert.equal(copied.includes('dispatch/webhook/mention.mjs'), false, 'mention.mjs is the receiver\'s');
+  });
 });
 
 describe('.github/workflows/deploy.yml', () => {

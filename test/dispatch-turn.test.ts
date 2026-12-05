@@ -31,7 +31,8 @@ import { DISPATCH_MARKER, SIGN_POSTS, UNATTENDED, dispatchMarker, lastDispatch, 
 import { STOPPED_MARKER } from '../dispatch/stopped.mjs';
 import { LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { HELD_MARKER } from '../dispatch/held.mjs';
-import { EDIT_SPEC_OWNER, SPEC_OWNER_DUTY, UNSIGNED } from '../dispatch/webhook/mention.mjs';
+import { SPEC_OWNER_DUTY, UNSIGNED } from '../dispatch/webhook/mention.mjs';
+import { EDIT_SPEC_OWNER } from '../dispatch/webhook/wording.mjs';
 import { BUILDER_DUTY } from '../dispatch/roles.mjs';
 import { SESSION_RULES, SESSION_RULES_BLOCK, SESSION_RULES_FILE, blockIn } from '../dispatch/session-rules.mjs';
 import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixture } from './helpers/dispatch-workflows.ts';
