@@ -11,4 +11,4 @@ export const MENTION = '@gov';
  * handle (`@gov-team`, `@governor`), an address, a domain (`@gov.uk`) or a
  * team or package scope (`@gov/sdk`). A `_` before it is markdown emphasis.
  */
-export const MENTION_RE = new RegExp(`(?<![A-Za-z0-9@.-])${MENTION}(?![\\w-]|\\.\\w|\\/)`, 'i');
+export const MENTION_RE = new RegExp(`(?<![A-Za-z0-9@.-])${MENTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w|\\/)`, 'i');

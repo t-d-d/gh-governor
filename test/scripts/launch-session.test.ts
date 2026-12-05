@@ -300,7 +300,7 @@ describe('launch-session.py argv', () => {
    * .." and a non-zero exit, which both callers report as a failure.
    *
    * `main` rather than the checkout's branch: the worker starts from origin's
-   * trunk whatever the runner's checkout is on, and the `@gov` workflow's
+   * trunk whatever the runner's checkout is on, and a summons's
    * prompt names the PR branch to check out itself.
    *
    * Only on the `--cloud` generation. The `--remote` one predates the flag

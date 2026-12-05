@@ -576,7 +576,6 @@ const signerOf = (masked) => {
   return signatureLink(masked)?.link ?? null;
 };
 
-
 /** Code GitHub links nothing in: a fence (to the end, unclosed), a span (within its paragraph). */
 const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\n[ \t\r]*\n)[\s\S])+?\2/g;
 
