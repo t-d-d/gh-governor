@@ -124,6 +124,14 @@ describe('the role lines', () => {
     assert.match(note, /If the comment calls for a change you agree with, edit the body\. If you disagree, reply on the issue saying why\./);
     assert.doesNotMatch(note, /is yours to make in its body/);
   });
+
+  test('a session holding both roles reads one duty that never tells it not to edit the body', () => {
+    const text = rolesText(rolesFrom({ issue: 7, owner: SPEC, builders: [SPEC] }), { role: 'spec owner and builder', merged: false, session: SPEC }, { duty: true });
+    assert.doesNotMatch(text, /do not edit/i, text);
+    assert.match(text, /edit the body/, text);
+    assert.match(text, /on its branch and PR/, text);
+    assert.match(text, /record where your work differs from the body in your PR description/, text);
+  });
 });
 
 describe('a change of builder', () => {

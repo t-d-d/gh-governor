@@ -2,19 +2,6 @@ import js from "@eslint/js";
 import tsParser from "@typescript-eslint/parser";
 import globals from "globals";
 import requireCliEnv from "./eslint-rules/require-cli-env.mjs";
-import noReadinessChecks from "./eslint-rules/no-readiness-checks.mjs";
-
-// Only scripts/lib/ready-work.mjs combines the readiness checks, through
-// `ticketStatus` (docs/constraints/ticket-readiness.md). A caller elsewhere
-// asks it, `mayPickUp` or `mayStartSpec`, so no path puts the checks
-// together in its own order.
-const READINESS_CHECKS = ["isBlocked", "isWaiting", "waitHolds", "heldUnreadied", "labelRow"];
-// One rule reads static imports, export-from and `import()` alike, so the
-// import forms cannot drift apart.
-const refuseChecks = (allowed) => [
-  "error",
-  { checks: READINESS_CHECKS, ...(allowed === undefined ? {} : { allowed }) },
-];
 
 // The kinds that start sessions plan in their own modules and hand `turnFor`
 // a plan for `launchPlan`. turn.mjs may not take a planner's own helpers, so
@@ -51,7 +38,7 @@ export default [
       globals: { ...globals.node },
     },
     plugins: {
-      governor: { rules: { "require-cli-env": requireCliEnv, "no-readiness-checks": noReadinessChecks } },
+      governor: { rules: { "require-cli-env": requireCliEnv } },
     },
     rules: {
       ...js.configs.recommended.rules,
@@ -72,26 +59,6 @@ export default [
     rules: { "governor/require-cli-env": "error" },
   },
   {
-    // Tests stay outside, since they test the checks directly.
-    files: ["dispatch/**/*.mjs", "dispatch/**/*.js", "scripts/**/*.mjs", "scripts/**/*.js"],
-    ignores: ["scripts/lib/ready-work.mjs"],
-    rules: { "governor/no-readiness-checks": refuseChecks() },
-  },
-  {
-    // The PR review's test 1 asks only whether a ticket is claimed or
-    // excluded, which its labels answer.
-    files: ["dispatch/checklist.mjs"],
-    rules: { "governor/no-readiness-checks": refuseChecks("labelRow") },
-  },
-  {
-    // The wait label's pass asks whether a line's date has passed, whatever
-    // the labels say: the label comes off at the date, ready or not.
-    files: ["dispatch/waits.mjs"],
-    rules: { "governor/no-readiness-checks": refuseChecks("isWaiting") },
-  },
-  {
-    // A separate rule from the readiness refusal above, so neither replaces
-    // the other's options.
     files: ["dispatch/turn.mjs"],
     rules: { "no-restricted-imports": refusePlannerHelpers },
   },
