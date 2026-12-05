@@ -179,6 +179,19 @@ describe('deployTargets', () => {
     assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', Array.from({ length: 3000 }, (_, i) => `docs/${i}.md`)), ['infra']);
   });
 
+  // GitHub's filter reads `?`, `+` and `[]` as pattern characters, which
+  // globMatches takes literally: a filter using them cannot rule a target out.
+  test('a paths filter using ?, + or [] still counts, as governor cannot read that grammar', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'class.yml': `name: Class\non:\n  push:\n    paths: ['src/**/*.[jt]s']\n${job('class')}`,
+      'optional.yml': `name: Optional\non:\n  push:\n    paths: ['srcs?/**']\n${job('optional')}`,
+      'ignored.yml': `name: Ignored\non:\n  push:\n    paths-ignore: ['[Ss]rc/**']\n${job('ignored')}`,
+    };
+    const { reader } = readerOver(files);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['src/a.ts']), ['class', 'optional', 'ignored']);
+  });
+
   test('a read that fails throws, so no list read short names the wrong targets', async () => {
     await assert.rejects(deployTargets(readerOver({ 'deliver.yml': deliver }).reader, MERGE), /404/);
   });

@@ -113,9 +113,16 @@ const branchesLet = (filter, branch) => {
 const FILES_CAP = 3000;
 
 /**
+ * Pattern characters GitHub's path filter reads and `globMatches` takes
+ * literally: `?`, `+`, a bracketed set, and the backslash that escapes one.
+ */
+const UNREAD_GLOB = /[?+[\]\\]/;
+
+/**
  * Whether a push's path filter lets a change of `files` through, or null
- * where the push has none or `files` is unknown. `paths` runs the workflow
- * where any file passes it; `paths-ignore` where any file does not.
+ * where the push has none, `files` is unknown, or a glob uses a pattern
+ * character governor does not read. `paths` runs the workflow where any
+ * file passes it; `paths-ignore` where any file does not.
  *
  * @param {any} filter
  * @param {readonly string[] | undefined} files
@@ -126,10 +133,12 @@ const pathsLet = (filter, files) => {
   const globs = (/** @type {unknown} */ value) => (listOf(value) ?? []).filter((g) => typeof g === 'string');
   if ('paths' in filter) {
     const only = globs(filter.paths);
+    if (only.some((g) => UNREAD_GLOB.test(g))) return null;
     return files.some((f) => pathsMatch(only, f));
   }
   if ('paths-ignore' in filter) {
     const ignored = globs(filter['paths-ignore']);
+    if (ignored.some((g) => UNREAD_GLOB.test(g))) return null;
     return files.some((f) => !pathsMatch(ignored, f));
   }
   return null;
