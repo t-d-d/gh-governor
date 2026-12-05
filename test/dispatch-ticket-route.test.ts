@@ -16,6 +16,7 @@ import { parseFire } from '../dispatch/webhook/fire.mjs';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';
 import { hookItem } from './helpers/hook-item.ts';
+import { ticketSaid } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -100,7 +101,7 @@ describe('the receiver: a claimed ticket\'s comment, close and reopen queue a ti
     assert.equal(ticket!.owner, SPEC);
     assert.equal(ticket!.poster, undefined);
     assert.deepEqual(ticket!.labels, [CLAIM, 'mode: afk']);
-    assert.match(ticket!.text, /Does this need the empty case too\?/);
+    assert.match(ticketSaid(ticket), /Does this need the empty case too\?/);
     assert.deepEqual(ticket!.authors, ['MEMBER', 'OWNER']);
     // The lane reads back what was queued.
     assert.deepEqual(parseFire(ticket), ticket);
@@ -148,7 +149,7 @@ describe('the receiver: a claimed ticket\'s comment, close and reopen queue a ti
     const closed = await handled('issues', issueEvent('closed', [CLAIM]), item(CLAIM));
     assert.deepEqual(ofKind(closed.fires, 'message'), []);
     assert.deepEqual(ofKind(closed.fires, 'ticket').map((f) => [f.event, f.state, f.closing, f.owner]), [['close', 'closed', true, SPEC]]);
-    assert.match(ofKind(closed.fires, 'ticket')[0]!.text, /was closed \(completed\)/);
+    assert.match(ticketSaid(ofKind(closed.fires, 'ticket')[0]), /was closed \(completed\)/);
     const reopened = await handled('issues', issueEvent('reopened', [CLAIM]), item(CLAIM));
     assert.deepEqual(ofKind(reopened.fires, 'ticket').map((f) => [f.event, f.state, f.closing]), [['close', 'open', undefined]]);
   });

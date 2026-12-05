@@ -35,6 +35,7 @@ import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import { ticketAbout } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -103,9 +104,9 @@ describe('the receiver: a body edit carries its time, page and first words', () 
   });
 
   test('a ticket fire carries an edit only on a body edit, and an edit names its time and page', () => {
-    const fire = { kind: 'ticket', authors: [], issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM], edited: EDIT };
+    const fire = { kind: 'ticket', authors: [], issue: 7, about: ticketAbout(), event: 'comments', state: 'open', labels: [CLAIM], edited: EDIT };
     assert.throws(() => parseFire(fire), /edited/);
-    assert.throws(() => parseFire({ ...fire, event: 'edit', edited: { ...EDIT, at: 'yesterday' } }), /when it was made/);
+    assert.throws(() => parseFire({ ...fire, event: 'edit', about: ticketAbout('edit'), edited: { ...EDIT, at: 'yesterday' } }), /when it was made/);
     assert.throws(() => parseFire({ kind: 'message', authors: [], session: OWNER, text: 'x', edited: { ...EDIT, url: 'https://example.com/7' } }), /github\.com/);
   });
 });
@@ -415,8 +416,7 @@ const context = ({ edited = null as unknown, config = CONFIG, told = new Set<str
   return { ctx: ctx as never, sent, searched: () => searched };
 };
 
-const TEXT = `The body of issue #7 was edited.\n\nIssue #7: The parser (${ISSUE_URL}), edited by t-d-d`;
-const fire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: TEXT, event: 'edit', state: 'open', labels: [CLAIM], owner: OWNER, authors: ['OWNER'], edited: EDIT, ...over }) as never;
+const fire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, about: { what: 'edit', ref: { number: 7, title: 'The parser', url: ISSUE_URL }, by: 't-d-d' }, event: 'edit', state: 'open', labels: [CLAIM], owner: OWNER, authors: ['OWNER'], edited: EDIT, ...over }) as never;
 const ownerOf = (sent: Sent[]) => sent.find((s) => s.session === OWNER);
 
 describe('planTicket: a body edit that leaves the owner link in place', () => {

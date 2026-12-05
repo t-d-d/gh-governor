@@ -504,15 +504,20 @@ export const lastDispatch = (comments) => {
  *   A ticket of the fire's repo that `blocker` blocked, which just closed,
  *   by `pr` where a merge closed it. No body or diff: the fire must fit
  *   the lane ({@link FIRE_BUDGET}).
- * @typedef {{ kind: 'ticket', issue: number, text: string, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors: string[], moved?: MovedLink, edited?: BodyEdit }} TicketFire
+ * @typedef {Extract<About, { what: 'comment', pr: boolean } | { what: 'issue' } | { what: 'edit' }>} TicketAbout
+ *   What a ticket fire is about: a comment on the issue, the issue closed
+ *   or reopened, or its body edited, as the facts a message carries
+ *   ({@link About}). A comment's is on an issue, never a PR.
+ * @typedef {{ kind: 'ticket', issue: number, about: TicketAbout, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[], owner?: string, poster?: string, closing?: true, authors: string[], moved?: MovedLink, edited?: BodyEdit }} TicketFire
  *   A comment on an issue, the issue closed or reopened, or its body
  *   edited (`edit`), where the issue may be claimed: its spec owner and, on a claimed ticket, its builders
  *   hear it, each told which role it holds (dispatch/ticket-fire.mjs). The
  *   receiver holds no token, so it queues this fire in place of the spec
  *   owner's message wherever the ticket's labels hold the repo's claim
  *   label, or the hook table cannot say what that label is; the task finds
- *   the builders. `text`: what happened, as the spec owner's message says
- *   it. `state`: the issue's after the event. `labels`: its labels then, by
+ *   the builders. `about`: what happened, as facts ({@link TicketAbout}),
+ *   from which the task writes each role's message
+ *   (dispatch/message-text.mjs). `state`: the issue's after the event. `labels`: its labels then, by
  *   which the task tells a claimed ticket with no read. `owner`: the
  *   session the body's owner link names, read under the repo's
  *   `trust.relay`, absent where it names none. `poster`: the session that
@@ -639,17 +644,17 @@ export const build = Object.freeze({
 
   /**
    * @param {{
-   *   issue: number, text: string, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[],
+   *   issue: number, about: TicketAbout, event: 'comments' | 'close' | 'edit', state: 'open' | 'closed', labels: string[],
    *   owner?: string | null | undefined, poster?: string | null | undefined, closing?: boolean | undefined,
    *   authors: string[], moved?: MovedLink | undefined,
    *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {TicketFire}
    */
-  ticket: ({ issue, text, event, state, labels, owner, poster, closing, authors, moved, edited }) => ({
+  ticket: ({ issue, about, event, state, labels, owner, poster, closing, authors, moved, edited }) => ({
     kind: 'ticket',
     issue,
-    text,
+    about,
     event,
     state,
     labels,
@@ -1365,8 +1370,12 @@ const parseUnblocked = (e) => {
 const parseTicket = (e) => {
   const refuse = (/** @type {string} */ what) => { throw new Error(`a ticket invocation's ${what}, got: ${JSON.stringify(e)?.slice(0, 300)}`); };
   if (!isPositiveInt(e?.issue)) refuse('issue must be a positive integer');
-  if (typeof e?.text !== 'string' || e.text.trim() === '') refuse('text must say what happened');
   if (e?.event !== 'comments' && e?.event !== 'close' && e?.event !== 'edit') refuse('event must be comments, close or edit');
+  if (e?.text !== undefined) refuse('text goes on no ticket fire: it carries what happened as facts');
+  const about = parseAbout(e?.about, 'a ticket invocation\'s about');
+  if (!TICKET_ABOUT[/** @type {'comments' | 'close' | 'edit'} */ (e?.event)](about)) refuse(`about must tell of its event, ${e?.event}, on an issue`);
+  // The roles are found for `issue`, so the facts they read name it too.
+  if (about.ref.number !== undefined && about.ref.number !== Number(e?.issue)) refuse(`about must name its issue, ${e?.issue}`);
   if (e?.state !== 'open' && e?.state !== 'closed') refuse('state must be open or closed');
   if (!Array.isArray(e?.labels) || !e.labels.every((l) => typeof l === 'string')) refuse('labels must be label names');
   for (const key of /** @type {const} */ (['builder', 'displaced'])) {
@@ -1385,7 +1394,7 @@ const parseTicket = (e) => {
   return {
     kind: 'ticket',
     issue: Number(t.issue),
-    text: String(t.text),
+    about: /** @type {TicketAbout} */ (about),
     event: /** @type {'comments' | 'close' | 'edit'} */ (t.event),
     state: /** @type {'open' | 'closed'} */ (t.state),
     labels: [.../** @type {string[]} */ (t.labels)],
@@ -1396,6 +1405,18 @@ const parseTicket = (e) => {
     ...(moved === undefined ? {} : { moved }),
     ...(edited === undefined ? {} : { edited }),
   };
+};
+
+/**
+ * Whether a ticket fire's facts tell of its event: a comment on an issue,
+ * the issue closed or reopened, or its body edited.
+ *
+ * @type {Record<'comments' | 'close' | 'edit', (about: About) => boolean>}
+ */
+const TICKET_ABOUT = {
+  comments: (a) => a.what === 'comment' && !a.pr,
+  close: (a) => a.what === 'issue' && (a.action === 'closed' || a.action === 'reopened'),
+  edit: (a) => a.what === 'edit',
 };
 
 /** What an `issues` delivery a message is about may be. */
@@ -1440,10 +1461,10 @@ const flagOf = (r, key, what) => {
  * kind needs is there and of its type.
  *
  * @param {unknown} raw
+ * @param {string} [what] the fire's field, as a refusal names it
  * @returns {About}
  */
-const parseAbout = (raw) => {
-  const what = 'a message invocation\'s about';
+const parseAbout = (raw, what = 'a message invocation\'s about') => {
   const a = recordOf(raw);
   if (a === null) throw new Error(`${what} must be a record, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
   const r = recordOf(a.ref);

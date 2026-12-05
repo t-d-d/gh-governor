@@ -18,13 +18,14 @@ import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { handle, routeEvent } from '../dispatch/webhook/route.mjs';
 import { parseFire } from '../dispatch/webhook/fire.mjs';
-import { UNSIGNED } from '../dispatch/webhook/mention.mjs';
+import { UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
 import { said } from './helpers/message-text.ts';
+import { COMMENT, TICKET_URL, ticketAbout, ticketSaid } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -129,7 +130,8 @@ describe('the receiver: an unsigned post and a close', () => {
     const decision = routeEvent({ event: 'issue_comment', payload: issueComment({ issueBody: `The spec.\n\n${FOOTER}\n\n${OWNER}`, labels: [CLAIM] }), owners: ['acme'], appId: APP_ID, claim: CLAIM });
     assert.deepEqual(decision.fires.map((q) => q.fire.kind), ['ticket']);
     const ticket = decision.fires[0]!.fire as Record<string, any>;
-    assert.ok(String(ticket.text).endsWith(`\n\n${UNSIGNED}`));
+    assert.equal(ticket.about.unsigned, true);
+    assert.ok(ticketSaid(ticket).includes(`\n\n${UNSIGNED}\n\n`), ticketSaid(ticket));
     assert.equal(ticket.unsigned, undefined);
   });
 
@@ -147,9 +149,10 @@ describe('parseFire', () => {
 
   test('a fire queued before the change, carrying a post or a close time, is read without them', () => {
     const post = { at: POSTED, url: `${ISSUE_URL}#issuecomment-1`, words: 'the parser' };
-    const ticket = { kind: 'ticket', repo: REPO, authors: [], issue: 7, text: 'x', event: 'comments', state: 'open', labels: [CLAIM] };
+    const ticket = { kind: 'ticket', repo: REPO, authors: [], issue: 7, about: ticketAbout(), event: 'comments', state: 'open', labels: [CLAIM] };
     assert.deepEqual(parseFire({ ...ticket, unsigned: post }), ticket);
-    assert.deepEqual(parseFire({ ...ticket, event: 'close', state: 'closed', closedAt: POSTED }), { ...ticket, event: 'close', state: 'closed' });
+    const closed = { ...ticket, about: ticketAbout('close', 'closed'), event: 'close', state: 'closed' };
+    assert.deepEqual(parseFire({ ...closed, closedAt: POSTED }), closed);
     const message = { kind: 'message', repo: REPO, authors: [], session: OWNER, text: 'x', event: 'close' };
     assert.deepEqual(parseFire({ ...message, closedAt: POSTED }), message);
     assert.deepEqual(parseFire({ ...message, event: 'comments', unsigned: post }), { ...message, event: 'comments' });
@@ -187,7 +190,7 @@ const context = ({ config = CONFIG } = {}) => {
 
 describe('planTicket: an unsigned comment and a close', () => {
   const comment = (over: Record<string, unknown> = {}) => ({
-    kind: 'ticket', repo: REPO, issue: 7, text: `A comment on an issue you subscribe to.\n\n${UNSIGNED}`, event: 'comments', state: 'open', labels: [CLAIM], owner: OWNER, authors: ['OWNER'], ...over,
+    kind: 'ticket', repo: REPO, issue: 7, about: { ...COMMENT, unsigned: true }, event: 'comments', state: 'open', labels: [CLAIM], owner: OWNER, authors: ['OWNER'], ...over,
   }) as never;
 
   test('every role hears an unsigned comment with its UNSIGNED line, whatever sessionRules says', async () => {
@@ -203,8 +206,8 @@ describe('planTicket: an unsigned comment and a close', () => {
 
   test('a close reaches the spec owner and the builder, whichever made it', async () => {
     const { ctx, sent } = context();
-    const text = `Issue #7: The parser (${ISSUE_URL}) was closed (completed) by t-d-d.`;
-    await planTicket({ kind: 'ticket', repo: REPO, issue: 7, text, event: 'close', state: 'closed', labels: [CLAIM], owner: OWNER, closing: true, authors: ['OWNER'] } as never, ctx);
+    const text = `[#7 A ticket](${TICKET_URL}) was closed (completed) by t-d-d.`;
+    await planTicket({ kind: 'ticket', repo: REPO, issue: 7, about: ticketAbout('close', 'closed'), event: 'close', state: 'closed', labels: [CLAIM], owner: OWNER, closing: true, authors: ['OWNER'] } as never, ctx);
     assert.deepEqual(sent.map((s) => s.session), [OWNER, BUILDER]);
     assert.ok(sent.every((s) => s.text.startsWith(text)));
   });

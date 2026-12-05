@@ -31,8 +31,8 @@ import { DISPATCH_MARKER, SIGN_POSTS, UNATTENDED, dispatchMarker, lastDispatch, 
 import { STOPPED_MARKER } from '../dispatch/stopped.mjs';
 import { LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { HELD_MARKER } from '../dispatch/held.mjs';
-import { SPEC_OWNER_DUTY, UNSIGNED } from '../dispatch/webhook/mention.mjs';
-import { EDIT_SPEC_OWNER } from '../dispatch/webhook/wording.mjs';
+import { SPEC_OWNER_DUTY } from '../dispatch/webhook/mention.mjs';
+import { EDIT_SPEC_OWNER, UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { BUILDER_DUTY } from '../dispatch/roles.mjs';
 import { SESSION_RULES, SESSION_RULES_BLOCK, SESSION_RULES_FILE, blockIn } from '../dispatch/session-rules.mjs';
 import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixture } from './helpers/dispatch-workflows.ts';
@@ -42,6 +42,7 @@ import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '
 import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { turnDeps } from './helpers/turn-deps.ts';
+import { withAbout } from './helpers/ticket-about.ts';
 import { HOOK_KEY_STALE, hookPrompt } from '../dispatch/hooks.mjs';
 import { WAIT_LABEL as WAIT_LABEL_EVENT, WAIT_UNREADABLE, WAIT_UNREADABLE_MARKER, waitPrompt } from '../dispatch/waits.mjs';
 import { waitOf } from '../scripts/lib/ready-work.mjs';
@@ -10195,7 +10196,7 @@ describe('run — a ticket fire', () => {
   const SPEC = 'https://claude.ai/code/session_01SPECOWNER';
   const BUILDER = 'https://claude.ai/code/session_01BUILDER';
   const MARKER = dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: BUILDER });
-  const ticketFire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: 'A comment on an issue you subscribe to.', event: 'comments', state: 'open', labels: [FACTORY_CONFIG_LABELS.claim], owner: SPEC, authors: ['MEMBER'], ...over });
+  const ticketFire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket', repo: REPO, issue: 7, event: 'comments', state: 'open', labels: [FACTORY_CONFIG_LABELS.claim], owner: SPEC, authors: ['MEMBER'], ...over });
   const withThread = (over: Record<string, unknown> = {}) => {
     const h = harness(over);
     const reader = h.deps.reader;

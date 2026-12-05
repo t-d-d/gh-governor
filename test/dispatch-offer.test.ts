@@ -27,6 +27,7 @@ import { turnExitCode } from './helpers/turn-exit.ts';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import { withAbout } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -337,7 +338,7 @@ describe('planOffer: an issue a session filed unsigned, offered to the session t
   });
 });
 
-const ticketFire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: 'A comment on an issue you subscribe to.', event: 'comments', state: 'open', labels: [CLAIM], owner: SPEC, poster: COMMENTER, authors: ['MEMBER'], ...over }) as never;
+const ticketFire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket', repo: REPO, issue: 7, event: 'comments', state: 'open', labels: [CLAIM], owner: SPEC, poster: COMMENTER, authors: ['MEMBER'], ...over }) as never;
 
 describe('planTicket: a claimed ticket whose spec owner refuses as archived', () => {
   test('the session that signed the comment is offered the issue, after the roles hear it', async () => {

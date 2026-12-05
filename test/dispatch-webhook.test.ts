@@ -16,7 +16,7 @@ import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
 import { FIRE_BUDGET, RELAY, SIGN_POSTS, UNATTENDED, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
-import { UNSIGNED } from '../dispatch/webhook/mention.mjs';
+import { UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { written } from './helpers/message-text.ts';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';

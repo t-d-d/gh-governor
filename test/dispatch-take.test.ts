@@ -30,6 +30,7 @@ import { turnExitCode } from './helpers/turn-exit.ts';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { hookItem } from './helpers/hook-item.ts';
+import { ticketAbout, withAbout } from './helpers/ticket-about.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -157,7 +158,7 @@ describe('a fire\'s moved, parsed', () => {
   test('a message fire\'s and a ticket fire\'s moved round-trip', () => {
     const message = { ...build.message({ authors: [], session: EDITOR, text: 'edited', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } }), repo: REPO };
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(message))), message);
-    const ticket = { ...build.ticket({ authors: [], issue: 7, text: 'edited', event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, moved: { old: 'person' } }), repo: REPO };
+    const ticket = { ...build.ticket({ authors: [], issue: 7, about: ticketAbout('edit'), event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, moved: { old: 'person' } }), repo: REPO };
     assert.deepEqual(parseFire(JSON.parse(JSON.stringify(ticket))), ticket);
   });
 
@@ -165,7 +166,7 @@ describe('a fire\'s moved, parsed', () => {
     assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'owned' } }), /moved/);
     assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'person', from: OWNER } }), /moved/);
     assert.throws(() => parseFire({ kind: 'message', authors: [], repo: REPO, session: EDITOR, text: 'x', moved: { old: 'stolen' } }), /moved/);
-    assert.throws(() => parseFire({ kind: 'ticket', authors: [], repo: REPO, issue: 7, text: 'x', event: 'comments', state: 'open', labels: [], moved: { old: 'person' } }), /moved/);
+    assert.throws(() => parseFire({ kind: 'ticket', authors: [], repo: REPO, issue: 7, about: ticketAbout(), event: 'comments', state: 'open', labels: [], moved: { old: 'person' } }), /moved/);
   });
 });
 
@@ -278,8 +279,7 @@ const context = ({
   return { ctx: ctx as never, sent, writes, logged, told };
 };
 
-const TEXT = 'The body of [#7 A ticket](https://github.com/acme/factory/issues/7) was edited by t-d-d.';
-const editFire = (over: Record<string, unknown> = {}) => ({ kind: 'ticket', repo: REPO, issue: 7, text: TEXT, event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, authors: ['OWNER'], moved: { old: 'owned', from: OWNER }, ...over }) as never;
+const editFire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket', repo: REPO, issue: 7, event: 'edit', state: 'open', labels: [CLAIM], owner: EDITOR, authors: ['OWNER'], moved: { old: 'owned', from: OWNER }, ...over }) as never;
 const to = (sent: Sent[]) => sent.map((s) => s.session);
 
 describe('planTicket: a body edit that moved the owner link, under sessionRules', () => {

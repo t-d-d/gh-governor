@@ -14,6 +14,7 @@ import {
   shippingJob,
   build,
 } from '../dispatch/webhook/fire.mjs';
+import { ticketAbout } from './helpers/ticket-about.ts';
 
 const NOW = Date.parse('2026-09-25T12:00:00Z');
 
@@ -648,7 +649,7 @@ describe('laneCount', () => {
 // receiver has written for longer is malformed, refused as any other.
 describe('a fire in a shape older than the lane keeps', () => {
   const SESSION = 'https://claude.ai/code/session_01ABC';
-  const ticket = { kind: 'ticket', issue: 7, text: 'A comment.', event: 'comments', state: 'open', labels: [], authors: [] };
+  const ticket = { kind: 'ticket', issue: 7, about: ticketAbout(), event: 'comments', state: 'open', labels: [], authors: [] };
 
   test('a ticket fire for governor\'s own dispatch comment is refused', () => {
     assert.throws(() => parseFire({ ...ticket, event: 'dispatched', builder: SESSION }), /event must be comments, close or edit/);
