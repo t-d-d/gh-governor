@@ -147,15 +147,18 @@ describe('parseFire', () => {
     assert.throws(() => parseFire({ kind: 'author', repo: REPO, on: 7, post: { at: POSTED, url: `${ISSUE_URL}#issuecomment-1`, words: 'the parser' }, authors: ['OWNER'] }));
   });
 
-  test('a fire queued before the change, carrying a post or a close time, is read without them', () => {
+  test('a fire carrying a post or a close time, which no receiver writes any more, is refused', () => {
     const post = { at: POSTED, url: `${ISSUE_URL}#issuecomment-1`, words: 'the parser' };
     const ticket = { kind: 'ticket', repo: REPO, authors: [], issue: 7, about: ticketAbout(), event: 'comments', state: 'open', labels: [CLAIM] };
-    assert.deepEqual(parseFire({ ...ticket, unsigned: post }), ticket);
+    assert.deepEqual(parseFire(ticket), ticket);
+    assert.throws(() => parseFire({ ...ticket, unsigned: post }), /unsigned no longer/);
     const closed = { ...ticket, about: ticketAbout('close', 'closed'), event: 'close', state: 'closed' };
-    assert.deepEqual(parseFire({ ...closed, closedAt: POSTED }), closed);
+    assert.deepEqual(parseFire(closed), closed);
+    assert.throws(() => parseFire({ ...closed, closedAt: POSTED }), /closedAt no longer/);
     const message = { kind: 'message', repo: REPO, authors: [], session: OWNER, text: 'x', event: 'close' };
-    assert.deepEqual(parseFire({ ...message, closedAt: POSTED }), message);
-    assert.deepEqual(parseFire({ ...message, event: 'comments', unsigned: post }), { ...message, event: 'comments' });
+    assert.deepEqual(parseFire(message), message);
+    assert.throws(() => parseFire({ ...message, closedAt: POSTED }), /no longer carries closedAt/);
+    assert.throws(() => parseFire({ ...message, event: 'comments', unsigned: post }), /no longer carries unsigned/);
   });
 });
 

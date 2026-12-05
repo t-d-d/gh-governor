@@ -333,6 +333,15 @@ describe('routeEvent — a mention', () => {
     assert.equal(fire.writer, undefined);
   });
 
+  // A summons with no one who set it going would start a session nobody's trust.start judged.
+  test('an assignment to claude whose sender has no readable login queues nothing', () => {
+    for (const sender of [undefined, { type: 'User' }, { login: 'a b', type: 'User' }]) {
+      const { fires, reason } = routeEvent({ event: 'issues', payload: issuesEvent('assigned', { assignee: { login: 'claude' }, sender }), owners: OWNERS });
+      assert.deepEqual(fires.filter((f) => f.fire.kind === 'dispatch'), [], JSON.stringify(sender));
+      assert.match(reason, /no login/);
+    }
+  });
+
   test('a summons fire\'s writer and assigner read back, and a bad one is refused', () => {
     const ticket = { state: 'open', labels: [] };
     const summons = { what: 'body', ref: { number: 3 }, labels: [], author: { kind: 'OWNER' }, excerpt: '' };
@@ -574,7 +583,7 @@ describe('routeEvent — a mention', () => {
     const opened = dispatchOf('issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@claude what does the retry budget do?' } }));
     assert.match(opened.prompt, /issue #717/i);
     assert.match(opened.prompt, /what does the retry budget do/);
-    const assigned = dispatchOf('issues', issuesEvent('assigned', { assignee: { login: 'claude' }, issue: { ...issuesEvent('assigned').issue, assignees: [{ login: 'claude' }] } }));
+    const assigned = dispatchOf('issues', issuesEvent('assigned', { assignee: { login: 'claude' }, sender: member, issue: { ...issuesEvent('assigned').issue, assignees: [{ login: 'claude' }] } }));
     assert.match(assigned.prompt, /issue #717/i);
   });
 
@@ -595,7 +604,7 @@ describe('routeEvent — a mention', () => {
     const issue = { ...issuesEvent('opened').issue, body: '@claude what does the retry budget do?', assignees: [{ login: 'claude' }] };
     const fires = [
       route({ event: 'issues', payload: issuesEvent('opened', { issue }), owners: OWNERS }),
-      route({ event: 'issues', payload: issuesEvent('assigned', { issue, assignee: { login: 'claude' } }), owners: OWNERS }),
+      route({ event: 'issues', payload: issuesEvent('assigned', { issue, assignee: { login: 'claude' }, sender: member }), owners: OWNERS }),
     ].filter((d) => d.fire?.kind === 'dispatch');
     assert.equal(fires.length, 1);
   });

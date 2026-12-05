@@ -311,7 +311,7 @@ export const planDispatch = async (invocation, ctx) => {
   // A summons starts a session only where the repo's trust.start lets in
   // who set it going: its writer, or the assigner of an issue assigned to
   // the summons account, looked up only where start is narrowed.
-  if (on !== undefined && (writer !== undefined || assigner !== undefined)) {
+  if (summons !== undefined && on !== undefined) {
     const refused = await unstartedSummons({ repo, on, writer, assigner }, ctx);
     if (refused) return { launches: [], unread: [] };
   }
@@ -323,7 +323,8 @@ export const planDispatch = async (invocation, ctx) => {
   // ticket's live roles, where it has any, in the same place: the spec
   // owner, and a claimed ticket's builders.
   const onIssue = on !== undefined && ticket !== undefined;
-  if (summons !== undefined && on !== undefined && (writer !== undefined || onIssue)) {
+  // Every summons names its writer or its assigner, and only one on an issue names an assigner.
+  if (summons !== undefined && on !== undefined) {
     const summoned = summonsText(summons);
     const owned = onIssue
       ? await toRoles({ repo, on, writer, assigner, ticket, summoned }, ctx)

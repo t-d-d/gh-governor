@@ -28,8 +28,7 @@
  * session refuse. An owner's names what it is `on`, the `event`,
  * a push's `commit`, and `closing` for a close. One on a PR whose body names
  * no session carries `byBranch` in place of the session, and the `poster` to
- * skip. A message queued before the receiver stopped marking a merge may
- * still carry `merged`, which the parser drops. A `workflow` names a red
+ * skip. A `workflow` names a red
  * run on the repo's default branch
  * (dispatch/workflow.mjs); a `job` a shipping job that succeeded there,
  * the one that earns a `deployed: ` label ({@link shippingJob});
@@ -373,8 +372,8 @@ export const lastDispatch = (comments) => {
  *   the summons, which the task judges by the repo's `trust.start`.
  *   `assigner`: the login that assigned the issue to the summons account,
  *   whose association the payload does not carry, so the task looks it up
- *   where `trust.start` is narrowed (dispatch/start.mjs). A fire queued
- *   before the receiver named either carries neither.
+ *   where `trust.start` is narrowed (dispatch/start.mjs). A summons
+ *   carries at least one of the two, and one naming neither is refused.
  *   `ticket`: on a summons on an issue, the issue's state and labels and
  *   the spec owner its body names, read from the payload as a ticket fire's
  *   are, so the task finds the ticket's roles before it starts anyone
@@ -455,9 +454,8 @@ export const lastDispatch = (comments) => {
  *   `edited`: on an issue owner's message of a body edit, the edit
  *   ({@link BodyEdit}). The task searches for the session that made it,
  *   the owner first (dispatch/editor.mjs).
- *   A fire queued before governor stopped searching for who wrote an
- *   unsigned post or made a close may carry `unsigned` or `closedAt`: it
- *   is read without them.
+ *   A message carrying `merged`, `unsigned` or `closedAt` is refused: no
+ *   receiver writes those marks any more.
  * @typedef {{ kind: 'offer', issue: number, session: string, authors: string[] }} OfferFire
  *   A session's signed comment on an issue whose body is a session's
  *   unsigned post, which names no owner: the task offers `session` the
@@ -484,7 +482,8 @@ export const lastDispatch = (comments) => {
  *   An issue that closed: its repo, number and title, GitHub's
  *   `state_reason` for the close where it gave one, and when it closed
  *   (`closed_at`).
- *   A fire queued before the close time was carried names none.
+ *   A close GitHub gives no time for, such as an issue reopened before the
+ *   turn read it, names none.
  * @typedef {{ number: number, title: string, url: string }} ClosingPull The PR whose merge closed a blocker, in the blocker's repo.
  * @typedef {{ kind: 'issueReview', issue: number }} IssueReviewFire
  *   An issue opened or reopened, with its body edited by anyone but a
@@ -517,7 +516,8 @@ export const lastDispatch = (comments) => {
  *   was before ({@link MovedLink}); `owner` is the session the new body
  *   names.
  *   `edited`: on an `edit`, the edit ({@link BodyEdit}), as a message
- *   fire's.
+ *   fire's. One carrying `unsigned` or `closedAt`, as a message's, is
+ *   refused.
  * @typedef {{ kind: 'closingPr', pr: number }} ClosingPrFire
  *   A PR opened, reopened or edited so that its body may come to close a
  *   ticket. The task reads the PR and each ticket it closes, and where a
@@ -1086,6 +1086,7 @@ const parseDispatch = (e) => {
     if (typeof e.prompt !== 'string' || e.prompt.trim() === '') throw new Error('a dispatch invocation\'s prompt must be text');
     return { ...common, prompt: e.prompt };
   }
+  if (e.writer === undefined && e.assigner === undefined) throw new Error('a dispatch invocation\'s summons names its writer or its assigner: someone set it going');
   // Only a summons on an issue names an assigner or its ticket, and it names both the issue and its ticket.
   if (e.assigner !== undefined && e.ticket === undefined) throw new Error('a dispatch invocation\'s assigner goes only with the ticket it assigned');
   if (e.ticket !== undefined && e.on === undefined) throw new Error('a dispatch invocation\'s ticket goes only with the issue it is on');
@@ -1141,6 +1142,8 @@ const parseMessage = (e, event) => {
   if (e.subscribed !== undefined && e.subscribed !== true) {
     throw new Error(`a message invocation's subscribed is true or absent, got: ${JSON.stringify(e.subscribed)}`);
   }
+  const stale = ['merged', 'unsigned', 'closedAt'].filter((k) => e[k] !== undefined);
+  if (stale.length > 0) throw new Error(`a message invocation no longer carries ${stale.join(', ')}`);
   const authors = authorsOf(e, 'a message invocation');
   if (e.offer !== undefined && !(typeof e.offer === 'string' && MESSAGE_SESSION.test(e.offer))) {
     throw new Error(`a message invocation's offer must be a session id or claude.ai/code URL, got: ${JSON.stringify(e.offer)}`);
@@ -1419,6 +1422,9 @@ const parseTicket = (e) => {
   if (!Array.isArray(e?.labels) || !e.labels.every((l) => typeof l === 'string')) refuse('labels must be label names');
   for (const key of /** @type {const} */ (['builder', 'displaced'])) {
     if (e?.[key] !== undefined) refuse(`${key} goes on no ticket fire`);
+  }
+  for (const key of /** @type {const} */ (['unsigned', 'closedAt'])) {
+    if (e?.[key] !== undefined) refuse(`${key} no longer goes on a ticket fire`);
   }
   for (const key of /** @type {const} */ (['owner', 'poster'])) {
     if (e?.[key] !== undefined && !(typeof e[key] === 'string' && MESSAGE_SESSION.test(e[key]))) refuse(`${key} must be a session id or claude.ai/code URL`);

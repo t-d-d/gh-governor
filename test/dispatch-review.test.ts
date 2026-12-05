@@ -2200,6 +2200,7 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     add('a push', tagalong({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }] }), 'failure', TAGALONG);
     add('an edit, then a person', harness({ pulls: { 767: pullRow({ body: PROSE }) }, files: [...FILES, HOOK] }), 'failure');
     add('a claim, then a person', harness({ tickets: { 748: { labels: ['mode: afk', 'type: nfr', 'workflow: ready for development'] } }, files: [HOOK] }), 'failure');
+    add('a push, then a person', harness({ files: [HOOK], required: ['gate'], checks: [{ name: 'gate', state: 'red' }] }), 'failure');
     add('a person', harness({ answers: [IAM] }), 'neutral');
     add('a doubt, naming no test', harness({ answers: [DOUBT] }), 'neutral');
     for (const [name, h, state, go] of cases) {
@@ -2448,6 +2449,29 @@ describe('run — required checks still running, or run again', () => {
     assert.equal(green.judged.length, 1);
     const still = tagalong({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }], thread, verdicts });
     assert.deepEqual((await reviewTagalong(still)).reviews.map((r) => r.outcome), ['marker-moved'], 'still red: the comment stands, edited in place');
+  });
+
+  test('a test-8 fail beside a path on the human-only list is read again too, and a check\'s end on the same red checks says nothing again', async () => {
+    const hook: FileRow = { filename: '.claude/skills/pii-tokenise/hooks/register.js', status: 'modified' };
+    const red = harness({ files: [hook], required: ['gate'], checks: [{ name: 'gate', state: 'red' }] });
+    await review({ kind: 'review', pr: 767 }, red);
+    assert.match(red.comments[0]!.body, /^Waits for a push, then a person: /);
+    assert.equal(writtenBy(red).again, true, 'a re-run can turn the check green at the same head');
+    const thread = [{ id: 7, body: red.comments[0]!.body, created_at: 'a', ours: true }];
+    const verdicts = { 767: writtenBy(red) };
+
+    const green = harness({ files: [hook], required: ['gate'], checks: [{ name: 'gate', state: 'green' }], thread, verdicts });
+    assert.deepEqual((await review({ kind: 'review', pr: 767 }, green)).reviews.map((r) => r.outcome), ['commented']);
+    assert.match(green.comments[0]!.body, /^Waits for a person: [\s\S]* \(test 7\)\./);
+    assert.deepEqual(green.checkRuns.map((c) => c.state), ['neutral']);
+
+    const open = [{ number: 767, headSha: HEAD, draft: false, body: '' }];
+    const own = { state: 'red' as const, title: red.checkRuns.at(-1)!.title };
+    const same = harness({ open, files: [hook], required: ['gate'], checks: [{ name: 'gate', state: 'red' }], thread, verdicts, own });
+    const turn = await review({ kind: 'review', headSha: HEAD }, same);
+    assert.deepEqual(turn.reviews.map((r) => r.outcome), ['skipped']);
+    assert.match(String(turn.reviews[0]!.reason), /same red checks/);
+    assert.deepEqual([same.comments.length, same.commentEdits.length, same.checkRuns.length], [0, 0, 0]);
   });
 
   test('a check\'s end at a head whose last review failed test 8 on the same red checks posts no comment and no check: another App\'s answer to the `governor` check cannot loop', async () => {
@@ -2776,15 +2800,17 @@ describe('the comment\'s parts', () => {
     const later = { test: 7, reason: '`dispatch/review.mjs` is on the human-only list (`dispatch/**`: the dispatcher)' };
     const edit = { conclusion: 'failure', test: 1, reason: 'the body closes #12 (`Closes #12`) below its top lines', person: later };
     const claim = { conclusion: 'failure', test: 1, reason: 'the ticket it closes, #748, is still `workflow: ready for development`: nobody claimed it', claim: true, person: later };
-    const plain = [textOf({ conclusion: 'failure', test: 1, reason: 'x' }), textOf({ conclusion: 'neutral', test: 1, reason: 'x' }), commentText({ ...claim, person: undefined } as never, { conflict: false }), textOf(PASS, true)];
-    for (const owed of [edit, claim]) {
+    const push = { conclusion: 'failure', test: 8, reason: 'the required check `gate` is red on its head', push: true, person: later };
+    const plain = [textOf({ conclusion: 'failure', test: 1, reason: 'x' }), textOf({ conclusion: 'neutral', test: 1, reason: 'x' }), commentText({ ...claim, person: undefined } as never, { conflict: false }), commentText({ ...push, person: undefined } as never, { conflict: false }), textOf(PASS, true)];
+    for (const owed of [edit, claim, push]) {
       const text = commentText(owed as never, { conflict: false });
       assert.notEqual(commentKey(text), null, text);
       assert.equal(commentKey(text), commentKey(commentText({ ...owed, reason: 'reworded', person: { ...later, reason: 'reworded too' } } as never, { conflict: false })), text);
       for (const other of plain) assert.notEqual(commentKey(text), commentKey(other), `${text} | ${other}`);
       assert.equal(asksOwner(owed as never, { conflict: false }), true, text);
     }
-    assert.notEqual(commentKey(commentText(edit as never, { conflict: false })), commentKey(commentText(claim as never, { conflict: false })));
+    const keys = [edit, claim, push].map((owed) => commentKey(commentText(owed as never, { conflict: false })));
+    assert.equal(new Set(keys).size, keys.length, keys.join(' | '));
     assert.equal(asksOwner({ conclusion: 'neutral', test: 1, reason: 'x' }, { conflict: false }), false, 'a person\'s alone');
     assert.equal(asksOwner({ conclusion: 'failure', test: 1, reason: 'x' }, { conflict: false }), true, 'an edit');
     assert.equal(asksOwner({ conclusion: 'failure', test: 8, reason: 'x', push: true }, { conflict: false }), true, 'a push');
