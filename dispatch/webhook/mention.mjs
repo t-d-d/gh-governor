@@ -170,8 +170,10 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   const room = limit - reply.length - 2;
   if (room < MIN_QUOTE_CHARS) {
     // The note takes its share of the limit, so the reply gets what is left.
+    // A limit the fire budget halved below the note's length leaves the
+    // reply nothing, since a negative cut would keep nearly all of it.
     const note = `> [… a quote of ${chars(quote)} characters at the URL above]`;
-    return `${note}\n\n${cut(reply, limit - note.length - 2)}`;
+    return `${note}\n\n${cut(reply, Math.max(0, limit - note.length - 2))}`;
   }
   const kept = upTo(quote, room);
   return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;

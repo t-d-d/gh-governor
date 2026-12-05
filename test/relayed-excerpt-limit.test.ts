@@ -19,10 +19,10 @@ const prIssue = { number: 12, user: alice, author_association: 'OWNER', title: '
 /** The cap on a relayed body, from dispatch/webhook/mention.mjs. */
 const EXCERPT_CHARS = 1500;
 
-const messageFor = (body: string) => {
+const messageFor = (body: string, issue = prIssue) => {
   const fires = routeEvent({
     event: 'issue_comment',
-    payload: { repository: { full_name: REPO }, action: 'created', issue: prIssue, comment: { id: 1, body, html_url: `${prIssue.html_url}#issuecomment-1`, user: alice, author_association: 'OWNER' } },
+    payload: { repository: { full_name: REPO }, action: 'created', issue, comment: { id: 1, body, html_url: `${issue.html_url}#issuecomment-1`, user: alice, author_association: 'OWNER' } },
     owners: ['acme'],
     appId: 5075844,
   }).fires.map((f) => f.fire as { kind: string, session?: string, text?: string });
@@ -54,4 +54,13 @@ describe('a relayed excerpt whose quote is dropped whole stays within its limit'
       assert.match(kept, /^> \[… a quote of 402 characters at the URL above\]\n\nr+$/);
     });
   }
+
+  test('a limit the budget halves below the note\'s own length cuts the reply away, rather than keeping it nearly whole', () => {
+    // A title this long leaves no room on the lane, so the limit halves
+    // down to one character, shorter than the note in front.
+    const crowded = { ...prIssue, title: 't'.repeat(210 * 1024) };
+    const message = messageFor(`> ${'q'.repeat(400)}\n\n${'r'.repeat(3000)}`, crowded);
+    const longest = Math.max(0, ...(message.match(/r+/g) ?? []).map((run) => run.length));
+    assert.ok(longest < EXCERPT_CHARS, `${longest} characters of the reply kept`);
+  });
 });
