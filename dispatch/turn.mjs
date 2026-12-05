@@ -94,7 +94,7 @@ import { carries } from './webhook/label-names.mjs';
 import { TokenExpired, turnLogin } from './turn-login.mjs';
 import { deployNote, deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts/lib/session-branch.mjs';
 import { STOPPED_EVENT, releaseStopped, stoppedOf } from './stopped.mjs';
 import { waitPrompt } from './waits.mjs';
@@ -745,10 +745,12 @@ const turnOf = async (event, deps, built) => {
   // Only a repo whose file turns sign-off on has its sessions archived, so
   // only there is a reply worth waiting for.
   const signing = served.filter((s) => turnsOn(s.config, 'signOff')).map((s) => s.repo);
-  if (signing.length > 0) await awaitReplies({ fires: deps.lane.fires, woken, login: deps.cli.workspace.readLogin(), clock: clockOf(deps), now: deps.time.now, sleep: deps.time.sleep, log: deps.log, events });
+  // Both under the turn's login, which refreshes an expired token once a turn.
+  const sweepToken = () => login.token('sweep the sessions for sign-offs');
+  if (signing.length > 0) await awaitReplies({ fires: deps.lane.fires, woken, token: sweepToken, clock: clockOf(deps), now: deps.time.now, sleep: deps.time.sleep, log: deps.log, events });
   const signoffs = await sweepSignoffs({
     archive: deps.anthropic.archive,
-    login: deps.cli.workspace.readLogin(),
+    token: sweepToken,
     clock: clockOf(deps),
     now: deps.time.now,
     log: deps.log,
@@ -1268,16 +1270,13 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   const getReader = () => readerFor(fireRepo());
 
   /**
-   * The sessions API under the login the turn restored. A token the turn
-   * cannot use throws: no CLI has run yet to refresh it.
+   * The sessions API under the turn's login, which refreshes an expired
+   * token once a turn. A token still expired after that throws, saying
+   * what the lookup was for.
    *
    * @param {string} asking What the lookup is for, for the error.
    */
-  const sessionsFinder = (asking) => {
-    const usable = accessToken(deps.cli.workspace.readLogin(), deps.time.now());
-    if ('reason' in usable) throw new Error(`cannot ask ${asking}: ${usable.reason}`);
-    return finder(usable.token);
-  };
+  const sessionsFinder = async (asking) => finder(await login.token(`ask ${asking}`));
 
   // Whom a message reaches, and the send (dispatch/deliveries.mjs): each
   // send and launch under what is left of its delivery's budget.
