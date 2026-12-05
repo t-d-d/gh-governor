@@ -151,6 +151,47 @@ describe('deployTargets', () => {
     assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk'), ['after-trunk', 'scalar-trunk']);
   });
 
+  // A push filtered by paths starts its workflow only where a changed file
+  // passes the filter: a merge of docs alone never ships a target filtered
+  // to infra.
+  test('lists no target whose push paths or paths-ignore leave out every file the merge changed', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'infra.yml': `name: Infra\non:\n  push:\n    branches: [trunk]\n    paths: ['infra/**']\n${job('infra')}`,
+      'docs.yml': `name: Docs\non:\n  push:\n    paths: ['docs/**']\n${job('docs')}`,
+      'not-docs.yml': `name: NotDocs\non:\n  push:\n    paths-ignore: ['docs/**']\n${job('not-docs')}`,
+      'negated.yml': `name: Negated\non:\n  push:\n    paths: ['**', '!docs/**']\n${job('negated')}`,
+      'scalar.yml': `name: Scalar\non:\n  push:\n    paths: 'docs/**'\n${job('scalar')}`,
+      'bare.yml': `name: Bare\non:\n  push:\n    branches: [trunk]\n${job('bare')}`,
+      'after.yml': `name: After\non:\n  workflow_run:\n    workflows: [CI]\n${job('after')}`,
+    };
+    const { reader } = readerOver(files);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['docs/a.md', 'docs/b/c.md']), ['docs', 'scalar', 'bare', 'after']);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['docs/a.md', 'infra/stack.yml']), ['infra', 'docs', 'not-docs', 'negated', 'scalar', 'bare', 'after']);
+  });
+
+  // A merge whose changed files governor could not read, or read only up to
+  // GitHub's cap, may touch a filtered path: the filter then counts.
+  test('without the changed files, or with as many as GitHub lists, a paths filter still counts', async () => {
+    const files = { 'infra.yml': `name: Infra\non:\n  push:\n    paths: ['infra/**']\njobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: infra"\n    runs-on: ubuntu-latest\n    steps: []\n` };
+    const { reader } = readerOver(files);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk'), ['infra']);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', Array.from({ length: 3000 }, (_, i) => `docs/${i}.md`)), ['infra']);
+  });
+
+  // GitHub's filter reads `?`, `+` and `[]` as pattern characters, which
+  // globMatches takes literally: a filter using them cannot rule a target out.
+  test('a paths filter using ?, + or [] still counts, as governor cannot read that grammar', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'class.yml': `name: Class\non:\n  push:\n    paths: ['src/**/*.[jt]s']\n${job('class')}`,
+      'optional.yml': `name: Optional\non:\n  push:\n    paths: ['srcs?/**']\n${job('optional')}`,
+      'ignored.yml': `name: Ignored\non:\n  push:\n    paths-ignore: ['[Ss]rc/**']\n${job('ignored')}`,
+    };
+    const { reader } = readerOver(files);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['src/a.ts']), ['class', 'optional', 'ignored']);
+  });
+
   test('a read that fails throws, so no list read short names the wrong targets', async () => {
     await assert.rejects(deployTargets(readerOver({ 'deliver.yml': deliver }).reader, MERGE), /404/);
   });
