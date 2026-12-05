@@ -58,7 +58,7 @@
  */
 
 import { ConditionalCheckFailedException, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
-import { TRUST_VALUES } from './fire.mjs';
+import { HOOK_PER_HOUR_MAX, TRUST_VALUES } from './fire.mjs';
 
 // Defined in the pure leaf fire.mjs, so route.mjs need not load the SDK for it.
 export { HOOK_KEY_STALE } from './fire.mjs';
@@ -258,8 +258,9 @@ export const hookTable = (client, table) => {
     listed: async (repo) => {
       const item = await read(repo);
       if (item === undefined) return null;
-      // An item without its caps, or with a map of them that leaves a hook
-      // out, is malformed: never no item, which would queue a revoked key.
+      // An item without its caps, with a map of them that leaves a hook
+      // out, or with a cap over the ceiling, is malformed: never no item,
+      // which would queue a revoked key.
       const map = item.hooks?.M;
       const caps = item.perHour?.M ?? null;
       /** @type {Array<[string, Listed]>} */
@@ -268,7 +269,7 @@ export const hookTable = (client, table) => {
         perHour: Number(caps?.[name]?.N),
       }]);
       // A malformed item is a failed read, never a missing one.
-      if (map === undefined || caps === null || entries.some(([, { keyVersion, perHour }]) => !positive(keyVersion) || !positive(perHour))) {
+      if (map === undefined || caps === null || entries.some(([, { keyVersion, perHour }]) => !positive(keyVersion) || !positive(perHour) || perHour > HOOK_PER_HOUR_MAX)) {
         throw new Error(`the hook table's item for ${repo} is malformed: ${JSON.stringify(item)}`);
       }
       return new Map(entries);
