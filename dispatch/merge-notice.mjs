@@ -10,11 +10,12 @@
  * dispatch/labels.mjs), read from its workflows at the merge, and says the
  * session is told as each deploy finishes (docs/constraints/dispatcher-workflows.md).
  * It names only the targets whose workflow a push to the default branch
- * starts: one run only by hand or on a tag may never ship the merge.
+ * starts: one run only by hand or on a tag may never ship the merge, nor
+ * one whose push paths the merge's changed files leave out.
  */
 
 import yaml from 'js-yaml';
-import { shippingLabelsOf } from './labels.mjs';
+import { pathsMatch, shippingLabelsOf } from './labels.mjs';
 import { listed } from './roles.mjs';
 import { LABEL_PREFIX } from './webhook/fire.mjs';
 
@@ -106,18 +107,51 @@ const branchesLet = (filter, branch) => {
 };
 
 /**
+ * The most files GitHub lists for a pull request: a list that long may be
+ * cut short, so it cannot show that the merge left a path untouched.
+ */
+const FILES_CAP = 3000;
+
+/**
+ * Whether a push's path filter lets a change of `files` through, or null
+ * where the push has none or `files` is unknown. `paths` runs the workflow
+ * where any file passes it; `paths-ignore` where any file does not.
+ *
+ * @param {any} filter
+ * @param {readonly string[] | undefined} files
+ * @returns {boolean | null}
+ */
+const pathsLet = (filter, files) => {
+  if (files === undefined || files.length >= FILES_CAP || filter === null || typeof filter !== 'object') return null;
+  const globs = (/** @type {unknown} */ value) => (listOf(value) ?? []).filter((g) => typeof g === 'string');
+  if ('paths' in filter) {
+    const only = globs(filter.paths);
+    return files.some((f) => pathsMatch(only, f));
+  }
+  if ('paths-ignore' in filter) {
+    const ignored = globs(filter['paths-ignore']);
+    return files.some((f) => !pathsMatch(ignored, f));
+  }
+  return null;
+};
+
+/**
  * Whether a push to the default branch starts a workflow: its `on` names
  * `push` with no filter that leaves the branch out, or `workflow_run`,
  * which runs after another workflow does, with no branch filter that
  * leaves it out. A push filtered by tags alone starts it on a tag and
  * never on a branch. `branch`: the default branch, from the merge's
- * payload; without it, a branch filter counts.
+ * payload; without it, a branch filter counts. `files`: the paths the
+ * merge changed, a rename's old path among them; a push whose `paths` or
+ * `paths-ignore` leaves every one out does not start it. Without them,
+ * a path filter counts.
  *
  * @param {string} text
  * @param {string | undefined} branch
+ * @param {readonly string[]} [files]
  * @returns {boolean}
  */
-export const pushStarts = (text, branch) => {
+export const pushStarts = (text, branch, files) => {
   /** @type {any} */
   let doc;
   try {
@@ -133,6 +167,7 @@ export const pushStarts = (text, branch) => {
   if ('workflow_run' in on && branchesLet(on.workflow_run, branch) !== false) return true;
   if (!('push' in on)) return false;
   const push = on.push;
+  if (pathsLet(push, files) === false) return false;
   const byBranch = branchesLet(push, branch);
   if (byBranch !== null) return byBranch;
   return push === null || typeof push !== 'object' || !('tags' in push || 'tags-ignore' in push);
@@ -149,9 +184,10 @@ export const pushStarts = (text, branch) => {
  * @param {WorkflowReader} reader
  * @param {string} ref
  * @param {string} [branch] The default branch, as the merge's payload names it.
+ * @param {readonly string[]} [files] The paths the merge changed, where governor read them.
  * @returns {Promise<string[]>}
  */
-export const deployTargets = async (reader, ref, branch) => {
+export const deployTargets = async (reader, ref, branch, files) => {
   // One read per file: a called file is listed in the folder as well.
   /** @type {Map<string, Promise<string>>} */
   const texts = new Map();
@@ -165,7 +201,7 @@ export const deployTargets = async (reader, ref, branch) => {
   const targets = [];
   for (const file of await reader.workflowFiles(ref)) {
     const text = await read(file);
-    if (!pushStarts(text, branch)) continue;
+    if (!pushStarts(text, branch, files)) continue;
     for (const label of await shippingLabelsOf(text, read)) {
       const target = label.slice(LABEL_PREFIX.length);
       if (!targets.includes(target)) targets.push(target);

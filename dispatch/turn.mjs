@@ -1370,8 +1370,11 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * closing, and asks for the sign-off where nothing else holds it. With it
    * on, the message names the repo's deploy targets a push to the default
    * branch `mergedInto` starts, read from its workflows at the merge, or
-   * none where that read fails, logged at warn. Where it reads none, no
-   * deploy message will come, and the merge is closing.
+   * none where that read fails, logged at warn. A target whose push paths
+   * the merged PR's changed files leave out is not named; where those
+   * files cannot be read, logged at warn, the paths filter none out.
+   * Where it reads none, no deploy message will come, and the merge is
+   * closing.
    *
    * @param {string} text
    * @param {boolean} closing
@@ -1386,8 +1389,17 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
     /** @type {string[] | null} */
     let targets = null;
+    /** @type {string[] | undefined} */
+    let files;
+    if (on !== undefined) {
+      try {
+        files = (await (await getReader()).pullFiles(on)).flatMap((f) => (f.previous === undefined ? [f.filename] : [f.filename, f.previous]));
+      } catch (error) {
+        deps.log('dispatch-merge-files', { level: 'warn', repo, on, error: messageOf(error) });
+      }
+    }
     try {
-      targets = await deployTargets(await getReader(), mergedAt, mergedInto);
+      targets = await deployTargets(await getReader(), mergedAt, mergedInto, files);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }
