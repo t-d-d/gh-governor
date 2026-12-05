@@ -91,7 +91,7 @@
  */
 
 import { carries } from './webhook/label-names.mjs';
-import { TokenExpired, turnLogin } from './turn-login.mjs';
+import { TokenRefused, turnLogin } from './turn-login.mjs';
 import { deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
@@ -582,7 +582,7 @@ const turnOf = async (event, deps, built) => {
     try {
       token = await login.token('list the login\'s cloud environments');
     } catch (error) {
-      if (!(error instanceof TokenExpired)) refreshFailed = error;
+      if (!(error instanceof TokenRefused)) refreshFailed = error;
       throw error;
     }
     return deps.anthropic.environments(token, await login.organization());

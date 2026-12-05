@@ -19,8 +19,12 @@ import { messageOf } from '../scripts/lib/error-message.mjs';
 /** What a login that lacks its ids, or whose refresh is close to expiry, is told to do. */
 export const REMINT = 're-mint: node scripts/mint-claude-login.mjs';
 
-/** A token still expired after the turn's refresh: the asker is refused, and the turn goes on. */
-export class TokenExpired extends Error {}
+/**
+ * A token the turn cannot hand out: one still expired after the turn's
+ * refresh, or a login on disk that is missing or the CLI marked dead. The
+ * asker is refused, and the turn goes on.
+ */
+export class TokenRefused extends Error {}
 
 /** Why a token is refused once this turn's refresh has run. */
 const REFRESH_FAILED = 'the access token has expired, and the CLI call that refreshes it did not (dispatch-login-refresh says why)';
@@ -39,8 +43,10 @@ const REFRESH_FAILED = 'the access token has expired, and the CLI call that refr
  *   ids. `token`: the access token on
  *   disk, refreshed through one minimal CLI call where it has expired, at
  *   most once a turn; a token still expired throws, saying `what` it was
- *   for ({@link TokenExpired}), and a refresh the secret refused throws
- *   its own error. `store`: a login on disk
+ *   for ({@link TokenRefused}), and a refresh the secret refused throws
+ *   its own error. A login missing from disk, or one the CLI marked dead,
+ *   throws {@link TokenRefused} with its own reason and runs no refresh:
+ *   it needs re-minting, which a refresh cannot do. `store`: a login on disk
  *   that differs from the one last restored or stored, put back with its
  *   account, unless the CLI marked it dead; a put that fails throws.
  *   `after`: `child`, with the login stored as it settles; a store that
@@ -138,11 +144,12 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
     // A refresh the secret refused fails every ask after it.
     if (refreshed !== null) await refreshed;
     let usable = accessToken(workspace.readLogin(), now());
-    if ('reason' in usable) {
+    if ('reason' in usable && usable.expired) {
       await (refreshed ??= refresh());
       usable = accessToken(workspace.readLogin(), now());
-      if ('reason' in usable) throw new TokenExpired(`cannot ${what}: ${REFRESH_FAILED}`);
+      if ('reason' in usable && usable.expired) throw new TokenRefused(`cannot ${what}: ${REFRESH_FAILED}`);
     }
+    if ('reason' in usable) throw new TokenRefused(`cannot ${what}: ${usable.reason}`);
     return usable.token;
   };
 
