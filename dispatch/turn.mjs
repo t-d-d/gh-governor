@@ -91,7 +91,7 @@
  */
 
 import { carries } from './webhook/label-names.mjs';
-import { TokenExpired, turnLogin } from './turn-login.mjs';
+import { TokenRefused, turnLogin } from './turn-login.mjs';
 import { deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
@@ -583,7 +583,7 @@ const turnOf = async (event, deps, built) => {
     try {
       token = await login.token('list the login\'s cloud environments');
     } catch (error) {
-      if (!(error instanceof TokenExpired)) refreshFailed = error;
+      if (!(error instanceof TokenRefused)) refreshFailed = error;
       throw error;
     }
     return deps.anthropic.environments(token, await login.organization());
@@ -1272,8 +1272,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
 
   /**
    * The sessions API under the turn's login, which refreshes an expired
-   * token once a turn. A token still expired after that throws, saying
-   * what the lookup was for.
+   * token once a turn. A token still expired after that, or a login missing
+   * from disk or marked dead, throws, saying what the lookup was for.
    *
    * @param {string} asking What the lookup is for, for the error.
    */
