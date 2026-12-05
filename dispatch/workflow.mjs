@@ -65,9 +65,8 @@ import { short } from './runs.mjs';
 import { DEPENDABOT, FAILED, LABEL_PREFIX, UNATTENDED, deployedTarget } from './webhook/fire.mjs';
 import { oneLine } from './webhook/mention.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
-import { linkWords, listed, rolesText, titleLink } from './roles.mjs';
+import { linkWords, listed, rolesOf, rolesText, titleLink } from './roles.mjs';
 import { instruction } from './prompts.mjs';
-import { rolesOf } from './roles.mjs';
 import { relayOf } from './trust.mjs';
 import { deployedComment } from './webhook/deployed-comment.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -479,7 +478,7 @@ const planTarget = async (run, coverage, prompts, workflows) => {
 
 /**
  * @typedef {{ ticket: number, title: string, url: string, repo: string, prs: number[], roles: import('./roles.mjs').TicketRoles }} ShippedTicket
- *   A ticket a green deploy commented on (dispatch/turn.mjs): its repo,
+ *   A ticket a green deploy commented on (`labelTickets`): its repo,
  *   the PRs it shipped that close it, and its roles
  *   as every path finds them (`rolesOf`, dispatch/roles.mjs).
  */

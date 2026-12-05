@@ -82,7 +82,7 @@ export const planTicket = async (invocation, ctx) => {
   const { issue, event, state, labels, poster, closing } = invocation;
   const config = ctx.configOf(repo);
   // The body edit search below runs whatever sessionRules says, and its
-  // asks only under it, as in the message turn (dispatch/turn.mjs). A
+  // asks only under it, as in the message turn (dispatch/message-fire.mjs). A
   // session's unsigned comment reaches every role with its UNSIGNED line,
   // and a close every role, the one that made it included: nobody is
   // searched for either.
