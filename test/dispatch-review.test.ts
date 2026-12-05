@@ -52,7 +52,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 const COSTS: Answer = { conclusion: 'failure', test: 3, reason: 'the description names no cost for the new module' };
 
-/** A neutral naming a doubt and no failed test, as this repo's checklist concludes for a change that is not a simplification. */
+/** A neutral naming a doubt and no failed test, as this repo's checklist concludes for a change that is neither a simplification nor a correction. */
 const DOUBT: Answer = { conclusion: 'neutral', reason: 'the description says the change alters how a review is answered, so it is not a simplification' };
 
 type Thread = { id: number; body: string; created_at: string; ours: boolean };
