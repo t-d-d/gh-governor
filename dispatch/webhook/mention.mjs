@@ -117,10 +117,21 @@ const VERDICTS = new Set(['approved', 'changes_requested']);
  * @param {number} [limit]
  */
 const excerpt = (body, limit = EXCERPT_CHARS) => {
-  const text = String(body ?? '').trim();
+  const raw = String(body ?? '').trim();
+  if (raw.length <= limit) return raw;
+  // A long run of blank lines would use up the limit and push the words
+  // after it out, so each run counts as one blank line. Inside a quote a
+  // blank line is a line of bare `>` markers, as GitHub's quote reply
+  // writes one, and a run of those counts as one such line.
+  const text = raw
+    .replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n')
+    .replace(/(^|\n)([^\S\n]*>(?:[^\S\n]|>)*)(?:\n[^\S\n]*>(?:[^\S\n]|>)*)+(?=\n|$)/g, (_, start, line) => `${start}${line.trimEnd()}`);
   if (text.length <= limit) return text;
   const { quote, reply } = splitQuote(text);
   if (!quote || !reply) return cut(text, limit);
+  // Blank lines between the quote and the reply can push the body past the
+  // limit when the two fit it with one blank line between them.
+  if (quote.length + 2 + reply.length <= limit) return `${quote}\n\n${reply}`;
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   // The note after a cut quote, and its line break, take their share of the
