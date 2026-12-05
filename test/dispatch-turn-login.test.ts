@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { storedLogin } from '../scripts/lib/claude-login.mjs';
-import { turnLogin } from '../dispatch/turn-login.mjs';
+import { TokenRefused, turnLogin } from '../dispatch/turn-login.mjs';
 
 const NOW = Date.parse('2026-09-25T12:00:00Z');
 const LOGIN = JSON.stringify({
@@ -51,7 +51,7 @@ const harness = (over: Over = {}) => {
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     ...(over.timeoutMs === undefined ? {} : { timeoutMs: over.timeoutMs }),
   });
-  return { login, calls, puts, logged, setDisk: (text: string) => { disk = text; }, disk: () => disk };
+  return { login, calls, puts, logged, setDisk: (text: string | null) => { disk = text; }, disk: () => disk };
 };
 
 describe('turnLogin — restore', () => {
@@ -103,6 +103,41 @@ describe('turnLogin — the token', () => {
     const h = harness({ stored: storedLogin(EXPIRED, ACCOUNT), refreshLogin: async () => { h.calls.push('refresh'); return { status: 1, output: 'invalid_grant' }; } });
     await assert.rejects(h.login.token('list the environments'), /cannot list the environments: .*the CLI call that refreshes it did not/);
     await assert.rejects(h.login.token('read a session'), /cannot read a session/);
+    assert.equal(h.calls.filter((c) => c === 'refresh').length, 1);
+  });
+
+  test('a login the CLI marked dead refuses the token with its own reason, and runs no refresh', async () => {
+    const h = harness();
+    await h.login.restore();
+    h.setDisk(DEAD);
+    await assert.rejects(h.login.token('list the environments'), (error: Error) => {
+      assert.match(error.message, /^cannot list the environments: no login: /);
+      assert.doesNotMatch(error.message, /expired/);
+      return true;
+    });
+    assert.ok(!h.calls.includes('refresh'));
+  });
+
+  test('no login on disk refuses the token with its own reason, and runs no refresh', async () => {
+    const h = harness();
+    await h.login.restore();
+    h.setDisk(null);
+    await assert.rejects(h.login.token('sweep the sessions'), /cannot sweep the sessions: no login; re-mint: /);
+    assert.ok(!h.calls.includes('refresh'));
+  });
+
+  test('a dead or missing login throws TokenRefused, the error the turn reads as a refused ask and goes on past', async () => {
+    for (const disk of [DEAD, null]) {
+      const h = harness();
+      await h.login.restore();
+      h.setDisk(disk);
+      await assert.rejects(h.login.token('read'), TokenRefused);
+    }
+  });
+
+  test('a refresh that leaves the login dead refuses the token with that reason, not as an expired token', async () => {
+    const h = harness({ stored: storedLogin(EXPIRED, ACCOUNT), refreshLogin: async () => { h.calls.push('refresh'); h.setDisk(DEAD); return { status: 1, output: 'invalid_grant' }; } });
+    await assert.rejects(h.login.token('read'), /cannot read: no login: /);
     assert.equal(h.calls.filter((c) => c === 'refresh').length, 1);
   });
 
