@@ -824,7 +824,8 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * and counts only PRs, each with its repo. `onHeld` tells a held session
  * why, where a repo it names sets `signOff.heldMessage`, and says it waits
  * for a deploy only where a holding PR's repo turns `deployMessages` on.
- * It puts the session's held record first, only where none stands, and
+ * It names each PR `owner/repo#n` where the session names more than one
+ * served repo, and `#n` otherwise. It puts the session's held record first, only where none stands, and
  * sends nothing where one did or the put failed, so a session hears it
  * once whatever it does next. The send ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
@@ -879,7 +880,10 @@ const heldBy = (deps, served, send, until) => {
         const config = configIn(served, pr.repo);
         return config !== undefined && turnsOn(config, 'deployMessages');
       });
-      const sent = readSend(await send({ session, text: heldMessage(prs.map((pr) => pr.number), { deployMessages }) }, until));
+      // A session that names more than one served repo hears each PR with
+      // its repo, since a bare number reads as the repo it is working in.
+      const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
+      const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages, qualified }) }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
