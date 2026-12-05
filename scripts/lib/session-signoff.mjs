@@ -411,18 +411,18 @@ const CSE_ID = /^cse_([A-Za-z0-9]+)$/;
 
 /**
  * The access token a login holds, unless it is not a login or its token
- * has expired: the reason, then.
+ * has expired: the reason, then, and `expired` where a refresh may cure it.
  *
  * @param {string | null} login
  * @param {number} now
- * @returns {{ token: string } | { reason: string }}
+ * @returns {{ token: string } | { reason: string, expired: boolean }}
  */
 export const accessToken = (login, now) => {
   const parsed = login === null ? null : parseLogin(login);
-  if (parsed === null || !parsed.ok) return { reason: `no login${parsed === null ? '' : `: ${parsed.reason}`}` };
+  if (parsed === null || !parsed.ok) return { reason: `no login${parsed === null ? '' : `: ${parsed.reason}`}`, expired: false };
   const { accessToken: token, expiresAt } = parsed.login.claudeAiOauth;
   if (typeof expiresAt === 'number' && expiresAt - EXPIRY_MARGIN_MS <= now) {
-    return { reason: 'the access token has expired; the next turn that runs the CLI refreshes it' };
+    return { reason: 'the access token has expired; the next turn that runs the CLI refreshes it', expired: true };
   }
   return { token };
 };
