@@ -228,7 +228,8 @@ describe('planHook: a hook fire\'s plan', () => {
 
 describe('planDispatch: a dispatch fire\'s plan', () => {
   const run = (id: number, conclusion: string) => ({ id, status: 'completed', conclusion, event: 'schedule', head_branch: 'main', head_sha: `sha${id}`, html_url: `https://github.com/${REPO}/actions/runs/${id}`, created_at: new Date(NOW - (500 - id) * 60_000).toISOString() });
-  const scheduled = { kind: 'dispatch', prompt: 'look into it', sessionName: 'Scheduled Emulator red', scheduled: { workflowId: 77, runId: 500, branch: 'main' }, repo: REPO } as never;
+  const RUN = { workflowId: 77, runId: 500, branch: 'main', name: 'Emulator', conclusion: 'failure', url: 'https://github.com/acme/factory/actions/runs/500', commit: 'a1b2c3d4e5f6' };
+  const scheduled = { kind: 'dispatch', sessionName: 'Scheduled Emulator red', scheduled: RUN, repo: REPO } as never;
   const withRuns = (rows: unknown[]) => context({ readerFor: async () => ({ workflowRuns: async () => rows }) });
 
   test('a dispatch by hand plans one launch on the fire\'s own prompt, name and model, and reads nothing', async () => {
@@ -244,7 +245,7 @@ describe('planDispatch: a dispatch fire\'s plan', () => {
     const { ctx } = withRuns([run(500, 'failure'), run(499, 'success')]);
     const plan = await planDispatch(scheduled, ctx) as any;
     assert.equal(plan.launches.length, 1);
-    assert.deepEqual(plan.launches[0].asked, { prompt: redRunPrompt('look into it', CONFIG.prompts), sessionName: 'Scheduled Emulator red', model: DEFAULT_MODEL });
+    assert.deepEqual(plan.launches[0].asked, { prompt: redRunPrompt(RUN, CONFIG.prompts), sessionName: 'Scheduled Emulator red', model: DEFAULT_MODEL });
   });
 
   test('a red scheduled run after a red plans nothing, and says why', async () => {

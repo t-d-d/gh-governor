@@ -14,9 +14,8 @@ import { unblockedFacts, unblockedNotice } from '../dispatch/unblocked.mjs';
 import { offerText } from '../dispatch/offer.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
-import { SIGN_POSTS } from '../dispatch/webhook/fire.mjs';
+import { HANDOFF, SIGN_POSTS, UNSIGNED } from '../dispatch/session-lines.mjs';
 import { issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
-import { HANDOFF, UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { said } from './helpers/message-text.ts';
 import { ticketSaid } from './helpers/ticket-about.ts';
 

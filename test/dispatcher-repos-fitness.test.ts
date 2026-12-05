@@ -40,7 +40,8 @@ import { heldComment } from '../dispatch/held.mjs';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
 import { standingLine } from '../dispatch/deliveries.mjs';
 import { promptFor } from '../scripts/lib/dispatch-prompt.mjs';
-import { DEPENDABOT, UNATTENDED, dispatchMarker } from '../dispatch/webhook/fire.mjs';
+import { DEPENDABOT, dispatchMarker } from '../dispatch/webhook/fire.mjs';
+import { UNATTENDED } from '../dispatch/session-lines.mjs';
 import { conflictMessage } from '../dispatch/conflicts.mjs';
 import { MESSAGE_RUN_URL as RUN_URL, MESSAGE_SHA as SHA, FACTORY_WORKFLOWS, coverageOver as coverageOf, mergedPull as pull } from './helpers/dispatch-workflows.ts';
 import { factoryFile } from './helpers/factory.ts';
@@ -340,7 +341,7 @@ const KINDS: Record<string, { build: (prompts: Record<string, string>) => Promis
   unblockedOwnerSpec: { build: (p) => ownerSpecMessage(UNBLOCKED, p, { ready: ['mode: afk'], claim: 'claimed' }, 'Title'), facts: CLOSE_FACTS },
   unblockedClaimed: { build: (p) => unblockedMessage(UNBLOCKED, p, 'Title'), facts: CLOSE_FACTS },
   unblockedNotPlanned: { build: (p) => notPlannedComment({ ...UNBLOCKED, blocker: { ...UNBLOCKED.blocker, reason: 'not_planned' } }, p), facts: ['t-d-d/askme-mcp#41 (`The parser`) closed as not planned'] },
-  redScheduledRun: { build: (p) => redRunPrompt('A scheduled run of Emulator on main ended failure.', p), facts: ['A scheduled run of Emulator on main ended failure.', UNATTENDED] },
+  redScheduledRun: { build: (p) => redRunPrompt({ workflowId: 7, runId: 8, branch: 'main', name: 'Emulator', conclusion: 'failure', url: 'https://github.com/acme/factory/actions/runs/8', commit: 'a1b2c3d4e5f6' }, p), facts: ['A scheduled run of Emulator on main ended failure.', UNATTENDED] },
   ciBreaker: { build: (p) => note(red('CI'), coverageOf([pull(1)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)'] },
   ciTriage: { build: (p) => triage(red('CI'), coverageOf([pull(1), pull(2)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', '[#2 PR 2](https://github.com/acme/factory/pull/2)', UNATTENDED] },
   ciBumpTriage: { build: (p) => triage(red('CI'), coverageOf([pull(1, DEPENDABOT)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', UNATTENDED] },

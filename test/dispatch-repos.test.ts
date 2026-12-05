@@ -634,7 +634,7 @@ describe('switchOf', () => {
     assert.equal(switchOf({ kind: 'review' }), 'prReview');
     assert.equal(switchOf({ kind: 'issueReview', issue: 3 }), 'issueReviews');
     assert.equal(switchOf({ kind: 'conflicts', pr: 1, sha: 'a'.repeat(40), base: 'main' }), 'conflicts');
-    assert.equal(switchOf({ kind: 'dispatch', prompt: 'p', scheduled: { workflowId: 1, runId: 2, branch: 'main' } }), 'redScheduledRun');
+    assert.equal(switchOf({ kind: 'dispatch', scheduled: { workflowId: 1, runId: 2, branch: 'main', name: 'CI', conclusion: 'failure', url: 'u', commit: 'c' } }), 'redScheduledRun');
     assert.equal(switchOf({ kind: 'dispatch', prompt: 'p' }), 'summons');
     assert.equal(switchOf({ kind: 'message', authors: [], session: 'session_1', text: 't' }), 'prMessages');
     assert.equal(switchOf({ kind: 'message', authors: [], byBranch: true, on: 3, text: 't' }), 'prMessages');

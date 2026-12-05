@@ -8,8 +8,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { builderChangeText } from '../dispatch/told.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
-import { pullRequestFires, refLine } from '../dispatch/webhook/mention.mjs';
-import { HANDOFF } from '../dispatch/webhook/wording.mjs';
+import { pullRequestFires } from '../dispatch/webhook/mention.mjs';
+import { HANDOFF } from '../dispatch/session-lines.mjs';
 import { titleLink } from '../dispatch/webhook/roles-text.mjs';
 import { ownerText, roleNotice } from '../dispatch/dispatch-fire.mjs';
 import { promptFor } from '../scripts/lib/dispatch-prompt.mjs';
@@ -174,16 +174,16 @@ describe('the deployed comment', () => {
 
 describe('an issue or PR named with its title', () => {
   test('carries the title inside the link', () => {
-    assert.equal(refLine({ number: 7, title: 'The  ticket\n', html_url: URL }), `[#7 The ticket](${URL})`);
+    assert.equal(titleLink('#7', 'The  ticket\n', URL), `[#7 The ticket](${URL})`);
     assert.equal(titleLink('PR #12', 'The fix', PR_URL), `[PR #12 The fix](${PR_URL})`);
   });
 
   test('drops backticks from the title, since a code span in link text shows raw brackets', () => {
-    assert.equal(refLine({ number: 7, title: 'Run `npm test` first', html_url: URL }), `[#7 Run npm test first](${URL})`);
+    assert.equal(titleLink('#7', 'Run `npm test` first', URL), `[#7 Run npm test first](${URL})`);
   });
 
   test('a bracket or backslash in the title cannot end the link\'s words early', () => {
-    assert.equal(refLine({ number: 7, title: 'Fix [x] \\', html_url: URL }), `[#7 Fix \\[x\\] \\\\](${URL})`);
+    assert.equal(titleLink('#7', 'Fix [x] \\', URL), `[#7 Fix \\[x\\] \\\\](${URL})`);
   });
 
   test('a PR\'s close puts the title inside the link', () => {

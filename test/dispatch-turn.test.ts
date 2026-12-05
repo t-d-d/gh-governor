@@ -27,12 +27,12 @@ import { ownerUnknownSince, sessionNamedIn } from '../dispatch/webhook/subscribe
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { promptFor, sessionName } from '../scripts/lib/dispatch-prompt.mjs';
-import { DISPATCH_MARKER, SIGN_POSTS, UNATTENDED, dispatchMarker, lastDispatch, parseFire, postWords } from '../dispatch/webhook/fire.mjs';
+import { DISPATCH_MARKER, dispatchMarker, lastDispatch, parseFire, postWords } from '../dispatch/webhook/fire.mjs';
+import { EDIT_SPEC_OWNER, SIGN_POSTS, UNATTENDED, UNSIGNED } from '../dispatch/session-lines.mjs';
 import { STOPPED_MARKER } from '../dispatch/stopped.mjs';
 import { LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { HELD_MARKER } from '../dispatch/held.mjs';
-import { SPEC_OWNER_DUTY } from '../dispatch/webhook/mention.mjs';
-import { EDIT_SPEC_OWNER, UNSIGNED } from '../dispatch/webhook/wording.mjs';
+import { SPEC_OWNER_DUTY } from '../dispatch/webhook/roles-text.mjs';
 import { BUILDER_DUTY } from '../dispatch/roles.mjs';
 import { SESSION_RULES, SESSION_RULES_BLOCK, SESSION_RULES_FILE, blockIn } from '../dispatch/session-rules.mjs';
 import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixture } from './helpers/dispatch-workflows.ts';
@@ -7455,7 +7455,7 @@ describe('run — a PR whose body names no session', () => {
 describe('run — a scheduled run gone red', () => {
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
   const scheduledRun = (id: number, conclusion: string) => ({ id, status: 'completed', conclusion, event: 'schedule', head_branch: 'main', head_sha: `sha${id}`, html_url: `https://github.com/${REPO}/actions/runs/${id}`, created_at: at(500 - id) });
-  const fire = { kind: 'dispatch', prompt: 'look into it', sessionName: 'Scheduled Emulator red', scheduled: { workflowId: 77, runId: 500, branch: 'main' } };
+  const fire = { kind: 'dispatch', sessionName: 'Scheduled Emulator red', scheduled: { workflowId: 77, runId: 500, branch: 'main', name: 'Emulator', conclusion: 'failure', url: `https://github.com/${REPO}/actions/runs/500`, commit: 'sha500' } };
   const withRuns = (workflowRuns: (file: string, options: Record<string, unknown>) => Promise<unknown[]>) => {
     const asked: Array<{ file: string, options: Record<string, unknown> }> = [];
     const h = harness({
@@ -7485,8 +7485,8 @@ describe('run — a scheduled run gone red', () => {
       turn(await run(fire, deps as never));
       assert.equal(launches.length, 1, JSON.stringify(before));
       // The fire carries the facts; the instruction is the factory's file's.
-      assert.equal((launches[0] as { prompt: string }).prompt, signed(redRunPrompt(fire.prompt, FACTORY_PROMPTS)));
-      assert.match((launches[0] as { prompt: string }).prompt, /^look into it\n\nRead the failed jobs' logs \(the ops-tooling skill says how\)/);
+      assert.equal((launches[0] as { prompt: string }).prompt, signed(redRunPrompt(fire.scheduled, FACTORY_PROMPTS)));
+      assert.match((launches[0] as { prompt: string }).prompt, /^A scheduled run of Emulator on main ended failure\.[^]*\n\nRead the failed jobs' logs \(the ops-tooling skill says how\)/);
     }
     for (const red of ['failure', 'timed_out', 'startup_failure']) {
       const { deps, launches } = withRuns(async () => [scheduledRun(500, 'failure'), scheduledRun(499, red)]);
@@ -8255,7 +8255,7 @@ describe('run — every served repo', () => {
   const askmeWith = (features: Record<string, boolean>) => JSON.stringify(switched({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed', enabled: false } }, features));
   const owners = { kind: 'message', authors: [], repo: ASKME, session: 'session_01ABC', text: 'A comment on your pull request.', on: 12, event: 'comments' };
   const subscriber = { ...owners, session: 'session_01SUB', subscribed: true };
-  const summons = { kind: 'dispatch', repo: ASKME, prompt: '@claude look', sessionName: '@claude #3 A question' };
+  const summons = { kind: 'dispatch', repo: ASKME, summons: { what: 'comment', ref: { number: 3, title: 'A question', url: 'https://github.com/t-d-d/askme-mcp/issues/3' }, pr: false, open: true, url: 'https://github.com/t-d-d/askme-mcp/issues/3#issuecomment-1', author: { login: 't-d-d', kind: 'OWNER' }, excerpt: '@claude look' }, sessionName: '@claude #3 A question' };
 
   test('the summons, PR-message and subscribe-message switches each gate their own fires', async () => {
     for (const [fire, needs] of [[summons, 'summons'], [owners, 'prMessages'], [subscriber, 'subscribeMessages']] as const) {
@@ -8646,7 +8646,7 @@ describe('run — every served repo', () => {
   });
 
   test('a red scheduled run in another repo starts a session where its file turns it on, with its prompt or the default', async () => {
-    const fire = { kind: 'dispatch', repo: ASKME, prompt: 'A scheduled run of Nightly on main ended failure.', sessionName: 'Scheduled Nightly red', scheduled: { workflowId: 7, runId: 5, branch: 'main' } };
+    const fire = { kind: 'dispatch', repo: ASKME, sessionName: 'Scheduled Nightly red', scheduled: { workflowId: 7, runId: 5, branch: 'main', name: 'Nightly', conclusion: 'failure', url: 'https://github.com/t-d-d/askme-mcp/actions/runs/5', commit: 'abc123abc123' } };
     const off = twoRepos({ askmeFile: askmeWith({ pickup: true, summons: true }) });
     assert.match(String(((await run(fire, off.deps as never)) as { refusal?: string }).refusal), /redScheduledRun/);
     assert.deepEqual(off.launches, []);
@@ -8658,8 +8658,8 @@ describe('run — every served repo', () => {
       assert.equal(h.launches.length, 1, h.calls.join('; '));
       const { prompt } = h.launches[0] as { prompt: string };
       // Askme's file does not turn waits on, so the signing line ends the prompt.
-      assert.equal(prompt, `${redRunPrompt(fire.prompt, prompts)}\n\n${SIGN_POSTS}`);
-      assert.ok(prompt.startsWith(fire.prompt), prompt);
+      assert.equal(prompt, `${redRunPrompt(fire.scheduled, prompts)}\n\n${SIGN_POSTS}`);
+      assert.ok(prompt.startsWith('A scheduled run of Nightly on main ended failure.'), prompt);
       if ('redScheduledRun' in prompts) assert.ok(prompt.includes(prompts.redScheduledRun), prompt);
       assert.doesNotMatch(prompt, /ops-tooling|docs\/constraints/, prompt);
     }
@@ -9943,7 +9943,7 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
     unblocked: { kind: 'unblocked', repo: REPO, issue: 7, blocker, pr: { number: 52, title: 'Parse it', url: 'https://github.com/acme/tools/pull/52' } },
     hook: { kind: 'hook', hook: HOOK.name, keyVersion: HOOK.keyVersion, text: 'ALARM: api 5xx', at: '2026-09-25T11:58:00.000Z', repo: REPO },
     dispatch: { kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' },
-    red: { kind: 'dispatch', prompt: 'look into it', sessionName: 'Scheduled Emulator red', scheduled: { workflowId: 77, runId: 500, branch: 'main' } },
+    red: { kind: 'dispatch', sessionName: 'Scheduled Emulator red', scheduled: { workflowId: 77, runId: 500, branch: 'main', name: 'Emulator', conclusion: 'failure', url: `https://github.com/${REPO}/actions/runs/500`, commit: 'sha500' } },
   } as const;
 
   type Records = {

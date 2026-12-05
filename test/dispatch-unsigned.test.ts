@@ -18,7 +18,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { handle, routeEvent } from '../dispatch/webhook/route.mjs';
 import { parseFire } from '../dispatch/webhook/fire.mjs';
-import { UNSIGNED } from '../dispatch/webhook/wording.mjs';
+import { UNSIGNED } from '../dispatch/session-lines.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
