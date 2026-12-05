@@ -64,6 +64,7 @@ import { bodyDigest } from './pr-body.mjs';
 import { cliResult } from './cli-answer.mjs';
 import { ISSUE_REVIEW_BY, runOf, turnsOn } from './repo-config.mjs';
 import { authorKind, lets, reviewOf } from './trust.mjs';
+import { chars, upTo } from './webhook/fire.mjs';
 import { authorOf } from './webhook/owner.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
@@ -402,7 +403,11 @@ export const linksIn = (body, repo) => {
 };
 
 /** @param {string} text */
-const cut = (text) => (text.length <= LINKED_BODY_LIMIT ? text : `${text.slice(0, LINKED_BODY_LIMIT)}\n\n[${text.length - LINKED_BODY_LIMIT} more characters left out]`);
+const cut = (text) => {
+  if (text.length <= LINKED_BODY_LIMIT) return text;
+  const kept = upTo(text, LINKED_BODY_LIMIT);
+  return `${kept}\n\n[${chars(text.slice(kept.length))} more characters left out]`;
+};
 
 /** @param {string[]} labels */
 const labelLine = (labels) => `Labels: ${labels.length === 0 ? 'none' : labels.join(', ')}`;
