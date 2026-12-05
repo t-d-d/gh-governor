@@ -17,10 +17,11 @@
  * sets `waits.label`, the filer adds that label with the line, so GitHub
  * lists every waiting ticket by it, and the hourly fire takes it off each
  * open ticket whose date has passed, or that has no line and got the label
- * from governor ({@link clearWaitLabels}), before that fire's sweep. The same fire adds it to each ready ticket its sweep read
- * that lacks it and that its line holds, by a date still to come or a line
- * governor cannot read ({@link addWaitLabels}), so a ticket whose filer
- * forgot the label still shows it. Governor adds it nowhere else, and keeps
+ * from governor ({@link clearWaitLabels}), before that fire's sweep. The
+ * same fire adds it to each ready ticket its sweep read that lacks it and
+ * that its line holds, by a date still to come or a line governor cannot
+ * read ({@link addWaitLabels}), so a ticket whose filer forgot the label
+ * still shows it. Governor adds it nowhere else, and keeps
  * no state of its own for a wait: the line and the label are the record.
  */
 
@@ -176,8 +177,9 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
     .filter(({ wait }) => wait !== undefined && 'until' in wait && !isWaiting({ wait }, now))
     .map(({ number, wait }) => ({ number, until: wait !== undefined && 'until' in wait ? wait.until : undefined, why: /** @type {const} */ ('date') }));
   // A ticket with no line: the label comes off only where governor's App
-  // added it last. Its events are read only where the row shows the label,
-  // so a list that answers with other tickets costs no reads.
+  // added it last. GitHub lists only tickets carrying the label, so each
+  // lineless ticket costs one events read a fire, a person's included,
+  // since its label stays. A row that does not show the label is skipped.
   const same = (/** @type {string} */ name) => name.toLowerCase() === label.toLowerCase();
   const lineless = await Promise.all(rows.filter(({ wait, labels }) => wait === undefined && (labels ?? []).some(same)).map(async ({ number }) => {
     try {

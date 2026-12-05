@@ -143,6 +143,21 @@ describe('clearWaitLabels: the hourly fire\'s pass over a repo\'s wait label', (
     assert.match(result.unread[0]!.error, /#7/);
   });
 
+  test('a removal that fails on a ticket with no line that governor labelled is logged at error and returned as unread', async () => {
+    logged.length = 0;
+    const { reader } = readerOf([row(7, 'The line was deleted.')], {
+      labelAdds: async () => [{ label: LABEL, at: '2026-09-20T00:00:00Z', actor: 'governor-app[bot]', ours: true }],
+      removeLabel: async () => { throw new Error('HTTP 500'); },
+    });
+    const result = await clearWaitLabels({ reader, repo: REPO, label: LABEL, now: NOW, log });
+    assert.deepEqual(result.cleared, []);
+    assert.equal(result.unread.length, 1);
+    assert.match(result.unread[0]!.error, /wait label #7: HTTP 500/);
+    const line = logged.find((l) => l.context?.issue === 7)?.context;
+    assert.equal(line?.level, 'error');
+    assert.match(String(line?.reason), /governor added the label/);
+  });
+
   test('a label already gone (404) counts as cleared', async () => {
     const { reader } = readerOf([row(7, 'Blocked until: 2026-09-20')], {
       removeLabel: async () => { throw Object.assign(new Error('Label does not exist'), { status: 404 }); },
