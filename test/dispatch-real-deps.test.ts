@@ -343,19 +343,20 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
 describe('repoGithubs', () => {
   const fakeGithub = () => {
     const built: Array<{ token: string, appId: number, repo: string }> = [];
+    const minted: string[] = [];
     const github = {
-      githubToken: async (repo: string) => `ghs_${repo}`,
+      githubToken: async (repo: string) => { minted.push(repo); return `ghs_${repo}`; },
       reader: (token: string, appId: number, repo: string) => {
         built.push({ token, appId, repo });
         return { token, appId, repo };
       },
       configFile: async () => null,
     };
-    return { built, github };
+    return { built, minted, github };
   };
 
   test("builds each repo's reader with the App id and that repo's own token", async () => {
-    const { built, github } = fakeGithub();
+    const { built, minted, github } = fakeGithub();
     const repo = repoGithubs({ app: async () => ({ appId: '4242', privateKey: 'pem' }), github: github as never });
     const acme = repo('acme/factory');
     const other = repo('acme/other');
@@ -367,6 +368,7 @@ describe('repoGithubs', () => {
       { token: await other.token(), appId: 4242, repo: 'acme/other' },
     ]);
     assert.notEqual(await acme.token(), await other.token());
+    assert.deepEqual(minted, ['acme/other', 'acme/factory'], "each repo's token is minted once, however often its reader and token are asked for");
   });
 
   test("refuses a secret whose appId is not an App ID", async () => {
