@@ -20,6 +20,9 @@ const prIssue = { number: 12, user: alice, author_association: 'OWNER', title: '
 
 /** The cap on a relayed body, from dispatch/webhook/mention.mjs. */
 const EXCERPT_CHARS = 1500;
+
+/** The note after a cut quote, with a four-digit count, and its line break. */
+const QUOTE_NOTE = '\n> [… 0000 more characters of the quote at the URL above]';
 const EMOJI = '😀';
 
 const messageFor = (body: string) => {
@@ -50,7 +53,8 @@ describe('a relayed body is cut on a character, not inside a surrogate pair', ()
 
   test('a quote cut to make room for the reply leaves no lone surrogate', () => {
     const reply = 'r'.repeat(100);
-    const room = EXCERPT_CHARS - reply.length - 2;
+    // The note after the cut quote takes its share: its count has four digits here.
+    const room = EXCERPT_CHARS - reply.length - 2 - QUOTE_NOTE.length;
     // The quote's cut at `room` units falls between the halves of the first emoji.
     const quote = `> ${'x'.repeat(room - 3)}${EMOJI.repeat(400)}`;
     const message = messageFor(`${quote}\n\n${reply}`);
@@ -82,7 +86,8 @@ describe('a relayed body is cut between graphemes, not inside an emoji of severa
 
   test('a quote cut inside a family drops it whole', () => {
     const reply = 'r'.repeat(100);
-    const room = EXCERPT_CHARS - reply.length - 2;
+    // The note after the cut quote takes its share: its count has four digits here.
+    const room = EXCERPT_CHARS - reply.length - 2 - QUOTE_NOTE.length;
     // The quote's cut at `room` units falls three units into the family.
     const lead = `> ${'x'.repeat(room - 5)}`;
     const quote = `${lead}${FAMILY}${'y'.repeat(2000)}`;
@@ -126,7 +131,8 @@ describe('a relayed body counts what it cut in characters, not UTF-16 units', ()
 
   test('a quote cut to make room for the reply counts each emoji once', () => {
     const reply = 'r'.repeat(100);
-    const room = EXCERPT_CHARS - reply.length - 2;
+    // The note after the cut quote takes its share: its count has four digits here.
+    const room = EXCERPT_CHARS - reply.length - 2 - QUOTE_NOTE.length;
     const quote = `> ${'x'.repeat(room - 2)}${EMOJI.repeat(400)}`;
     assert.match(messageFor(`${quote}\n\n${reply}`), /\[… 400 more characters of the quote at the URL above\]/);
   });

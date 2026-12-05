@@ -146,7 +146,11 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   if (!quote || !reply) return cut(text, limit);
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
-  const room = limit - reply.length - 2;
+  // The note after a cut quote, and its line break, take their share of the
+  // limit too. The whole quote's count is as long as the count of what the
+  // cut leaves out can be, so its note is as long as the note can be.
+  const tail = (/** @type {number} */ n) => `\n> [… ${n} more characters of the quote at the URL above]`;
+  const room = limit - reply.length - 2 - tail(chars(quote)).length;
   if (room < MIN_QUOTE_CHARS) {
     // The note takes its share of the limit, so the reply gets what is left.
     // A limit the fire budget halved below the note's length leaves the
@@ -155,7 +159,7 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
     return `${note}\n\n${cut(reply, Math.max(0, limit - note.length - 2))}`;
   }
   const kept = upTo(quote, room);
-  return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
+  return `${kept}${tail(chars(quote.slice(kept.length)))}\n\n${reply}`;
 };
 
 /**
