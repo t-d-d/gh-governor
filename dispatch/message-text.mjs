@@ -22,6 +22,7 @@ import { EDIT_BUILDER, HANDOFF, UNATTENDED, UNSIGNED, editClosedBuilder } from '
 import { oneLine } from './webhook/wording.mjs';
 import { deployNote } from './merge-notice.mjs';
 import { ownerLine } from './editor.mjs';
+import { MENTION } from './webhook/handle.mjs';
 
 /**
  * @typedef {import('./webhook/fire.mjs').About} About
@@ -214,9 +215,6 @@ export const messageText = (about, known = {}) => {
  * @returns {string}
  */
 export const takeoverPrompt = (about) => `${said(about, {})}\n${HANDOFF}\n${UNATTENDED}`;
-
-/** How a summons names the mention it answers. */
-const MENTION = '@claude';
 
 /** What a summons on a PR asks of the fresh session, beside what the post asks. */
 const ON_PR = 'You are updating an existing PR.';

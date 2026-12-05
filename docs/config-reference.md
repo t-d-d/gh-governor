@@ -60,7 +60,7 @@ A session per ready ticket, picked up on its label, on the close of its last ope
 
 ## `summons`
 
-A session per `@claude` remark, and a dispatch started by hand.
+A session per `@gov` remark, and a dispatch started by hand.
 
 | Key | Type | Default | What it holds |
 |---|---|---|---|

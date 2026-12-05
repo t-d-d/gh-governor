@@ -275,7 +275,7 @@ describe('what a task the file widens exposes', () => {
     assert.deepEqual(rest, []);
     assert.match(String(said), /^trust\.task: lets in CONTRIBUTOR authors/);
     assert.match(String(said), /ready/);
-    assert.match(String(said), /@claude/);
+    assert.match(String(said), /@gov/);
     assert.doesNotMatch(String(said), /cannot work/);
   });
 });

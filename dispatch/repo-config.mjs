@@ -37,6 +37,7 @@
 import { z } from 'zod';
 import { MEASURES, measureNames } from './webhook/measures.mjs';
 import { ASSOCIATIONS, HOOK_NAME, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, SUMMONERS, WORKFLOW_PATH } from './webhook/fire.mjs';
+import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
 import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
@@ -180,7 +181,7 @@ export const PROMPT_KEYS = Object.freeze(Object.fromEntries(Object.entries(SECTI
  */
 const SWITCH_DESCRIPTIONS = Object.freeze({
   pickup: 'A session per ready ticket, picked up on its label, on the close of its last open blocker, and on the sweep at the interval `sweepHours` sets. Its labels serve the features that read them, so a file turning on `unblocked`, `prReview` or `issueReviews` has this section, with `"enabled": false` if pickup is to stay off.',
-  summons: 'A session per `@claude` remark, and a dispatch started by hand.',
+  summons: `A session per \`${MENTION}\` remark, and a dispatch started by hand.`,
   prMessages: 'Messages into the session a PR names, or the newest live session holding its branch.',
   subscribeMessages: 'Messages to an issue\'s filer, the session its body names: a comment on the issue, and its close or reopen. On a claimed ticket, a comment, a close and a reopen also reach the sessions building it, and each message names the ticket\'s spec owner and builders. Governor\'s own comments on an issue reach no session through it: the turn that posts one tells the roles itself. A label reaches no session through it.',
   redScheduledRun: 'A fresh session on a scheduled run on the default branch that went red.',

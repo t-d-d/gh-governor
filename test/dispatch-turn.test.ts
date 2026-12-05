@@ -4541,7 +4541,7 @@ describe('run — periodics an event brings due', () => {
     const configFile = (repo: string) => async () => (repo === REPO ? fileWith({}, { periodics: byName([triage]) }) : null);
     const h = counting({ issuesOpened: [{ number: 30, title: 'New one', at: ago(HOUR) }] }, { github: { repo: (repo: string) => ({ configFile: configFile(repo) }) } });
     h.periodics.set(key(triage.name), fired(DAY));
-    await run({ kind: 'dispatch', prompt: '@claude look', counted: 'issuesOpened' }, h.deps as never);
+    await run({ kind: 'dispatch', prompt: '@gov look', counted: 'issuesOpened' }, h.deps as never);
     assert.deepEqual(h.launches.map((l) => l.sessionName), [DEFAULT_SESSION_NAME], 'the summons, and no periodic');
     assert.deepEqual(h.periodics.get(key(triage.name)), fired(DAY));
     const ignored = h.logged.filter((l) => l.event === 'dispatch-periodic' && l.outcome === 'mark ignored');
@@ -4919,7 +4919,7 @@ describe('run — the merge message', () => {
  * a dispatch fire would, so the remark is answered either way.
  */
 describe('run — a message with a fallback', () => {
-  const fallback = { prompt: 'A comment on a pull request mentioned @claude…', sessionName: '@claude #724 Grant the public InvokeFunction' };
+  const fallback = { prompt: 'A comment on a pull request mentioned @gov…', sessionName: '@gov #724 Grant the public InvokeFunction' };
 
   test('an archived session whose fallback failed to start is the dispatcher failing', async () => {
     const { deps } = harness({
@@ -7569,7 +7569,7 @@ describe('run — a PR whose body names no session', () => {
           action: 'created',
           repository: { full_name: REPO },
           issue: { ...prPayload, user: { login: 'pat', type: 'User' }, author_association: 'COLLABORATOR', pull_request: { url: 'p' } },
-          comment: { id: 92, body: '@claude why the new section?', html_url: `https://github.com/${REPO}/pull/${PR}#issuecomment-92`, user: { login: 'tdickinson', type: 'User' }, author_association: writer },
+          comment: { id: 92, body: '@gov why the new section?', html_url: `https://github.com/${REPO}/pull/${PR}#issuecomment-92`, user: { login: 'tdickinson', type: 'User' }, author_association: writer },
         },
       });
       const found = routed.fires.map((f) => f.fire as { kind: string }).filter((f) => f.kind === 'dispatch');
@@ -7629,7 +7629,7 @@ describe('run — a PR whose body names no session', () => {
       assert.match(told[0]!.body, /`trust\.start`/);
     });
 
-    test('with trust.start set to OWNER, the collaborator\'s remark without @claude reaches the session on the branch', async () => {
+    test('with trust.start set to OWNER, the collaborator\'s remark without @gov reaches the session on the branch', async () => {
       const h = withFile(fileWith({ start: ['OWNER'] }), sessionsApi([local], onBranch).sessions);
       const routed = routeEvent({
         event: 'issue_comment',
@@ -8706,7 +8706,7 @@ describe('run — every served repo', () => {
   const askmeWith = (features: Record<string, boolean>) => JSON.stringify(switched({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed', enabled: false } }, features));
   const owners = { kind: 'message', authors: [], repo: ASKME, session: 'session_01ABC', text: 'A comment on your pull request.', on: 12, event: 'comments' };
   const subscriber = { ...owners, session: 'session_01SUB', subscribed: true };
-  const summons = { kind: 'dispatch', repo: ASKME, summons: { what: 'comment', ref: { number: 3, title: 'A question', url: 'https://github.com/t-d-d/askme-mcp/issues/3' }, pr: false, open: true, url: 'https://github.com/t-d-d/askme-mcp/issues/3#issuecomment-1', author: { login: 't-d-d', kind: 'OWNER' }, excerpt: '@claude look' }, sessionName: '@claude #3 A question', writer: 'OWNER' };
+  const summons = { kind: 'dispatch', repo: ASKME, summons: { what: 'comment', ref: { number: 3, title: 'A question', url: 'https://github.com/t-d-d/askme-mcp/issues/3' }, pr: false, open: true, url: 'https://github.com/t-d-d/askme-mcp/issues/3#issuecomment-1', author: { login: 't-d-d', kind: 'OWNER' }, excerpt: '@gov look' }, sessionName: '@gov #3 A question', writer: 'OWNER' };
 
   test('the summons, PR-message and subscribe-message switches each gate their own fires', async () => {
     for (const [fire, needs] of [[summons, 'summons'], [owners, 'prMessages'], [subscriber, 'subscribeMessages']] as const) {

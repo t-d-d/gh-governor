@@ -12,7 +12,7 @@
  * where the repo's hook-table item lists the label as ready or cannot say
  * ({@link handle}), which the task dispatches if the label is one of the
  * repo's ready labels and the selection would, and no other; a `dispatch` fire with a prompt of its
- * own, for a mention of @claude (mention.mjs); and a `message` fire to the
+ * own, for a mention of @gov (mention.mjs); and a `message` fire to the
  * session that owns what happened (subscribe.mjs): a comment or review
  * on a PR whose body names the session that wrote it, carrying the prompt
  * into that session and the dispatch as its fallback, and any other
@@ -120,7 +120,7 @@ import { wokenBy } from './measures.mjs';
  * The events the receiver acts on, which the App's webhook subscribes to:
  * check runs and statuses, for a check that ended on a PR's head, issues
  * for the selection, issue dependencies, for a blocker unlinked from a
- * ready ticket, the three a mention of @claude can arrive in
+ * ready ticket, the three a mention of @gov can arrive in
  * (mention.mjs), pull requests, for a push or a close an owner hears
  * of, workflow jobs, for a shipping job that succeeded on main,
  * and workflow runs, for a red main, a red deploy and a run that ended on

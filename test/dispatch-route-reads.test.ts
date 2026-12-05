@@ -88,9 +88,9 @@ describe('the receiver reads a remark and its body once each', () => {
     once(seen, remark, body);
   });
 
-  test('a comment mentioning @claude on an issue nobody owns', () => {
+  test('a comment mentioning @gov on an issue nobody owns', () => {
     const body = 'A person\'s issue.';
-    const remark = '@claude please look at this.';
+    const remark = '@gov please look at this.';
     const seen = parsesDuring(() => routeEvent({ event: 'issue_comment', payload: commented(issue(body), remark), owners: OWNERS, appId: APP_ID, claim: CLAIM }));
     once(seen, remark, body);
   });
@@ -190,7 +190,7 @@ describe('the receiver reads an issue event\'s body once, and an edit\'s old bod
 describe('an event named for a property every object has', () => {
   for (const event of ['__proto__', 'hasOwnProperty', 'valueOf', 'constructor', 'toString']) {
     test(`${event} routes to nothing`, () => {
-      const payload = commented(issue('A body.'), '@claude look');
+      const payload = commented(issue('A body.'), '@gov look');
       const decision = routeEvent({ event, payload, owners: OWNERS, appId: APP_ID, claim: CLAIM });
       assert.deepEqual(decision.fires, []);
     });

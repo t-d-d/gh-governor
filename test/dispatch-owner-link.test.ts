@@ -167,7 +167,7 @@ describe('readPost reads a post\'s signer by the same rule', () => {
   test('a post readPost reads as signed is a session\'s own post, so it summons nobody and starts no takeover', () => {
     for (const [shape, footer] of Object.entries(POST_FOOTERS)) {
       for (const [form, write] of Object.entries(WRITTEN)) {
-        const post = `@claude look at this.\n\n${write(OWNER)}\n\n${footer}`;
+        const post = `@gov look at this.\n\n${write(OWNER)}\n\n${footer}`;
         assert.equal(readPost(post).signer, OWNER, `${shape}, ${form}`);
         assert.equal(readPost(post).session, true, `${shape}, ${form}`);
       }
@@ -175,7 +175,7 @@ describe('readPost reads a post\'s signer by the same rule', () => {
   });
 
   test('a post with no Claude Code footer is no session\'s, though a link ends it: a person pasting a session\'s link is still heard by it', () => {
-    assert.equal(readPost(`@claude this one stalled, can you look?\n\n${OWNER}`).signer, null);
+    assert.equal(readPost(`@gov this one stalled, can you look?\n\n${OWNER}`).signer, null);
     assert.equal(readPost(`Session: ${OWNER}`).signer, null);
   });
 });

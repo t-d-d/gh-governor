@@ -20,7 +20,7 @@
  * repo the ticket is (dispatch/unblocked.mjs). An `unblocked` fire names
  * that ticket, in its own repo, the blocker and the PR that closed it; its
  * turn acts on the ticket under its own repo's config. A `dispatch` fire carries one prompt, for a mention of
- * @claude, a scheduled run gone red, a probe run or an operator's one-off. A
+ * @gov, a scheduled run gone red, a probe run or an operator's one-off. A
  * `probe` proves the runtime can hold a pseudo-terminal and starts nothing.
  * A `message` carries text into a cloud session that already exists (its id
  * or its claude.ai/code URL); one with a `fallback` names the prompt to
@@ -546,8 +546,8 @@ export const lastDispatch = (comments) => {
  *   | { what: 'body', ref: Ref, labels: string[], author: Writer, excerpt: string }} Summons
  *   What summoned a fresh session, as facts the task writes its prompt
  *   from (dispatch/message-text.mjs): a comment, a review comment or a
- *   review that mentioned @claude, as a message's facts name them
- *   ({@link About}), or an issue opened mentioning @claude or assigned to
+ *   review that mentioned @gov, as a message's facts name them
+ *   ({@link About}), or an issue opened mentioning @gov or assigned to
  *   `claude` (`body`), with its labels and the excerpt of its body.
  * @typedef {{ prompt: string, sessionName?: string, issue?: number }} Fallback
  *   `issue`: the PR the remark is on, whose body's session link a takeover rewrites to its fresh session.

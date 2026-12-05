@@ -1,6 +1,6 @@
 /**
  * What a delivery about a PR or an issue says to sessions: a fresh session
- * summoned by a mention of @claude, and a message to the session that owns
+ * summoned by a mention of @gov, and a message to the session that owns
  * what it happened on (subscribe.mjs).
  *
  * A mention: four places it arrives, a comment on an issue or a pull
@@ -49,7 +49,7 @@
  * Who may summon a fresh session: someone with a say in the repository
  * (owner, member, collaborator). A bot cannot, and neither can a session:
  * every comment a session posts ends in the Claude Code footer, and one
- * quoting "@claude" back would otherwise start a session that starts one.
+ * quoting "@gov" back would otherwise start a session that starts one.
  *
  * Whose text reaches a session: an author the repo's `trust.relay` lets in
  * (`relay`, the receiver's list, route.mjs). A comment or review is judged
@@ -82,15 +82,10 @@ import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
 import { authorOf, hears, ownerNamed, readOwned } from './owner.mjs';
 import { oneLine } from './wording.mjs';
+import { MENTION } from './handle.mjs';
 
-export const MENTION = '@claude';
+export { MENTION } from './handle.mjs';
 
-/**
- * A mention as GitHub links one, in any case and outside code (a domain,
- * `@claude.ai`, and a team or package scope, `@claude/sdk`, are not; a `_`
- * before it is markdown emphasis): `@claude` not inside another handle
- * (`@claude-bot`, `@claudette`) or an address (`support@claude.ai`).
- */
 /** The events a mention can arrive in, beside `issues`. */
 export const MENTION_EVENTS = new Set(['issue_comment', 'pull_request_review_comment', 'pull_request_review']);
 
@@ -508,7 +503,7 @@ const postOf = (row, limit) => ({
 const commentAboutOf = (issue, comment, limit) => ({ what: 'comment', ref: refOf(issue), pr: Boolean(issue?.pull_request), open: issue?.state !== 'closed', ...postOf(comment, limit) });
 
 /**
- * An issue opened mentioning @claude or assigned to `claude`, as a
+ * An issue opened mentioning @gov or assigned to `claude`, as a
  * summons's facts name it: the issue, its labels, and its body's author
  * and excerpt ({@link postOf}).
  *
@@ -811,7 +806,7 @@ const once = (read) => {
 
 /**
  * What something written says to sessions: a summons, where it mentions
- * @claude on what no session owns; a message to its owner.
+ * @gov on what no session owns; a message to its owner.
  * Null when it is neither (the caller has a better reason).
  *
  * @param {(payload: any) => ReturnType<typeof WRITTEN[string]>} written
