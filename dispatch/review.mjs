@@ -87,9 +87,10 @@
  */
 
 import { createHash } from 'node:crypto';
-import { DEPENDABOT, FIRE_BUDGET, UNATTENDED, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
+import { DEPENDABOT, FIRE_BUDGET, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
+import { HANDOFF, UNATTENDED } from './session-lines.mjs';
 import { asksOwner, commentKey, commentText, saysPushFail, sentence } from './webhook/review-comment.mjs';
-import { HANDOFF, oneLine } from './webhook/wording.mjs';
+import { oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
 import { checkLabel, checklist, checksFailure, dependabotAnswer } from './checklist.mjs';
 import { bodyDigest, closedBy, closingTickets, foreignClosings, lastReview, namedOwners, proseClosings, reviewMarker } from './pr-body.mjs';

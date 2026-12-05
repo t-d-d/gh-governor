@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { DISPATCHER_LABEL, GITHUB_SOURCE, QUOTE_NOTE, fromDispatcher } from '../dispatch/deliveries.mjs';
 import { written } from './helpers/message-text.ts';
+import { promptOf } from './helpers/dispatch-prompt.ts';
 
 const REPO = 'acme/factory';
 const OWNERS = ['acme'];
@@ -42,7 +43,7 @@ const messageTo = (event: string, payload: Record<string, unknown>) => {
 const summonsOf = (event: string, payload: Record<string, unknown>) => {
   const fire = firesOf(event, payload).find((f) => f.kind === 'dispatch');
   assert.ok(fire, 'a summons');
-  return String(fire.prompt);
+  return promptOf(fire);
 };
 
 /** The lines of `text` that start with `>`. */

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { parseFire } from '../dispatch/webhook/fire.mjs';
 import type { About } from '../dispatch/webhook/fire.mjs';
-import { EDIT_BUILDER, EDIT_SPEC_OWNER, UNSIGNED } from '../dispatch/webhook/wording.mjs';
+import { EDIT_BUILDER, EDIT_SPEC_OWNER, UNSIGNED } from '../dispatch/session-lines.mjs';
 import { NOTHING_ASKED, SPEC_OWNER_DUTY } from '../dispatch/webhook/roles-text.mjs';
 import { ticketText } from '../dispatch/message-text.mjs';
 

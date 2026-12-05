@@ -326,19 +326,21 @@ const scheduledRedFire = (run, main) => {
     return nothing(`scheduled ${name} run ${run?.id} names no workflow and run the task can read`);
   }
   const commit = String(run?.head_sha ?? '').slice(0, 12);
-  // The facts alone: the task adds the repo's instruction (dispatch/workflow.mjs
-  // `redRunPrompt`), since the receiver reads no config file.
-  const prompt = [
-    `A scheduled run of ${name} on ${main} ended ${run.conclusion}. Nobody dispatched it, so no session is watching it: it is yours.`,
-    '',
-    `[Run](${run.html_url}) at commit ${commit}`,
-    ...(typeof run.path === 'string' ? [`Workflow: ${run.path}`] : []),
-  ].join('\n');
+  // The run's facts: the task writes the prompt, with the repo's instruction
+  // (`redRunPrompt`, dispatch/workflow.mjs), since the receiver reads no config file.
   return one({
-    fire: build.dispatch({
-      prompt,
+    fire: build.scheduled({
+      scheduled: {
+        workflowId: run.workflow_id,
+        runId: run.id,
+        branch: main,
+        name,
+        conclusion: String(run.conclusion),
+        url: String(run.html_url),
+        commit,
+        ...(typeof run.path === 'string' ? { path: run.path } : {}),
+      },
       sessionName: upTo(`Scheduled ${name} red ${commit}`, 100),
-      scheduled: { workflowId: run.workflow_id, runId: run.id, branch: main },
     }),
     reason: `scheduled ${name} run ${run.id} on ${main} ended ${run.conclusion}: start a session on it`,
   });

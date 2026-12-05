@@ -369,7 +369,7 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
  * conflict, review or red run needs the session that wrote the PR.
  */
 describe('fitness: a session that owns an open PR is held, whatever its reply says (session-signoff.md)', () => {
-  test('a signed-off session an open PR\'s body names is not archived, and the hold is logged with the PR\'s number', async () => {
+  test('a signed-off session an open PR\'s body names is not archived, and the hold is logged with the PR\'s repo and number', async () => {
     const asked: Array<{ session: string; repos: string[] }> = [];
     const { archived, logged, sweep } = await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, {
       holds: async (session: string, repos: string[]) => { asked.push({ session, repos }); return [{ repo: SERVED, number: 587 }]; },
@@ -378,7 +378,7 @@ describe('fitness: a session that owns an open PR is held, whatever its reply sa
     assert.deepEqual(asked, [{ session: 'session_01OWNER', repos: [SERVED] }]);
     assert.deepEqual(sweep.held, ['session_01OWNER']);
     const line = logged.find((l) => l.event === 'dispatch-signoff' && l.session === 'session_01OWNER');
-    assert.deepEqual(line, { event: 'dispatch-signoff', session: 'session_01OWNER', decision: 'held', archived: false, prs: [587] });
+    assert.deepEqual(line, { event: 'dispatch-signoff', session: 'session_01OWNER', decision: 'held', archived: false, prs: ['acme/factory#587'] });
     assert.equal(logged.find((l) => 'candidates' in l)?.held, 1);
   });
 

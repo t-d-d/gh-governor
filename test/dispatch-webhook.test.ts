@@ -15,14 +15,15 @@ import { HOOK_EVENTS, appIdOf, cachedSecret, handle, handleSchedule, routeEvent,
 import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
-import { FIRE_BUDGET, RELAY, SIGN_POSTS, UNATTENDED, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
-import { UNSIGNED } from '../dispatch/webhook/wording.mjs';
+import { FIRE_BUDGET, RELAY, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
+import { SIGN_POSTS, UNATTENDED, UNSIGNED } from '../dispatch/session-lines.mjs';
 import { written } from './helpers/message-text.ts';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
 import { SWITCHES } from '../dispatch/repo-config.mjs';
 import { hookItem } from './helpers/hook-item.ts';
 import type { Known } from '../dispatch/webhook/hook-table.mjs';
 import { measureNames } from '../dispatch/webhook/measures.mjs';
+import { promptOf, prompted } from './helpers/dispatch-prompt.ts';
 
 const SECRET = 'whsec_test';
 const REPO = 'acme/factory';
@@ -270,7 +271,7 @@ describe('routeEvent — a mention', () => {
   const dispatchOf = (event: string, payload: unknown) => {
     const decision = route({ event, payload, owners: OWNERS });
     assert.equal(decision.fire?.kind, 'dispatch', decision.reason);
-    return decision.fire as { kind: 'dispatch', prompt: string, sessionName: string };
+    return prompted(decision.fire) as unknown as { kind: 'dispatch', prompt: string, sessionName: string };
   };
 
   test('a comment on an issue mentioning @claude summons a session told to answer on that issue', () => {
@@ -334,9 +335,10 @@ describe('routeEvent — a mention', () => {
 
   test('a summons fire\'s writer and assigner read back, and a bad one is refused', () => {
     const ticket = { state: 'open', labels: [] };
-    assert.deepEqual(parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket }), { kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket });
+    const summons = { what: 'body', ref: { number: 3 }, labels: [], author: { kind: 'OWNER' }, excerpt: '' };
+    assert.deepEqual(parseFire({ kind: 'dispatch', repo: REPO, summons, on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket }), { kind: 'dispatch', repo: REPO, summons, on: 3, writer: 'COLLABORATOR', assigner: 'pat', ticket });
     for (const bad of [{ writer: 'owner' }, { writer: 1 }, { assigner: '' }, { assigner: 'a b' }, { assigner: 7 }]) {
-      assert.throws(() => parseFire({ kind: 'dispatch', repo: REPO, prompt: 'p', on: 3, ticket, ...bad }), JSON.stringify(bad));
+      assert.throws(() => parseFire({ kind: 'dispatch', repo: REPO, summons, on: 3, ticket, ...bad }), JSON.stringify(bad));
     }
   });
 
@@ -1515,15 +1517,17 @@ describe('routeEvent — a workflow run', () => {
         const { fire, reason } = route({ event: 'workflow_run', payload: scheduled({ name, conclusion }), owners: OWNERS });
         assert.equal(fire?.kind, 'dispatch', reason);
         assert.doesNotThrow(() => parseFire(fire), 'what the receiver queues, the task accepts');
-        const { prompt, sessionName } = fire as { prompt: string, sessionName: string };
+        const { sessionName } = fire as { sessionName: string };
+        // The facts alone: the task writes the prompt, with the repo's
+        // instruction and the Unattended line (dispatch/workflow.mjs `redRunPrompt`).
+        assert.equal((fire as { prompt?: string }).prompt, undefined);
+        const json = JSON.stringify(fire);
+        assert.ok(!json.includes(UNATTENDED) && !json.includes('Nobody dispatched it'), json);
+        const prompt = promptOf(fire);
         assert.ok(prompt.includes(name), prompt);
         assert.ok(prompt.includes(conclusion), prompt);
         assert.ok(prompt.includes(`https://github.com/${REPO}/actions/runs/500`), prompt);
         assert.ok(prompt.includes(SHA.slice(0, 12)), prompt);
-        // The facts alone: the task adds the repo's instruction and the
-        // Unattended line (dispatch/workflow.mjs `redRunPrompt`).
-        assert.ok(!prompt.includes(UNATTENDED), prompt);
-        assert.doesNotMatch(prompt, /ops-tooling|docs\/constraints/, prompt);
         assert.ok(sessionName.includes(name) && sessionName.length <= 100, sessionName);
       }
     });
@@ -1534,7 +1538,7 @@ describe('routeEvent — a workflow run', () => {
     // before was red too: that one's session is already on it.
     test('names its workflow and run, so the task can tell a red that follows a red', () => {
       const { fire, reason } = route({ event: 'workflow_run', payload: scheduled({ conclusion: 'failure' }), owners: OWNERS });
-      assert.deepEqual((fire as { scheduled?: unknown }).scheduled, { workflowId: 77, runId: 500, branch: 'main' }, reason);
+      assert.deepEqual((fire as { scheduled?: unknown }).scheduled, { workflowId: 77, runId: 500, branch: 'main', name: 'Emulator', conclusion: 'failure', url: `https://github.com/${REPO}/actions/runs/500`, commit: SHA.slice(0, 12), path: '.github/workflows/emulator.yml' }, reason);
       assert.deepEqual(parseFire(fire), { ...fire, kind: 'dispatch' }, 'the task keeps what the receiver named');
       // The task tells a red run's fire by its `scheduled`, and adds its
       // instruction: a run it cannot name queues nothing.
@@ -1627,21 +1631,21 @@ describe('handle', () => {
     assert.equal(response.statusCode, 202, response.body);
     assert.equal(queued.length, 1);
     assert.equal(queued[0]!.dedupId, 'd-1');
-    const fire = queued[0]!.message.fire as { kind: string, prompt: string, sessionName: string };
-    assert.doesNotThrow(() => parseFire(fire), 'what the receiver queues, the task accepts');
+    const fire = prompted(queued[0]!.message.fire) as unknown as { kind: string, prompt: string, sessionName: string };
+    assert.doesNotThrow(() => parseFire(queued[0]!.message.fire), 'what the receiver queues, the task accepts');
     assert.equal(fire.kind, 'dispatch');
     assert.ok(fire.prompt.includes(`https://github.com/${REPO}/actions/runs/36546147235`), fire.prompt);
     assert.ok(fire.prompt.includes('.github/workflows/emulator.yml'), fire.prompt);
     assert.match(fire.sessionName, /Emulator/);
   });
 
-  test('a signed mention queues one dispatch fire carrying its prompt', async () => {
+  test('a signed mention queues one dispatch fire carrying its summons', async () => {
     const { deps, queued } = harness();
     const response = await handle(delivery('issue_comment', commentEvent()), deps);
     assert.equal(response.statusCode, 202);
-    const fire = queued[0]?.message.fire as { kind: string, prompt: string };
+    const fire = queued[0]?.message.fire as { kind: string };
     assert.equal(fire.kind, 'dispatch');
-    assert.match(fire.prompt, /issuecomment-77/);
+    assert.match(promptOf(fire), /issuecomment-77/);
   });
 
   test('a delivery\'s fire to the owner is keyed by the delivery and the session, so a redelivery is still one, and a subscribe line adds none', async () => {
@@ -1843,7 +1847,9 @@ describe('routeEvent — the Unattended line', () => {
   for (const [what, event, payload] of launches) {
     test(`${what} starts a session told it is unattended`, () => {
       const dispatch = firesOf(event, payload).find((f) => f.kind === 'dispatch');
-      assert.ok(dispatch?.prompt?.includes(UNATTENDED), `${what}: ${dispatch?.prompt}`);
+      assert.ok(dispatch !== undefined, what);
+      assert.ok(!JSON.stringify(dispatch).includes(UNATTENDED), `${what}: the fire carries no line a session reads`);
+      assert.ok(promptOf(dispatch).endsWith(`\n${UNATTENDED}`), `${what}: ${promptOf(dispatch)}`);
     });
   }
 });
@@ -2093,8 +2099,8 @@ describe('routeEvent — every served repo', () => {
     const { fires } = firesOf('workflow_run', run({ event: 'schedule', head_branch: 'trunk' }), ASKME, 'trunk');
     assert.equal(fires.length, 1);
     assert.equal(fires[0]!.fire.kind, 'dispatch');
-    assert.deepEqual((fires[0]!.fire as { scheduled?: unknown }).scheduled, { workflowId: 77, runId: 500, branch: 'trunk' });
-    assert.match((fires[0]!.fire as { prompt: string }).prompt, /^A scheduled run of CI on trunk ended failure\./);
+    assert.deepEqual((fires[0]!.fire as { scheduled?: { workflowId: number, runId: number, branch: string } }).scheduled, { workflowId: 77, runId: 500, branch: 'trunk', name: 'CI', conclusion: 'failure', url: `https://github.com/${ASKME}/actions/runs/500`, commit: SHA.slice(0, 12), path: '.github/workflows/ci.yml' });
+    assert.match(promptOf(fires[0]!.fire), /^A scheduled run of CI on trunk ended failure\./);
     assert.deepEqual(firesOf('workflow_run', run({ event: 'schedule', head_branch: 'main' }), ASKME, 'trunk').fires, [], 'off the default branch');
   });
 

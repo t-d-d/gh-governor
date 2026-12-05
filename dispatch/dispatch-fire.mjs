@@ -1,8 +1,12 @@
 /**
- * A dispatch fire: a session started by hand or by a summons, on the fire's
- * own prompt, or one for a scheduled run on the default branch gone red,
- * on the run's facts the fire carries and the repo's instruction
- * (`redRunPrompt`, dispatch/workflow.mjs). A summons is judged by the
+ * A dispatch fire: a session started by hand, on the operator's own
+ * prompt, by a summons, on the prompt the task writes from the summons's
+ * facts (`summonsText`, dispatch/message-text.mjs), or for a scheduled run
+ * on the default branch gone red, on the run's facts and the repo's
+ * instruction (`redRunPrompt`, dispatch/workflow.mjs). Only a fresh
+ * session's prompt ends in the line that says nobody is at it: a live
+ * owner or role that takes a summons reads the summons without it. A
+ * summons is judged by the
  * repo's `trust.start` first: a writer or assigner it leaves out gets the
  * one refusal comment, and nothing is reached or started. A written summons
  * on a PR then looks for the PR's owner (`ownerOf`, dispatch/deliveries.mjs):
@@ -36,7 +40,9 @@ import { STALE_RUNS_PAUSES_MS, baselineIn, freshRuns } from './runs.mjs';
 import { relayOf, startNarrowed, startOf, taskOf } from './trust.mjs';
 import { startKinds } from './start.mjs';
 import { reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
-import { RED, UNATTENDED } from './webhook/fire.mjs';
+import { RED } from './webhook/fire.mjs';
+import { UNATTENDED } from './session-lines.mjs';
+import { summonsText } from './message-text.mjs';
 import { redRunPrompt } from './workflow.mjs';
 import { askedOf, rolesOf, rolesText } from './roles.mjs';
 
@@ -111,18 +117,34 @@ const unstartedSummons = async ({ repo, on, writer, assigner }, ctx) => {
 /**
  * What a summons says to the live session that owns the PR it is on: that
  * a remark asked for a session, and that it comes to the owner, then the
- * summons's own prompt, which quotes the remark and points at the PR,
- * without the line meant for an unattended fresh session. The fire's
- * `writer` is an association, such as `OWNER`, not a name, so it is not
- * named here.
+ * summons as the task writes it ({@link summonsText}), which quotes the
+ * remark and points at the PR. The fire's `writer` is an association,
+ * such as `OWNER`, not a name, so it is not named here.
  *
- * @param {string} prompt
+ * @param {string} summoned the summons's text
  */
-export const ownerText = (prompt) => [
+export const ownerText = (summoned) => [
   'An @claude remark asked for a session on this PR, and it comes to you because you own the PR.',
   '',
-  attended(prompt),
+  summoned,
 ].join('\n');
+
+/**
+ * The prompt the fresh session a dispatch fire starts opens with: the
+ * operator's own, for a fire sent by hand; the summons as the task writes
+ * it, for a summons; the run's facts and the repo's instruction, for a red
+ * scheduled run. The task writes the last two whole, each ending in the
+ * line that says nobody is at it.
+ *
+ * @param {import('./webhook/fire.mjs').DispatchFire} fire
+ * @param {import('./workflow.mjs').Prompts} [prompts]
+ * @returns {string}
+ */
+export const dispatchPrompt = (fire, prompts = {}) => {
+  if (fire.summons !== undefined) return `${summonsText(fire.summons)}\n${UNATTENDED}`;
+  if (fire.scheduled !== undefined) return redRunPrompt(fire.scheduled, prompts);
+  return fire.prompt;
+};
 
 /**
  * What became of looking for the owner of the PR a written summons is on:
@@ -142,7 +164,7 @@ const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessio
  * Where the repo's `subscribeMessages` is on, a remark reaches the role as
  * any remark on the ticket does, so the notice does not repeat it. Where it
  * is off, nothing else carries the remark, so the notice quotes it, as the
- * summons's own prompt does (`remark`). An assignment carries no text, so
+ * summons's text does (`remark`). An assignment carries no text, so
  * its notice says who assigned the ticket. A remark's writer is known only
  * by its association, which is no name to tell a session.
  *
@@ -154,13 +176,6 @@ export const roleNotice = ({ issue, assigner, remark }) => {
   const asked = `An @claude comment on #${issue} asked for a session, and ${why}`;
   return remark === null ? `${asked} The comment reaches you as any comment on the ticket does.` : `${asked}\n\n${remark}`;
 };
-
-/**
- * A summons's prompt without the line meant for an unattended fresh session.
- *
- * @param {string} prompt
- */
-const attended = (prompt) => (prompt.endsWith(`\n${UNATTENDED}`) ? prompt.slice(0, -UNATTENDED.length - 1) : prompt);
 
 /**
  * Look for the live roles on the issue a summons is on, and send each a
@@ -176,11 +191,11 @@ const attended = (prompt) => (prompt.endsWith(`\n${UNATTENDED}`) ? prompt.slice(
  * that may be live. A builder found by its PR, refusing, hands the notice to
  * the live session on that PR's head branch.
  *
- * @param {{ repo: string, on: number, writer?: string | undefined, assigner?: string | undefined, ticket: import('./webhook/fire.mjs').SummonedTicket, prompt: string }} summons
+ * @param {{ repo: string, on: number, writer?: string | undefined, assigner?: string | undefined, ticket: import('./webhook/fire.mjs').SummonedTicket, summoned: string }} summons
  * @param {import('./turn.mjs').TurnContext} ctx
  * @returns {Promise<Owned>}
  */
-const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
+const toRoles = async ({ repo, on, writer, assigner, ticket, summoned }, ctx) => {
   const config = ctx.configOf(repo);
   const relay = relayOf(config);
   const owner = ticket.owner ?? null;
@@ -188,7 +203,7 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
   // body already names one, nothing more is read to find the rest.
   const unrelayed = writer !== undefined && !relay.includes(writer);
   if (unrelayed && owner !== null) return { kind: 'held', session: owner };
-  const remark = turnsOn(config, 'subscribeMessages') ? null : attended(prompt);
+  const remark = turnsOn(config, 'subscribeMessages') ? null : summoned;
   const { claim } = config.labels;
   // Nothing is read on an unclaimed ticket: its spec owner is its only role.
   const claimed = carries(ticket.labels, claim);
@@ -243,11 +258,11 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, prompt }, ctx) => {
  * lookup nothing. A lookup that fails is a `told` with its error, and
  * nothing starts beside a session that may be live.
  *
- * @param {{ repo: string, on: number, writer: string, prompt: string }} summons
+ * @param {{ repo: string, on: number, writer: string, summoned: string }} summons
  * @param {import('./turn.mjs').TurnContext} ctx
  * @returns {Promise<Owned>}
  */
-const toOwner = async ({ repo, on, writer, prompt }, ctx) => {
+const toOwner = async ({ repo, on, writer, summoned }, ctx) => {
   const config = ctx.configOf(repo);
   if (!turnsOn(config, 'prMessages')) return { kind: 'none' };
   try {
@@ -272,7 +287,7 @@ const toOwner = async ({ repo, on, writer, prompt }, ctx) => {
   // Strict: a branch lookup that fails after a linked owner answers
   // archived fails the delivery, so no fresh session starts beside a
   // session that may be live.
-  told = await ctx.delivery().deliver({ pr: on }, ownerText(prompt), { source: GITHUB_SOURCE, kind: 'summons', on: [on], strict: true });
+  told = await ctx.delivery().deliver({ pr: on }, ownerText(summoned), { source: GITHUB_SOURCE, kind: 'summons', on: [on], strict: true });
   // Nobody took it and nobody else was found: the PR has no live owner.
   if (told.skipped !== null || (told.refused && told.fallback === null)) return { kind: 'none' };
   return { kind: 'told', told };
@@ -292,7 +307,7 @@ const toOwner = async ({ repo, on, writer, prompt }, ctx) => {
  */
 export const planDispatch = async (invocation, ctx) => {
   const repo = fireRepoOf(invocation);
-  const { scheduled, on, author, writer, assigner, ticket } = invocation;
+  const { scheduled, summons, on, author, writer, assigner, ticket } = invocation;
   // A summons starts a session only where the repo's trust.start lets in
   // who set it going: its writer, or the assigner of an issue assigned to
   // the summons account, looked up only where start is narrowed.
@@ -308,10 +323,11 @@ export const planDispatch = async (invocation, ctx) => {
   // ticket's live roles, where it has any, in the same place: the spec
   // owner, and a claimed ticket's builders.
   const onIssue = on !== undefined && ticket !== undefined;
-  if (on !== undefined && (writer !== undefined || onIssue)) {
+  if (summons !== undefined && on !== undefined && (writer !== undefined || onIssue)) {
+    const summoned = summonsText(summons);
     const owned = onIssue
-      ? await toRoles({ repo, on, writer, assigner, ticket, prompt: invocation.prompt }, ctx)
-      : await toOwner({ repo, on, writer: /** @type {string} */ (writer), prompt: invocation.prompt }, ctx);
+      ? await toRoles({ repo, on, writer, assigner, ticket, summoned }, ctx)
+      : await toOwner({ repo, on, writer: /** @type {string} */ (writer), summoned }, ctx);
     const where = onIssue ? 'an issue whose spec owner or builder the body or the builder lookup names' : 'a PR a live session owns';
     if (owned.kind === 'held') {
       ctx.log('dispatch-launch', { level: 'info', repo, issue: on, outcome: 'refused', session: owned.session, reason: `a summons by ${writer}, whom the repo's trust.relay leaves out, on ${where}: it reaches nobody, and no fresh session starts beside it` });
@@ -348,8 +364,8 @@ export const planDispatch = async (invocation, ctx) => {
       claim: false,
       holdsRepo: false,
       asked: {
-        // A red scheduled run's fire carries its facts; the instruction is the repo's.
-        prompt: scheduled === undefined ? invocation.prompt : redRunPrompt(invocation.prompt, ctx.prompts),
+        // The task writes the prompt from the fire's facts and the repo's instruction.
+        prompt: dispatchPrompt(invocation, ctx.prompts),
         sessionName: invocation.sessionName ?? DEFAULT_SESSION_NAME,
         ...run,
         ...(invocation.model === undefined ? {} : { model: invocation.model }),
