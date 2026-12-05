@@ -434,7 +434,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   send: (message: { session: string, text: string }, until: number) => Promise<LaunchResult>,
  *   launch: (launch: Launch, until: number) => Promise<{ outcome: LaunchOutcome, sessionUrl: string | null }>,
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
- *   sessions: (asking: string) => (branch: string, options?: import('../scripts/lib/session-branch.mjs').FindOptions) => Promise<string | null>,
+ *   sessions: (asking: string) => Promise<(branch: string, options?: import('../scripts/lib/session-branch.mjs').FindOptions) => Promise<string | null>>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
@@ -690,7 +690,7 @@ export const deliveries = (deps) => {
    * @returns {Promise<string | null>}
    */
   const onBranch = async (branch) => {
-    const found = await deps.sessions(`which session holds ${branch}`)(branch);
+    const found = await (await deps.sessions(`which session holds ${branch}`))(branch);
     if (found !== null) foundOnBranch.add(sessionId(found));
     return found;
   };
@@ -708,7 +708,7 @@ export const deliveries = (deps) => {
   const branchPulls = async (github, session) => {
     const unnamed = (await github.openPulls()).filter((p) => p.head !== '' && ownerNamed(p, deps.relay) === null);
     try {
-      const find = deps.sessions(`which sessions own the open PRs`);
+      const find = await deps.sessions(`which sessions own the open PRs`);
       // The finder reads the list and each record once, so the asks run together.
       const owners = await Promise.all(unnamed.map((p) => find(p.head)));
       return unnamed

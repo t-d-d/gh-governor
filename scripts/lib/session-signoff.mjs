@@ -453,15 +453,15 @@ export const accessToken = (login, now) => {
  * the session and the decision, never the reply's text, and the sweep ends
  * with one line counting the rows listed, its candidates, and of them those
  * archived, held, not signed off, kept and deferred, and the rows each test turned
- * away. The access token is
- * the one the turn leaves on disk, which the CLI has refreshed if the turn
- * ran it; an expired one sweeps nothing, and so does an empty `repos`,
- * without listing the sessions. Nothing here throws: a sweep that
- * cannot run says why in `skipped`.
+ * away. The access token is the turn's login's (`token`,
+ * dispatch/turn-login.mjs), which refreshes an expired one once a turn; a
+ * token it refuses sweeps nothing, and so does an empty `repos`, without
+ * listing the sessions. Nothing here throws: a sweep that cannot run says
+ * why in `skipped`.
  *
  * @param {{
  *   archive: Archive,
- *   login: string | null,
+ *   token: () => Promise<string>,
  *   clock: SweepClock,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
@@ -476,7 +476,7 @@ export const accessToken = (login, now) => {
  * }} args
  * @returns {Promise<Sweep>}
  */
-export const sweepSignoffs = async ({ archive, login, clock, now, log, woken = new Map(), repos, holds, onHeld, list, known = async () => [], lookup, events }) => {
+export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, woken = new Map(), repos, holds, onHeld, list, known = async () => [], lookup, events }) => {
   /** @type {Sweep} */
   const sweep = { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null };
   /** @param {string} reason */
@@ -486,9 +486,13 @@ export const sweepSignoffs = async ({ archive, login, clock, now, log, woken = n
   };
   if (repos.length === 0) return skip('no served repo turns sign-off on');
   if (!clock.canStart(SWEEP_COST_MS)) return skip(`too late in the turn: a sweep may take ${SWEEP_COST_MS} ms, more than the turn has left`);
-  const usable = accessToken(login, now());
-  if ('reason' in usable) return skip(usable.reason);
-  const { token } = usable;
+  /** @type {string} */
+  let token;
+  try {
+    token = await tokenOf();
+  } catch (error) {
+    return skip(messageOf(error));
+  }
   const served = new Set(repos.map((repo) => repo.toLowerCase()));
   /** Each candidate's id and the served repos its row names. @type {Array<{ id: string, named: string[] }>} */
   let candidates;
@@ -625,14 +629,14 @@ export const sweepSignoffs = async ({ archive, login, clock, now, log, woken = n
  * (dispatch/lane.mjs), so any count on the lane is a fire waiting for this
  * task's next turn: a busy lane is never slowed.
  * The wait ends one look before the sweep's latest start, so the sweep after
- * it still runs, and it does not start with a login the sweep could not use
- * (`accessToken`). A lane or an events read that fails ends it too. Nothing
- * here throws.
+ * it still runs, and it does not start where the turn's login refuses the
+ * token the sweep would use (`token`, dispatch/turn-login.mjs). A lane or an
+ * events read that fails ends it too. Nothing here throws.
  *
  * @param {{
  *   fires: Fires | undefined,
  *   woken: ReadonlyMap<string, number>,
- *   login: string | null,
+ *   token: () => Promise<string>,
  *   clock: SweepClock,
  *   now: () => number,
  *   sleep: (ms: number) => Promise<void>,
@@ -641,14 +645,16 @@ export const sweepSignoffs = async ({ archive, login, clock, now, log, woken = n
  * }} args
  * @returns {Promise<void>}
  */
-export const awaitReplies = async ({ fires, woken, login, clock, now, sleep, log, events }) => {
+export const awaitReplies = async ({ fires, woken, token: tokenOf, clock, now, sleep, log, events }) => {
   if (woken.size === 0 || fires === undefined) return;
-  const usable = accessToken(login, now());
-  if ('reason' in usable) {
-    log('dispatch-signoff-wait', { waitedMs: 0, ended: `the sweep cannot run: ${usable.reason}` });
+  /** @type {string} */
+  let token;
+  try {
+    token = await tokenOf();
+  } catch (error) {
+    log('dispatch-signoff-wait', { waitedMs: 0, ended: `the sweep cannot run: ${messageOf(error)}` });
     return;
   }
-  const { token } = usable;
   const from = now();
   const until = Math.min(from + SIGNOFF_REPLY_WAIT_MS, clock.latest(SWEEP_COST_MS) - SIGNOFF_REPLY_POLL_MS);
   /** @type {string[]} */

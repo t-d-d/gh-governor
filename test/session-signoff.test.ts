@@ -127,7 +127,8 @@ describe('replyDecision: a session\'s sign-off from its own events', () => {
 });
 
 const NOW = Date.parse('2026-10-27T16:00:00Z');
-const LOGIN = JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-a', refreshToken: 'sk-ant-ort01-r', expiresAt: NOW + 3_600_000, scopes: ['user:sessions:claude_code'] } });
+/** The turn's login handing out its access token (dispatch/turn-login.mjs). */
+const TOKEN = async () => 'sk-ant-oat01-a';
 const SERVED = 'acme/factory';
 
 /**
@@ -155,7 +156,7 @@ const sweepOver = async (rows: Array<Record<string, unknown>>, pages: Record<str
       archived.push(session);
       return { status: 200, body: '{}' };
     },
-    login: LOGIN,
+    token: TOKEN,
     clock: turnClock(() => NOW),
     now: () => NOW,
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
@@ -243,12 +244,13 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
     assert.deepEqual(late.archived, ['session_01CLOUD']);
   });
 
-  test('a list it cannot read, or a login it cannot use, archives nothing and says why', async () => {
+  test('a list it cannot read, or a token the turn\'s login refuses, archives nothing and says why', async () => {
     const refused = await sweepOver([row('cse_01CLOUD')], { cse_01CLOUD: cloudSignedOff }, { list: async () => { throw new Error('GET /v1/code/sessions: 503'); } });
     assert.deepEqual(refused.archived, []);
     assert.match(String(refused.sweep.skipped), /503/);
-    const expired = await sweepOver([row('cse_01CLOUD')], { cse_01CLOUD: cloudSignedOff }, { login: LOGIN.replace(String(NOW + 3_600_000), String(NOW - 1)) });
+    const expired = await sweepOver([row('cse_01CLOUD')], { cse_01CLOUD: cloudSignedOff }, { token: async () => { throw new Error('cannot sweep the sessions: the access token has expired'); } });
     assert.deepEqual(expired.archived, []);
+    assert.equal(expired.read.length, 0);
     assert.match(String(expired.sweep.skipped), /expired/);
   });
 
@@ -515,7 +517,7 @@ describe('awaitReplies: waiting on a quiet lane for the replies a turn asked for
     await awaitReplies({
       fires: { waiting: async () => 0 },
       woken: new Map([['session_01CLOUD', sent]]),
-      login: LOGIN,
+      token: TOKEN,
       clock: turnClock(() => now),
       now: () => now,
       sleep: async (ms: number) => { slept.push(ms); now += ms; },
