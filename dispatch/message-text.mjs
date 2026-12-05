@@ -44,7 +44,7 @@ import { ownerLine } from './editor.mjs';
  * reaches only whoever reads the thread: the PR review reads the
  * description and no comment, and an edit to it runs the review again.
  */
-const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Where your answer is a fact about the change that the description does not hold, add it to the description and say so in a reply on the thread. The description is the record of the change, and a comment is not. Do not open a new branch or PR.';
+const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Put a new fact about the change in the description, not only in a reply. Do not open a new branch or PR.';
 
 /**
  * The first line of a message to a PR's owner: what was written on its PR.

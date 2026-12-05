@@ -75,7 +75,7 @@ describe('a message fire carries facts, and the task writes its text', () => {
 });
 
 describe('the task writes each message from its facts', () => {
-  const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Where your answer is a fact about the change that the description does not hold, add it to the description and say so in a reply on the thread. The description is the record of the change, and a comment is not. Do not open a new branch or PR.';
+  const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Put a new fact about the change in the description, not only in a reply. Do not open a new branch or PR.';
   const ref = { number: 724, title: 'Grant the public InvokeFunction', url: pr.html_url };
   const link = `[#724 Grant the public InvokeFunction](${pr.html_url})`;
   const remark: About = { what: 'comment', ref, pr: true, open: true, url: `${pr.html_url}#issuecomment-1`, author: { login: 't-d-d', kind: 'MEMBER' }, excerpt: 'Inverted.\nTwice.' };
@@ -99,7 +99,7 @@ describe('the task writes each message from its facts', () => {
       const text = messageText(about);
       assert.ok(text.endsWith(`\n\n${OWN_PR}`), `${about.what}: ${text}`);
       assert.match(text, /an edit to its description, a reply on the thread, or nothing\./, about.what);
-      assert.match(text, /a fact about the change that the description does not hold, add it to the description and say so in a reply on the thread\./, about.what);
+      assert.match(text, /Put a new fact about the change in the description, not only in a reply\./, about.what);
     }
   });
 
