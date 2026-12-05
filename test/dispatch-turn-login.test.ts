@@ -122,15 +122,17 @@ describe('turnLogin — the token', () => {
     const h = harness();
     await h.login.restore();
     h.setDisk(null);
-    await assert.rejects(h.login.token('sweep the sessions'), /cannot sweep the sessions: no login$/);
+    await assert.rejects(h.login.token('sweep the sessions'), /cannot sweep the sessions: no login; re-mint: /);
     assert.ok(!h.calls.includes('refresh'));
   });
 
-  test('a dead or missing login is refused as the turn refuses an expired token, so the turn goes on', async () => {
-    const h = harness();
-    await h.login.restore();
-    h.setDisk(null);
-    await assert.rejects(h.login.token('read'), TokenRefused);
+  test('a dead or missing login throws TokenRefused, the error the turn reads as a refused ask and goes on past', async () => {
+    for (const disk of [DEAD, null]) {
+      const h = harness();
+      await h.login.restore();
+      h.setDisk(disk);
+      await assert.rejects(h.login.token('read'), TokenRefused);
+    }
   });
 
   test('a refresh that leaves the login dead refuses the token with that reason, not as an expired token', async () => {

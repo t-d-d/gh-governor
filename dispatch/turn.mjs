@@ -1271,8 +1271,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
 
   /**
    * The sessions API under the turn's login, which refreshes an expired
-   * token once a turn. A token still expired after that throws, saying
-   * what the lookup was for.
+   * token once a turn. A token still expired after that, or a login missing
+   * from disk or marked dead, throws, saying what the lookup was for.
    *
    * @param {string} asking What the lookup is for, for the error.
    */

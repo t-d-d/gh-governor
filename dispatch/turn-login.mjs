@@ -149,7 +149,7 @@ export const turnLogin = ({ secret, workspace, refreshLogin, now, log, timeoutMs
       usable = accessToken(workspace.readLogin(), now());
       if ('reason' in usable && usable.expired) throw new TokenRefused(`cannot ${what}: ${REFRESH_FAILED}`);
     }
-    if ('reason' in usable) throw new TokenRefused(`cannot ${what}: ${usable.reason}`);
+    if ('reason' in usable) throw new TokenRefused(`cannot ${what}: ${usable.reason}; ${REMINT}`);
     return usable.token;
   };
 
