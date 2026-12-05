@@ -59,7 +59,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { UNATTENDED, build, ownerListed } from './webhook/fire.mjs';
+import { build, ownerListed } from './webhook/fire.mjs';
+import { UNATTENDED } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { instruction } from './prompts.mjs';
 import { sessionLink, titleLink } from './roles.mjs';

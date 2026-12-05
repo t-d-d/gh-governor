@@ -20,7 +20,7 @@
  * link under the footer or alone on the line above it ({@link readPost}'s
  * `signer`), the owner is never messaged with what it wrote itself. Claude
  * Code adds no link to a comment, so a session signs only when told to
- * (`SIGN_POSTS`, fire.mjs). A post with the footer and no link is some
+ * (`SIGN_POSTS`, dispatch/session-lines.mjs). A post with the footer and no link is some
  * session's, and reaches the owner, told it may be its own (mention.mjs).
  *
  * Pure, importing only the fire's vocabulary (fire.mjs) and the copied

@@ -6,11 +6,12 @@
  * A mention: four places it arrives, a comment on an issue or a pull
  * request, a review comment, a review, and an issue opened with the mention
  * in its body or assigned to `claude`. Each becomes a `dispatch` fire
- * carrying a prompt of its own, which names where the mention is and quotes
- * what it said; the session reads the rest from GitHub itself, so the
- * prompt never embeds the PR or the issue. The prompt reaches the task
- * as a lane message, which has a size cap, so a long body is quoted only
- * so far.
+ * carrying the facts of where the mention is and the excerpt of what it
+ * said, from which the task writes the fresh session's prompt
+ * (dispatch/message-text.mjs); the session reads the rest from GitHub
+ * itself, so the fire never embeds the PR or the issue. The fire reaches
+ * the task as a lane message, which has a size cap, so a long body is cut
+ * short.
  *
  * An owner: a pull request a session wrote names that session, the
  * last claude.ai/code link in its body (the attribution footer Claude Code
@@ -64,10 +65,10 @@
  * or alone on the line above it, and that session is not messaged with its
  * own post. The footer Claude Code puts on a comment names no session, so a
  * session signs its posts only when told to. Every session the dispatcher
- * starts is told in its opening prompt (`SIGN_POSTS`, fire.mjs). A
+ * starts is told in its opening prompt (`SIGN_POSTS`, dispatch/session-lines.mjs). A
  * session's post naming no session may be the owner's, so it reaches the
  * owner, and every reader the message reaches is told so
- * (`UNSIGNED`, wording.mjs). An author that reads its own post back posts nothing
+ * (`UNSIGNED`, dispatch/session-lines.mjs). An author that reads its own post back posts nothing
  * and signs the next one. Governor does not search the sessions for who
  * wrote it. Skipping the owner instead would lose a reviewer session's remark, and an owner
  * that nothing wakes leaves its PR idle.
@@ -75,8 +76,7 @@
  * Pure: no I/O. route.mjs calls it for the events it applies to.
  */
 
-import { SPEC_OWNER_DUTY, titleLink } from './roles-text.mjs';
-import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SUMMONERS, UNATTENDED, authorKind, quoted, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, chars, upTo, wordsUpTo } from './fire.mjs';
+import { DISPATCH_MARKER, FIRE_BUDGET, LOGIN, RELAY, SUMMONERS, authorKind, build, deployedTarget, isBranch, isCommit, fireWeight, lets, wordsOf, POST_WORDS, POST_WORDS_CHARS, chars, upTo, wordsUpTo } from './fire.mjs';
 import { closingNumbers } from './closing.mjs';
 import { REVIEW_MARKER, postedByApp } from './review-comment.mjs';
 import { readPost, sameSession, sessionId } from './subscribe.mjs';
@@ -100,8 +100,6 @@ const EXCERPT_CHARS = 1500;
 /** The least of a quote worth keeping beside a reply: below it, the quote goes. */
 const MIN_QUOTE_CHARS = 100;
 
-export { SPEC_OWNER_DUTY };
-
 /**
  * The repo's default branch, off a delivery's `repository`, or null where
  * the payload names none: nothing takes it for `main`.
@@ -115,27 +113,6 @@ export const defaultBranch = (payload) => (isBranch(payload?.repository?.default
 const VERDICTS = new Set(['approved', 'changes_requested']);
 
 /**
- * A body relayed from GitHub as a message carries it: the excerpt, with the
- * notes it adds where it cuts, quoted line by line ({@link quoted}). An
- * empty body quotes nothing.
- *
- * @param {unknown} body
- */
-const relayed = (body) => {
-  const text = excerpt(body);
-  return text === '' ? '' : quoted(text);
-};
-
-/**
- * Who wrote a post, as the line above its quote names them: the login, or
- * someone where GitHub names none, and the standing the repo's `trust` lists
- * read ({@link authorKind}).
- *
- * @param {any} row a comment, a review or an issue
- */
-const byLine = (row) => `${row?.user?.login ?? 'someone'} (${authorKind({ author: row?.user?.login, association: row?.author_association, bot: row?.user?.type === 'Bot' })})`;
-
-/**
  * @param {unknown} body
  * @param {number} [limit]
  */
@@ -146,10 +123,14 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   if (!quote || !reply) return cut(text, limit);
   // Blank lines between the quote and the reply can push the body past the
   // limit when the two fit it with one blank line between them.
-  const room = limit - reply.length - 2;
-  if (quote.length <= room) return `${quote}\n\n${reply}`;
+  if (quote.length + 2 + reply.length <= limit) return `${quote}\n\n${reply}`;
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
+  // The note after a cut quote, and its line break, take their share of the
+  // limit too. The whole quote's count is as long as the count of what the
+  // cut leaves out can be, so its note is as long as the note can be.
+  const tail = (/** @type {number} */ n) => `\n> [… ${n} more characters of the quote at the URL above]`;
+  const room = limit - reply.length - 2 - tail(chars(quote)).length;
   if (room < MIN_QUOTE_CHARS) {
     // The note takes its share of the limit, so the reply gets what is left.
     // A limit the fire budget halved below the note's length leaves the
@@ -158,7 +139,7 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
     return `${note}\n\n${cut(reply, Math.max(0, limit - note.length - 2))}`;
   }
   const kept = upTo(quote, room);
-  return `${kept}\n> [… ${chars(quote.slice(kept.length))} more characters of the quote at the URL above]\n\n${reply}`;
+  return `${kept}${tail(chars(quote.slice(kept.length)))}\n\n${reply}`;
 };
 
 /**
@@ -183,9 +164,8 @@ const splitQuote = (text) => {
 };
 
 /**
- * A prompt addresses a fresh session a mention summoned. An owner's
- * message and a ticket's roles' carry facts, and the task writes them
- * (dispatch/message-text.mjs).
+ * A summons, an owner's message and a ticket's roles' carry facts, and the
+ * task writes what each session reads (dispatch/message-text.mjs).
  *
  * @typedef {import('./fire.mjs').About} About
  * @typedef {import('./fire.mjs').SubscriptionEvent} SubscriptionEvent
@@ -287,9 +267,9 @@ const notAnUpdate = ({ written, relay, appId }) => {
 const sessionName = (number, title) => upTo(oneLine(`${MENTION} #${number} ${title}`), 100);
 
 /**
- * The fire a summons queues: a `dispatch` with the prompt for what `on`
- * (an issue or a pull request) received, ending in the Unattended line,
- * since it starts a session. It names `on` and the kind of its author, for
+ * The fire a summons queues: a `dispatch` with the facts of what `on`
+ * (an issue or a pull request) received, from which the task writes the
+ * fresh session's prompt (dispatch/message-text.mjs). It names `on` and the kind of its author, for
  * the task to judge by the repo's `trust.task` and say why on `on` if it
  * refuses: the writer has a say, so a refusal is worth a comment. An `on`
  * governor's own App opened names no author, since every list lets it in.
@@ -300,18 +280,18 @@ const sessionName = (number, title) => upTo(oneLine(`${MENTION} #${number} ${tit
  * names the ticket too ({@link summonedTicket}), so the task can hand it to
  * a live spec owner or builder in place of starting anyone.
  *
- * @param {string} prompt
+ * @param {import('./fire.mjs').Summons} facts
  * @param {any} on
  * @param {string} reason
  * @param {number | undefined} appId
  * @param {{ writer?: string, assigner?: string, ticket?: import('./fire.mjs').SummonedTicket }} by
  * @returns {Queued}
  */
-const summons = (prompt, on, reason, appId, by) => {
+const summons = (facts, on, reason, appId, by) => {
   const author = authorOf(on, appId);
   return {
-    fire: build.dispatch({
-      prompt: `${prompt}\n${UNATTENDED}`,
+    fire: build.summons({
+      summons: facts,
       sessionName: sessionName(on?.number, on?.title),
       on: Number.isInteger(on?.number) && on.number > 0 ? on.number : undefined,
       author: author.own === true ? undefined : authorKind(author),
@@ -370,7 +350,7 @@ const summonedTicket = (issue, bodies, appId, owner = ownerNamed(issue, bodies, 
  *   on a PR's head branch. `issue`: `on` is an issue, whose owner is its filer.
  *   `authors`: the kinds the fire was judged by, which the task judges again.
  *   `unsigned`: a session's post naming no session, which the message says
- *   (`UNSIGNED`, wording.mjs). A session's post carries no fallback.
+ *   (`UNSIGNED`, dispatch/session-lines.mjs). A session's post carries no fallback.
  *   `offer`: the session that signed a comment on an issue, which the
  *   owner's fire names, so the task offers it the issue should the owner
  *   refuse as archived (dispatch/offer.mjs).
@@ -447,7 +427,7 @@ const messageFire = ({ about, owner: session, poster = null, on, event, fallback
  *   is that session's own. `unsigned`: a
  *   session posted it and did not sign it (`readPost`'s `unsigned`), so the owner
  *   may have written it, and hears of it, told so
- *   (`UNSIGNED`, wording.mjs).
+ *   (`UNSIGNED`, dispatch/session-lines.mjs).
  * @returns {Fanout}
  */
 const fanOut = ({ on, owner, by, onAuthor, event, poster, about, fallback = false, commit, closing = false, byBranch = false, sessionPost = false, unsigned = false, issue = false, reason }) => {
@@ -471,70 +451,6 @@ const fanOut = ({ on, owner, by, onAuthor, event, poster, about, fallback = fals
   const heard = fires.length === 0 && skipped.length === 0 ? [`${reason}: nobody hears of ${event}`] : [];
   return { fires, reason: [...fires.map((f) => f.reason), ...skipped, ...heard].join('; ') };
 };
-
-/**
- * An issue or a PR as a message names it: a Markdown link on its number,
- * then its title.
- *
- * @param {any} on
- */
-export const refLine = (on) => titleLink(`#${on?.number}`, on?.title, on?.html_url);
-
-/** @param {any} payload */
-const issueCommentPrompt = ({ issue, comment }) => [
-  `An issue comment mentioned ${MENTION}.`,
-  '',
-  refLine(issue),
-  `[Comment](${comment?.html_url}) by ${byLine(comment)}:`,
-  relayed(comment?.body),
-  '',
-  `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #${issue?.number}. If it is a question, answer it as a comment on issue #${issue?.number}.`,
-].join('\n');
-
-/** @param {any} payload */
-const prCommentPrompt = ({ issue, comment }) => [
-  `A comment on a pull request mentioned ${MENTION}.`,
-  '',
-  refLine(issue),
-  `[Comment](${comment?.html_url}) by ${byLine(comment)}:`,
-  relayed(comment?.body),
-  '',
-  `You are updating an existing PR. Check out its head branch and work on it directly. If the comment asks for code changes, implement them, commit, and push to that branch; do not open a new branch or PR. If it is a question, answer it as a comment on PR #${issue?.number}.`,
-].join('\n');
-
-/** @param {any} payload */
-const reviewCommentPrompt = ({ pull_request: pr, comment }) => [
-  `A PR review comment mentioned ${MENTION}.`,
-  '',
-  `${refLine(pr)}, head branch "${pr?.head?.ref}"`,
-  `[Review comment](${comment?.html_url}) by ${byLine(comment)} on ${oneLine(comment?.path)} line ${comment?.line ?? comment?.original_line ?? '?'}:`,
-  relayed(comment?.body),
-  '',
-  `You are updating an existing PR. Check out branch "${pr?.head?.ref}" and work on it directly: address the feedback, commit, and push to that branch; do not open a new branch or PR. Reply on the review thread when done.`,
-].join('\n');
-
-/** @param {any} payload */
-const reviewPrompt = ({ pull_request: pr, review }) => [
-  `A PR review mentioned ${MENTION}.`,
-  '',
-  `${refLine(pr)}, head branch "${pr?.head?.ref}"`,
-  `[Review](${review?.html_url}) by ${byLine(review)}, state ${review?.state}:`,
-  relayed(review?.body),
-  '',
-  `You are updating an existing PR. Check out branch "${pr?.head?.ref}" and work on it directly: address the review, commit, and push to that branch; do not open a new branch or PR. Reply on the review when done.`,
-].join('\n');
-
-/** @param {any} payload */
-const issuePrompt = ({ issue }) => [
-  `An issue was opened or assigned that mentions ${MENTION}.`,
-  '',
-  refLine(issue),
-  `Labels: ${(issue?.labels ?? []).map((/** @type {{ name?: string }} */ l) => l?.name).filter(Boolean).join(', ') || 'none'}`,
-  `Body, by ${byLine(issue)}:`,
-  relayed(issue?.body),
-  '',
-  `Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking issue #${issue?.number}. Otherwise comment on the issue with your analysis.`,
-].join('\n');
 
 /**
  * An issue or a PR as a message's facts name it ({@link import('./fire.mjs').Ref}).
@@ -583,6 +499,21 @@ const postOf = (row, limit) => ({
  * @returns {Extract<About, { what: 'comment' }>}
  */
 const commentAboutOf = (issue, comment, limit) => ({ what: 'comment', ref: refOf(issue), pr: Boolean(issue?.pull_request), open: issue?.state !== 'closed', ...postOf(comment, limit) });
+
+/**
+ * An issue opened mentioning @claude or assigned to `claude`, as a
+ * summons's facts name it: the issue, its labels, and its body's author
+ * and excerpt ({@link postOf}).
+ *
+ * @param {any} issue
+ * @returns {Extract<import('./fire.mjs').Summons, { what: 'body' }>}
+ */
+const bodySummonsOf = (issue) => ({
+  what: 'body',
+  ref: refOf(issue),
+  labels: (issue?.labels ?? []).map((/** @type {{ name?: unknown }} */ l) => l?.name).filter((/** @type {unknown} */ n) => typeof n === 'string' && n !== ''),
+  ...postOf(issue, EXCERPT_CHARS),
+});
 
 /**
  * Who did something, by login, where the payload names one.
@@ -794,27 +725,26 @@ export const bodyEditFires = (payload, { relay = RELAY, bodies = relay, appId } 
 /**
  * The three events that carry something written: what it is on (`on`, and
  * whether that is a pull request, `pr`), the text and its author (`by`), the
- * one action that counts (`wanted`, named as `what`), the event it is, the
- * prompt a mention summons with, and the facts an owner's message carries
- * (`about`). `issues` is its own arm below: an assignment carries no text.
+ * one action that counts (`wanted`, named as `what`), the event it is, and
+ * the facts an owner's message carries (`about`), which a mention's summons
+ * carries too. `issues` is its own arm below: an assignment carries no text.
  *
- * @type {Record<string, (payload: any) => { on: any, pr: boolean, by: any, wanted: string, what: string, event: SubscriptionEvent, prompt: (payload: any) => string, about: (limit: number) => About }>}
+ * @type {Record<string, (payload: any) => { on: any, pr: boolean, by: any, wanted: string, what: string, event: SubscriptionEvent, about: (limit: number) => Extract<About, { what: 'comment' } | { what: 'review comment' } | { what: 'review' }> }>}
  */
 const WRITTEN = {
   issue_comment: ({ issue, comment }) => ({
     on: issue, pr: Boolean(issue?.pull_request), by: comment, wanted: 'created', what: 'comment', event: 'comments',
-    prompt: issue?.pull_request ? prCommentPrompt : issueCommentPrompt,
     about: (limit) => commentAboutOf(issue, comment, limit),
   }),
   pull_request_review_comment: ({ pull_request: pr, comment }) => ({
-    on: pr, pr: true, by: comment, wanted: 'created', what: 'review comment', event: 'comments', prompt: reviewCommentPrompt,
+    on: pr, pr: true, by: comment, wanted: 'created', what: 'review comment', event: 'comments',
     about: (limit) => {
       const line = comment?.line ?? comment?.original_line;
       return { what: 'review comment', ref: refOf(pr), ...headOf(pr), path: String(comment?.path ?? ''), ...(Number.isInteger(line) && line > 0 ? { line } : {}), ...postOf(comment, limit) };
     },
   }),
   pull_request_review: ({ pull_request: pr, review }) => ({
-    on: pr, pr: true, by: review, wanted: 'submitted', what: 'review', event: 'reviews', prompt: reviewPrompt,
+    on: pr, pr: true, by: review, wanted: 'submitted', what: 'review', event: 'reviews',
     about: (limit) => ({ what: 'review', ref: refOf(pr), ...headOf(pr), ...(typeof review?.state === 'string' ? { state: review.state } : {}), ...postOf(review, limit) }),
   }),
 };
@@ -840,7 +770,7 @@ const joined = (parts) => ({
  */
 const writtenFires = (written, event, payload, appId, relay, bodies) => {
   const action = payload?.action;
-  const { on, pr, by, wanted, what, event: subscribed, prompt, about } = written(payload ?? {});
+  const { on, pr, by, wanted, what, event: subscribed, about } = written(payload ?? {});
   const body = String(by?.body ?? '');
   if (governorComment(by, appId)) return { fires: [], reason: governorDropped(on?.number) };
   const onAuthor = authorOf(on, appId);
@@ -862,7 +792,7 @@ const writtenFires = (written, event, payload, appId, relay, bodies) => {
       const refused = notASummons({ post, user: by?.user, association: by?.author_association });
       const reason = `${what} ${by?.id} on #${on?.number} mentioned ${MENTION}`;
       summoned = refused === null;
-      parts.push(refused ? { fires: [], reason: refused } : { fires: [summons(prompt(payload), on, reason, appId, { writer: String(by?.author_association), ...(pr ? {} : { ticket: summonedTicket(on, bodies, appId, owner) }) })], reason });
+      parts.push(refused ? { fires: [], reason: refused } : { fires: [summons(about(EXCERPT_CHARS), on, reason, appId, { writer: String(by?.author_association), ...(pr ? {} : { ticket: summonedTicket(on, bodies, appId, owner) }) })], reason });
     }
   }
   // A PR naming no session is its head branch's session's, unless a mention summoned one.
@@ -929,7 +859,7 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
       if (payload?.sender?.type === 'Bot') return { fires: [], reason: `a bot (${payload.sender.login ?? 'unnamed'}) cannot summon a session` };
       const reason = `issue #${issue?.number} assigned to claude`;
       const assigner = typeof payload?.sender?.login === 'string' && LOGIN.test(payload.sender.login) ? payload.sender.login : undefined;
-      return { fires: [summons(issuePrompt(payload), issue, reason, appId, { assigner, ticket: summonedTicket(issue, bodies, appId) })], reason };
+      return { fires: [summons(bodySummonsOf(issue), issue, reason, appId, { assigner, ticket: summonedTicket(issue, bodies, appId) })], reason };
     }
     if (action !== 'opened') return null;
     const post = readPost(issue?.body);
@@ -942,7 +872,7 @@ export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = re
     const refused = notASummons({ post, user: issue?.user, association: issue?.author_association, issue: true });
     if (refused) return { fires: [], reason: refused };
     const reason = `issue #${issue?.number} opened mentioning ${MENTION}`;
-    return { fires: [summons(issuePrompt(payload), issue, reason, appId, { writer: String(issue?.author_association), ticket: summonedTicket(issue, bodies, appId) })], reason };
+    return { fires: [summons(bodySummonsOf(issue), issue, reason, appId, { writer: String(issue?.author_association), ticket: summonedTicket(issue, bodies, appId) })], reason };
   }
   return null;
 };

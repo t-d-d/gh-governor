@@ -9,9 +9,9 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
-import { UNATTENDED, parseFire } from '../dispatch/webhook/fire.mjs';
+import { parseFire } from '../dispatch/webhook/fire.mjs';
+import { EDIT_SPEC_OWNER, HANDOFF, UNATTENDED, UNSIGNED } from '../dispatch/session-lines.mjs';
 import type { About } from '../dispatch/webhook/fire.mjs';
-import { EDIT_SPEC_OWNER, HANDOFF, UNSIGNED } from '../dispatch/webhook/wording.mjs';
 import { messageText, takeoverPrompt } from '../dispatch/message-text.mjs';
 
 const OWNERS = ['acme'];

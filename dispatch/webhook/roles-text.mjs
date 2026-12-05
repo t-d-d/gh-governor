@@ -1,9 +1,10 @@
 /**
  * The lines that tell a session its role on a ticket, written in this one
  * place for every path that writes them: the task's role holders
- * (`rolesOf`, dispatch/roles.mjs) and the receiver's relay to an issue's
- * spec owner (dispatch/webhook/mention.mjs). It lives beside the receiver,
- * which imports nothing from outside dispatch/webhook/.
+ * (`rolesOf`, dispatch/roles.mjs) and the messages the task writes from a
+ * fire's facts (dispatch/message-text.mjs). The receiver passes facts and
+ * loads none of it: `fitness: no module the receiver loads holds a
+ * sentence a session reads` holds that.
  */
 
 import { sameSession } from './subscribe.mjs';

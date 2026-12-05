@@ -242,28 +242,6 @@ export const quoted = (text) => text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map(
 export const DEPENDABOT = 'dependabot[bot]';
 
 /**
- * The last line of a prompt that starts a session: the dispatcher started
- * it, and nobody is at it. A message into a session that exists carries no
- * such line: its owner may be a local, Remote Control or cloud
- * session with its operator at it, which the dispatcher cannot tell.
- */
-export const UNATTENDED = 'Unattended session: nobody answers a question here. Decide, act, and report on GitHub.';
-
-/**
- * How a session signs what it posts on GitHub, so the receiver can skip
- * its own posts (`readPost`'s `signer`, subscribe.mjs). Claude Code ends a session's
- * comment in a footer that names no session, and a post naming none reaches
- * every session that hears of it, its author included. The turn ends every
- * launch's prompt with it (dispatch/turn.mjs), and a message about a post
- * naming no session carries it (mention.mjs). In a repo whose file turns
- * `sessionRules` on, the three rules end the prompt in its place, the first
- * of them this same rule (dispatch/session-rules.mjs). It names no literal link: a
- * refused message goes on, as it is, to the fresh session that takes the
- * PR over, and a cloud session knows its own link.
- */
-export const SIGN_POSTS = "On every comment, review and reply you post on GitHub, put this session's link, its https://claude.ai/code/session_… URL, alone on the line just above the Claude Code footer. Governor reads the link there, so it does not send you your own posts.";
-
-/**
  * The lane's one message group: FIFO within it is what serialises the
  * fires. The receiver queues on it, a turn queues a close's unblocked fires
  * on it, and so does a fire by hand (scripts/run-turn.mjs).
@@ -373,8 +351,18 @@ export const lastDispatch = (comments) => {
  *   the receiver may not know; the turn ends before the login unless it is
  *   one of them.
  * @typedef {{ kind: 'probe' }} ProbeFire
- * @typedef {{ kind: 'dispatch', prompt: string, sessionName?: string, model?: string, scheduled?: ScheduledRun, on?: number, author?: string, writer?: string, assigner?: string, ticket?: SummonedTicket }} DispatchFire
- *   `scheduled`: the scheduled run gone red the session is for (route.mjs).
+ * @typedef {{ kind: 'dispatch', sessionName?: string, model?: string }
+ *   & ({ prompt: string, summons?: undefined, scheduled?: undefined } & NotSummoned
+ *     | { summons: Summons, on?: number, author?: string, writer?: string, assigner?: string, ticket?: SummonedTicket, prompt?: undefined, scheduled?: undefined }
+ *     | { scheduled: ScheduledRun, prompt?: undefined, summons?: undefined } & NotSummoned)} DispatchFire
+ *   A fire carries facts, and the task writes the session's prompt from
+ *   them (dispatch/dispatch-fire.mjs). `prompt`: a fire sent by hand
+ *   (scripts/run-turn.mjs), whose prompt is the operator's own text, as a
+ *   hook's `text` is its caller's. The receiver never queues one.
+ *   `summons`: what summoned the session, as facts ({@link Summons}).
+ *   `scheduled`: the scheduled run gone red the session is for, and its
+ *   facts (route.mjs). A fire carries exactly one of the three. A fire
+ *   with a prompt and a summons's or a run's facts beside it is refused.
  *   `on`: the issue or PR a summons is on (mention.mjs). `author`: who opened
  *   it, as a trust value ({@link authorKind}), which the task judges by the
  *   repo's `trust.task` and refuses, with one comment on `on`, where it is
@@ -393,6 +381,8 @@ export const lastDispatch = (comments) => {
  *   (dispatch/dispatch-fire.mjs). A summons on a PR carries none. A fire
  *   with `ticket` but no `on`, or with `assigner` but no `ticket`, is
  *   refused.
+ * @typedef {{ on?: undefined, author?: undefined, writer?: undefined, assigner?: undefined, ticket?: undefined }} NotSummoned
+ *   What only a summons names, which no other dispatch fire carries.
  * @typedef {{ state: 'open' | 'closed', labels: string[], owner?: string }} SummonedTicket
  * @typedef {{ old: 'owned' | 'unsigned' | 'person', from?: string }} MovedLink
  *   A body edit that moved an issue's owner link to the session the new
@@ -547,7 +537,18 @@ export const lastDispatch = (comments) => {
  *   one but a probe and the bare schedule fire; {@link parseFire} refuses
  *   any other without one: nothing falls back to a default repo.
  *
- * @typedef {{ workflowId: number, runId: number, branch: string }} ScheduledRun A scheduled run on the default branch, `branch`, gone red, and its workflow.
+ * @typedef {{ workflowId: number, runId: number, branch: string, name: string, conclusion: string, url: string, commit: string, path?: string }} ScheduledRun
+ *   A scheduled run on the default branch, `branch`, gone red, and its
+ *   workflow: the workflow's name, how the run ended, its page, the first
+ *   twelve characters of the commit it ran at, and its file where the run
+ *   named one.
+ * @typedef {Extract<About, { what: 'comment' } | { what: 'review comment' } | { what: 'review' }>
+ *   | { what: 'body', ref: Ref, labels: string[], author: Writer, excerpt: string }} Summons
+ *   What summoned a fresh session, as facts the task writes its prompt
+ *   from (dispatch/message-text.mjs): a comment, a review comment or a
+ *   review that mentioned @claude, as a message's facts name them
+ *   ({@link About}), or an issue opened mentioning @claude or assigned to
+ *   `claude` (`body`), with its labels and the excerpt of its body.
  * @typedef {{ prompt: string, sessionName?: string, issue?: number }} Fallback
  *   `issue`: the PR the remark is on, whose body's session link a takeover rewrites to its fresh session.
  *   A takeover's fresh session starts on that PR's head branch, which the delivery reads from the PR (dispatch/deliveries.mjs).
@@ -574,10 +575,16 @@ export const build = Object.freeze({
   schedule: ({ issue, freed, label }) => ({ kind: 'schedule', ...present({ issue, freed, label }) }),
 
   /**
-   * @param {{ prompt: string, sessionName?: string | undefined, model?: string | undefined, scheduled?: ScheduledRun | undefined, on?: number | undefined, author?: string | undefined, writer?: string | undefined, assigner?: string | undefined, ticket?: SummonedTicket | undefined }} args
+   * @param {{ summons: Summons, sessionName?: string | undefined, on?: number | undefined, author?: string | undefined, writer?: string | undefined, assigner?: string | undefined, ticket?: SummonedTicket | undefined }} args
    * @returns {DispatchFire}
    */
-  dispatch: ({ prompt, sessionName, model, scheduled, on, author, writer, assigner, ticket }) => ({ kind: 'dispatch', prompt, ...present({ sessionName, model, scheduled, on, author, writer, assigner, ticket }) }),
+  summons: ({ summons, sessionName, on, author, writer, assigner, ticket }) => ({ kind: 'dispatch', summons, ...present({ sessionName, on, author, writer, assigner, ticket }) }),
+
+  /**
+   * @param {{ scheduled: ScheduledRun, sessionName?: string | undefined }} args
+   * @returns {DispatchFire}
+   */
+  scheduled: ({ scheduled, sessionName }) => ({ kind: 'dispatch', scheduled, ...present({ sessionName }) }),
 
   /**
    * @param {({ session: string, byBranch?: undefined, poster?: undefined } | { session?: undefined, byBranch: true, poster?: string | undefined })
@@ -873,7 +880,20 @@ const parseScheduled = (value) => {
   if (!isPositiveInt(v?.workflowId) || !isPositiveInt(v?.runId) || !isBranch(v?.branch)) {
     throw new Error(`a dispatch invocation's scheduled names a positive workflowId and runId, and its branch, got: ${JSON.stringify(value)}`);
   }
-  return { workflowId: Number(v?.workflowId), runId: Number(v?.runId), branch: /** @type {string} */ (v?.branch) };
+  for (const key of ['name', 'conclusion', 'url', 'commit']) {
+    if (typeof v?.[key] !== 'string') throw new Error(`a dispatch invocation's scheduled names the run's ${key}, got: ${JSON.stringify(value)?.slice(0, 300)}`);
+  }
+  if (v?.path !== undefined && typeof v.path !== 'string') throw new Error(`a dispatch invocation's scheduled path is a string, got: ${JSON.stringify(v.path)}`);
+  return {
+    workflowId: Number(v?.workflowId),
+    runId: Number(v?.runId),
+    branch: /** @type {string} */ (v?.branch),
+    name: String(v?.name),
+    conclusion: String(v?.conclusion),
+    url: String(v?.url),
+    commit: String(v?.commit),
+    ...(typeof v?.path === 'string' ? { path: v.path } : {}),
+  };
 };
 
 /**
@@ -972,26 +992,7 @@ const parseKind = (event) => {
     if (e?.freed !== undefined) return { kind, freed: positive('freed') };
     return { kind };
   }
-  if (kind === 'dispatch') {
-    if (typeof e?.prompt !== 'string' || e.prompt.trim() === '') {
-      throw new Error('a dispatch invocation needs a prompt');
-    }
-    // Only a summons on an issue names an assigner or its ticket, and it names both the issue and its ticket.
-    if (e.assigner !== undefined && e.ticket === undefined) throw new Error('a dispatch invocation\'s assigner goes only with the ticket it assigned');
-    if (e.ticket !== undefined && e.on === undefined) throw new Error('a dispatch invocation\'s ticket goes only with the issue it is on');
-    return {
-      kind,
-      prompt: e.prompt,
-      ...(typeof e.sessionName === 'string' ? { sessionName: e.sessionName } : {}),
-      ...(typeof e.model === 'string' ? { model: e.model } : {}),
-      ...(e.scheduled === undefined ? {} : { scheduled: parseScheduled(e.scheduled) }),
-      ...(e.on === undefined ? {} : { on: positiveOn(e.on) }),
-      ...(e.author === undefined ? {} : { author: trustValue(e.author) }),
-      ...(e.writer === undefined ? {} : { writer: trustValue(e.writer, 'writer') }),
-      ...(e.assigner === undefined ? {} : { assigner: login(e.assigner) }),
-      ...(e.ticket === undefined ? {} : { ticket: parseSummonedTicket(e.ticket) }),
-    };
-  }
+  if (kind === 'dispatch') return parseDispatch(e);
   if (kind === 'message') return parseMessage(e, event);
   if (kind === 'workflow') return parseWorkflow(e);
   if (kind === 'branch-run') return parseBranchRun(e);
@@ -1062,6 +1063,44 @@ const parseKind = (event) => {
 };
 
 /**
+ * A dispatch fire ({@link DispatchFire}): exactly one of a prompt sent by
+ * hand, a summons's facts or a red scheduled run's. The facts a summons
+ * names beside it, who opened what it is on and who set it going, go only
+ * with a summons.
+ *
+ * @param {any} e
+ * @returns {DispatchFire}
+ */
+const parseDispatch = (e) => {
+  const named = ['prompt', 'summons', 'scheduled'].filter((k) => e?.[k] !== undefined);
+  if (named.length !== 1) throw new Error(`a dispatch invocation carries one of a prompt, a summons or a scheduled run, got: ${named.join(', ') || 'none'}`);
+  const common = {
+    kind: /** @type {const} */ ('dispatch'),
+    ...(typeof e.sessionName === 'string' ? { sessionName: e.sessionName } : {}),
+    ...(typeof e.model === 'string' ? { model: e.model } : {}),
+  };
+  const summoned = ['on', 'author', 'writer', 'assigner', 'ticket'].filter((k) => e[k] !== undefined);
+  if (e.summons === undefined) {
+    if (summoned.length > 0) throw new Error(`a dispatch invocation names ${summoned.join(', ')} only with a summons`);
+    if (e.scheduled !== undefined) return { ...common, scheduled: parseScheduled(e.scheduled) };
+    if (typeof e.prompt !== 'string' || e.prompt.trim() === '') throw new Error('a dispatch invocation\'s prompt must be text');
+    return { ...common, prompt: e.prompt };
+  }
+  // Only a summons on an issue names an assigner or its ticket, and it names both the issue and its ticket.
+  if (e.assigner !== undefined && e.ticket === undefined) throw new Error('a dispatch invocation\'s assigner goes only with the ticket it assigned');
+  if (e.ticket !== undefined && e.on === undefined) throw new Error('a dispatch invocation\'s ticket goes only with the issue it is on');
+  return {
+    ...common,
+    summons: /** @type {Summons} */ (parseAbout(e.summons, 'a dispatch invocation\'s summons', true)),
+    ...(e.on === undefined ? {} : { on: positiveOn(e.on) }),
+    ...(e.author === undefined ? {} : { author: trustValue(e.author) }),
+    ...(e.writer === undefined ? {} : { writer: trustValue(e.writer, 'writer') }),
+    ...(e.assigner === undefined ? {} : { assigner: login(e.assigner) }),
+    ...(e.ticket === undefined ? {} : { ticket: parseSummonedTicket(e.ticket) }),
+  };
+};
+
+/**
  * A message fire, refused unless it names a session it could have read out
  * of a body (or byBranch and the PR it is on), and either its text or what
  * it is about ({@link parseAbout}).
@@ -1086,7 +1125,7 @@ const parseMessage = (e, event) => {
   if (e.text !== undefined && (typeof e.text !== 'string' || e.text.trim() === '')) throw new Error('a message invocation needs text');
   if (e.about !== undefined && e.fallback !== undefined) throw new Error('a message invocation about an event carries a takeover, not a fallback: the task writes its prompt');
   if (e.text !== undefined && e.takeover !== undefined) throw new Error('a message invocation with its own text carries a fallback, not a takeover');
-  const about = e.about === undefined ? undefined : parseAbout(e.about);
+  const about = e.about === undefined ? undefined : /** @type {About} */ (parseAbout(e.about));
   if (e.on !== undefined && !isPositiveInt(e.on)) {
     throw new Error(`a message invocation's on must be a positive integer, got: ${JSON.stringify(e.on)}`);
   }
@@ -1372,7 +1411,7 @@ const parseTicket = (e) => {
   if (!isPositiveInt(e?.issue)) refuse('issue must be a positive integer');
   if (e?.event !== 'comments' && e?.event !== 'close' && e?.event !== 'edit') refuse('event must be comments, close or edit');
   if (e?.text !== undefined) refuse('text goes on no ticket fire: it carries what happened as facts');
-  const about = parseAbout(e?.about, 'a ticket invocation\'s about');
+  const about = /** @type {About} */ (parseAbout(e?.about, 'a ticket invocation\'s about'));
   if (!TICKET_ABOUT[/** @type {'comments' | 'close' | 'edit'} */ (e?.event)](about)) refuse(`about must tell of its event, ${e?.event}, on an issue`);
   // The roles are found for `issue`, so the facts they read name it too.
   if (about.ref.number !== undefined && about.ref.number !== Number(e?.issue)) refuse(`about must name its issue, ${e?.issue}`);
@@ -1462,9 +1501,11 @@ const flagOf = (r, key, what) => {
  *
  * @param {unknown} raw
  * @param {string} [what] the fire's field, as a refusal names it
- * @returns {About}
+ * @param {boolean} [summons] what summoned a session ({@link Summons}),
+ *   which only a written post or an issue's body (`body`) does
+ * @returns {About | Summons}
  */
-const parseAbout = (raw, what = 'a message invocation\'s about') => {
+const parseAbout = (raw, what = 'a message invocation\'s about', summons = false) => {
   const a = recordOf(raw);
   if (a === null) throw new Error(`${what} must be a record, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
   const r = recordOf(a.ref);
@@ -1480,7 +1521,14 @@ const parseAbout = (raw, what = 'a message invocation\'s about') => {
     if (typeof a.excerpt !== 'string') throw new Error(`${what}'s excerpt must be a string, got: ${JSON.stringify(a.excerpt)?.slice(0, 300)}`);
     return { ...stringsOf(a, ['url'], what), author: { ...stringsOf(w, ['login'], `${what}'s author`), kind: w.kind }, excerpt: a.excerpt, ...unsigned };
   };
+  if (summons && !SUMMONED.has(String(a.what))) throw new Error(`${what} is not a post that summons a session: ${JSON.stringify(a.what)}`);
   switch (a.what) {
+    case 'body': {
+      if (!summons) break;
+      const labels = a.labels;
+      if (!Array.isArray(labels) || !labels.every((l) => typeof l === 'string')) throw new Error(`${what}'s labels must be a list of names, got: ${JSON.stringify(labels)?.slice(0, 300)}`);
+      return { what: 'body', ref, labels: /** @type {string[]} */ (labels), ...post() };
+    }
     case 'comment':
       return { what: 'comment', ref, pr: flagOf(a, 'pr', what), open: flagOf(a, 'open', what), ...post() };
     case 'review comment':
@@ -1509,10 +1557,12 @@ const parseAbout = (raw, what = 'a message invocation\'s about') => {
       return { what: 'issue', ref, action: /** @type {IssueAction} */ (a.action), ...stringsOf(a, ['label', 'target', 'reason', 'by'], what), open: flagOf(a, 'open', what) };
     case 'edit':
       return { what: 'edit', ref, ...stringsOf(a, ['by'], what) };
-    default:
-      throw new Error(`${what} is not an event a message tells of: ${JSON.stringify(a.what)}`);
   }
+  throw new Error(`${what} is not an event a message tells of: ${JSON.stringify(a.what)}`);
 };
+
+/** What may summon a session ({@link Summons}). */
+const SUMMONED = new Set(['comment', 'review comment', 'review', 'body']);
 
 /**
  * A message's takeover ({@link Takeover}).
