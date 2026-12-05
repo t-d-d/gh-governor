@@ -1100,7 +1100,28 @@ export const POST_WORDS_CHARS = 400;
  * @param {number} [count]
  * @returns {string}
  */
-export const postWords = (text, count = POST_WORDS) => upTo(wordsOf(text).slice(0, count).join(' '), POST_WORDS_CHARS);
+export const postWords = (text, count = POST_WORDS) => wordsUpTo(wordsOf(text).slice(0, count));
+
+/**
+ * `words` joined by single spaces, as many whole words as fit in
+ * {@link POST_WORDS_CHARS}. A word cut in half matches no post, since a
+ * post's words are looked for with a space on each side. Where even the
+ * first word does not fit, it is cut on a character, as before: an empty
+ * string would match every post.
+ *
+ * @param {string[]} words
+ * @returns {string}
+ */
+export const wordsUpTo = (words) => {
+  let length = -1;
+  let n = 0;
+  for (const word of words) {
+    if (length + 1 + word.length > POST_WORDS_CHARS) break;
+    length += 1 + word.length;
+    n += 1;
+  }
+  return n === 0 ? upTo(words.join(' '), POST_WORDS_CHARS) : words.slice(0, n).join(' ');
+};
 
 /** How many of a post's first words a fire carries. */
 export const POST_WORDS = 16;
