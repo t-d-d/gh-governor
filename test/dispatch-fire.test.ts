@@ -239,10 +239,11 @@ describe('a subscriber\'s message invocation', () => {
     assert.throws(() => parseFire({ ...base, event: 'close', closing: 'yes' }), /closing/);
   });
 
-  // A fire queued before the merged mark was dropped still parses, and loses the mark.
-  test('accepts a merged mark left on a queued message, and drops it', () => {
-    assert.deepEqual(parseFire({ ...base, on: 724, event: 'close', merged: true }), { ...base, on: 724, event: 'close' });
-    assert.deepEqual(parseFire({ ...base, event: 'close', merged: 'yes' }), { ...base, event: 'close' });
+  // No receiver writes these marks any more: one on a message is malformed.
+  test('refuses a merged, unsigned or closedAt mark on a message', () => {
+    for (const mark of [{ merged: true }, { merged: 'yes' }, { unsigned: true }, { closedAt: '2026-11-01T00:00:00Z' }]) {
+      assert.throws(() => parseFire({ ...base, on: 724, event: 'close', ...mark }), /no longer carries/, JSON.stringify(mark));
+    }
   });
 
   // What a message the receiver queues is about: facts, not text, which the task writes from.
@@ -455,7 +456,7 @@ describe('the builders', () => {
       build.schedule({ issue: 4251 }),
       build.schedule({ freed: 4334 }),
       build.summons({ summons: { what: 'body', ref: { number: 7 }, labels: [], author: { kind: 'OWNER' }, excerpt: '' }, sessionName: 'n', on: 7, writer: 'OWNER', ticket: { state: 'open', labels: [] } }),
-      build.summons({ summons: { what: 'review', ref: { number: 7, title: 't', url: 'https://github.com/x/y/pull/7' }, head: 'b', url: 'https://github.com/x/y/pull/7#r', author: { login: 'a', kind: 'MEMBER' }, state: 'approved', excerpt: 'ok' } }),
+      build.summons({ summons: { what: 'review', ref: { number: 7, title: 't', url: 'https://github.com/x/y/pull/7' }, head: 'b', url: 'https://github.com/x/y/pull/7#r', author: { login: 'a', kind: 'MEMBER' }, state: 'approved', excerpt: 'ok' }, writer: 'MEMBER' }),
       build.scheduled({ scheduled: { workflowId: 7, runId: 8, branch: 'trunk', name: 'CI', conclusion: 'failure', url: 'https://github.com/x/y/actions/runs/8', commit: 'a1b2c3d4e5f6' }, sessionName: 'n' }),
       build.scheduled({ scheduled: { ...{ workflowId: 7, runId: 8, branch: 'trunk', name: 'CI', conclusion: 'failure', url: 'https://github.com/x/y/actions/runs/8', commit: 'a1b2c3d4e5f6' }, path: '.github/workflows/ci.yml' } }),
       build.message({ authors: [], session: 'session_01ABC', text: 'hi' }),
@@ -678,6 +679,9 @@ describe('a fire in a shape older than the lane keeps', () => {
     const summons = { what: 'body', ref: { number: 7 }, labels: [], author: { kind: 'OWNER' }, excerpt: 'hi' };
     assert.ok(parseFire({ kind: 'dispatch', summons, on: 7, assigner: 'octocat', ticket: summonedTicket }));
     assert.throws(() => parseFire({ kind: 'dispatch', summons, on: 7, assigner: 'octocat' }), /assigner/);
-    assert.throws(() => parseFire({ kind: 'dispatch', summons, ticket: summonedTicket }), /ticket/);
+    // Someone set every summons going: one naming neither its writer nor its assigner is malformed.
+    assert.throws(() => parseFire({ kind: 'dispatch', summons, on: 7, ticket: summonedTicket }), /writer or its assigner/);
+    assert.throws(() => parseFire({ kind: 'dispatch', summons }), /writer or its assigner/);
+    assert.throws(() => parseFire({ kind: 'dispatch', summons, writer: 'OWNER', ticket: summonedTicket }), /ticket/);
   });
 });
