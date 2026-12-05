@@ -23,6 +23,10 @@ touched. Do not fill it from memory of the session. Read the diff once
 more before writing, and read the issue again from GitHub: an issue edited
 after you picked it up changes what the pull request must meet.
 
+For the step line, read what the issue is part of: the parent its body
+names, its blockers, and the tickets it blocks
+(`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocking`).
+
 ## Title
 
 Imperative and specific. It says what changes, and for whom. "Refuse an
