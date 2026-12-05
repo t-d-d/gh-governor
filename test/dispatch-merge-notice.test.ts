@@ -192,6 +192,37 @@ describe('deployTargets', () => {
     assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['src/a.ts']), ['class', 'optional', 'ignored']);
   });
 
+  // A deploy run on workflow_run waits on the workflows it names: where the
+  // merge starts none of them, by their push branch or path filters, the
+  // deploy never runs, and the merge names no target for it.
+  test('lists no workflow_run target whose upstream workflows the merge does not start', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'ci.yml': `name: CI\non:\n  push:\n    paths-ignore: ['docs/**']\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'release.yml': `name: Release\non:\n  push:\n    branches: [release]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'site.yml': `on:\n  push:\n    paths: ['docs/**']\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'deploy.yml': `name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n${job('deploy')}`,
+      'later.yml': `name: Later\non:\n  workflow_run:\n    workflows: [Deploy]\n${job('later')}`,
+      'after-release.yml': `name: AfterRelease\non:\n  workflow_run:\n    workflows: [Release]\n${job('after-release')}`,
+      'either.yml': `name: Either\non:\n  workflow_run:\n    workflows: [CI, Release]\n${job('either')}`,
+      'pages.yml': `name: Pages\non:\n  workflow_run:\n    workflows: [.github/workflows/site.yml]\n${job('pages')}`,
+    };
+    const { reader } = readerOver(files);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['docs/a.md']), ['pages']);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['src/a.ts']), ['deploy', 'later', 'either']);
+    assert.deepEqual(await deployTargets(reader, MERGE, 'trunk', ['src/a.ts', 'docs/a.md']), ['deploy', 'later', 'either', 'pages']);
+  });
+
+  // A loop of workflow_run workflows, none started by a push, never runs.
+  test('a loop of workflow_run workflows names no target', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'a.yml': `name: A\non:\n  workflow_run:\n    workflows: [B]\n${job('a')}`,
+      'b.yml': `name: B\non:\n  workflow_run:\n    workflows: [A]\n${job('b')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk', ['src/a.ts']), []);
+  });
+
   test('a read that fails throws, so no list read short names the wrong targets', async () => {
     await assert.rejects(deployTargets(readerOver({ 'deliver.yml': deliver }).reader, MERGE), /404/);
   });

@@ -12,7 +12,8 @@
  * session is told as each deploy finishes (docs/constraints/dispatcher-workflows.md).
  * It names only the targets whose workflow a push to the default branch
  * starts: one run only by hand or on a tag may never ship the merge, nor
- * one whose push paths the merge's changed files leave out.
+ * one whose push paths the merge's changed files leave out, nor one run on
+ * `workflow_run` after workflows the merge starts none of.
  */
 
 import yaml from 'js-yaml';
@@ -156,12 +157,32 @@ const pathsLet = (filter, files) => {
  * `paths-ignore` leaves every one out does not start it. Without them,
  * a path filter counts.
  *
+ * `named`: the text of the repo's workflow GitHub knows by a name, its
+ * `name:` or, without one, its path. Given it, a `workflow_run` starts the
+ * workflow only where the push starts one of the workflows it waits on,
+ * by the same test. A name no workflow has counts, as governor may not
+ * read the name GitHub does. Without `named`, a `workflow_run` counts.
+ *
  * @param {string} text
  * @param {string | undefined} branch
  * @param {readonly string[]} [files]
+ * @param {(name: string) => string | undefined} [named]
  * @returns {boolean}
  */
-export const pushStarts = (text, branch, files) => {
+export const pushStarts = (text, branch, files, named) => starts(text, branch, files, named, new Set());
+
+/**
+ * {@link pushStarts}, with the workflow names already followed, so a loop
+ * of `workflow_run` workflows ends, and starts nothing.
+ *
+ * @param {string} text
+ * @param {string | undefined} branch
+ * @param {readonly string[] | undefined} files
+ * @param {((name: string) => string | undefined) | undefined} named
+ * @param {Set<string>} seen
+ * @returns {boolean}
+ */
+const starts = (text, branch, files, named, seen) => {
   /** @type {any} */
   let doc;
   try {
@@ -174,7 +195,8 @@ export const pushStarts = (text, branch, files) => {
   if (typeof on === 'string') return on === 'push' || on === 'workflow_run';
   if (Array.isArray(on)) return on.includes('push') || on.includes('workflow_run');
   if (on === null || typeof on !== 'object') return false;
-  if ('workflow_run' in on && branchesLet(on.workflow_run, branch) !== false) return true;
+  if ('workflow_run' in on && branchesLet(on.workflow_run, branch) !== false
+    && upstreamLets(on.workflow_run, branch, files, named, seen)) return true;
   if (!('push' in on)) return false;
   const push = on.push;
   if (pathsLet(push, files) === false) return false;
@@ -184,11 +206,50 @@ export const pushStarts = (text, branch, files) => {
 };
 
 /**
+ * Whether the push starts a workflow a `workflow_run` waits on. Without
+ * `named`, or a list of names, it counts; a name no workflow has counts.
+ *
+ * @param {any} filter
+ * @param {string | undefined} branch
+ * @param {readonly string[] | undefined} files
+ * @param {((name: string) => string | undefined) | undefined} named
+ * @param {Set<string>} seen
+ * @returns {boolean}
+ */
+const upstreamLets = (filter, branch, files, named, seen) => {
+  const names = (listOf(filter?.workflows) ?? []).filter((n) => typeof n === 'string');
+  if (named === undefined || names.length === 0) return true;
+  return names.some((name) => {
+    if (seen.has(name)) return false;
+    const text = named(name);
+    if (text === undefined) return true;
+    return starts(text, branch, files, named, new Set([...seen, name]));
+  });
+};
+
+/**
+ * A workflow's `name:`, or undefined where it has none or will not parse.
+ *
+ * @param {string} text
+ * @returns {string | undefined}
+ */
+const nameOf = (text) => {
+  try {
+    /** @type {any} */
+    const doc = yaml.load(text);
+    return typeof doc?.name === 'string' ? doc.name : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * The repo's deploy targets: the target of each shipping job in its
  * workflow files at `ref` that a push to the default branch starts
  * ({@link pushStarts}), each once, in the order the files and their jobs
  * list them. A job that calls a reusable workflow names the called file's
- * jobs, with its inputs put in. A read that fails throws, so a list read
+ * jobs, with its inputs put in. A `workflow_run` target counts only where
+ * the push starts a workflow it waits on. A read that fails throws, so a list read
  * short never names the wrong targets.
  *
  * @param {WorkflowReader} reader
@@ -207,11 +268,19 @@ export const deployTargets = async (reader, ref, branch, files) => {
     if (text === undefined) texts.set(file, text = reader.fileAt(`.github/workflows/${file}`, ref));
     return text;
   };
+  const list = await reader.workflowFiles(ref);
+  const all = await Promise.all(list.map(read));
+  // GitHub knows a workflow by its `name:`, or by its path without one.
+  /** @type {Map<string, string>} */
+  const byName = new Map();
+  for (const [i, text] of all.entries()) {
+    const name = nameOf(text) ?? `.github/workflows/${list[i]}`;
+    if (!byName.has(name)) byName.set(name, text);
+  }
   /** @type {string[]} */
   const targets = [];
-  for (const file of await reader.workflowFiles(ref)) {
-    const text = await read(file);
-    if (!pushStarts(text, branch, files)) continue;
+  for (const text of all) {
+    if (!pushStarts(text, branch, files, (name) => byName.get(name))) continue;
     for (const label of await shippingLabelsOf(text, read)) {
       const target = label.slice(LABEL_PREFIX.length);
       if (!targets.includes(target)) targets.push(target);
