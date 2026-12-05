@@ -836,7 +836,7 @@ describe('reviewIssue: what the model reads', () => {
     const { prompt } = h.runs[0]!;
     assert.doesNotMatch(prompt, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
     const kept = [...(prompt.match(/a(😀+)\n\n\[/u)?.[1] ?? '')].length;
-    assert.equal(kept, (LINKED_BODY_LIMIT - 2) / 2, 'the cap\'s worth of whole emoji');
+    assert.equal(kept, Math.floor((LINKED_BODY_LIMIT - 1) / 2), 'the cap\'s worth of whole emoji');
     assert.match(prompt, new RegExp(`\\[${LINKED_BODY_LIMIT - kept} more characters left out\\]`));
   });
 });
