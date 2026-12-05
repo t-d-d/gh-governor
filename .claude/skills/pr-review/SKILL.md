@@ -89,12 +89,11 @@ The review concludes `success`, `failure` or `neutral`. Governor merges a
     - The Verification table names a test that failed on the old behaviour
       and passes now.
 - **`neutral`** is for a pull request that meets every test and is neither.
-  Its reason is the decision the owner has to make, in one sentence taken
-  from the description: what the pull request buys and what it costs. The
-  cost is what Adds / removes and its net line add, and any loss Drift or
-  the step's paragraph names. Do not say only what the pull request is
-  not. It is also for a first failed test no edit to the description can
-  meet, naming that test.
+  Its reason is one sentence from the description that opens with what the
+  pull request buys, then what it costs: what Adds / removes and its net
+  line add, and any loss Drift or the step's paragraph names. Leave out
+  the tests it meets and what it is not. It is also for a first failed
+  test no edit to the description can meet, naming that test.
 - **`failure`** is for a first failed test an edit to the description can
   meet, naming the test and the edit. Where a description meets every test
   but leaves it unclear whether the change is either, conclude `failure` on
