@@ -129,6 +129,9 @@ const excerpt = (body, limit = EXCERPT_CHARS) => {
   if (text.length <= limit) return text;
   const { quote, reply } = splitQuote(text);
   if (!quote || !reply) return cut(text, limit);
+  // Blank lines between the quote and the reply can push the body past the
+  // limit when the two fit it with one blank line between them.
+  if (quote.length + 2 + reply.length <= limit) return `${quote}\n\n${reply}`;
   // A quote reply puts the quoted post first. The person's own words matter
   // more than the quote, so the quote gives way before the reply does.
   // The note after a cut quote, and its line break, take their share of the
