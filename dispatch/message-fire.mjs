@@ -1,6 +1,8 @@
 /**
- * A `message` fire's handler: relay the text to the session the PR or
- * issue names, or the one on the PR's head branch, with its fallback; then,
+ * A `message` fire's handler: write the message from what the fire says
+ * happened (dispatch/message-text.mjs), or take the text a fire sent by hand
+ * or by the PR review carries, and relay it to the session the PR or issue
+ * names, or the one on the PR's head branch, with its fallback; then,
  * as the message asks, offer an issue whose owner refused, confirm a take,
  * or nudge a body edit's editor. Its faults, and why each counts, are
  * `messageFaults`. The turn (dispatch/turn.mjs) admits the fire and runs
@@ -8,7 +10,8 @@
  */
 
 import { GITHUB_SOURCE } from './deliveries.mjs';
-import { editedText, tellEditor } from './editor.mjs';
+import { tellEditor } from './editor.mjs';
+import { messageText, takeoverPrompt } from './message-text.mjs';
 import { offerAfterRefusal } from './offer.mjs';
 import { runOf, switchOf, turnsOn } from './repo-config.mjs';
 import { takeAfterNotice } from './take.mjs';
@@ -22,8 +25,19 @@ import { faultedSend } from './faults.mjs';
  */
 export const handleMessage = async (invocation, ctx) => {
   const { repo } = ctx;
-  const { on, event, commit, fallback } = invocation;
-  const { text, closing } = await ctx.merging(invocation.text, invocation.closing === true, invocation.mergedAt, invocation.mergedInto, on);
+  const { on, event, commit } = invocation;
+  const about = 'about' in invocation ? invocation.about : null;
+  // A merge into the default branch: its deploys to come, by the repo's
+  // switches and workflows, or null where none will come, which makes it
+  // closing as a close is.
+  const merge = about?.what === 'close' ? about.merge : undefined;
+  const deploys = merge !== undefined && repo !== undefined ? await ctx.deploysOf(merge, on) : undefined;
+  const closing = invocation.closing === true || deploys === null;
+  // A remark's takeover: the fresh session's prompt is the message, told
+  // to take the PR over.
+  const fallback = about === null ? invocation.fallback
+    : invocation.takeover === undefined ? undefined
+      : { prompt: takeoverPrompt(about), ...invocation.takeover, ...(on === undefined ? {} : { issue: on }) };
   // What governor asks of a session the body edit search below finds, to
   // comment instead of editing, runs only under sessionRules: a session
   // follows rules only where it was told them. The search itself runs
@@ -56,7 +70,7 @@ export const handleMessage = async (invocation, ctx) => {
     told = { ...told, skipped: 'the session made the edit itself: it is not told of its own edit' };
   } else told = await ctx.delivery().deliver(
     'byBranch' in invocation ? { pr: invocation.on, ...(invocation.poster === undefined ? {} : { poster: invocation.poster }) } : { session: moved?.from ?? invocation.session },
-    editedText(text, edited, asks),
+    about === null ? /** @type {{ text: string }} */ (invocation).text : messageText(about, { deploys, edited, asks }),
     {
       source: GITHUB_SOURCE,
       kind: 'relay',
@@ -69,7 +83,7 @@ export const handleMessage = async (invocation, ctx) => {
       closing,
       // A merge may lead to a sign-off, after its deploys where they
       // come, so it carries the standing line as a close does.
-      standing: closing || invocation.mergedAt !== undefined,
+      standing: closing || merge !== undefined,
       commit,
       // The PR owner's message, not an issue filer's: an archived
       // owner's goes to the live session on the PR's head branch.

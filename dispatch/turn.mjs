@@ -92,7 +92,7 @@
 
 import { carries } from './webhook/label-names.mjs';
 import { TokenExpired, turnLogin } from './turn-login.mjs';
-import { deployNote, deployTargets } from './merge-notice.mjs';
+import { deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, accessToken, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts/lib/session-branch.mjs';
@@ -1365,34 +1365,30 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     return searchEditor({ ...search, owner, on, edit });
   };
   /**
-   * A merge's message by the repo's switches (dispatch/merge-notice.mjs).
-   * With `deployMessages` off no deploy message will come, so the merge is
-   * closing, and asks for the sign-off where nothing else holds it. With it
-   * on, the message names the repo's deploy targets a push to the default
-   * branch `mergedInto` starts, read from its workflows at the merge, or
-   * none where that read fails, logged at warn. Where it reads none, no
-   * deploy message will come, and the merge is closing.
+   * A merge's deploys to come, by the repo's switches
+   * (dispatch/merge-notice.mjs): null where none will come, so the merge is
+   * closing and asks for the sign-off where nothing else holds it. That is
+   * so with `deployMessages` off, and where it is on and governor reads no
+   * deploy target a push to the branch the merge landed on starts. The
+   * targets are read from the repo's workflows at the merge, or are null
+   * where that read fails, logged at warn.
    *
-   * @param {string} text
-   * @param {boolean} closing
-   * @param {string | undefined} mergedAt
-   * @param {string | undefined} mergedInto
+   * @param {{ at: string, into?: string }} merge
    * @param {number | undefined} on
-   * @returns {Promise<{ text: string, closing: boolean }>}
+   * @returns {Promise<import('./message-text.mjs').Deploys | null>}
    */
-  const merging = async (text, closing, mergedAt, mergedInto, on) => {
-    if (mergedAt === undefined || repo === undefined) return { text, closing };
-    const config = configOf(repo);
-    if (!turnsOn(config, 'deployMessages')) return { text, closing: true };
+  const deploysOf = async (merge, on) => {
+    const config = configOf(/** @type {string} */ (repo));
+    if (!turnsOn(config, 'deployMessages')) return null;
     /** @type {string[] | null} */
     let targets = null;
     try {
-      targets = await deployTargets(await getReader(), mergedAt, mergedInto);
+      targets = await deployTargets(await getReader(), merge.at, merge.into);
     } catch (error) {
       deps.log('dispatch-merge-targets', { level: 'warn', repo, on: on ?? null, error: messageOf(error) });
     }
-    if (targets !== null && targets.length === 0) return { text, closing: true };
-    return { text: `${text}\n\n${deployNote({ deployedLabels: turnsOn(config, 'deployedLabels'), targets })}`, closing };
+    if (targets !== null && targets.length === 0) return null;
+    return { deployedLabels: turnsOn(config, 'deployedLabels'), targets };
   };
 
   /** @type {KindContext} */
@@ -1423,7 +1419,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     transcript: deps.cli.transcript,
     enqueue: deps.lane.enqueue,
     owners: deps.github.owners,
-    merging,
+    deploysOf,
   };
   // The kind's own entry handles the fire, and says what in its result is a fault.
   const kind = kindOf(invocation);
@@ -1446,7 +1442,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
  *   transcript: CliDeps['transcript'],
  *   enqueue: LaneDeps['enqueue'],
  *   owners: readonly string[],
- *   merging: (text: string, closing: boolean, mergedAt: string | undefined, mergedInto: string | undefined, on: number | undefined) => Promise<{ text: string, closing: boolean }>,
+ *   deploysOf: (merge: { at: string, into?: string }, on: number | undefined) => Promise<import('./message-text.mjs').Deploys | null>,
  * }} KindContext
  *   `repo`: the fire's, none for the bare schedule fire. `fireRepo`: the
  *   fire's repo, which throws for the bare schedule fire. `reader`: the
@@ -1454,8 +1450,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
  *   `budgeted`: the turn's launch budget, which a model run shares with the
  *   launcher. `review` and `transcript`: the CLI's model run and the drop box
  *   for its transcript. `enqueue`: a fire onto the lane, if the turn has one.
- *   `owners`: the stack's owner list. `merging`: a merge's message by the
- *   repo's switches.
+ *   `owners`: the stack's owner list. `deploysOf`: a merge's deploys to
+ *   come, by the repo's switches.
  */
 
 /**

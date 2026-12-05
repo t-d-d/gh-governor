@@ -408,17 +408,44 @@ export const lastDispatch = (comments) => {
  *   body's words around the change (`editWords`,
  *   dispatch/webhook/mention.mjs), by which the task matches the tool call
  *   that made it (dispatch/editor.mjs).
- * @typedef {{ kind: 'message', text: string, fallback?: Fallback, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, mergedAt?: string, mergedInto?: string, subscribed?: true, authors: string[], offer?: string, moved?: MovedLink, edited?: BodyEdit }
+ * @typedef {{ number?: number, title?: string, url?: string }} Ref
+ *   The issue or PR a message is about, as its link names it: its number,
+ *   title and page, each where the payload carries it.
+ * @typedef {{ login?: string, kind: string }} Writer
+ *   Who wrote a post: the login where GitHub names one, and the trust value
+ *   the repo's `trust` lists read ({@link authorKind}).
+ * @typedef {{ what: 'comment', ref: Ref, pr: boolean, open: boolean, url?: string, author: Writer, excerpt: string, unsigned?: true }
+ *   | { what: 'review comment', ref: Ref, head?: string, url?: string, author: Writer, path: string, line?: number, excerpt: string, unsigned?: true }
+ *   | { what: 'review', ref: Ref, head?: string, url?: string, author: Writer, state?: string, excerpt: string, unsigned?: true }
+ *   | { what: 'push', ref: Ref, head?: string, by?: string, compare: string }
+ *   | { what: 'close', ref: Ref, merged: boolean, by?: string, merge?: { at: string, into?: string } }
+ *   | { what: 'issue', ref: Ref, action: IssueAction, label?: string, target?: string, reason?: string, by?: string, open: boolean }
+ *   | { what: 'edit', ref: Ref, by?: string }} About
+ *   What a message the receiver queues is about, as facts the task writes
+ *   the message from (dispatch/message-text.mjs). A post's `excerpt` is the
+ *   capped cut of its body the receiver makes, which the session reads, as
+ *   the post's `url` says where the rest is; `unsigned`: a session posted it
+ *   and named no session. `open`: the issue is open, as the role lines read
+ *   it. `head`: a PR's head branch. `merge`: a merge into the default
+ *   branch, the ref it landed at (`at`, its merge commit or its base
+ *   branch), where the task reads the repo's deploy targets, and that branch
+ *   (`into`) where the payload names it. A merge into another branch carries
+ *   none, and is closing. `target`: the deploy a `deployed: ` label added
+ *   names. `reason`: why an issue was closed, as GitHub words it.
+ * @typedef {'labeled' | 'unlabeled' | 'closed' | 'reopened'} IssueAction
+ * @typedef {{ sessionName?: string }} Takeover
+ *   What a fresh session that takes a PR over is named, where its owner
+ *   refuses as archived. The task writes its prompt from the message.
+ * @typedef {{ kind: 'message', fallback?: Fallback, takeover?: Takeover, on?: number, event?: SubscriptionEvent, commit?: string, closing?: true, subscribed?: true, authors: string[], offer?: string, moved?: MovedLink, edited?: BodyEdit }
+ *   & ({ text: string } | { about: About })
  *   & ({ session: string } | { byBranch: true, on: number, poster?: string })} MessageFire
  *   `session`, or `byBranch` for the live session on a PR's head branch, which the task finds.
- *   `mergedAt`: on a PR's merge, the ref it landed at, its merge commit or
- *   its base branch, where the task reads the repo's deploy targets; the
- *   task asks for the sign-off instead where the repo turns deploy messages
- *   off (dispatch/merge-notice.mjs). A merge into a branch other than the
- *   default carries none, and is closing.
- *   `mergedInto`: beside `mergedAt`, the default branch the merge landed
- *   on, from the payload, by which the task reads which deploys a push
- *   there starts.
+ *   `about`: what happened, as facts ({@link About}), on a message the
+ *   receiver queues; the task writes the message. `text`: a message the
+ *   task wrote itself (the PR review's) or one sent by hand, with its
+ *   `fallback`. A message carries one or the other. `takeover`: on a
+ *   message `about` a remark, that a gone owner's PR is taken over
+ *   ({@link Takeover}).
  *   `subscribed`: the session is an issue's filer, which the repo's
  *   subscribe-messages switch turns on; without it, it is the PR's owner,
  *   whose is the PR-messages switch (dispatch/repo-config.mjs). A message
@@ -548,28 +575,29 @@ export const build = Object.freeze({
   dispatch: ({ prompt, sessionName, model, scheduled, on, author, writer, assigner, ticket }) => ({ kind: 'dispatch', prompt, ...present({ sessionName, model, scheduled, on, author, writer, assigner, ticket }) }),
 
   /**
-   * @param {({ session: string, byBranch?: undefined, poster?: undefined } | { session?: undefined, byBranch: true, poster?: string | undefined }) & {
-   *   text: string, on?: number | undefined, event?: SubscriptionEvent | undefined, commit?: string | undefined,
-   *   closing?: boolean | undefined, mergedAt?: string | undefined, mergedInto?: string | undefined, subscribed?: boolean | undefined, fallback?: Fallback | undefined,
+   * @param {({ session: string, byBranch?: undefined, poster?: undefined } | { session?: undefined, byBranch: true, poster?: string | undefined })
+   *   & ({ text: string, about?: undefined, fallback?: Fallback | undefined, takeover?: undefined } | { text?: undefined, about: About, fallback?: undefined, takeover?: Takeover | undefined })
+   *   & {
+   *   on?: number | undefined, event?: SubscriptionEvent | undefined, commit?: string | undefined,
+   *   closing?: boolean | undefined, subscribed?: boolean | undefined,
    *   authors: string[], offer?: string | null | undefined, moved?: MovedLink | undefined,
    *   edited?: BodyEdit | null | undefined,
    * }} args
    * @returns {MessageFire}
    */
-  message: ({ session, byBranch, poster, text, on, event, commit, closing, mergedAt, mergedInto, subscribed, fallback, authors, offer, moved, edited }) => /** @type {MessageFire} */ ({
+  message: ({ session, byBranch, poster, text, about, on, event, commit, closing, subscribed, fallback, takeover, authors, offer, moved, edited }) => /** @type {MessageFire} */ ({
     kind: 'message',
     ...(byBranch === true ? { byBranch, ...present({ poster }) } : { session }),
-    text,
+    ...(about === undefined ? { text } : { about }),
     authors,
     ...present({
       on,
       event,
       commit,
       closing: closing === true ? /** @type {true} */ (true) : undefined,
-      mergedAt,
-      mergedInto,
       subscribed: subscribed === true ? /** @type {true} */ (true) : undefined,
       fallback: fallback && present(fallback),
+      takeover: takeover && present(takeover),
       offer: offer ?? undefined,
       moved,
       edited: edited ?? undefined,
@@ -1019,7 +1047,8 @@ const parseKind = (event) => {
 
 /**
  * A message fire, refused unless it names a session it could have read out
- * of a body (or byBranch and the PR it is on) and text.
+ * of a body (or byBranch and the PR it is on), and either its text or what
+ * it is about ({@link parseAbout}).
  *
  * @param {Record<string, unknown> | null} e
  * @param {unknown} event
@@ -1037,7 +1066,11 @@ const parseMessage = (e, event) => {
   } else if (typeof e?.session !== 'string' || !MESSAGE_SESSION.test(e.session)) {
     throw new Error(`a message invocation needs a session id or claude.ai/code URL, got: ${JSON.stringify(e?.session)}`);
   }
-  if (typeof e?.text !== 'string' || e.text.trim() === '') throw new Error('a message invocation needs text');
+  if ((e?.text === undefined) === (e?.about === undefined)) throw new Error('a message invocation needs text or what it is about, not both');
+  if (e.text !== undefined && (typeof e.text !== 'string' || e.text.trim() === '')) throw new Error('a message invocation needs text');
+  if (e.about !== undefined && e.fallback !== undefined) throw new Error('a message invocation about an event carries a takeover, not a fallback: the task writes its prompt');
+  if (e.text !== undefined && e.takeover !== undefined) throw new Error('a message invocation with its own text carries a fallback, not a takeover');
+  const about = e.about === undefined ? undefined : parseAbout(e.about);
   if (e.on !== undefined && !isPositiveInt(e.on)) {
     throw new Error(`a message invocation's on must be a positive integer, got: ${JSON.stringify(e.on)}`);
   }
@@ -1053,12 +1086,6 @@ const parseMessage = (e, event) => {
   if (e.subscribed !== undefined && e.subscribed !== true) {
     throw new Error(`a message invocation's subscribed is true or absent, got: ${JSON.stringify(e.subscribed)}`);
   }
-  if (e.mergedAt !== undefined && !isBranch(e.mergedAt)) {
-    throw new Error(`a message invocation's mergedAt must be a commit or a branch, got: ${JSON.stringify(e.mergedAt)}`);
-  }
-  if (e.mergedInto !== undefined && !(isBranch(e.mergedInto) && e.mergedAt !== undefined)) {
-    throw new Error(`a message invocation's mergedInto must be a branch, beside a mergedAt, got: ${JSON.stringify(e.mergedInto)}`);
-  }
   const authors = authorsOf(e, 'a message invocation');
   if (e.offer !== undefined && !(typeof e.offer === 'string' && MESSAGE_SESSION.test(e.offer))) {
     throw new Error(`a message invocation's offer must be a session id or claude.ai/code URL, got: ${JSON.stringify(e.offer)}`);
@@ -1071,15 +1098,14 @@ const parseMessage = (e, event) => {
   return {
     kind: 'message',
     ...to,
-    text: e.text,
+    ...(about === undefined ? { text: /** @type {string} */ (e.text) } : { about }),
     authors,
     ...(e.fallback === undefined ? {} : { fallback: parseFallback(e.fallback) }),
+    ...(e.takeover === undefined ? {} : { takeover: parseTakeover(e.takeover) }),
     ...(e.on === undefined ? {} : { on: Number(e.on) }),
     ...(e.event === undefined ? {} : { event: /** @type {SubscriptionEvent} */ (e.event) }),
     ...(e.commit === undefined ? {} : { commit: e.commit }),
     ...(e.closing === true ? { closing: /** @type {true} */ (true) } : {}),
-    ...(e.mergedAt === undefined ? {} : { mergedAt: /** @type {string} */ (e.mergedAt) }),
-    ...(e.mergedInto === undefined ? {} : { mergedInto: /** @type {string} */ (e.mergedInto) }),
     ...(e.subscribed === true ? { subscribed: /** @type {true} */ (true) } : {}),
     ...(e.offer === undefined ? {} : { offer: /** @type {string} */ (e.offer) }),
     ...(moved === undefined ? {} : { moved }),
@@ -1337,6 +1363,113 @@ const parseTicket = (e) => {
     ...(moved === undefined ? {} : { moved }),
     ...(edited === undefined ? {} : { edited }),
   };
+};
+
+/** What an `issues` delivery a message is about may be. */
+const ISSUE_ACTIONS = new Set(['labeled', 'unlabeled', 'closed', 'reopened']);
+
+/**
+ * A record of `raw`, or null where it is not one.
+ *
+ * @param {unknown} raw
+ * @returns {Record<string, unknown> | null}
+ */
+const recordOf = (raw) => (raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? /** @type {Record<string, unknown>} */ (raw) : null);
+
+/**
+ * The fields of `r` named in `keys` that are strings, each refused where it
+ * is present and not one.
+ *
+ * @param {Record<string, unknown>} r
+ * @param {readonly string[]} keys
+ * @param {string} what
+ * @returns {Record<string, string>}
+ */
+const stringsOf = (r, keys, what) => Object.fromEntries(keys.filter((k) => r[k] !== undefined).map((k) => {
+  if (typeof r[k] !== 'string') throw new Error(`${what}'s ${k} must be a string, got: ${JSON.stringify(r[k])?.slice(0, 300)}`);
+  return [k, /** @type {string} */ (r[k])];
+}));
+
+/**
+ * `r[key]`, refused unless it is true or false.
+ *
+ * @param {Record<string, unknown>} r
+ * @param {string} key
+ * @param {string} what
+ */
+const flagOf = (r, key, what) => {
+  if (typeof r[key] !== 'boolean') throw new Error(`${what}'s ${key} must be true or false, got: ${JSON.stringify(r[key])}`);
+  return /** @type {boolean} */ (r[key]);
+};
+
+/**
+ * What a message is about ({@link About}), refused unless each fact its
+ * kind needs is there and of its type.
+ *
+ * @param {unknown} raw
+ * @returns {About}
+ */
+const parseAbout = (raw) => {
+  const what = 'a message invocation\'s about';
+  const a = recordOf(raw);
+  if (a === null) throw new Error(`${what} must be a record, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
+  const r = recordOf(a.ref);
+  if (r === null) throw new Error(`${what} must name the issue or PR it is on, got: ${JSON.stringify(a.ref)?.slice(0, 300)}`);
+  if (r.number !== undefined && !isPositiveInt(r.number)) throw new Error(`${what}'s ref number must be a positive integer, got: ${JSON.stringify(r.number)}`);
+  const ref = { ...(r.number === undefined ? {} : { number: Number(r.number) }), ...stringsOf(r, ['title', 'url'], `${what}'s ref`) };
+  if (a.unsigned !== undefined && a.unsigned !== true) throw new Error(`${what}'s unsigned is true or absent, got: ${JSON.stringify(a.unsigned)}`);
+  const unsigned = a.unsigned === true ? { unsigned: /** @type {true} */ (true) } : {};
+  /** The post's author, its URL and the excerpt of it the receiver cut. */
+  const post = () => {
+    const w = recordOf(a.author);
+    if (w === null || typeof w.kind !== 'string' || !TRUST_SET.has(w.kind)) throw new Error(`${what}'s author must carry a trust value, got: ${JSON.stringify(a.author)?.slice(0, 300)}`);
+    if (typeof a.excerpt !== 'string') throw new Error(`${what}'s excerpt must be a string, got: ${JSON.stringify(a.excerpt)?.slice(0, 300)}`);
+    return { ...stringsOf(a, ['url'], what), author: { ...stringsOf(w, ['login'], `${what}'s author`), kind: w.kind }, excerpt: a.excerpt, ...unsigned };
+  };
+  switch (a.what) {
+    case 'comment':
+      return { what: 'comment', ref, pr: flagOf(a, 'pr', what), open: flagOf(a, 'open', what), ...post() };
+    case 'review comment':
+      if (typeof a.path !== 'string') throw new Error(`${what}'s path must be a string, got: ${JSON.stringify(a.path)}`);
+      if (a.line !== undefined && !isPositiveInt(a.line)) throw new Error(`${what}'s line must be a positive integer, got: ${JSON.stringify(a.line)}`);
+      return { what: 'review comment', ref, ...stringsOf(a, ['head'], what), path: a.path, ...(a.line === undefined ? {} : { line: Number(a.line) }), ...post() };
+    case 'review':
+      return { what: 'review', ref, ...stringsOf(a, ['head', 'state'], what), ...post() };
+    case 'push':
+      if (typeof a.compare !== 'string') throw new Error(`${what}'s compare must be a string, got: ${JSON.stringify(a.compare)}`);
+      return { what: 'push', ref, ...stringsOf(a, ['head', 'by'], what), compare: a.compare };
+    case 'close': {
+      const m = a.merge === undefined ? undefined : recordOf(a.merge);
+      if (m === null || (m !== undefined && (!isBranch(m.at) || (m.into !== undefined && !isBranch(m.into))))) {
+        throw new Error(`${what}'s merge must name the commit or branch it landed at, and the branch it landed on where it names one, got: ${JSON.stringify(a.merge)?.slice(0, 300)}`);
+      }
+      const merged = flagOf(a, 'merged', what);
+      if (m !== undefined && !merged) throw new Error(`${what} carries a merge only where the PR merged`);
+      return {
+        what: 'close', ref, merged, ...stringsOf(a, ['by'], what),
+        ...(m === undefined ? {} : { merge: { at: /** @type {string} */ (m.at), ...(m.into === undefined ? {} : { into: /** @type {string} */ (m.into) }) } }),
+      };
+    }
+    case 'issue':
+      if (!ISSUE_ACTIONS.has(String(a.action))) throw new Error(`${what}'s action is not one an issue's owner hears of: ${JSON.stringify(a.action)}`);
+      return { what: 'issue', ref, action: /** @type {IssueAction} */ (a.action), ...stringsOf(a, ['label', 'target', 'reason', 'by'], what), open: flagOf(a, 'open', what) };
+    case 'edit':
+      return { what: 'edit', ref, ...stringsOf(a, ['by'], what) };
+    default:
+      throw new Error(`${what} is not an event a message tells of: ${JSON.stringify(a.what)}`);
+  }
+};
+
+/**
+ * A message's takeover ({@link Takeover}).
+ *
+ * @param {unknown} raw
+ * @returns {Takeover}
+ */
+const parseTakeover = (raw) => {
+  const t = recordOf(raw);
+  if (t === null) throw new Error(`a message invocation's takeover must be a record, got: ${JSON.stringify(raw)?.slice(0, 300)}`);
+  return stringsOf(t, ['sessionName'], 'a message invocation\'s takeover');
 };
 
 /**

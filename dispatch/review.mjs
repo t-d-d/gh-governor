@@ -186,7 +186,7 @@ const NOTICE = 'This is your pull request. This is a notice: the review asks not
  * the fallback, is cut short, pointing at the PR for the rest.
  *
  * @param {{ pull: Pick<PullRequestRow, 'number' | 'title' | 'html_url'>, text: string, acts: boolean }} args
- * @returns {import('./webhook/fire.mjs').MessageFire}
+ * @returns {import('./webhook/fire.mjs').MessageFire & { text: string }}
  */
 export const ownerMessage = ({ pull, text, acts }) => {
   /** @param {string} words */
@@ -198,7 +198,7 @@ export const ownerMessage = ({ pull, text, acts }) => {
       '',
       words,
     ].join('\n');
-    return build.message({
+    return /** @type {import('./webhook/fire.mjs').MessageFire & { text: string }} */ (build.message({
       byBranch: true,
       text: `${said}\n\n${acts ? ASKS : NOTICE}`,
       on: pull.number,
@@ -206,7 +206,7 @@ export const ownerMessage = ({ pull, text, acts }) => {
       fallback: acts
         ? { prompt: [said, '', HANDOFF, ASKS, UNATTENDED].join('\n'), sessionName: oneLine(`PR review #${pull.number} ${pull.title}`).slice(0, 100), issue: pull.number }
         : undefined,
-    });
+    }));
   };
   let message = fire(text);
   for (let limit = text.length; fireWeight(message) > FIRE_BUDGET && limit > 1;) {

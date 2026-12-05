@@ -538,9 +538,10 @@ const AGAIN = 'Read the body again before you next edit it, so you do not write 
 const MISSED = "Governor did not find the edit among this session's calls";
 
 /**
- * What the spec owner is told of who made the edit, in place of
- * `EDIT_SPEC_OWNER`: that line itself where nothing was searched or the
- * owner's events could not be read. With `asks` false (`sessionRules`
+ * What the spec owner is told of who made the edit, the last line of its
+ * message (dispatch/message-text.mjs, dispatch/ticket-fire.mjs):
+ * `EDIT_SPEC_OWNER` where nothing was searched or the owner's events could
+ * not be read. With `asks` false (`sessionRules`
  * off) the editor is not told to comment instead, so the line does not
  * say it is.
  *
@@ -560,20 +561,6 @@ export const ownerLine = (edited, asks = true) => {
   if (found.editor !== null) return `Another session made the edit, not this one. ${asks ? 'A session should comment on an issue it does not own, and governor tells it so. ' : ''}${AGAIN}`;
   if (found.maybe.length > 0) return `${MISSED}, and could not tell whether another session made it. It may still be your own. ${AGAIN}`;
   return `${MISSED}, or any other session's. It may still be your own, or a person's. ${AGAIN}`;
-};
-
-/**
- * The owner's message of a body edit with its `EDIT_SPEC_OWNER` line
- * replaced by {@link ownerLine}, where the owner's events were read and
- * show no edit. The text as it came otherwise.
- *
- * @param {string} text
- * @param {EditFound | null} edited
- * @param {boolean} [asks] as {@link ownerLine} reads it
- */
-export const editedText = (text, edited, asks = true) => {
-  const line = `\n\n${EDIT_SPEC_OWNER}`;
-  return edited?.by === 'other' && text.endsWith(line) ? `${text.slice(0, -line.length)}\n\n${ownerLine(edited, asks)}` : text;
 };
 
 /**

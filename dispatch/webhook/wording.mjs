@@ -5,9 +5,18 @@
  * line. The receiver writes them into its fires (mention.mjs), and the
  * task's turns write them into theirs, so the two read the same. It lives
  * under dispatch/webhook/ because the receiver is packaged from that folder
- * alone, and imports nothing, so the task loads none of the receiver's
- * routing to get a sentence.
+ * alone, and imports only the fire's vocabulary, so the task loads none of
+ * the receiver's routing to get a sentence.
  */
+
+import { SIGN_POSTS } from './fire.mjs';
+
+/**
+ * What a message about a session's post naming no session adds: the
+ * recipient may be its author, and is told to sign its posts so the next one
+ * is skipped.
+ */
+export const UNSIGNED = `This post ends in the Claude Code footer and names no session, so governor cannot tell which session wrote it. If you wrote it, it has come back to you: post nothing about it. ${SIGN_POSTS}`;
 
 /**
  * What the fallback's prompt adds: the fresh session takes the PR over. The
