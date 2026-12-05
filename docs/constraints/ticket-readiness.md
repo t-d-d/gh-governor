@@ -1,5 +1,5 @@
 # What keeps a ticket from pickup
-Relevance: What keeps a ticket out of pickup, or holds it: scripts/lib/{ready-work,dispatch-router}.mjs, dispatch/{ticket-verdict,pickup,launch-plan,waits,unblocked}.mjs, eslint-rules/no-readiness-checks.mjs
+Relevance: What keeps a ticket out of pickup, or holds it: scripts/lib/{ready-work,dispatch-router}.mjs, dispatch/{ticket-verdict,pickup,launch-plan,waits,unblocked}.mjs
 Decision: One module, dispatch/ticket-verdict.mjs, decides whether a ticket may start, and a ticket's own `Blocked until:` line always holds it.
 
 Why: Pickup, the claim's second read and a blocker's close each decided a
@@ -17,8 +17,7 @@ and blocked on another, and a session started on work a person had held.
 - The verdict reads the label and line checks through `ticketStatus`
   (scripts/lib/ready-work.mjs), and no other file combines those checks.
   Two callers read one check alone: the PR review's test 1 reads
-  `labelRow`, and wait end reads `isWaiting`. Lint refuses any other caller
-  (eslint-rules/no-readiness-checks.mjs).
+  `labelRow`, and wait end reads `isWaiting`.
 - The checks are the claim label, `pickup.exclude`, the ticket's own
   `Blocked until:` line, an open blocker by its dependency summary, the
   failed-launch record, the author's association under `trust.task`, an
@@ -47,9 +46,6 @@ and blocked on another, and a session started on work a person had held.
 
 - The verdict and its fitness tests: `fitness: one module decides whether a
   ticket may start (ticket-readiness.md)` in test/ticket-verdict.test.ts.
-- The lint rule and its fitness tests: `fitness: lint refuses a new caller of
-  the readiness checks (ticket-readiness.md)` and its siblings in
-  test/ready-work-lint-fitness.test.ts.
 - The line: `isWaiting` in scripts/lib/ready-work.mjs; its comments in
   dispatch/waits.mjs.
 - The failed-launch hold: `failedLaunchesOf` in dispatch/pickup.mjs.
@@ -69,4 +65,5 @@ and blocked on another, and a session started on work a person had held.
   failed-launch record: the label's own fire would start the ticket again at
   once, and a broken environment would spend the login in a loop.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says, and joins what keeps a ticket out of the selection, since #186, under PRD #185. A ticket whose launch started nothing is held from pickup for an hour by its failed-launch record since #391. Pickup's labels match a ticket's labels in any case since #465. A ready, unclaimed ticket whose newest dispatch comment names a session still live is held at the claim since #758. Every path that may start a ticket takes its verdict from dispatch/ticket-verdict.mjs since #720.
+Judgment: that no new file combines the readiness checks for itself, no check sees since the lint rule went: the verdict's tests hold what `ticketVerdict` answers, not who else reads a check.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says, and joins what keeps a ticket out of the selection, since #186, under PRD #185. A ticket whose launch started nothing is held from pickup for an hour by its failed-launch record since #391. Pickup's labels match a ticket's labels in any case since #465. A ready, unclaimed ticket whose newest dispatch comment names a session still live is held at the claim since #758. Every path that may start a ticket takes its verdict from dispatch/ticket-verdict.mjs since #720. The lint rule that refused a new caller of the checks, and the tests that held the paths together, went in #883, as #720 decided.
