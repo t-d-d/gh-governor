@@ -59,19 +59,31 @@ waits for a person.
 The review concludes `success`, `failure` or `neutral`. Governor merges a
 `success`, and the owner merges the rest.
 
-- **`success`** is only for a pull request that meets every test and whose
-  description shows that it simplifies the code and changes no behaviour.
-  Read that from the description in whatever form it takes. The Adds /
-  removes section and its net line are where a description usually says so.
-  Its reason says what shows it.
-- **`neutral`** is for a pull request that meets every test and is not such
-  a change: the reason names what it changes, and the owner merges it. It is
-  also for a first failed test no edit to the description can meet, naming
-  that test.
+- **`success`** is only for a pull request that meets every test and is one
+  of these two, read from the description in whatever form it takes. Its
+  reason says which, and what shows it.
+  - **A simplification.** The description shows it simplifies the code and
+    changes no behaviour, usually in Adds / removes and its net line.
+  - **A correction.** All of these hold:
+    - The old behaviour was not a decision. It is one only where a ticket
+      the pull request closes, or its description, says someone asked for
+      it.
+    - The new behaviour gives nothing up. The ticket says what was wrong or
+      lacking in the old one, and the Outcome names no loss or added cost.
+      A trade of one thing for another is not a correction.
+    - Nothing outside this repo is named as reading the old behaviour. Do
+      not guess at what might. The tests answer for what is inside.
+    - It changes nothing else: no new option, setting or feature.
+    - The Verification table names a test that failed on the old behaviour
+      and passes now.
+- **`neutral`** is for a pull request that meets every test and is neither:
+  the reason names what it changes. It is also for a first failed test no
+  edit to the description can meet, naming that test.
 - **`failure`** is for a first failed test an edit to the description can
-  meet, naming the test and the edit. A description that meets every test
-  but does not say enough to tell whether the change only simplifies the code
-  is `failure` on test 2: its Outcome needs to say whether behaviour changes.
+  meet, naming the test and the edit. Where a description meets every test
+  but leaves it unclear whether the change is either, conclude `failure` on
+  test 2: its Outcome needs to say whether behaviour changes and, if so,
+  what the old behaviour was.
 
 ## By hand
 

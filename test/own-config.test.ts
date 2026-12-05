@@ -6,7 +6,8 @@
  * `deployed: governor`, gives every session the session rules, and reviews
  * its pull requests with merge on. Governor merges only a `success`, which
  * this repo's checklist gives a change that simplifies the code and keeps
- * its behaviour, and the owner merges the rest. A change to governor's own
+ * its behaviour, or one that corrects a behaviour nobody chose and gives
+ * nothing up, and the owner merges the rest. A change to governor's own
  * rules waits for the owner on the human-only list. A pull request cannot
  * review itself either: the review runs the image deployed from main and
  * reads its checklist from main (CLAUDE.md, Branches and pull requests).
@@ -82,9 +83,20 @@ test('this repo\'s review merges only what governor\'s checklist concludes succe
   const resolved = await resolveFiles(read.config, async (path) => own(path));
   assert.ok(resolved.ok, JSON.stringify(resolved));
   const checklist = resolved.config.review?.checklist ?? '';
-  // Only a change that simplifies the code and keeps its behaviour merges with nobody looking.
-  assert.match(checklist, /\*\*`success`\*\* is only for a pull request that meets every test and whose\s+description shows that it simplifies the code and changes no behaviour/);
-  assert.match(checklist, /\*\*`neutral`\*\* is for a pull request that meets every test and is not such\s+a change/);
+  // Only two kinds of change merge with nobody looking: one that simplifies
+  // the code and keeps its behaviour, and one that corrects a behaviour nobody chose.
+  assert.match(checklist, /\*\*`success`\*\* is only for a pull request that meets every test and is one\s+of these two/);
+  assert.match(checklist, /\*\*A simplification\.\*\* The description shows it simplifies the code and\s+changes no behaviour/);
+  assert.match(checklist, /\*\*A correction\.\*\* All of these hold:/);
+  // A correction is held to five conditions, and each one is in the checklist.
+  for (const condition of [
+    /The old behaviour was not a decision\./,
+    /The new behaviour gives nothing up\./,
+    /Nothing outside this repo is named as reading the old behaviour\./,
+    /It changes nothing else: no new option, setting or feature\./,
+    /The Verification table names a test that failed on the old behaviour\s+and passes now\./,
+  ]) assert.match(checklist, condition);
+  assert.match(checklist, /\*\*`neutral`\*\* is for a pull request that meets every test and is neither/);
   assert.doesNotMatch(checklist, /`pass`|`fail`|editable/);
   // Tests 1, 7 and 8 are decided in code, and a fail comment names them too.
   for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(checklist, new RegExp(`^${n}\\. `, 'm'), `the checklist numbers test ${n}`);
