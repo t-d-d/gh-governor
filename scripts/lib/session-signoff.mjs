@@ -603,7 +603,7 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
           told = { told: false, error: messageOf(error) };
         }
       }
-      log('dispatch-signoff', { session, decision: 'held', archived: false, prs: prs.map((pr) => pr.number), ...told });
+      log('dispatch-signoff', { session, decision: 'held', archived: false, prs: prs.map((pr) => `${pr.repo}#${pr.number}`), ...told });
       continue;
     }
     const outcome = await archiveOne(session, id, { archive, lookup, token, log, own: recordedUnder.has(id) });

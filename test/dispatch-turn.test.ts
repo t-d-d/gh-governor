@@ -6303,7 +6303,7 @@ describe('run — sessions that signed off', () => {
     const first = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
     assert.deepEqual(h.archives, []);
     assert.deepEqual(first.held, ['session_01OWNER']);
-    assert.ok(h.logged.some((l) => l.event === 'dispatch-signoff' && l.session === 'session_01OWNER' && l.decision === 'held' && JSON.stringify(l.prs) === '[587]' && l.told === true), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-signoff')));
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-signoff' && l.session === 'session_01OWNER' && l.decision === 'held' && JSON.stringify(l.prs) === '["acme/factory#587"]' && l.told === true), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-signoff')));
     assert.ok(seen.every((s) => s.id === 'session_01OWNER' && Array.isArray(s.relay)), 'read from the open list, by the repo\'s relay list');
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     const text = h.messages[0]!.text;
