@@ -825,9 +825,9 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * why, where a repo it names sets `signOff.heldMessage`, and says it waits
  * for a deploy only where a holding PR's repo turns `deployMessages` on.
  * It names each PR `owner/repo#n` where the session names more than one
- * served repo, and `#n` otherwise. It puts the session's held record first, only where none stands, and
- * sends nothing where one did or the put failed, so a session hears it
- * once whatever it does next. The send ends by `until`, the sweep's own end,
+ * served repo, and `#n` otherwise. It puts the session's held record
+ * first, only where none stands, and sends nothing where one did or the
+ * put failed, so a session hears it once whatever it does next. The send ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
  * before `until`, it writes no record, and a later sweep tells the session.
  *
