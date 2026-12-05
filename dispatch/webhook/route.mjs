@@ -107,7 +107,7 @@
 
 import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
+import { HOOK_KEY_STALE, HOOK_PER_HOUR, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
 import { MENTION, MENTION_EVENTS, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, deliveryReads, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
@@ -1258,9 +1258,7 @@ const handleHook = async ({ repo, hook }, header, raw, deps) => {
   // no caller hears.
   if (fireWeight(fire) > FIRE_BUDGET) return unread(413, 'text is too long for a lane message: send less');
   // Counted last, so only a fire that would otherwise queue takes a place.
-  // An item the task wrote before perHour had a ceiling may name more: held
-  // to it, so an hour's set of signatures never outgrows its item.
-  const cap = Math.min(current?.perHour ?? HOOK_PER_HOUR, HOOK_PER_HOUR_MAX);
+  const cap = current?.perHour ?? HOOK_PER_HOUR;
   let counted;
   try {
     counted = await deps.countFire(repo, hook, now, cap, signature.hex);
