@@ -38,7 +38,7 @@ export const BUILDER_DUTY = 'As its builder you build it, on its branch and PR, 
  * line forbids the body edit the spec owner's line allows, so one line says
  * both roles' duties without that clash.
  */
-export const SPEC_OWNER_BUILDER_DUTY = 'If the comment calls for a change you agree with, edit the body. If you disagree, reply on the issue saying why. Build it on its branch and PR, and record where your work differs from the body in your PR description.';
+export const SPEC_OWNER_BUILDER_DUTY = `${SPEC_OWNER_DUTY} Build it on its branch and PR: act on what bears on the build, and record where your work differs from the body in your PR description.`;
 
 /** What a message that asks nothing of a role holder says, in place of a duty line. */
 export const NOTHING_ASKED = 'Nothing is asked of you.';
