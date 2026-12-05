@@ -2,7 +2,7 @@
  * The webhook receiver: a GitHub delivery in, at most one fire queued. What
  * is pinned: the signature check that keeps anyone else from queueing fires,
  * which events queue one and what each carries, who may summon a session by
- * mentioning @claude, and the answer GitHub sees for each.
+ * mentioning @gov, and the answer GitHub sees for each.
  *
  * Every I/O is injected; the real ones (Parameter Store, SQS) live in
  * dispatch/webhook/handler.mjs, which a merge-gate test never imports.
@@ -60,13 +60,13 @@ const issuesEvent = (action: string, over: Record<string, unknown> = {}) => ({
 
 const member = { login: 't-d-d', type: 'User' };
 
-/** A comment on issue or PR #717 from a repository member, mentioning @claude unless told otherwise. */
+/** A comment on issue or PR #717 from a repository member, mentioning @gov unless told otherwise. */
 const commentEvent = (over: Record<string, unknown> = {}, comment: Record<string, unknown> = {}) => ({
   action: 'created',
   issue: { number: 717, title: 'An issue', html_url: 'https://github.com/acme/factory/issues/717' },
   comment: {
     id: 77,
-    body: '@claude please look at the retry budget here',
+    body: '@gov please look at the retry budget here',
     html_url: 'https://github.com/acme/factory/issues/717#issuecomment-77',
     user: member,
     author_association: 'MEMBER',
@@ -83,7 +83,7 @@ const reviewCommentEvent = (comment: Record<string, unknown> = {}) => ({
   pull_request: pullRequest,
   comment: {
     id: 88,
-    body: '@claude this condition reads inverted',
+    body: '@gov this condition reads inverted',
     html_url: 'https://github.com/acme/factory/pull/724#discussion_r88',
     path: 'infra/governor.cfn.yml',
     line: 458,
@@ -99,7 +99,7 @@ const reviewEvent = (review: Record<string, unknown> = {}) => ({
   pull_request: pullRequest,
   review: {
     id: 99,
-    body: '@claude address the nits and re-request me',
+    body: '@gov address the nits and re-request me',
     state: 'changes_requested',
     html_url: 'https://github.com/acme/factory/pull/724#pullrequestreview-99',
     user: member,
@@ -245,7 +245,7 @@ describe('routeEvent — what a periodic counts', () => {
   });
 
   test('an issue opened summoning a session queues the summons with no count, and a periodics fire of its own', () => {
-    const payload = issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@claude what does the retry budget do?' } });
+    const payload = issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@gov what does the retry budget do?' } });
     const { fires } = routeEvent({ event: 'issues', payload, owners: OWNERS });
     assert.deepEqual(fires.map((f) => [f.fire.kind, (f.fire as { counted?: string }).counted]), [['dispatch', undefined], ['periodics', 'issuesOpened'], ['issueReview', undefined]]);
   });
@@ -274,7 +274,7 @@ describe('routeEvent — a mention', () => {
     return prompted(decision.fire) as unknown as { kind: 'dispatch', prompt: string, sessionName: string };
   };
 
-  test('a comment on an issue mentioning @claude summons a session told to answer on that issue', () => {
+  test('a comment on an issue mentioning @gov summons a session told to answer on that issue', () => {
     const fire = dispatchOf('issue_comment', commentEvent());
     assert.match(fire.prompt, /issue #717/i);
     assert.match(fire.prompt, /issues\/717#issuecomment-77/);
@@ -304,7 +304,7 @@ describe('routeEvent — a mention', () => {
     assert.equal(on('OWNER').author, 'OWNER');
     assert.equal(on(undefined).author, 'NONE', 'an association not read is NONE');
     assert.equal(on('NONE', { login: 'labeller[bot]', type: 'Bot' }).author, 'BOT');
-    const review = dispatchOf('pull_request_review_comment', { action: 'created', pull_request: { ...pullRequest, author_association: 'CONTRIBUTOR', user: { login: 'stranger', type: 'User' } }, comment: { id: 5, body: '@claude fix this', html_url: 'https://github.com/acme/factory/pull/724#discussion_r5', path: 'a.ts', line: 3, user: member, author_association: 'MEMBER' }, repository: { full_name: REPO } }) as unknown as { on?: number, author?: string };
+    const review = dispatchOf('pull_request_review_comment', { action: 'created', pull_request: { ...pullRequest, author_association: 'CONTRIBUTOR', user: { login: 'stranger', type: 'User' } }, comment: { id: 5, body: '@gov fix this', html_url: 'https://github.com/acme/factory/pull/724#discussion_r5', path: 'a.ts', line: 3, user: member, author_association: 'MEMBER' }, repository: { full_name: REPO } }) as unknown as { on?: number, author?: string };
     assert.deepEqual([review.on, review.author], [724, 'CONTRIBUTOR']);
   });
 
@@ -321,9 +321,9 @@ describe('routeEvent — a mention', () => {
       assert.equal(fire.writer, association);
       assert.equal(fire.assigner, undefined);
     }
-    const opened = dispatchOf('issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@claude look', author_association: 'COLLABORATOR' } })) as unknown as { writer?: string };
+    const opened = dispatchOf('issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@gov look', author_association: 'COLLABORATOR' } })) as unknown as { writer?: string };
     assert.equal(opened.writer, 'COLLABORATOR', 'an issue opened with a mention is its author\'s summons');
-    const review = dispatchOf('pull_request_review', { action: 'submitted', pull_request: pullRequest, review: { id: 6, body: '@claude fix it', state: 'commented', html_url: 'https://github.com/acme/factory/pull/724#pullrequestreview-6', user: member, author_association: 'OWNER' }, repository: { full_name: REPO } }) as unknown as { writer?: string };
+    const review = dispatchOf('pull_request_review', { action: 'submitted', pull_request: pullRequest, review: { id: 6, body: '@gov fix it', state: 'commented', html_url: 'https://github.com/acme/factory/pull/724#pullrequestreview-6', user: member, author_association: 'OWNER' }, repository: { full_name: REPO } }) as unknown as { writer?: string };
     assert.equal(review.writer, 'OWNER');
   });
 
@@ -414,11 +414,11 @@ describe('routeEvent — a mention', () => {
    * carry the footer; a stranger; and a review with neither text nor a
    * verdict, whose comments arrive as events of their own.
    */
-  test('on a PR a session wrote, every comment is a message, @claude mentioned or not, and the prompt says whose PR it is', () => {
+  test('on a PR a session wrote, every comment is a message, @gov mentioned or not, and the prompt says whose PR it is', () => {
     const { fire, reason } = messageOf('issue_comment', commentEvent({ issue: prIssue(`The PR.${footer}`) }, { body: 'The retry budget reads inverted here.' }));
     assert.equal(fire.session, SESSION_LINK);
     assert.match(fire.text, /your pull request/i);
-    assert.doesNotMatch(fire.text, /mentioned @claude/);
+    assert.doesNotMatch(fire.text, /mentioned @gov/);
     assert.match(fire.text, /reads inverted/);
     assert.match(fire.text, /issuecomment-77/);
     assert.match(reason, /session_01PRSESSIONXYZ/);
@@ -461,7 +461,7 @@ describe('routeEvent — a mention', () => {
     // to 65,536 characters. The remark is quoted shorter until the fire
     // fits; the URL carries the rest.
     for (const fill of ['x', '"', '字']) {
-      const { fire } = messageOf('issue_comment', commentEvent({ issue: prIssue(`The PR.${footer}`) }, { body: `@claude ${fill.repeat(65_000)}` }));
+      const { fire } = messageOf('issue_comment', commentEvent({ issue: prIssue(`The PR.${footer}`) }, { body: `@gov ${fill.repeat(65_000)}` }));
       assert.ok(fireWeight(fire) <= FIRE_BUDGET, `${fill}: ${fireWeight(fire)} bytes`);
       assert.match(fire.text, /issuecomment-77/);
       assert.match(fire.text, /more characters at the URL above/);
@@ -483,7 +483,7 @@ describe('routeEvent — a mention', () => {
   test('a quote reply whose own words alone run past the limit keeps the start of the words, not the quote', () => {
     const quote = Array.from({ length: 60 }, (_, i) => `> Line ${i} of the session's long post.`).join('\n');
     const remark = `My reply starts here. ${'y'.repeat(5_000)}`;
-    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@claude ${remark}` }));
+    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@gov ${remark}` }));
     assert.match(fire.prompt, /My reply starts here\./);
     assert.doesNotMatch(fire.prompt, /Line 0 of the session's long post/);
     assert.match(fire.prompt, /more characters at the URL above/);
@@ -494,7 +494,7 @@ describe('routeEvent — a mention', () => {
   test('a quote reply whose own words fit but leave too little room for the quote says the quote was left out', () => {
     const quote = Array.from({ length: 60 }, (_, i) => `> Line ${i} of the session's long post.`).join('\n');
     const remark = `My reply starts here. ${'y'.repeat(1_400)}`;
-    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@claude ${remark}` }));
+    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `${quote}\n\n@gov ${remark}` }));
     assert.ok(fire.prompt.includes(remark), 'the whole reply stays');
     assert.doesNotMatch(fire.prompt, /Line 0 of the session's long post/);
     assert.match(fire.prompt, /a quote of \d+ characters at the URL above/);
@@ -579,8 +579,8 @@ describe('routeEvent — a mention', () => {
     assert.match(fire.prompt, /pullrequestreview-99/);
   });
 
-  test('an issue opened with @claude in its body, or assigned to claude, summons a session', () => {
-    const opened = dispatchOf('issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@claude what does the retry budget do?' } }));
+  test('an issue opened with @gov in its body, or assigned to claude, summons a session', () => {
+    const opened = dispatchOf('issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@gov what does the retry budget do?' } }));
     assert.match(opened.prompt, /issue #717/i);
     assert.match(opened.prompt, /what does the retry budget do/);
     const assigned = dispatchOf('issues', issuesEvent('assigned', { assignee: { login: 'claude' }, sender: member, issue: { ...issuesEvent('assigned').issue, assignees: [{ login: 'claude' }] } }));
@@ -589,19 +589,19 @@ describe('routeEvent — a mention', () => {
 
   // `mcp__github__issue_write` strips a session's footer from an issue body
   // and leaves its link on the last line: the issue is the session's own,
-  // and naming @claude in it (a ticket about the mention router) summons
+  // and naming @gov in it (a ticket about the mention router) summons
   // nobody, as a footer would have said.
-  test('an issue a session opened, its footer stripped to its link on the last line, summons nothing by naming @claude', () => {
-    const body = 'A comment mentioning @claude on a PR a session owns should message the owner.\nhttps://claude.ai/code/session_01FILERBBB';
+  test('an issue a session opened, its footer stripped to its link on the last line, summons nothing by naming @gov', () => {
+    const body = 'A comment mentioning @gov on a PR a session owns should message the owner.\nhttps://claude.ai/code/session_01FILERBBB';
     const { fires, reason } = routeEvent({ event: 'issues', payload: issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body } }), owners: OWNERS });
     assert.deepEqual(fires.map((f) => f.fire.kind), ['periodics', 'issueReview'], 'counted, and no summons');
     assert.match(reason, /a session cannot summon another/);
-    const comment = route({ event: 'issue_comment', payload: commentEvent({}, { body: '@claude this one stalled:\nhttps://claude.ai/code/session_01FILERBBB' }), owners: OWNERS });
+    const comment = route({ event: 'issue_comment', payload: commentEvent({}, { body: '@gov this one stalled:\nhttps://claude.ai/code/session_01FILERBBB' }), owners: OWNERS });
     assert.equal(comment.fire?.kind, 'dispatch', 'a person\'s comment ending in a session link is still a summons');
   });
 
   test('an issue opened already assigned to claude summons once: GitHub also sends the assignment', () => {
-    const issue = { ...issuesEvent('opened').issue, body: '@claude what does the retry budget do?', assignees: [{ login: 'claude' }] };
+    const issue = { ...issuesEvent('opened').issue, body: '@gov what does the retry budget do?', assignees: [{ login: 'claude' }] };
     const fires = [
       route({ event: 'issues', payload: issuesEvent('opened', { issue }), owners: OWNERS }),
       route({ event: 'issues', payload: issuesEvent('assigned', { issue, assignee: { login: 'claude' }, sender: member }), owners: OWNERS }),
@@ -609,20 +609,32 @@ describe('routeEvent — a mention', () => {
     assert.equal(fires.length, 1);
   });
 
-  test('"@claude" inside another handle or an address is not a mention', () => {
-    for (const body of ['ask @claude-bot about it', 'cc @claudette', 'mail support@claude.ai', 'see @claudeai',
+  test('@gov in an issue body, a comment, a review or a review comment summons, and @claude in the same text summons nothing', () => {
+    const each = (text: string) => [
+      route({ event: 'issues', payload: issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: `${text} what does the retry budget do?` } }), owners: OWNERS }),
+      route({ event: 'issue_comment', payload: commentEvent({}, { body: `${text} please look` }), owners: OWNERS }),
+      route({ event: 'pull_request_review', payload: reviewEvent({ body: `${text} address the nits` }), owners: OWNERS }),
+      route({ event: 'pull_request_review_comment', payload: reviewCommentEvent({ body: `${text} this reads inverted` }), owners: OWNERS }),
+    ].map((d) => d.fire?.kind ?? null);
+    assert.deepEqual(each('@gov'), ['dispatch', 'dispatch', 'dispatch', 'dispatch']);
+    assert.deepEqual(each('@claude'), each('so'), '@claude reads as any other word: what governor does with a remark naming no handle');
+    assert.ok(!each('@claude').includes('dispatch'));
+  });
+
+  test('"@gov" inside another handle or an address is not a mention', () => {
+    for (const body of ['ask @gov-bot about it', 'cc @governor', 'ask @gov-team', 'mail support@gov.ai', 'see @govai',
       // A domain, a team or a package scope, and code: GitHub links none of them.
-      'open @claude.ai to try it', 'ping @claude/reviewers', 'bump @claude/sdk',
-      'the `@claude` trigger', '```\n@claude look\n```', '~~~\nsay @claude\n~~~']) {
+      'open @gov.ai to try it', 'ping @gov/reviewers', 'bump @gov/sdk',
+      'the `@gov` trigger', '```\n@gov look\n```', '~~~\nsay @gov\n~~~']) {
       const decision = route({ event: 'issue_comment', payload: commentEvent({}, { body }), owners: OWNERS });
       assert.equal(decision.fire, undefined, body);
     }
-    for (const body of ['@claude look', 'thanks, @claude.', '(@claude) please', 'cc:@claude', '@Claude look', '_@claude please_', 'it\'s `odd @claude look', '`x` then @claude',
+    for (const body of ['@gov look', 'thanks, @gov.', '(@gov) please', 'cc:@gov', '@Gov look', '_@gov please_', 'it\'s `odd @gov look', '`x` then @gov',
       // A blank line ends a paragraph, and no code span crosses one: in the
       // CRLF a comment typed on github.com carries too, and straight after
       // the opening backtick.
-      'don`t stall\n\n@claude look\n\nit won`t', 'don`t stall\r\n\r\n@claude look\r\n\r\nit won`t',
-      'a stray `\n\n@claude look at the `foo` call']) {
+      'don`t stall\n\n@gov look\n\nit won`t', 'don`t stall\r\n\r\n@gov look\r\n\r\nit won`t',
+      'a stray `\n\n@gov look at the `foo` call']) {
       assert.equal(route({ event: 'issue_comment', payload: commentEvent({}, { body }), owners: OWNERS }).fire?.kind, 'dispatch', body);
     }
   });
@@ -633,42 +645,42 @@ describe('routeEvent — a mention', () => {
   });
 
   test('the prompt quotes a long body only so far, and names the URL for the rest: the prompt rides a lane message with a size cap', () => {
-    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `@claude ${'x'.repeat(10_000)}` }));
+    const fire = dispatchOf('issue_comment', commentEvent({}, { body: `@gov ${'x'.repeat(10_000)}` }));
     assert.ok(fire.prompt.length < 4_000, `${fire.prompt.length} chars`);
     assert.match(fire.prompt, /issuecomment-77/);
   });
 
   test('a session cannot summon another: nothing quotes the session footer', () => {
     // A dispatched session's comments carry the attribution footer; one that
-    // quotes "@claude" back would otherwise start a session that starts one.
-    const decision = route({ event: 'issue_comment', payload: commentEvent({}, { body: 'You asked @claude to look.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_' }), owners: OWNERS });
+    // quotes "@gov" back would otherwise start a session that starts one.
+    const decision = route({ event: 'issue_comment', payload: commentEvent({}, { body: 'You asked @gov to look.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_' }), owners: OWNERS });
     assert.equal(decision.fire, undefined);
     assert.match(decision.reason, /session/);
   });
 
-  test('a member\'s reply quoting a session\'s post summons by its own @claude, and not by one inside the quote', () => {
-    const post = '> I could not finish: @claude should take the retry budget over.\n>\n> https://claude.ai/code/session_01GONEAAAA\n>\n> ---\n> _Generated by [Claude Code](https://claude.ai/code)_';
-    const asked = route({ event: 'issue_comment', payload: commentEvent({}, { body: `${post}\n\n@claude please take this over.` }), owners: OWNERS });
+  test('a member\'s reply quoting a session\'s post summons by its own @gov, and not by one inside the quote', () => {
+    const post = '> I could not finish: @gov should take the retry budget over.\n>\n> https://claude.ai/code/session_01GONEAAAA\n>\n> ---\n> _Generated by [Claude Code](https://claude.ai/code)_';
+    const asked = route({ event: 'issue_comment', payload: commentEvent({}, { body: `${post}\n\n@gov please take this over.` }), owners: OWNERS });
     assert.equal(asked.fire?.kind, 'dispatch', asked.reason);
     const quotedOnly = route({ event: 'issue_comment', payload: commentEvent({}, { body: `${post}\n\nAgreed, it needs doing.` }), owners: OWNERS });
     assert.equal(quotedOnly.fire, undefined, quotedOnly.reason);
     const opened = route({ event: 'issues', payload: issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: `From the PR:\n\n${post}` } }), owners: OWNERS });
-    assert.notEqual(opened.fire?.kind, 'dispatch', 'an issue quoting a session\'s @claude summons nobody');
+    assert.notEqual(opened.fire?.kind, 'dispatch', 'an issue quoting a session\'s @gov summons nobody');
   });
 
-  test('a quote is read before code: a span opening a line, or a fence the quote cuts off, hides no @claude of the member\'s own', () => {
+  test('a quote is read before code: a span opening a line, or a fence the quote cuts off, hides no @gov of the member\'s own', () => {
     for (const body of [
-      '`retries` > 3 is too many, @claude please lower it.',
-      '> ```ts\n> const retries = 3;\n\n@claude please lower it.',
+      '`retries` > 3 is too many, @gov please lower it.',
+      '> ```ts\n> const retries = 3;\n\n@gov please lower it.',
     ]) {
       const decision = route({ event: 'issue_comment', payload: commentEvent({}, { body }), owners: OWNERS });
       assert.equal(decision.fire?.kind, 'dispatch', `${JSON.stringify(body)}: ${decision.reason}`);
     }
   });
 
-  test('a member\'s issue quoting a session\'s PR body, its link under the footer, is the member\'s: their own @claude summons', () => {
+  test('a member\'s issue quoting a session\'s PR body, its link under the footer, is the member\'s: their own @gov summons', () => {
     const quoted = '> Stalled on the retry budget.\n>\n> 🤖 Generated with [Claude Code](https://claude.com/claude-code)\n>\n> https://claude.ai/code/session_01GONEAAAA';
-    const opened = route({ event: 'issues', payload: issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: `@claude please take this over.\n\nFrom the PR:\n\n${quoted}` } }), owners: OWNERS });
+    const opened = route({ event: 'issues', payload: issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: `@gov please take this over.\n\nFrom the PR:\n\n${quoted}` } }), owners: OWNERS });
     assert.equal(opened.fire?.kind, 'dispatch', opened.reason);
   });
 
@@ -905,7 +917,7 @@ describe('routeEvent — owners', () => {
     });
 
     test('a mention that summons nothing (a bot\'s) still reaches the session on its head branch', () => {
-      const bot = { user: { login: 'reviewer-bot[bot]', type: 'Bot' }, author_association: 'NONE', body: '@claude two findings: the guard is inverted.' };
+      const bot = { user: { login: 'reviewer-bot[bot]', type: 'Bot' }, author_association: 'NONE', body: '@gov two findings: the guard is inverted.' };
       const { all } = messages('issue_comment', commentEvent({ issue: prIssue(unnamed) }, bot));
       assert.deepEqual(all.map((f) => [f.fire.kind, (f.fire as ByBranch).byBranch]), [['message', true]]);
     });
@@ -1722,7 +1734,7 @@ describe('handle', () => {
 describe('handle — a body too deeply nested to read in time', () => {
   test('reads it as quoted, queues nothing for its mention, and logs that at info', async () => {
     const { deps, queued, logged } = harness();
-    const body = `${'- '.repeat(16000)}@claude please look`;
+    const body = `${'- '.repeat(16000)}@gov please look`;
     const started = performance.now();
     const response = await handle(delivery('issue_comment', commentEvent({}, { body })), deps);
     const took = performance.now() - started;
@@ -1850,7 +1862,7 @@ describe('routeEvent — the Unattended line', () => {
     ['a mention in a comment on a PR no session owns', 'issue_comment', commentEvent({ issue: { ...prIssue, body: 'A person\'s change.' } })],
     ['a mention in a review comment', 'pull_request_review_comment', reviewCommentEvent()],
     ['a mention in a review', 'pull_request_review', reviewEvent()],
-    ['an issue opened mentioning @claude', 'issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@claude fix this' } })],
+    ['an issue opened mentioning @gov', 'issues', issuesEvent('opened', { issue: { ...issuesEvent('opened').issue, body: '@gov fix this' } })],
     ['an issue assigned to claude', 'issues', issuesEvent('assigned', { assignee: { login: 'claude' }, sender: member })],
   ];
   for (const [what, event, payload] of launches) {
@@ -2233,7 +2245,7 @@ describe('fitness: the receiver drops a fire only where the repo\'s hook-table i
   });
 
   test('a periodics fire is queued where periodics is on and dropped where it is off, and the fire beside it goes by its own switch', async () => {
-    const summons = opened('@claude please look at the retry budget');
+    const summons = opened('@gov please look at the retry budget');
     const kept = await handled('issues', summons, item(['periodics']));
     assert.deepEqual(kinds(kept.queued), ['periodics'], 'the summons goes by its own switch, off here');
     const both = await handled('issues', summons, item(['periodics', 'summons']));
@@ -2655,7 +2667,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
 
   test('a mention by an owner on a stranger\'s PR naming a session summons a fresh session: no session owns it', () => {
     const pr = { ...strangerPr(`A patch.${footer}`), pull_request: { url: 'x' } };
-    const decision = routed('issue_comment', commentEvent({ issue: pr }, { body: '@claude review this', ...owner }));
+    const decision = routed('issue_comment', commentEvent({ issue: pr }, { body: '@gov review this', ...owner }));
     assert.deepEqual(decision.fires.map((f) => f.fire.kind), ['dispatch'], decision.reason);
   });
 
@@ -2719,7 +2731,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
 
     test('an item whose relay is OWNER reads no session from a member\'s PR body: an owner\'s mention there summons a fresh session', async () => {
       const memberPr = { ...sessionPr, number: 735, user: member, author_association: 'MEMBER' };
-      const mention = commentEvent({ issue: memberPr }, { body: '@claude fix this', ...owner });
+      const mention = commentEvent({ issue: memberPr }, { body: '@gov fix this', ...owner });
       const narrowed = await handled(mention, item(['OWNER']));
       assert.equal(narrowed.response.statusCode, 202, narrowed.response.body);
       assert.deepEqual(narrowed.queued.map((q) => (q.message.fire as Message).kind), ['dispatch'], narrowed.response.body);
@@ -2729,7 +2741,7 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
 
     test('a mention the member\'s body would turn into a refused message still summons under an item whose relay is OWNER', async () => {
       const memberPr = { ...sessionPr, number: 736, user: member, author_association: 'MEMBER' };
-      const quoting = commentEvent({ issue: memberPr }, { body: `@claude fix what this asks\n\n> ${reviewMarker('a'.repeat(40), 'b'.repeat(64))}`, ...owner });
+      const quoting = commentEvent({ issue: memberPr }, { body: `@gov fix what this asks\n\n> ${reviewMarker('a'.repeat(40), 'b'.repeat(64))}`, ...owner });
       const narrowed = await handled(quoting, item(['OWNER']));
       assert.deepEqual(narrowed.queued.map((q) => (q.message.fire as Message).kind), ['dispatch'], narrowed.response.body);
     });

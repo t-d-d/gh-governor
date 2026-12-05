@@ -23,7 +23,7 @@ describe('fitness: a counted event queues a periodics fire of its own, started t
     const deliveries: Array<[string, unknown, string]> = [
       ['pull_request', { action: 'closed', pull_request: { number: 724, title: 'A change', body: 'x', user: member, author_association: 'OWNER', merged: true, merge_commit_sha: SHA, base: { ref: 'main' }, head: { ref: 'claude/x', sha: 'a'.repeat(40) } }, sender: member, repository }, 'merges'],
       ['issues', { action: 'opened', issue, sender: member, repository }, 'issuesOpened'],
-      ['issues', { action: 'opened', issue: { ...issue, body: '@claude look at this' }, sender: member, repository }, 'issuesOpened'],
+      ['issues', { action: 'opened', issue: { ...issue, body: '@gov look at this' }, sender: member, repository }, 'issuesOpened'],
       ['issues', { action: 'closed', issue: { ...issue, state: 'closed' }, sender: member, repository }, 'issuesClosed'],
     ];
     for (const [event, payload, kind] of deliveries) {

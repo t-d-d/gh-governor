@@ -21,15 +21,15 @@ const repository = { full_name: 'acme/factory', html_url: 'https://github.com/ac
 const member = { login: 't-d-d', type: 'User' };
 const ISSUE_URL = 'https://github.com/acme/factory/issues/7';
 const PR_URL = 'https://github.com/acme/factory/pull/9';
-const issue = { number: 7, title: 'A ticket', html_url: ISSUE_URL, body: '@claude what does the retry budget do?', labels: [{ name: 'type: bug' }], user: member, author_association: 'OWNER', assignees: [], state: 'open' };
+const issue = { number: 7, title: 'A ticket', html_url: ISSUE_URL, body: '@gov what does the retry budget do?', labels: [{ name: 'type: bug' }], user: member, author_association: 'OWNER', assignees: [], state: 'open' };
 const pr = { number: 9, title: 'A change', html_url: PR_URL, body: 'A person\'s change.', user: member, author_association: 'OWNER', head: { ref: 'feature' }, state: 'open' };
 const SHA = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
 
 const DELIVERIES: Array<[string, string, Record<string, unknown>]> = [
-  ['an issue comment', 'issue_comment', { action: 'created', issue: { ...issue, body: 'The spec.' }, comment: { id: 2, body: '@claude please look', html_url: `${ISSUE_URL}#issuecomment-2`, user: member, author_association: 'MEMBER' } }],
-  ['a PR comment', 'issue_comment', { action: 'created', issue: { ...pr, pull_request: { url: 'p' } }, comment: { id: 3, body: '@claude please look', html_url: `${PR_URL}#issuecomment-3`, user: member, author_association: 'MEMBER' } }],
-  ['a review comment', 'pull_request_review_comment', { action: 'created', pull_request: pr, comment: { id: 4, body: '@claude fix this line', path: 'a.mjs', line: 12, html_url: `${PR_URL}#discussion_r4`, user: member, author_association: 'MEMBER' } }],
-  ['a review', 'pull_request_review', { action: 'submitted', pull_request: pr, review: { id: 5, body: '@claude address these', state: 'changes_requested', html_url: `${PR_URL}#pullrequestreview-5`, user: member, author_association: 'MEMBER' } }],
+  ['an issue comment', 'issue_comment', { action: 'created', issue: { ...issue, body: 'The spec.' }, comment: { id: 2, body: '@gov please look', html_url: `${ISSUE_URL}#issuecomment-2`, user: member, author_association: 'MEMBER' } }],
+  ['a PR comment', 'issue_comment', { action: 'created', issue: { ...pr, pull_request: { url: 'p' } }, comment: { id: 3, body: '@gov please look', html_url: `${PR_URL}#issuecomment-3`, user: member, author_association: 'MEMBER' } }],
+  ['a review comment', 'pull_request_review_comment', { action: 'created', pull_request: pr, comment: { id: 4, body: '@gov fix this line', path: 'a.mjs', line: 12, html_url: `${PR_URL}#discussion_r4`, user: member, author_association: 'MEMBER' } }],
+  ['a review', 'pull_request_review', { action: 'submitted', pull_request: pr, review: { id: 5, body: '@gov address these', state: 'changes_requested', html_url: `${PR_URL}#pullrequestreview-5`, user: member, author_association: 'MEMBER' } }],
   ['an issue opened', 'issues', { action: 'opened', issue }],
   ['an issue assigned to claude', 'issues', { action: 'assigned', issue, assignee: { login: 'claude' }, sender: member }],
   ['a red scheduled run', 'workflow_run', { action: 'completed', workflow_run: { id: 500, workflow_id: 77, name: 'Nightly', path: '.github/workflows/nightly.yml', head_branch: 'main', head_sha: SHA, status: 'completed', conclusion: 'failure', html_url: 'https://github.com/acme/factory/actions/runs/500', event: 'schedule', run_attempt: 1 } }],
@@ -43,7 +43,7 @@ const dispatched = (event: string, payload: Record<string, unknown>) => {
 };
 
 /** Sentences a session reads that the receiver used to write into the fire. */
-const PROSE = [UNATTENDED, /mentioned @claude/, /Do what the comment asks/, /updating an existing PR/, /Analyse the issue/, /Nobody dispatched it/, /Labels:/, /head branch/];
+const PROSE = [UNATTENDED, /mentioned @gov/, /Do what the comment asks/, /updating an existing PR/, /Analyse the issue/, /Nobody dispatched it/, /Labels:/, /head branch/];
 
 describe('a dispatch fire carries facts, and the task writes the session\'s prompt', () => {
   test('no dispatch fire the receiver queues carries a prompt or a sentence a session reads, but the excerpt of the post', () => {
@@ -66,23 +66,23 @@ describe('a dispatch fire carries facts, and the task writes the session\'s prom
   test('a summons reads as it did when the receiver wrote it', () => {
     const fire = dispatched('issue_comment', DELIVERIES[0]![2]);
     assert.equal(dispatchPrompt(fire as never), [
-      'An issue comment mentioned @claude.',
+      'An issue comment mentioned @gov.',
       '',
       `[#7 A ticket](${ISSUE_URL})`,
       `[Comment](${ISSUE_URL}#issuecomment-2) by t-d-d (MEMBER):`,
-      '> @claude please look',
+      '> @gov please look',
       '',
       'Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #7. If it is a question, answer it as a comment on issue #7.',
       UNATTENDED,
     ].join('\n'));
     const opened = dispatched('issues', DELIVERIES[4]![2]);
     assert.equal(dispatchPrompt(opened as never), [
-      'An issue was opened or assigned that mentions @claude.',
+      'An issue was opened or assigned that mentions @gov.',
       '',
       `[#7 A ticket](${ISSUE_URL})`,
       'Labels: type: bug',
       'Body, by t-d-d (OWNER):',
-      '> @claude what does the retry budget do?',
+      '> @gov what does the retry budget do?',
       '',
       'Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking issue #7. Otherwise comment on the issue with your analysis.',
       UNATTENDED,
@@ -93,7 +93,7 @@ describe('a dispatch fire carries facts, and the task writes the session\'s prom
     const fire = dispatched('issue_comment', DELIVERIES[1]![2]) as { summons: Parameters<typeof summonsText>[0] };
     const text = ownerText(summonsText(fire.summons));
     assert.ok(!text.includes(UNATTENDED), text);
-    assert.match(text, /^An @claude remark asked for a session on this PR, and it comes to you because you own the PR\.\n\nA comment on a pull request mentioned @claude\./);
+    assert.match(text, /^An @gov remark asked for a session on this PR, and it comes to you because you own the PR\.\n\nA comment on a pull request mentioned @gov\./);
   });
 
   test('a red scheduled run reads as it did when the receiver wrote its facts', () => {
@@ -119,8 +119,8 @@ describe('a dispatch fire carries facts, and the task writes the session\'s prom
     const ticket = { state: 'open', labels: [] };
     const run = { workflowId: 77, runId: 500, branch: 'main' };
     for (const old of [
-      { prompt: 'An issue comment mentioned @claude.', on: 7, writer: 'OWNER', ticket },
-      { prompt: 'A PR comment mentioned @claude.', on: 9, writer: 'OWNER' },
+      { prompt: 'An issue comment mentioned @gov.', on: 7, writer: 'OWNER', ticket },
+      { prompt: 'A PR comment mentioned @gov.', on: 9, writer: 'OWNER' },
       { prompt: 'An issue was opened.', on: 7, assigner: 'pat', ticket },
       { prompt: 'A scheduled run of Nightly on main ended failure.', scheduled: run },
     ]) assert.throws(() => parseFire({ kind: 'dispatch', repo: 'acme/factory', ...old }), JSON.stringify(old));

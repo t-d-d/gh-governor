@@ -86,17 +86,17 @@ describe('a relayed body is quoted with >', () => {
   });
 
   const summonses: Array<[string, () => string, string]> = [
-    ['an issue comment', () => summonsOf('issue_comment', { action: 'created', issue: { number: 7, title: 'T', html_url: `https://github.com/${REPO}/issues/7` }, comment: comment(`@claude ${BODY}`) }), 'by alice (OWNER):'],
-    ['a PR comment', () => summonsOf('issue_comment', { action: 'created', issue: unownedIssue, comment: comment(`@claude ${BODY}`) }), 'by alice (OWNER):'],
-    ['a review comment', () => summonsOf('pull_request_review_comment', { action: 'created', pull_request: unowned, comment: comment(`@claude ${BODY}`) }), 'by alice (OWNER) on a.ts line 3:'],
-    ['a review', () => summonsOf('pull_request_review', { action: 'submitted', pull_request: unowned, review: review(`@claude ${BODY}`) }), 'by alice (OWNER), state commented:'],
-    ['an issue opened', () => summonsOf('issues', { action: 'opened', issue: { number: 7, title: 'T', html_url: `https://github.com/${REPO}/issues/7`, body: `@claude ${BODY}`, labels: [], user: alice, author_association: 'OWNER', assignees: [] } }), 'by alice (OWNER):'],
+    ['an issue comment', () => summonsOf('issue_comment', { action: 'created', issue: { number: 7, title: 'T', html_url: `https://github.com/${REPO}/issues/7` }, comment: comment(`@gov ${BODY}`) }), 'by alice (OWNER):'],
+    ['a PR comment', () => summonsOf('issue_comment', { action: 'created', issue: unownedIssue, comment: comment(`@gov ${BODY}`) }), 'by alice (OWNER):'],
+    ['a review comment', () => summonsOf('pull_request_review_comment', { action: 'created', pull_request: unowned, comment: comment(`@gov ${BODY}`) }), 'by alice (OWNER) on a.ts line 3:'],
+    ['a review', () => summonsOf('pull_request_review', { action: 'submitted', pull_request: unowned, review: review(`@gov ${BODY}`) }), 'by alice (OWNER), state commented:'],
+    ['an issue opened', () => summonsOf('issues', { action: 'opened', issue: { number: 7, title: 'T', html_url: `https://github.com/${REPO}/issues/7`, body: `@gov ${BODY}`, labels: [], user: alice, author_association: 'OWNER', assignees: [] } }), 'by alice (OWNER):'],
   ];
   for (const [what, text, above] of summonses) {
     test(`a summons by ${what} quotes its text the same way, and carries no header`, () => {
       const prompt = text();
-      assert.ok(prompt.includes(`${above}\n> @claude ${QUOTED.slice(2)}\n\n`), prompt);
-      assert.deepEqual(quoteLines(prompt), `> @claude ${QUOTED.slice(2)}`.split('\n'));
+      assert.ok(prompt.includes(`${above}\n> @gov ${QUOTED.slice(2)}\n\n`), prompt);
+      assert.deepEqual(quoteLines(prompt), `> @gov ${QUOTED.slice(2)}`.split('\n'));
       assert.doesNotMatch(prompt, /^\[governor\]/);
     });
   }

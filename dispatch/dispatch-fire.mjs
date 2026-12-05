@@ -15,7 +15,7 @@
  * session starts, whatever `trust.task` says of the PR's author. Only
  * where nobody owns the PR does `trust.task` judge the author, and a fresh
  * session start.
- * A summons on an issue, an `@claude` remark or the ticket assigned to
+ * A summons on an issue, an `@gov` remark or the ticket assigned to
  * `claude`, looks for the ticket's roles in the same place: the spec owner
  * its body names, and on a claimed ticket its builders (dispatch/builders.mjs).
  * Each is sent a notice, and where any takes it, no fresh session starts:
@@ -44,6 +44,7 @@ import { RED } from './webhook/fire.mjs';
 import { UNATTENDED } from './session-lines.mjs';
 import { summonsText } from './message-text.mjs';
 import { redRunPrompt } from './workflow.mjs';
+import { MENTION } from './webhook/handle.mjs';
 import { askedOf, rolesOf, rolesText } from './roles.mjs';
 
 /**
@@ -124,7 +125,7 @@ const unstartedSummons = async ({ repo, on, writer, assigner }, ctx) => {
  * @param {string} summoned the summons's text
  */
 export const ownerText = (summoned) => [
-  'An @claude remark asked for a session on this PR, and it comes to you because you own the PR.',
+  `An ${MENTION} remark asked for a session on this PR, and it comes to you because you own the PR.`,
   '',
   summoned,
 ].join('\n');
@@ -173,7 +174,7 @@ const UNSENT = Object.freeze({ ok: false, answered: null, refused: false, sessio
 export const roleNotice = ({ issue, assigner, remark }) => {
   const why = `it comes to you because you hold a role on #${issue}.`;
   if (assigner !== undefined) return `${assigner} assigned #${issue} to claude to ask for a session, and ${why} An assignment carries no text, so read the ticket and its newest comments for what is wanted.`;
-  const asked = `An @claude comment on #${issue} asked for a session, and ${why}`;
+  const asked = `An ${MENTION} comment on #${issue} asked for a session, and ${why}`;
   return remark === null ? `${asked} The comment reaches you as any comment on the ticket does.` : `${asked}\n\n${remark}`;
 };
 

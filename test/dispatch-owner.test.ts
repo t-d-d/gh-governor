@@ -31,7 +31,7 @@ describe('readPost: one parse answers who signed a post and what it is', () => {
 
   test("a person's summons, quoting a session's signed post", () => {
     const quoted = `Fixed.\n\n${OTHER}${FOOTER}`.split('\n').map((line) => `> ${line}`).join('\n');
-    assert.deepEqual(readPost(`${quoted}\n\n@claude it is not fixed.`), {
+    assert.deepEqual(readPost(`${quoted}\n\n@gov it is not fixed.`), {
       owner: null, signer: null, session: false, unsigned: false, unsignedBody: false, mentions: true,
     });
   });

@@ -3,7 +3,7 @@ Description: >
   Governor: a Fargate task that starts Claude Code cloud sessions from a
   stored claude.ai login, on a schedule and on the GitHub events its webhook
   receiver takes (an issue event that changes the selection, a mention of
-  @claude). Every fire waits its turn on one FIFO lane, and a starter runs
+  @gov). Every fire waits its turn on one FIFO lane, and a starter runs
   one task at a time. Applied by .github/workflows/deploy.yml, which also
   builds the image.
 
@@ -939,7 +939,7 @@ Resources:
   # ── The webhook receiver ───────────────────────────────────────────────────
   # GitHub posts the repository's issue, comment and review events here. An
   # issue labelled ready queues a schedule fire naming it, which the task
-  # dispatches if the selection would; a mention of @claude by someone with
+  # dispatches if the selection would; a mention of @gov by someone with
   # a say in the repository queues a dispatch fire with a prompt of its own
   # (dispatch/webhook/route.mjs, mention.mjs). The receiver starts nothing
   # itself: it calls the starter below once it has queued a request's fires.

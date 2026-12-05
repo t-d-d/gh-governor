@@ -7,7 +7,7 @@ How a repo puts governor to work: what it does, how to opt in, and the two check
 Each served repo turns on the features it wants, one section of its config file each:
 
 - **Pickup.** A ticket carrying the repo's ready labels, with no open blocker, gets a cloud session of its own. Governor claims it with the claim label first and comments the session's link on it. Only the ticket's own labels and blockers count, so a repo pauses work by taking the ready labels off.
-- **Summons.** `@claude` in an issue, a comment or a review, from someone with a say in the repo, starts a session on that remark.
+- **Summons.** `@gov` in an issue, a comment or a review, from someone with a say in the repo, starts a session on that remark.
 - **PR messages.** A PR a session wrote names that session. Every comment, review, push, merge and close on it is sent into that session, and a fresh session takes the PR over if the first one is archived.
 - **Issue messages.** An issue a session filed names that session, and each comment on it and its close or reopen is sent into that session. On a claimed ticket the ticket's roles hear in its place.
 - **CI and deploys.** A red CI run on the default branch tells the sessions whose merges may have broken it. A shipping job tells the sessions of the merges it shipped, and can label their tickets `deployed: <target>`.

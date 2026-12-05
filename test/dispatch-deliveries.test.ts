@@ -282,7 +282,7 @@ describe('deliver — the resend', () => {
 });
 
 describe('deliver — with a fallback', () => {
-  const fallback = { prompt: 'A comment on a pull request mentioned @claude…', sessionName: '@claude #724 Grant the public InvokeFunction' };
+  const fallback = { prompt: 'A comment on a pull request mentioned @gov…', sessionName: '@gov #724 Grant the public InvokeFunction' };
   const onPr = { ...fallback, issue: 724 };
   const at = new Date(NOW - 5 * 60_000).toISOString();
   const markedBy = (sessionUrl: string | null) => ({ comments: async () => [{ id: 5, body: dispatchMarker({ at, sessionUrl }), created_at: at }] });

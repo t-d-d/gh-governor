@@ -1,6 +1,6 @@
 /**
  * The grammar of a body or a remark: which session it names, which signed
- * it, whether a session wrote it, and whether it mentions @claude.
+ * it, whether a session wrote it, and whether it mentions @gov.
  * {@link readPost} reads all of it from one parse of the quotes. Who owns
  * and who hears a PR or an issue is owner.mjs's, which reads bodies here.
  *
@@ -32,6 +32,7 @@
 
 import { SESSION_LINK as LINK, lets } from './fire.mjs';
 import commonmark from './vendor/commonmark.cjs';
+import { MENTION_RE } from './handle.mjs';
 
 /**
  * The body of an issue or PR as governor reads sessions from it to route
@@ -575,9 +576,6 @@ const signerOf = (masked) => {
   return signatureLink(masked)?.link ?? null;
 };
 
-/** An @claude mention, not part of an address, a longer name or a path. */
-const MENTION_RE = /(?<![A-Za-z0-9@.-])@claude(?![\w-]|\.\w|\/)/i;
-
 /** Code GitHub links nothing in: a fence (to the end, unclosed), a span (within its paragraph). */
 const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\n[ \t\r]*\n)[\s\S])+?\2/g;
 
@@ -605,8 +603,8 @@ const CODE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`+)(?!`)(?:(?![ \t\r]*\
  *   line, is the Claude Code footer, and it names no `owner`. A session
  *   filed it without signing it, so the issue has no owner. A body with no
  *   footer and no session is a person's, and the person owns it.
- * `mentions`: it mentions @claude itself, outside code and outside any
- *   quote. A reply quoting a post that named @claude does not repeat it.
+ * `mentions`: it mentions @gov itself, outside code and outside any
+ *   quote. A reply quoting a post that named @gov does not repeat it.
  *   Quotes go first: GitHub closes a fence where its quote ends, and a
  *   code span blanked at the start of a line would leave a `>` that reads
  *   as one.

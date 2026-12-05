@@ -236,7 +236,7 @@ describe('fitness: an unlisted owner queues nothing (served-repos.md)', () => {
   const pr = { number: 12, user: person, author_association: 'OWNER', title: 'A change', html_url: 'https://github.com/x/y/pull/12', body, head: { ref: 'claude/x', sha: SHA }, base: { ref: 'main' } };
   const prIssue = { number: 12, title: 'A change', html_url: 'https://github.com/x/y/pull/12', body, pull_request: { url: 'x' } };
   const issue = { number: 4, title: 'An issue', html_url: 'https://github.com/x/y/issues/4', body: `Filed.\n\n<!-- governor:subscribe ${WATCHER} -->\n\n${OWNER}`, labels: [], user: person, author_association: 'OWNER', assignees: [] };
-  const mention = (over: Record<string, unknown> = {}) => ({ id: 7, body: '@claude look at this', html_url: 'https://github.com/x/y/issues/4#c7', user: person, author_association: 'MEMBER', ...over });
+  const mention = (over: Record<string, unknown> = {}) => ({ id: 7, body: '@gov look at this', html_url: 'https://github.com/x/y/issues/4#c7', user: person, author_association: 'MEMBER', ...over });
   const run = (over: Record<string, unknown>) => ({
     action: 'completed',
     workflow_run: { id: 500, name: 'CI', path: '.github/workflows/ci.yml', workflow_id: 77, head_branch: 'main', head_sha: SHA, status: 'completed', conclusion: 'failure', html_url: 'https://github.com/x/y/actions/runs/500', event: 'push', run_attempt: 1, ...over },
@@ -250,7 +250,7 @@ describe('fitness: an unlisted owner queues nothing (served-repos.md)', () => {
       ['unlabel', { action: 'unlabeled', issue, label: { name: 'type: bug' }, sender: person }],
       ['close', { action: 'closed', issue: { ...issue, state_reason: 'completed' }, sender: person }],
       ['reopen', { action: 'reopened', issue, sender: person }],
-      ['opened mentioning', { action: 'opened', issue: { ...issue, body: '@claude fix this' }, sender: person }],
+      ['opened mentioning', { action: 'opened', issue: { ...issue, body: '@gov fix this' }, sender: person }],
       ['assigned to claude', { action: 'assigned', issue, assignee: { login: 'claude' }, sender: person }],
     ],
     issue_dependencies: [
@@ -557,7 +557,7 @@ describe('fitness: the receiver relays no comment governor\'s App posts (ticket-
     ['a launch that failed', launchFailedComment({ until: at, failed: 'launch' })],
     ['a claim that failed', launchFailedComment({ until: at, failed: 'claim' })],
     ['a ticket a live builder holds', heldComment({ session: 'session_01BUILDER', url: BUILDER })],
-    ['a kind not written yet, mentioning @claude', '@claude governor says something new here.'],
+    ['a kind not written yet, mentioning @gov', '@gov governor says something new here.'],
   ];
   const issue = (labels: string[]) => ({
     number: 7,

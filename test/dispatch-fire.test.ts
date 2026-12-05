@@ -205,7 +205,7 @@ describe('a message invocation', () => {
 
 describe('a message invocation with a fallback', () => {
   test('keeps a fallback that names a prompt, and refuses one that does not', () => {
-    const fallback = { prompt: 'A comment on a pull request mentioned @claude…', sessionName: '@claude #724' };
+    const fallback = { prompt: 'A comment on a pull request mentioned @gov…', sessionName: '@gov #724' };
     assert.deepEqual(parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback }), { kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback });
     assert.deepEqual(parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback: { prompt: 'p' } }), { kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback: { prompt: 'p' } });
     assert.throws(() => parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback: { sessionName: 'x' } }), /fallback/);
@@ -213,7 +213,7 @@ describe('a message invocation with a fallback', () => {
   });
 
   test('keeps the PR number the fallback names, and refuses one that is not a number', () => {
-    const fallback = { prompt: 'p', sessionName: '@claude #724', issue: 724 };
+    const fallback = { prompt: 'p', sessionName: '@gov #724', issue: 724 };
     assert.deepEqual(parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback }), { kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback });
     assert.throws(() => parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback: { prompt: 'p', issue: '724' } }), /fallback/);
     assert.throws(() => parseFire({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi', fallback: { prompt: 'p', issue: 0 } }), /fallback/);
@@ -266,7 +266,7 @@ describe('a subscriber\'s message invocation', () => {
     assert.throws(() => parseFire({ ...about }), /text or what it is about/);
     assert.throws(() => parseFire({ ...about, about: close, fallback: { prompt: 'hi' } }), /takeover/);
     assert.throws(() => parseFire({ ...base, takeover: {} }), /fallback/);
-    const remark = { ...about, event: 'comments', about: { what: 'comment', ref: { number: 724 }, pr: true, open: true, author: { kind: 'MEMBER' }, excerpt: '' }, takeover: { sessionName: '@claude #724 The fix' } };
+    const remark = { ...about, event: 'comments', about: { what: 'comment', ref: { number: 724 }, pr: true, open: true, author: { kind: 'MEMBER' }, excerpt: '' }, takeover: { sessionName: '@gov #724 The fix' } };
     assert.deepEqual(parseFire(remark), remark);
   });
 

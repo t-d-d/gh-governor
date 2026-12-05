@@ -44,7 +44,7 @@ workaround in the next section is in place, a failed preflight starts from
 GitHub instead of refusing; the refusal returns with the workaround's
 removal.) It is also the
 revision every new worker should start from: origin's trunk, not whatever
-branch the runner's checkout is on. The @claude workflow's prompt names the
+branch the runner's checkout is on. A summons's prompt names the
 PR branch to check out itself. A session that takes over a PR starts on that
 PR's branch instead; see § Why a takeover starts on the PR's branch.
 

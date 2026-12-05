@@ -1,5 +1,5 @@
 /**
- * A summons on an issue (#541, under PRD #535): an `@claude` comment, or the
+ * A summons on an issue (#541, under PRD #535): an `@gov` comment, or the
  * ticket assigned to `claude`, is judged by `trust.start` first, as before.
  * Where the ticket's spec owner or any of its builders is live, it starts
  * nothing: each live role gets a notice, and hears the comment itself as
@@ -63,11 +63,11 @@ const summonsOf = (event: string, payload: Record<string, unknown>) => {
   return parseFire(found[0]) as unknown as Record<string, unknown>;
 };
 
-/** An `@claude` comment on ticket 7 by `writer`. */
+/** An `@gov` comment on ticket 7 by `writer`. */
 const commented = (over: Parameters<typeof issue>[0] = {}, writer = 'OWNER') => summonsOf('issue_comment', {
   action: 'created',
   issue: issue(over),
-  comment: { id: 91, body: '@claude does this need the empty case too?', html_url: `https://github.com/${REPO}/issues/7#issuecomment-91`, user: { login: 'pat', type: 'User' }, author_association: writer },
+  comment: { id: 91, body: '@gov does this need the empty case too?', html_url: `https://github.com/${REPO}/issues/7#issuecomment-91`, user: { login: 'pat', type: 'User' }, author_association: writer },
 });
 
 /** Ticket 7 assigned to `claude` by `pat`. */
@@ -134,7 +134,7 @@ const context = ({ config = CONFIG, comments = [{ body: MARKER }] as Array<{ bod
 const to = (sent: Sent[]) => sent.map((s) => s.session);
 
 describe('a summons on an issue: the receiver carries the ticket', () => {
-  test('an @claude comment on an issue names its state, labels and spec owner', () => {
+  test('an @gov comment on an issue names its state, labels and spec owner', () => {
     const fire = commented({ labels: [CLAIM] });
     assert.deepEqual(fire.ticket, { state: 'open', labels: [CLAIM], owner: SPEC });
     assert.equal(fire.on, 7);
@@ -154,14 +154,14 @@ describe('a summons on an issue: the receiver carries the ticket', () => {
     const fire = summonsOf('issue_comment', {
       action: 'created',
       issue: { ...issue({ body: 'A PR naming no session.' }), pull_request: { url: 'p' } },
-      comment: { id: 92, body: '@claude why?', html_url: 'h', user: { login: 'pat', type: 'User' }, author_association: 'OWNER' },
+      comment: { id: 92, body: '@gov why?', html_url: 'h', user: { login: 'pat', type: 'User' }, author_association: 'OWNER' },
     });
     assert.equal(fire.ticket, undefined);
   });
 });
 
 describe('a summons on an issue starts nothing beside a live spec owner or builder', () => {
-  test('an @claude comment on a ticket whose spec owner is live starts no session, and the spec owner hears of it', async () => {
+  test('an @gov comment on a ticket whose spec owner is live starts no session, and the spec owner hears of it', async () => {
     const { ctx, sent, reads } = context();
     const plan = await planDispatch(commented() as never, ctx) as any;
     assert.deepEqual(plan.launches, []);
@@ -291,7 +291,7 @@ describe('a summons on an issue where neither role is live', () => {
     assert.ok(!written.some((w) => w.op === 'comment'), 'a summoned session is the spec owner, and leaves no dispatch comment');
   });
 
-  test('a second @claude then reaches the session it started, and starts no other', async () => {
+  test('a second @gov then reaches the session it started, and starts no other', async () => {
     const body = relinkSession(SPEC_BODY, FRESH);
     assert.equal(sessionNamedIn(body), FRESH);
     const { ctx, sent } = context({ archived: [SPEC], body });

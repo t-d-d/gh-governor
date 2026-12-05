@@ -238,7 +238,7 @@
       "additionalProperties": false
     },
     "summons": {
-      "description": "A session per `@claude` remark, and a dispatch started by hand.",
+      "description": "A session per `@gov` remark, and a dispatch started by hand.",
       "type": "object",
       "properties": {
         "enabled": {

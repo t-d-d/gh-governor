@@ -74,7 +74,7 @@ describe('a summons that reaches a live session', () => {
   test('to the PR\'s owner, says in one sentence that a remark asked and that it comes to the owner', () => {
     const text = ownerText('The remark.');
     const [lead, ...rest] = text.split('\n');
-    assert.equal(lead, 'An @claude remark asked for a session on this PR, and it comes to you because you own the PR.');
+    assert.equal(lead, 'An @gov remark asked for a session on this PR, and it comes to you because you own the PR.');
     assert.equal(rest.join('\n'), '\nThe remark.');
   });
 
@@ -83,9 +83,9 @@ describe('a summons that reaches a live session', () => {
     assert.match(assigned, /^alice assigned #7 to claude to ask for a session, and it comes to you because you hold a role on #7\. /);
     assert.match(assigned, /read the ticket and its newest comments/);
     const relayed = roleNotice({ issue: 7, remark: null });
-    assert.equal(relayed, 'An @claude comment on #7 asked for a session, and it comes to you because you hold a role on #7. The comment reaches you as any comment on the ticket does.');
+    assert.equal(relayed, 'An @gov comment on #7 asked for a session, and it comes to you because you hold a role on #7. The comment reaches you as any comment on the ticket does.');
     const quoted = roleNotice({ issue: 7, remark: 'The remark.' });
-    assert.equal(quoted, 'An @claude comment on #7 asked for a session, and it comes to you because you hold a role on #7.\n\nThe remark.');
+    assert.equal(quoted, 'An @gov comment on #7 asked for a session, and it comes to you because you hold a role on #7.\n\nThe remark.');
     for (const text of [relayed, quoted]) assert.doesNotMatch(text, /OWNER|MEMBER|COLLABORATOR/, text);
     for (const text of [assigned, relayed, quoted]) semicolons(text);
   });

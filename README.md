@@ -86,7 +86,7 @@ A repo turns each feature on with a section in its `.github/governor.json`.
 | Feature | What happens |
 |---|---|
 | Pickup | A ticket labelled ready, with no open blocker, gets a Claude Code session of its own. |
-| Summons | `@claude` in an issue, a comment or a review starts a session on that remark. |
+| Summons | `@gov` in an issue, a comment or a review starts a session on that remark. |
 | PR messages | Every comment, review, push and merge on a pull request goes to the session that wrote it. A fresh session takes over if that one is archived. |
 | CI and deploys | A red build tells the sessions whose merges may have broken it. A deploy tells the sessions whose work it shipped, and labels their tickets. |
 | PR review | A model checks each pull request against the repo's own checklist, from its description, the list of files it changes and the tickets it closes, and CI checks the code. A pass merges it, or leaves it for a person to merge, and each review posts a `governor` check a ruleset can require. |
