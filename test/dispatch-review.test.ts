@@ -14,7 +14,6 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DEADLINE_MS, exitCodeFor } from '../dispatch/cli.mjs';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, REVIEW_CHECK_MS, run as runNamed } from '../dispatch/turn.mjs';
-import { turnDeps } from './helpers/turn-deps.ts';
 import { redactTranscript } from '../dispatch/real-deps.mjs';
 import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
@@ -179,7 +178,7 @@ const harness = (over: {
   const requiredReads: string[] = [];
   const baseReads: Array<[string, string]> = [];
   const fileReads: string[] = [];
-  const readerApps: number[] = [];
+  const readerRepos: string[] = [];
   const sessionsRead: string[] = [];
   const threadReads: number[] = [];
   const verdictWrites: Array<{ repo: string, pr: number, read: Verdict | null, verdict: Omit<Verdict, 'at'> }> = [];
@@ -191,134 +190,148 @@ const harness = (over: {
   const pulls = over.pulls ?? { 767: pullRow() };
   const answers = over.answers ?? [PASS];
   let judgedCount = 0;
-  const deps = {
-    owners: ['acme'],
-    installations: async () => [{ account: 'acme', repos: [REPO] }],
-    configFile: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? over.config ?? factoryFile(CONFIG_PATH) : SKILL),
-    cap: 2,
-    messageCeiling: MESSAGE_CEILING,
-    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-    now: over.now ?? (() => NOW),
-    log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
-    secret: { get: async () => LOGIN, put: async () => {} },
-    githubToken: async () => 'ghs_t',
-    appId: async () => APP_ID,
-    reader: (_token: string, appId: number) => { readerApps.push(appId); return {
-      // No run but the CI workflow's at the head holds a merge, so the review reads no runs list.
-      workflowRuns: async (file: string) => { throw new Error(`the review read the runs of ${file}: only the CI workflow's run at the head holds a merge`); },
-      ciRuns: async (path: string, sha: string) => { ciReads.push([path, sha]); return over.ciRuns ?? [ciRun()]; },
-      openPulls: async () => over.open ?? [],
-      defaultBranch: async () => over.base ?? 'main',
-      requiredChecks: async (branch: string) => { requiredReads.push(branch); return over.required ?? []; },
-      checksAt: async (sha: string) => withListed(over.checksAt?.(sha) ?? over.checks ?? [], listedIn(over.config ?? factoryFile(CONFIG_PATH))),
-      ownCheck: async () => over.own ?? null,
-      checkRun: async (run: { name: string, sha: string, state: string, title: string, summary: string }) => {
-        if (over.checkRun) await over.checkRun(run);
-        checkRuns.push(run);
-        writes.push(`check ${run.state}`);
-      },
-      pullRequest: async (n: number) => {
-        reads.push(n);
-        const rows = pulls[n];
-        if (rows === undefined) throw Object.assign(new Error(`GET /pulls/${n} failed: 404`), { status: 404 });
-        const written = bodies.get(n);
-        if (!Array.isArray(rows)) return written === undefined ? rows : { ...rows, body: written };
-        // Each read the next row, the last one for good: GitHub computing mergeable.
-        const seen = reads.filter((r) => r === n).length;
-        const row = rows[Math.min(seen - 1, rows.length - 1)]!;
-        return written === undefined ? row : { ...row, body: written };
-      },
-      pullFiles: async () => over.files ?? FILES,
-      pullCommits: async () => over.commits ?? [DEPENDABOT_COMMIT],
-      mergeBase: async (base: string, head: string) => { baseReads.push([base, head]); return MERGE_BASE; },
-      fileAt: async (path: string, ref: string) => {
-        fileReads.push(`${ref}:${path}`);
-        const text = over.texts?.[`${ref}:${path}`];
-        if (text === undefined) throw Object.assign(new Error(`GET /contents/${path}?ref=${ref} failed: 404`), { status: 404 });
-        return text;
-      },
-      ticket: async (n: number) => {
-        const row = over.tickets?.[n];
-        if (row === null || typeof row === 'number') {
-          const status = row ?? 404;
-          throw Object.assign(new Error(`GET /issues/${n} failed: ${status}`), { status });
-        }
-        return { number: n, title: `Ticket ${n}`, body: '## Acceptance criteria\n\n- It reviews.', state: 'open', labels: ['mode: afk', 'type: nfr', 'workflow: under development'], pull: false, association: 'MEMBER', ...row };
-      },
-      allComments: async (n: number) => { threadReads.push(n); return over.threads?.[n] ?? over.thread ?? []; },
-      comment: async (issue: number, body: string) => { if (over.comment) await over.comment(); comments.push({ issue, body }); writes.push('comment'); },
-      updateComment: async (id: number, body: string) => { commentEdits.push({ id, body }); },
-      // The send path's reads: the standing line, a fallback's marker and relink.
-      openNaming: async () => [],
-      comments: async () => [],
-      pull: async (n: number) => {
-        const rows = pulls[n];
-        const row = Array.isArray(rows) ? rows.at(-1) : rows;
-        return { number: n, body: bodies.get(n) ?? row?.body ?? BODY, head: 'claude/x', defaultBranch: 'main', open: true, author: 'tdickinson', association: 'OWNER', bot: false };
-      },
-      updatePull: async (n: number, { body }: { body: string }) => {
-        if (over.updatePull) await over.updatePull();
-        bodyWrites.push({ pr: n, body });
-        bodies.set(n, body);
-      },
-      merge: async (pr: number, { sha }: { sha: string }) => {
-        merges.push({ pr, sha });
-        writes.push('merge');
-        return over.merge ? over.merge() : { merged: true, sha: 'm' };
-      },
-    }; },
-    sessions: {
-      list: async () => {
-        if (typeof over.rows === 'string') throw new Error(over.rows);
-        return { data: over.rows ?? [] };
-      },
-      get: async () => null,
+  const reader = {
+    // No run but the CI workflow's at the head holds a merge, so the review reads no runs list.
+    workflowRuns: async (file: string) => { throw new Error(`the review read the runs of ${file}: only the CI workflow's run at the head holds a merge`); },
+    ciRuns: async (path: string, sha: string) => { ciReads.push([path, sha]); return over.ciRuns ?? [ciRun()]; },
+    openPulls: async () => over.open ?? [],
+    defaultBranch: async () => over.base ?? 'main',
+    requiredChecks: async (branch: string) => { requiredReads.push(branch); return over.required ?? []; },
+    checksAt: async (sha: string) => withListed(over.checksAt?.(sha) ?? over.checks ?? [], listedIn(over.config ?? factoryFile(CONFIG_PATH))),
+    ownCheck: async () => over.own ?? null,
+    checkRun: async (run: { name: string, sha: string, state: string, title: string, summary: string }) => {
+      if (over.checkRun) await over.checkRun(run);
+      checkRuns.push(run);
+      writes.push(`check ${run.state}`);
     },
-    enqueue: over.enqueue === null ? undefined : async (message: never, dedupId: string) => {
-      const refusal = Array.isArray(over.enqueue) ? over.enqueue[enqueues] : over.enqueue;
-      enqueues += 1;
-      if (typeof refusal === 'string') throw new Error(refusal);
-      queued.push({ message, dedupId });
-      return `m-${queued.length}`;
+    pullRequest: async (n: number) => {
+      reads.push(n);
+      const rows = pulls[n];
+      if (rows === undefined) throw Object.assign(new Error(`GET /pulls/${n} failed: 404`), { status: 404 });
+      const written = bodies.get(n);
+      if (!Array.isArray(rows)) return written === undefined ? rows : { ...rows, body: written };
+      // Each read the next row, the last one for good: GitHub computing mergeable.
+      const seen = reads.filter((r) => r === n).length;
+      const row = rows[Math.min(seen - 1, rows.length - 1)]!;
+      return written === undefined ? row : { ...row, body: written };
     },
-    // Every turn writes its repo's hooks for the receiver; a failed write fails the turn.
-    hookTable: { publish: async () => true },
-    workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
-    launch: async (l: unknown) => { launches.push(l); return { status: over.launched ?? 0, output: 'https://claude.ai/code/session_01FRESH' }; },
-    probe: async () => ({ ok: true, detail: '' }),
-    message: async (m: unknown) => { messages.push(m); if (over.sendThrows) throw new Error('the launcher for session_01OWNER ran past 360000 ms'); return { status: 0, output: over.sent ?? '{"ok":true,"session_id":"session_01OWNER","url":"https://claude.ai/code/session_01OWNER"}' }; },
-    review: async (r: { system: string, prompt: string, schema: unknown, model?: string, effort?: string }) => {
-      judged.push(r);
-      judgedCount += 1;
-      if (typeof answers === 'function') return { status: 0, output: answers(r.prompt) };
-      const answer = answers[Math.min(judgedCount - 1, answers.length - 1)]!;
-      return { status: 0, output: cliOutput(answer, `sess-${judgedCount}`) };
+    pullFiles: async () => over.files ?? FILES,
+    pullCommits: async () => over.commits ?? [DEPENDABOT_COMMIT],
+    mergeBase: async (base: string, head: string) => { baseReads.push([base, head]); return MERGE_BASE; },
+    fileAt: async (path: string, ref: string) => {
+      fileReads.push(`${ref}:${path}`);
+      const text = over.texts?.[`${ref}:${path}`];
+      if (text === undefined) throw Object.assign(new Error(`GET /contents/${path}?ref=${ref} failed: 404`), { status: 404 });
+      return text;
     },
-    transcript: async (t: { sessionId: string, pr: number }) => { transcripts.push(t); return { key: `drop/dispatch/2026-09-26/pr-review-${t.pr}-${t.sessionId}.jsonl.gz` }; },
-    sleep: async () => {},
-    state: {
-      startedSession: async (session: string) => {
-        sessionsRead.push(session);
-        if (typeof over.started === 'string') throw new Error(over.started);
-        return (over.started ?? []).includes(session);
-      },
-      verdict: async (_repo: string, pr: number) => {
-        if (typeof over.verdicts === 'string') throw new Error(over.verdicts);
-        // A verdict this turn wrote is the one a later read in it finds.
-        const written = verdictWrites.filter((w) => w.pr === pr).at(-1);
-        if (written !== undefined) return { ...written.verdict, at: `written-${verdictWrites.length}` };
-        if (over.verdicts !== undefined && pr in over.verdicts) return over.verdicts[pr] ?? null;
-        return null;
-      },
-      recordVerdict: async (repo: string, pr: number, read: Verdict | null, verdict: Omit<Verdict, 'at'>) => {
-        if (over.verdictWrite !== undefined) throw new Error(over.verdictWrite);
-        verdictWrites.push({ repo, pr, read, verdict });
-        return true;
-      },
+    ticket: async (n: number) => {
+      const row = over.tickets?.[n];
+      if (row === null || typeof row === 'number') {
+        const status = row ?? 404;
+        throw Object.assign(new Error(`GET /issues/${n} failed: ${status}`), { status });
+      }
+      return { number: n, title: `Ticket ${n}`, body: '## Acceptance criteria\n\n- It reviews.', state: 'open', labels: ['mode: afk', 'type: nfr', 'workflow: under development'], pull: false, association: 'MEMBER', ...row };
+    },
+    allComments: async (n: number) => { threadReads.push(n); return over.threads?.[n] ?? over.thread ?? []; },
+    comment: async (issue: number, body: string) => { if (over.comment) await over.comment(); comments.push({ issue, body }); writes.push('comment'); },
+    updateComment: async (id: number, body: string) => { commentEdits.push({ id, body }); },
+    // The send path's reads: the standing line, a fallback's marker and relink.
+    openNaming: async () => [],
+    comments: async () => [],
+    pull: async (n: number) => {
+      const rows = pulls[n];
+      const row = Array.isArray(rows) ? rows.at(-1) : rows;
+      return { number: n, body: bodies.get(n) ?? row?.body ?? BODY, head: 'claude/x', defaultBranch: 'main', open: true, author: 'tdickinson', association: 'OWNER', bot: false };
+    },
+    updatePull: async (n: number, { body }: { body: string }) => {
+      if (over.updatePull) await over.updatePull();
+      bodyWrites.push({ pr: n, body });
+      bodies.set(n, body);
+    },
+    merge: async (pr: number, { sha }: { sha: string }) => {
+      merges.push({ pr, sha });
+      writes.push('merge');
+      return over.merge ? over.merge() : { merged: true, sha: 'm' };
     },
   };
-  return { deps, bodyWrites, bodies, sessionsRead, threadReads, verdictWrites, ciReads, checkRuns, writes, comments, commentEdits, merges, judged, transcripts, messages, launches, queued, logged, reads, requiredReads, baseReads, fileReads, readerApps };
+  const deps = {
+    github: {
+      owners: ['acme'],
+      installations: async () => [{ account: 'acme', repos: [REPO] }],
+      repo: (repo: string) => ({
+        token: async () => 'ghs_t',
+        reader: async () => { readerRepos.push(repo); return reader; },
+        configFile: async (path = CONFIG_PATH) => (path === CONFIG_PATH ? over.config ?? factoryFile(CONFIG_PATH) : SKILL),
+      }),
+    },
+    anthropic: {
+      sessions: {
+        list: async () => {
+          if (typeof over.rows === 'string') throw new Error(over.rows);
+          return { data: over.rows ?? [] };
+        },
+        get: async () => null,
+      },
+    },
+    cli: {
+      secret: { get: async () => LOGIN, put: async () => {} },
+      workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
+      launch: async (l: unknown) => { launches.push(l); return { status: over.launched ?? 0, output: 'https://claude.ai/code/session_01FRESH' }; },
+      probe: async () => ({ ok: true, detail: '' }),
+      message: async (m: unknown) => { messages.push(m); if (over.sendThrows) throw new Error('the launcher for session_01OWNER ran past 360000 ms'); return { status: 0, output: over.sent ?? '{"ok":true,"session_id":"session_01OWNER","url":"https://claude.ai/code/session_01OWNER"}' }; },
+      review: async (r: { system: string, prompt: string, schema: unknown, model?: string, effort?: string }) => {
+        judged.push(r);
+        judgedCount += 1;
+        if (typeof answers === 'function') return { status: 0, output: answers(r.prompt) };
+        const answer = answers[Math.min(judgedCount - 1, answers.length - 1)]!;
+        return { status: 0, output: cliOutput(answer, `sess-${judgedCount}`) };
+      },
+      transcript: async (t: { sessionId: string, pr: number }) => { transcripts.push(t); return { key: `drop/dispatch/2026-09-26/pr-review-${t.pr}-${t.sessionId}.jsonl.gz` }; },
+    },
+    state: {
+      table: {
+        startedSession: async (session: string) => {
+          sessionsRead.push(session);
+          if (typeof over.started === 'string') throw new Error(over.started);
+          return (over.started ?? []).includes(session);
+        },
+        verdict: async (_repo: string, pr: number) => {
+          if (typeof over.verdicts === 'string') throw new Error(over.verdicts);
+          // A verdict this turn wrote is the one a later read in it finds.
+          const written = verdictWrites.filter((w) => w.pr === pr).at(-1);
+          if (written !== undefined) return { ...written.verdict, at: `written-${verdictWrites.length}` };
+          if (over.verdicts !== undefined && pr in over.verdicts) return over.verdicts[pr] ?? null;
+          return null;
+        },
+        recordVerdict: async (repo: string, pr: number, read: Verdict | null, verdict: Omit<Verdict, 'at'>) => {
+          if (over.verdictWrite !== undefined) throw new Error(over.verdictWrite);
+          verdictWrites.push({ repo, pr, read, verdict });
+          return true;
+        },
+      },
+      // Every turn writes its repo's hooks for the receiver; a failed write fails the turn.
+      hooks: { publish: async () => true },
+    },
+    lane: {
+      enqueue: over.enqueue === null ? undefined : async (message: never, dedupId: string) => {
+        const refusal = Array.isArray(over.enqueue) ? over.enqueue[enqueues] : over.enqueue;
+        enqueues += 1;
+        if (typeof refusal === 'string') throw new Error(refusal);
+        queued.push({ message, dedupId });
+        return `m-${queued.length}`;
+      },
+    },
+    task: {},
+    time: {
+      now: over.now ?? (() => NOW),
+      sleep: async () => {},
+      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+      messageTimeoutMs: MESSAGE_TIMEOUT_MS,
+    },
+    limits: { cap: 2, messageCeiling: MESSAGE_CEILING },
+    log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
+  };
+  return { deps, bodyWrites, bodies, sessionsRead, threadReads, verdictWrites, ciReads, checkRuns, writes, comments, commentEdits, merges, judged, transcripts, messages, launches, queued, logged, reads, requiredReads, baseReads, fileReads, readerRepos };
 };
 
 type Review = { pr: number, outcome: string, reason?: string | null, error?: string | null, test?: number };
@@ -326,7 +339,7 @@ type ReviewTurn = { kind: 'review', reviews: Review[] };
 
 /** A fire these tests write naming no repo is the factory's: every review fire is (dispatch/repo-config.mjs). */
 const run = (event: unknown, deps: Record<string, unknown>) =>
-  runNamed('repo' in (event as object) ? event : { ...(event as object), repo: 'acme/factory' }, turnDeps(deps) as never);
+  runNamed('repo' in (event as object) ? event : { ...(event as object), repo: 'acme/factory' }, deps as never);
 
 const review = async (event: unknown, h: ReturnType<typeof harness>) => (await run(event, h.deps as never)) as unknown as ReviewTurn;
 
@@ -727,7 +740,7 @@ describe('run — what reaches the owner session', () => {
     const [queued] = h.queued;
     const refused = harness({ sent: '{"ok":false,"error":"cloud session session_01OLD is archived and cannot accept new messages"}' });
     // No live session holds the PR's head branch, so the takeover starts one.
-    Object.assign(refused.deps, { sessions: { list: async () => ({ data: [] }), get: async () => null } });
+    Object.assign(refused.deps.anthropic, { sessions: { list: async () => ({ data: [] }), get: async () => null } });
     const told = await run(queued!.message.fire, refused.deps as never);
     assert.equal(refused.launches.length, 1);
     const launch = refused.launches[0] as { prompt: string, sessionName: string };
@@ -745,7 +758,7 @@ describe('run — what reaches the owner session', () => {
     await review({ kind: 'review', pr: 767 }, h);
     const [queued] = h.queued;
     const refused = harness({ sent: '{"ok":false,"error":"cloud session session_01OLD is archived and cannot accept new messages"}' });
-    Object.assign(refused.deps, { sessions: { list: async () => ({ data: [] }), get: async () => null } });
+    Object.assign(refused.deps.anthropic, { sessions: { list: async () => ({ data: [] }), get: async () => null } });
     const told = await run(queued!.message.fire, refused.deps as never);
     assert.equal(refused.messages.length, 1);
     assert.deepEqual(refused.launches, []);
@@ -1654,10 +1667,10 @@ describe('fitness: run — no run but the CI workflow\'s at the head holds a mer
     assert.deepEqual(h.merges, []);
   });
 
-  test('the review reads the thread as the dispatcher\'s own App, whose comments alone carry a review marker', async () => {
+  test('the review reads the thread through its own repo\'s reader, the one built as the dispatcher\'s App', async () => {
     const h = harness();
     await review({ kind: 'review', pr: 767 }, h);
-    assert.deepEqual(h.readerApps, [APP_ID]);
+    assert.deepEqual([...new Set(h.readerRepos)], [REPO]);
   });
 
   test('another bot\'s held pass at the current head and body is judged again, not merged on', async () => {
@@ -2076,7 +2089,7 @@ const tagalongFile = (review: Record<string, unknown> = {}, features: Record<str
 }, features));
 const tagalong = (over: Parameters<typeof harness>[0] = {}, review: Record<string, unknown> = {}, features?: Record<string, boolean | undefined>) => {
   const h = harness({ config: tagalongFile(review, features), tickets: { 748: { labels: ['claimed'] } }, ...over });
-  (h.deps as { owners: string[] }).owners = ['acme', 't-d-d'];
+  h.deps.github.owners = ['acme', 't-d-d'];
   return h;
 };
 const reviewTagalong = (h: ReturnType<typeof harness>) => review({ kind: 'review', pr: 767, repo: TAGALONG }, h);

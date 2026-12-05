@@ -22,10 +22,6 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
-import { turnDeps } from './helpers/turn-deps.ts';
-
-/** The turn over the flat fakes below, grouped as it takes them. */
-const run = (event: unknown, deps: Record<string, unknown>) => runTurn(event, turnDeps(deps) as never);
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
 import { UNREADIED_MARKER, waitOf } from '../scripts/lib/ready-work.mjs';
 import { ticketRow } from '../dispatch/unblocked.mjs';
@@ -47,8 +43,6 @@ const ISSUE = 7;
 const BLOCKER = { repo: REPO, number: 41, title: 'The parser', reason: 'completed' };
 /** A date that has passed. */
 const ITEM = '2026-09-20';
-/** The App that posts governor's comments. */
-const APP_ID = 5;
 /** A session an earlier pickup started, named by its dispatch marker, and archived since. */
 const SESSION = 'https://claude.ai/code/session_01OWNER';
 const MARKED = { body: dispatchMarker({ at: '2026-09-01T00:00:00.000Z', sessionUrl: SESSION }), created_at: '2026-09-01T00:00:00Z', ours: true };
@@ -141,41 +135,49 @@ const readerOf = (s: State, ticketAt: (n: number) => ReturnType<typeof ticketOf>
  * that throws would otherwise read as a path that does nothing.
  */
 const depsOf = (reader: unknown, launches: string[], messages: string[], errors: string[]) => ({
-  owners: ['acme'],
-  installations: async () => [{ account: 'acme', repos: [REPO] }],
-  configFile: async (repo: string) => (repo === REPO ? FILE : null),
-  cap: 2,
-  messageCeiling: MESSAGE_CEILING,
-  launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-  messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-  now: () => NOW,
-  sleep: async () => {},
-  log: errorsTo(errors),
-  secret: { get: async () => storedLogin(LOGIN, { accountUuid: 'acc-1', organizationUuid: 'org-1' }), put: async () => {} },
-  githubToken: async () => 'ghs_t',
-  appId: async () => APP_ID,
-  reader: () => reader,
-  workspace: { prepare: () => ({ home: '/tmp/home', cwd: '/tmp/repo' }), writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
-  launch: async ({ prompt }: { prompt: string }) => { launches.push(prompt); return { status: 0, output: CONFIRMED }; },
-  probe: async () => ({ ok: true }),
-  message: async ({ session }: { session: string }) => { messages.push(session); return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01OWNER', url: SESSION }) }; },
-  archive: async () => ({ status: 200, body: '{}' }),
-  // The earlier session the dispatch marker names has been archived, so it
-  // holds nothing: a live one keeps the claim from starting a second builder
-  // (dispatch/held.mjs), which these paths do not compare.
-  sessions: { list: async () => ({ data: [] }), get: async (id: string) => ({ id, session_status: 'SESSION_STATUS_ARCHIVED' }), events: async () => ({ data: [] }) },
-  fires: { waiting: async () => 1 },
-  enqueue: async () => { throw new Error('this test queues no fire'); },
-  routines: () => ({}),
-  uuid: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-  hookTable: { publish: async () => true },
-  state: {
-    cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {},
-    recordConflict: async () => true, periodic: async () => null, recordPeriodic: async () => true,
-    sweep: async () => null, recordSweep: async () => true, hookSession: async () => null, recordHookSession: async () => true,
-    failedLaunches: async () => [], recordFailedLaunch: async () => {},
-    recordSession: async () => {}, startedSession: async () => false, verdict: async () => null, recordVerdict: async () => true,
+  github: {
+    owners: ['acme'],
+    installations: async () => [{ account: 'acme', repos: [REPO] }],
+    repo: (repo: string) => ({
+      token: async () => 'ghs_t',
+      reader: async () => reader,
+      configFile: async () => (repo === REPO ? FILE : null),
+    }),
   },
+  anthropic: {
+    archive: async () => ({ status: 200, body: '{}' }),
+    // The earlier session the dispatch marker names has been archived, so it
+    // holds nothing: a live one keeps the claim from starting a second builder
+    // (dispatch/held.mjs), which these paths do not compare.
+    sessions: { list: async () => ({ data: [] }), get: async (id: string) => ({ id, session_status: 'SESSION_STATUS_ARCHIVED' }), events: async () => ({ data: [] }) },
+    routines: () => ({}),
+    uuid: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  },
+  cli: {
+    secret: { get: async () => storedLogin(LOGIN, { accountUuid: 'acc-1', organizationUuid: 'org-1' }), put: async () => {} },
+    workspace: { prepare: () => ({ home: '/tmp/home', cwd: '/tmp/repo' }), writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },
+    launch: async ({ prompt }: { prompt: string }) => { launches.push(prompt); return { status: 0, output: CONFIRMED }; },
+    probe: async () => ({ ok: true }),
+    message: async ({ session }: { session: string }) => { messages.push(session); return { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01OWNER', url: SESSION }) }; },
+  },
+  state: {
+    table: {
+      cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {},
+      recordConflict: async () => true, periodic: async () => null, recordPeriodic: async () => true,
+      sweep: async () => null, recordSweep: async () => true, hookSession: async () => null, recordHookSession: async () => true,
+      failedLaunches: async () => [], recordFailedLaunch: async () => {},
+      recordSession: async () => {}, startedSession: async () => false, verdict: async () => null, recordVerdict: async () => true,
+    },
+    hooks: { publish: async () => true },
+  },
+  lane: {
+    fires: { waiting: async () => 1 },
+    enqueue: async () => { throw new Error('this test queues no fire'); },
+  },
+  task: {},
+  time: { now: () => NOW, sleep: async () => {}, launchTimeoutMs: LAUNCH_TIMEOUT_MS, messageTimeoutMs: MESSAGE_TIMEOUT_MS },
+  limits: { cap: 2, messageCeiling: MESSAGE_CEILING },
+  log: errorsTo(errors),
 });
 
 /** A log that keeps each error-level line, as JSON. */
@@ -204,7 +206,7 @@ const claim = async (s: State) => {
   const reader = readerOf(s, (n) => (n === 1 ? cleanTicket() : ticketOf(s)), sink);
   const launches: string[] = [];
   const errors: string[] = [];
-  await run({ kind: 'schedule', repo: REPO, issue: ISSUE }, depsOf(reader, launches, [], errors) as never);
+  await runTurn({ kind: 'schedule', repo: REPO, issue: ISSUE }, depsOf(reader, launches, [], errors) as never);
   assert.deepEqual(errors, [], nameOf(s));
   // The plan's read, then the claim's: with any other count, what follows
   // would not be the claim's answer.
@@ -222,7 +224,7 @@ const unblocked = async (s: State) => {
   const launches: string[] = [];
   const messages: string[] = [];
   const errors: string[] = [];
-  const result = await run({ kind: 'unblocked', repo: REPO, issue: ISSUE, blocker: BLOCKER }, depsOf(reader, launches, messages, errors) as never) as { row?: string };
+  const result = await runTurn({ kind: 'unblocked', repo: REPO, issue: ISSUE, blocker: BLOCKER }, depsOf(reader, launches, messages, errors) as never) as { row?: string };
   assert.deepEqual(errors, [], nameOf(s));
   assert.equal(result.row, row, `the fire takes ticketRow's row: ${nameOf(s)}`);
   const does: Does = messages.length > 0 ? 'message'
