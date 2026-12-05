@@ -157,16 +157,17 @@ const pathsLet = (filter, files) => {
  * `paths-ignore` leaves every one out does not start it. Without them,
  * a path filter counts.
  *
- * `named`: the text of the repo's workflow GitHub knows by a name, its
+ * `named`: the texts of the repo's workflows GitHub knows by a name, its
  * `name:` or, without one, its path. Given it, a `workflow_run` starts the
- * workflow only where the push starts one of the workflows it waits on,
- * by the same test. A name no workflow has counts, as governor may not
- * read the name GitHub does. Without `named`, a `workflow_run` counts.
+ * workflow only where the merge starts one of the workflows it waits on:
+ * by the same test, or as one run on its closed pull request. A name no
+ * workflow has counts, as governor may not read the name GitHub does.
+ * Without `named`, a `workflow_run` counts.
  *
  * @param {string} text
  * @param {string | undefined} branch
  * @param {readonly string[]} [files]
- * @param {(name: string) => string | undefined} [named]
+ * @param {(name: string) => readonly string[] | undefined} [named]
  * @returns {boolean}
  */
 export const pushStarts = (text, branch, files, named) => starts(text, branch, files, named, new Set());
@@ -178,7 +179,7 @@ export const pushStarts = (text, branch, files, named) => starts(text, branch, f
  * @param {string} text
  * @param {string | undefined} branch
  * @param {readonly string[] | undefined} files
- * @param {((name: string) => string | undefined) | undefined} named
+ * @param {((name: string) => readonly string[] | undefined) | undefined} named
  * @param {Set<string>} seen
  * @returns {boolean}
  */
@@ -206,13 +207,43 @@ const starts = (text, branch, files, named, seen) => {
 };
 
 /**
- * Whether the push starts a workflow a `workflow_run` waits on. Without
- * `named`, or a list of names, it counts; a name no workflow has counts.
+ * Whether a merge into `branch` starts a workflow as it closes its pull
+ * request: its `on` names `pull_request` or `pull_request_target` with
+ * `closed` among its types, and no branch or path filter leaves the merge
+ * out. Without `types`, an event never runs on a close.
+ *
+ * @param {string} text
+ * @param {string | undefined} branch
+ * @param {readonly string[] | undefined} files
+ * @returns {boolean}
+ */
+const closeStarts = (text, branch, files) => {
+  /** @type {any} */
+  let doc;
+  try {
+    doc = yaml.load(text);
+  } catch {
+    return false;
+  }
+  const on = doc?.on;
+  if (on === null || typeof on !== 'object' || Array.isArray(on)) return false;
+  return ['pull_request', 'pull_request_target'].some((event) => {
+    const filter = on[event];
+    if (filter === null || typeof filter !== 'object') return false;
+    if (!(listOf(filter.types) ?? []).includes('closed')) return false;
+    return branchesLet(filter, branch) !== false && pathsLet(filter, files) !== false;
+  });
+};
+
+/**
+ * Whether the merge starts a workflow a `workflow_run` waits on: any of
+ * those GitHub knows by one of its names. Without `named`, or a list of
+ * names, it counts; a name no workflow has counts.
  *
  * @param {any} filter
  * @param {string | undefined} branch
  * @param {readonly string[] | undefined} files
- * @param {((name: string) => string | undefined) | undefined} named
+ * @param {((name: string) => readonly string[] | undefined) | undefined} named
  * @param {Set<string>} seen
  * @returns {boolean}
  */
@@ -221,9 +252,10 @@ const upstreamLets = (filter, branch, files, named, seen) => {
   if (named === undefined || names.length === 0) return true;
   return names.some((name) => {
     if (seen.has(name)) return false;
-    const text = named(name);
-    if (text === undefined) return true;
-    return starts(text, branch, files, named, new Set([...seen, name]));
+    const texts = named(name);
+    if (texts === undefined) return true;
+    const followed = new Set([...seen, name]);
+    return texts.some((text) => closeStarts(text, branch, files) || starts(text, branch, files, named, followed));
   });
 };
 
@@ -249,7 +281,7 @@ const nameOf = (text) => {
  * ({@link pushStarts}), each once, in the order the files and their jobs
  * list them. A job that calls a reusable workflow names the called file's
  * jobs, with its inputs put in. A `workflow_run` target counts only where
- * the push starts a workflow it waits on. A read that fails throws, so a list read
+ * the merge starts a workflow it waits on. A read that fails throws, so a list read
  * short never names the wrong targets.
  *
  * @param {WorkflowReader} reader
@@ -271,11 +303,12 @@ export const deployTargets = async (reader, ref, branch, files) => {
   const list = await reader.workflowFiles(ref);
   const all = await Promise.all(list.map(read));
   // GitHub knows a workflow by its `name:`, or by its path without one.
-  /** @type {Map<string, string>} */
+  // Two workflows may share a name, and a run of either starts a `workflow_run`.
+  /** @type {Map<string, string[]>} */
   const byName = new Map();
   for (const [i, text] of all.entries()) {
     const name = nameOf(text) ?? `.github/workflows/${list[i]}`;
-    if (!byName.has(name)) byName.set(name, text);
+    byName.set(name, [...(byName.get(name) ?? []), text]);
   }
   /** @type {string[]} */
   const targets = [];

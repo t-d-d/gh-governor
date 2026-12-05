@@ -223,6 +223,34 @@ describe('deployTargets', () => {
     assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk', ['src/a.ts']), []);
   });
 
+  // GitHub runs a workflow_run after any workflow of the name it waits on,
+  // so where two workflows share it, either one the merge starts counts.
+  test('a workflow_run target counts where any workflow of the name it waits on starts', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'ci-release.yml': `name: CI\non:\n  push:\n    branches: [release]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'ci.yml': `name: CI\non:\n  push:\n    branches: [trunk]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'deploy.yml': `name: Deploy\non:\n  workflow_run:\n    workflows: [CI]\n${job('deploy')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk', ['src/a.ts']), ['deploy']);
+  });
+
+  // A merge closes its pull request, so a workflow run on a closed pull
+  // request into the default branch runs after the merge, and so does one
+  // that waits on it.
+  test('a workflow_run target counts where it waits on a workflow run on a closed pull request', async () => {
+    const job = (target: string) => `jobs:\n  ship:\n    name: "Deploy at \${{ github.sha }} · deployed: ${target}"\n    runs-on: ubuntu-latest\n    steps: []\n`;
+    const files = {
+      'merged.yml': `name: Merged\non:\n  pull_request:\n    types: [closed]\n    branches: [trunk]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'other.yml': `name: Other\non:\n  pull_request_target:\n    types: closed\n    branches: [release]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'opened.yml': `name: Opened\non: [pull_request]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps: []\n`,
+      'deploy.yml': `name: Deploy\non:\n  workflow_run:\n    workflows: [Merged]\n${job('deploy')}`,
+      'after-other.yml': `name: AfterOther\non:\n  workflow_run:\n    workflows: [Other]\n${job('after-other')}`,
+      'after-opened.yml': `name: AfterOpened\non:\n  workflow_run:\n    workflows: [Opened]\n${job('after-opened')}`,
+    };
+    assert.deepEqual(await deployTargets(readerOver(files).reader, MERGE, 'trunk', ['src/a.ts']), ['deploy']);
+  });
+
   test('a read that fails throws, so no list read short names the wrong targets', async () => {
     await assert.rejects(deployTargets(readerOver({ 'deliver.yml': deliver }).reader, MERGE), /404/);
   });
