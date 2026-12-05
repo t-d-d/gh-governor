@@ -1,6 +1,6 @@
 /**
  * Every `claude` CLI call the dispatcher task spawns takes its environment
- * from `cliEnv` (dispatch/turn.mjs), which names the stored login's org as
+ * from `cliEnv` (dispatch/real-deps.mjs), which names the stored login's org as
  * CLAUDE_CODE_ORGANIZATION_UUID.
  *
  * Without it the CLI finds the org with a profile fetch on every cloud call,

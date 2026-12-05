@@ -713,7 +713,7 @@ export const fireWeight = (fire) => Buffer.byteLength(JSON.stringify(fire));
  * The queue attributes that count the fires on the lane: visible, and in
  * flight, since a fire a dying task received but never deleted comes back
  * once its visibility timeout ends. The starter (starter-handler.mjs) and a
- * turn's sign-off wait (dispatch/turn.mjs sqsFires) count the same way.
+ * turn's sign-off wait (dispatch/real-deps.mjs sqsFires) count the same way.
  */
 export const LANE_COUNTS = /** @type {const} */ (['ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible']);
 

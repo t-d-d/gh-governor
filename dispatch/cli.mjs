@@ -24,7 +24,8 @@ import { isCliEntry } from '../scripts/lib/cli-entry.mjs';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { DEADLINE_MS } from './clock.mjs';
 import { work, sqsLane } from './lane.mjs';
-import { CLAIM_STRANDED, clearTurnState, realDeps, run, ticketOf } from './turn.mjs';
+import { CLAIM_STRANDED, run, ticketOf } from './turn.mjs';
+import { clearTurnState, realDeps } from './real-deps.mjs';
 import { taskMemory } from './task-memory.mjs';
 import { SESSION_UNRECORDED, unrecordedLine } from './launcher.mjs';
 import { errorText } from './webhook/error-text.mjs';
@@ -196,7 +197,7 @@ const oneTurn = async (eventOf, tag, { run: turn, deps, log, exit, schedule, can
   let built = null;
   try {
     built = deps();
-    const result = await turn(eventOf(), { ...built, claims, unrecorded, threw: (error) => { thrown = { error }; } });
+    const result = await turn(eventOf(), { ...built, task: { claims, unrecorded, threw: (error) => { thrown = { error }; } } });
     const code = exitCodeFor(result);
     // A message into an archived session exits 1 for its caller, but the
     // dispatcher did not fail: the send counts as taken for the alarm, so
@@ -215,7 +216,7 @@ const oneTurn = async (eventOf, tag, { run: turn, deps, log, exit, schedule, can
   } finally {
     cancel(deadline);
     // What the task's held files saved: a 304 costs a round trip and no call.
-    const reads = built?.fileReads?.();
+    const reads = built?.github.fileReads?.();
     if (reads !== undefined) log('dispatch-file-reads', reads);
   }
 };

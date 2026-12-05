@@ -84,23 +84,13 @@
  * login would leave one of them dead: the schedule's spacing keeps them
  * apart, and a by-hand run waits for a fire to finish (scripts/run-turn.mjs).
  *
- * `run` is the turn with every I/O injected; `realDeps` binds the real ones.
+ * `run` is the turn with every I/O injected; `realDeps` (dispatch/real-deps.mjs) binds the real ones.
  * The image (dispatch/Dockerfile) carries the scripts/ modules this turn
  * imports, unbundled: the selection, the prompts and the heartbeat's format
  * are the repo's modules, not copies.
  */
 
 import { carries } from './webhook/label-names.mjs';
-import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { SSMClient } from '@aws-sdk/client-ssm';
-import { ConditionalCheckFailedException, DynamoDBClient, GetItemCommand, PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
-import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { TokenExpired, turnLogin } from './turn-login.mjs';
 import { deployNote, deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
@@ -109,7 +99,6 @@ import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts
 import { STOPPED_EVENT, releaseStopped, stoppedOf } from './stopped.mjs';
 import { waitPrompt } from './waits.mjs';
 import { tellerFor } from './told.mjs';
-import { RoutinesApiError } from './routines.mjs';
 import { hookFor, planHook } from './hooks.mjs';
 import { planDispatch } from './dispatch-fire.mjs';
 import { planUnblocked } from './unblocked-fire.mjs';
@@ -119,12 +108,9 @@ import { planPrEdit, takeAfterNotice } from './take.mjs';
 import { editedText, searchEditor, tellEditor } from './editor.mjs';
 import { planSweep } from './sweep.mjs';
 import { planPeriodics } from './periodics-fire.mjs';
-import { hookTable } from './webhook/hook-table.mjs';
-import { appInstallations, githubReader, installationGrant, turnResends } from '../scripts/lib/github-app.mjs';
-import { taskMemory } from './task-memory.mjs';
 import { fireRepoOf, repoServed, servedRepos } from './repos.mjs';
-import { FILES_RECORD_MAX_BYTES, filteredMeasures, limitedMeasures } from './periodics.mjs';
-import { BUILT_IN_RUN, CONFIG_PATH, SWITCHES, runOf, switchOf, switchesOf, turnsOn } from './repo-config.mjs';
+import { filteredMeasures, limitedMeasures } from './periodics.mjs';
+import { CONFIG_PATH, SWITCHES, runOf, switchOf, switchesOf, turnsOn } from './repo-config.mjs';
 import { planWorkflow, withTickets } from './workflow.mjs';
 import { coverageOf } from './coverage.mjs';
 import { planBranchRun } from './branch-run.mjs';
@@ -135,8 +121,8 @@ import { ownerMessageId, reviewPull } from './review.mjs';
 import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
 import { rolesOf } from './roles.mjs';
-import { DELIVER_LAUNCHES, outputTail, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, fromDispatcher, readSend, refusedAsArchived } from './deliveries.mjs';
-import { HOOK_PER_HOUR, LANE, deployedTarget, LANE_COUNTS, laneCount, ownerListed, ownersOf, parseFire, SIGN_POSTS } from './webhook/fire.mjs';
+import { DELIVER_LAUNCHES, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, fromDispatcher, readSend, refusedAsArchived } from './deliveries.mjs';
+import { HOOK_PER_HOUR, deployedTarget, ownerListed, parseFire, SIGN_POSTS } from './webhook/fire.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
 import { deployedComment } from './webhook/deployed-comment.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -144,18 +130,16 @@ import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } 
 import { launcher, routineLaunch } from './launcher.mjs';
 import { RELAY, autoOf, relayOf, reviewOf } from './trust.mjs';
 import { launchPlan } from './launch-plan.mjs';
-import { environmentList } from './environment-list.mjs';
-import { parameterStore } from './parameter-store.mjs';
 
 export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticketOf } from './launch-plan.mjs';
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 
 /**
  * @typedef {import('./deliveries.mjs').OpenRow} OpenRow
  * @typedef {import('./launcher.mjs').Launch} Launch
  * @typedef {import('./launcher.mjs').LaunchResult} LaunchResult
  * @typedef {import('./launcher.mjs').PendingRecord} PendingRecord
+ * @typedef {import('./state-table.mjs').DispatchState} DispatchState
+ * @typedef {import('./state-table.mjs').Delivered} Delivered
  * @typedef {import('../scripts/lib/dispatch-router.mjs').Reader & import('./workflow.mjs').WorkflowReader & import('./merge-notice.mjs').WorkflowReader & {
  *   comment: (n: number, body: string) => Promise<void>,
  *   blocking: (n: number) => Promise<Array<import('../scripts/lib/github-app.mjs').BlockerRow & { repo: string }>>,
@@ -184,135 +168,136 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  *   issuesClosedSince: (since: string, by?: readonly string[]) => Promise<import('./periodics.mjs').Counted[]>,
  * } & import('./review.mjs').ReviewReader & Pick<import('./issue-review.mjs').IssueReader, 'parentIssue' | 'openIssues'>} Reader
  *
+ */
+
+/**
+ * @typedef {{
+ *   token: () => Promise<string>,
+ *   reader: () => Promise<Reader>,
+ *   configFile: (path?: string) => Promise<string | null>,
+ * }} RepoGithub
+ *   One repo's GitHub: its installation token, its reader under that token,
+ *   and its config file text on its default branch, or a prompt file's at
+ *   `path` beside it, null when it has none; any other failure throws.
+ *
  * @typedef {{
  *   owners: readonly string[],
  *   installations: () => Promise<Array<{ account: string, repos: string[] }>>,
- *   configFile: (repo: string, token: string, path?: string) => Promise<string | null>,
- *   environments: (token: string, organization: string | null) => Promise<unknown>,
- *   refreshLogin: () => Promise<LaunchResult>,
- *   cap: number,
- *   messageCeiling?: number,
- *   now: () => number,
- *   log: (event: string, context?: Record<string, unknown>) => void,
- *   secret: { get: () => Promise<string>, put: (text: string) => Promise<void> },
- *   githubToken: (repo: string) => Promise<string>,
+ *   repo: (repo: string) => RepoGithub,
  *   fileReads?: (() => { notModified: number, read: number }) | undefined,
- *   appId: () => Promise<number>,
- *   reader: (token: string, appId: number, repo: string) => Reader,
+ * }} GithubDeps
+ *   `owners`: the stack's owner list. The stack names no repo: every fire
+ *   but the bare schedule fire names its own, and the bare one
+ *   sweeps the served repos. `installations`: the App's installations and
+ *   their repos. `repo`: one repo's GitHub, which the turn asks for once a
+ *   repo ({@link githubFor}). `fileReads`: how many of the turn's config and
+ *   prompt file reads GitHub answered 304, from what the task holds, and
+ *   how many 200.
+ *
+ * @typedef {{
+ *   sessions: { list: (token: string, after?: string) => Promise<unknown>, get: (id: string, token: string) => Promise<unknown>, events: import('../scripts/lib/session-signoff.mjs').Events },
+ *   archive: import('../scripts/lib/session-signoff.mjs').Archive,
+ *   routines: (token: string, organization: string | null) => import('./routines.mjs').RoutinesApi,
+ *   environments: (token: string, organization: string | null) => Promise<unknown>,
+ *   uuid: () => string,
+ * }} AnthropicDeps
+ *   The login's APIs, each under its access token. `sessions`: the sessions
+ *   API the CLI lists and teleports with, each answer parsed; a session it
+ *   does not have is null, any other refusal throws. `events` is a page of
+ *   one session's events; any refusal throws. `routines`: the routines API
+ *   and the account's connector list under the token and organization
+ *   (dispatch/routines.mjs). `environments`: the login's cloud environment
+ *   list, parsed; any refusal throws. `uuid`: a fresh v4 UUID, for a
+ *   routine's prompt event.
+ *
+ * @typedef {{
  *   workspace: {
  *     prepare: (repo?: string) => void,
  *     writeLogin: (text: string) => void,
  *     readLogin: () => string | null,
  *     useAccount: (account: import('../scripts/lib/claude-login.mjs').LoginAccount | null) => void,
  *   },
+ *   secret: { get: () => Promise<string>, put: (text: string) => Promise<void> },
  *   launch: (launch: Launch) => Promise<LaunchResult>,
- *   routines: (token: string, organization: string | null) => import('./routines.mjs').RoutinesApi,
- *   uuid: () => string,
- *   launchTimeoutMs?: number,
- *   clock?: import('./clock.mjs').Clock | undefined,
- *   probe: () => Promise<{ ok: boolean, detail: string }>,
  *   message: (message: { session: string, text: string }, limits?: SendLimits) => Promise<LaunchResult>,
- *   messageTimeoutMs?: number,
  *   review: (run: { system: string, prompt: string, schema: object, model?: string, effort?: string }) => Promise<LaunchResult>,
+ *   refreshLogin: () => Promise<LaunchResult>,
+ *   probe: () => Promise<{ ok: boolean, detail: string }>,
  *   transcript: (run: { sessionId: string } & ({ pr: number } | { key: string })) => Promise<{ key: string } | { skipped: string }>,
- *   sleep: (ms: number) => Promise<void>,
- *   archive: import('../scripts/lib/session-signoff.mjs').Archive,
+ * }} CliDeps
+ *   The CLI and the login it runs under. `workspace.prepare`: the turn's own
+ *   working directory, a checkout-less copy of the fire's repo, or of none
+ *   for the bare schedule fire. `secret`: where the login is stored.
+ *   `refreshLogin`: one minimal CLI call under the restored login, which
+ *   refreshes it when its access token has expired. `transcript`: a model
+ *   run's transcript, to the drop box.
+ *
+ * @typedef {{
+ *   table: DispatchState,
+ *   hooks: Pick<import('./webhook/hook-table.mjs').HookTable, 'publish'>,
+ * }} StateDeps
+ *   `table`: the dispatcher's state table (dispatch/state-table.mjs).
+ *   `hooks`: the receiver's hook table (webhook/hook-table.mjs), where
+ *   each served repo's hooks and switches are written as its file was read.
+ *
+ * @typedef {{
  *   fires?: import('../scripts/lib/session-signoff.mjs').Fires | undefined,
  *   enqueue?: ((message: import('./webhook/fire.mjs').FireMessage, dedupId: string) => Promise<string>) | undefined,
- *   sessions: { list: (token: string, after?: string) => Promise<unknown>, get: (id: string, token: string) => Promise<unknown>, events: import('../scripts/lib/session-signoff.mjs').Events },
- *   state: DispatchState,
- *   hookTable: Pick<import('./webhook/hook-table.mjs').HookTable, 'publish'>,
+ * }} LaneDeps
+ *   `fires`: the fire lane (`sqsFires`, dispatch/real-deps.mjs); without
+ *   it, a turn never waits for replies. `enqueue`: a fire onto that lane,
+ *   deduplicated by the id given (`sqsEnqueue`): a close's `unblocked`
+ *   fires. Without it, a close that blocked an open ticket fails.
+ *
+ * @typedef {{
  *   claims?: Set<string> | undefined,
  *   unrecorded?: Set<PendingRecord> | undefined,
  *   threw?: ((error: unknown) => void) | undefined,
- * }} Deps
- *   `owners`: the stack's owner list. The stack names no repo: every fire
- *   but the bare schedule fire names its own, and the bare one
- *   sweeps the served repos.
- *   `workspace.prepare`: the turn's own working directory, a checkout-less
- *   copy of the fire's repo, or of none for the bare schedule fire.
- *   `installations`: the App's installations and their repos.
- *   `configFile`: a repo's config file text on its default branch, or a
- *   prompt file's at `path` beside it, null when it has none; any other
- *   failure throws.
- *   `fileReads`: how many of the turn's config and prompt file reads GitHub
- *   answered 304, from what the task holds, and how many 200.
- *   `environments`: the login's cloud environment list, parsed, under its
- *   access token and organization; any refusal throws.
- *   `refreshLogin`: one minimal CLI call under the restored login, which
- *   refreshes it when its access token has expired.
- *   `routines`: the routines API and the account's connector list under the
- *   login's access token and organization (dispatch/routines.mjs). `uuid`:
- *   a fresh v4 UUID, for a routine's prompt event.
- *   `sessions`: the sessions API the CLI lists and teleports with, each
- *   answer parsed; a session it does not have is null, any other refusal throws.
- *   `events` is a page of one session's events; any refusal throws.
- *   `state`: the dispatcher's state table ({@link dynamoState}).
- *   `hookTable`: the receiver's hook table (webhook/hook-table.mjs), where
- *   each served repo's hooks and switches are written as its file was read.
- *   `claims`: the tickets the turn claimed that no marker naming a session
- *   covers yet, each `owner/name#number`, shared with dispatch/cli.mjs, whose deadline unwinds
- *   nothing and logs what is left in it.
- *   `unrecorded`: the session records the turn is still writing, shared
- *   with dispatch/cli.mjs, which logs each one left as unrecorded when the
- *   deadline ends the turn or the turn throws, since a write cut off never lands.
+ * }} TaskDeps
+ *   What the task's runner (dispatch/cli.mjs) shares with the turn, whose
+ *   deadline unwinds nothing and logs what is left. `claims`: the tickets
+ *   the turn claimed that no marker naming a session covers yet, each
+ *   `owner/name#number`. `unrecorded`: the session records the turn is
+ *   still writing, each left logged as unrecorded when the deadline ends
+ *   the turn or the turn throws, since a write cut off never lands.
  *   `threw`: told the error a turn threw before the turn waits for its
- *   records, shared with dispatch/cli.mjs, whose deadline logs it when a
- *   record write that hangs holds the rejection past it.
- *   `fires`: the fire lane ({@link sqsFires}); without it, a turn never
- *   waits for replies.
- *   `enqueue`: a fire onto that lane, deduplicated by the id given
- *   ({@link sqsEnqueue}): a close's `unblocked` fires. Without it, a close
- *   that blocked an open ticket fails.
+ *   records, logged by the deadline when a record write that hangs holds
+ *   the rejection past it.
  *
  * @typedef {{
- *   cursor: (repo: string, workflow: string, label: string | null) => Promise<import('./runs.mjs').Cursor | null>,
- *   advance: (repo: string, workflow: string, label: string | null, cursor: import('./runs.mjs').Cursor) => Promise<boolean>,
- *   delivered: (repo: string, workflow: string, label: string | null, from: number | null) => Promise<Delivered>,
- *   record: (repo: string, workflow: string, label: string | null, from: number | null, delivered: Delivered) => Promise<void>,
- *   recordConflict: (repo: string, pr: number, merge: string) => Promise<boolean>,
- *   recordSession: (session: string) => Promise<void>,
- *   recordHeld: (session: string) => Promise<boolean>,
- *   recordTold: (session: string, kind: string) => Promise<boolean>,
- *   startedSession: (session: string) => Promise<boolean>,
- *   verdict: (repo: string, pr: number) => Promise<(import('./review.mjs').Verdict & { at: string }) | null>,
- *   recordVerdict: (repo: string, pr: number, read: (import('./review.mjs').Verdict & { at: string }) | null, verdict: import('./review.mjs').Verdict) => Promise<boolean>,
- *   countMessage: (session: string, subject: string | null, kind: string, at: number, ceiling: number) => Promise<import('./deliveries.mjs').Count>,
- * } & import('./periodics.mjs').PeriodicState & import('./periodics.mjs').FilesState & import('./pickup.mjs').PickupState & import('./hooks.mjs').HookState} DispatchState
- *   Each label's cursor, by its repo, its workflow's file name and the
- *   label (null for CI's, which earns none): read (null when it has none),
- *   and moved forward (false when a cursor at or past it already stood).
- *   What the turns that started from one cursor (`from`, its run id, null
- *   for none) delivered while it was held: read (empty when none), and
- *   merged into. That PR `pr` of `repo` was told of the conflict
- *   merge `merge` left it in: recorded, false where a record stood.
- *   A periodic's record (dispatch/periodics.mjs): read, and written over
- *   the record the turn read, false where another stood.
- *   A repo's last pickup sweep (dispatch/pickup.mjs): read, and written
- *   unless a later one stood, false then.
- *   A hook's last session (dispatch/hooks.mjs): read, and written over the
- *   record the turn read, false where another stood.
- *   A session governor started, by URL or id: recorded, and read back by
- *   the PR review (dispatch/review.mjs), whichever repo its PR is in.
- *   That the sign-off sweep told a session it held it: recorded, false
- *   where a record stood (scripts/lib/session-signoff.mjs).
- *   That governor told a session of a correction of one kind: recorded,
- *   false where a record stood (dispatch/take.mjs).
- *   A PR review's verdict (dispatch/review.mjs): read, and written over
- *   the item the review read, false where another stood.
- *   One session's count of messages about one subject (`<repo>#<number>`,
- *   or null for none) in the clock hour holding `at`: raised by `kind`
- *   while under `ceiling`, or refused at it with the counts by kind and
- *   whether this is the hour's first refusal (dispatch/deliveries.mjs).
- *   A read or write that fails throws.
+ *   now: () => number,
+ *   sleep: (ms: number) => Promise<void>,
+ *   launchTimeoutMs: number,
+ *   messageTimeoutMs: number,
+ * }} TimeDeps
+ *   `launchTimeoutMs`: one launch's budget, which a PR review's model run
+ *   and the login refresh share. `messageTimeoutMs`: one message send's.
+ *   The turn's clock counts from `now` (dispatch/clock.mjs).
  *
- * @typedef {{ told: string[], failed: string[], tickets?: number[] }} Delivered
- *   `told`: each PR whose session heard it, as `<pr> <session>`. `failed`:
- *   a session per send to it that failed, so a session's count is its tries,
- *   and `#<ticket>` per lookup of a ticket's roles that failed. `tickets`:
- *   each ticket a green deploy commented on, whose roles the range owes the
- *   deploy, left out where there are none.
+ * @typedef {{
+ *   github: GithubDeps,
+ *   anthropic: AnthropicDeps,
+ *   cli: CliDeps,
+ *   state: StateDeps,
+ *   lane: LaneDeps,
+ *   task: TaskDeps,
+ *   time: TimeDeps,
+ *   limits: { cap: number, messageCeiling: number },
+ *   log: (event: string, context?: Record<string, unknown>) => void,
+ * }} Deps
+ *   `limits`: how many issues one schedule fire may dispatch
+ *   ({@link dispatchCap}), and how many messages one session may be sent
+ *   about one subject in an hour ({@link messageCeiling}).
  *
+ * @typedef {RepoGithub & { fresh: () => Promise<Reader> }} TurnGithub
+ *   One repo's GitHub for the turn ({@link githubFor}).
+ *
+ * @typedef {Omit<Deps, 'github'> & { github: Omit<GithubDeps, 'repo'> & { repo: (repo: string) => TurnGithub }, clock: import('./clock.mjs').Clock }} TurnDeps
+ *   The deps with each repo's GitHub asked for once a turn, and the turn's
+ *   clock, which {@link run} starts.
+ */
+
+/**
  * @typedef {{ repo: string, issue: number | null, outcome: 'dispatched' | 'unconfirmed' | 'failed', sessionUrl: string | null }} Dispatched
  *   `issue`: null for a launch with no ticket, a periodic's among them.
  */
@@ -357,11 +342,37 @@ export const messageCeiling = (raw) => {
 /**
  * The turn's clock, which {@link run} sets before anything else.
  *
- * @param {Pick<Deps, 'clock'>} deps
+ * @param {Pick<TurnDeps, 'clock'>} deps
  */
-const clockOf = (deps) => {
-  if (deps.clock === undefined) throw new Error('the turn has no clock: run sets one');
-  return deps.clock;
+const clockOf = (deps) => deps.clock;
+
+/**
+ * Each repo's GitHub, asked of `github` once a turn, its token minted once
+ * and its reader made once: the turn's reads and writes in a repo go
+ * through the one reader. `fresh` makes another reader under the same
+ * token, for work that must not see what the turn's reader already read:
+ * a reader keeps the repo's open list from its first read
+ * (scripts/lib/github-app.mjs), and the sign-off sweep runs after the
+ * replies wait, by when a session may have opened a PR.
+ *
+ * @param {GithubDeps} github
+ * @returns {(repo: string) => TurnGithub}
+ */
+export const githubFor = (github) => {
+  /** @type {Map<string, TurnGithub>} */
+  const repos = new Map();
+  return (repo) => {
+    let held = repos.get(repo);
+    if (held === undefined) {
+      const own = github.repo(repo);
+      /** @type {Promise<string> | null} */
+      let token = null;
+      /** @type {Promise<Reader> | null} */
+      let reader = null;
+      repos.set(repo, held = { token: () => (token ??= own.token()), reader: () => (reader ??= own.reader()), fresh: () => own.reader(), configFile: own.configFile });
+    }
+    return held;
+  };
 };
 
 /**
@@ -388,15 +399,15 @@ const clockOf = (deps) => {
  * turn whose sends all hang still stores the refreshed login before the
  * deadline.
  *
- * @param {Pick<Deps, 'message' | 'messageTimeoutMs' | 'launchTimeoutMs' | 'log'>} deps
+ * @param {{ message: CliDeps['message'], time: Pick<TimeDeps, 'launchTimeoutMs' | 'messageTimeoutMs'>, log: Deps['log'] }} deps
  * @param {import('./clock.mjs').Clock} clock
  * @returns {{ budgeted: import('./launcher.mjs').Budgeted, send: SendLimited }}
  */
 const clocked = (deps, clock) => ({
-  budgeted: (begin, name, until, onOver) => clock.within(begin, name, { maxMs: deps.launchTimeoutMs, until, onOver }),
+  budgeted: (begin, name, until, onOver) => clock.within(begin, name, { maxMs: deps.time.launchTimeoutMs, until, onOver }),
   send: async (message, until) => {
     try {
-      return await clock.within((signal) => deps.message(message, { signal }), message.session, { maxMs: Math.min(deps.messageTimeoutMs ?? Infinity, deps.launchTimeoutMs ?? Infinity), until });
+      return await clock.within((signal) => deps.message(message, { signal }), message.session, { maxMs: Math.min(deps.time.messageTimeoutMs, deps.time.launchTimeoutMs), until });
     } catch (error) {
       if (!(error instanceof OutOfTime)) throw error;
       const reason = error.started ? `it ran past ${error.limitMs} ms` : 'no time left in the turn for the send, so the login is stored before the deadline';
@@ -446,17 +457,21 @@ const holdingOf = (config) => (turnsOn(config, 'sessionRules')
  * @param {Deps} deps
  */
 export const run = async (event, deps) => {
+  for (const budget of /** @type {const} */ (['launchTimeoutMs', 'messageTimeoutMs'])) {
+    const ms = deps.time[budget];
+    if (!(typeof ms === 'number' && ms > 0)) throw new Error(`the turn has no ${budget}: every turn runs under its time budgets`);
+  }
   /** The turn's launcher and login, once {@link turnOf} builds them: a probe builds neither. @type {Built} */
   const built = { launcher: null, login: null };
   // Counted from here, as the task's deadline is (dispatch/cli.mjs).
-  const timed = { ...deps, clock: deps.clock ?? turnClock(deps.now) };
+  const timed = { ...deps, github: { ...deps.github, repo: githubFor(deps.github) }, clock: turnClock(deps.time.now) };
   let result;
   try {
     result = await turnOf(event, timed, built);
   } catch (error) {
     // Handed over before the wait below: a record write that hangs holds
     // the rejection until the deadline, which then names the error.
-    deps.threw?.(error);
+    deps.task.threw?.(error);
     const unstored = await turnEnd(built);
     if (unstored !== null) deps.log('dispatch-login-unstored', { level: 'error', error: messageOf(unstored.error), reason: 'the turn threw first; the next turn restores the login the secret still holds' });
     throw error;
@@ -521,12 +536,12 @@ const servedConfig = (served, repo) => {
  * the turn's end waits for its records.
  *
  * @param {unknown} event
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {Built} built
  */
 const turnOf = async (event, deps, built) => {
   const invocation = parseFire(event);
-  if (invocation.kind === 'probe') return { kind: 'probe', ...(await deps.probe()) };
+  if (invocation.kind === 'probe') return { kind: 'probe', ...(await deps.cli.probe()) };
   // A receiver from before the periodics fire marked a count on the fire
   // its event queued. The fire's own work runs; the count is the next event's
   // or the sweep's, which read it afresh.
@@ -534,29 +549,23 @@ const turnOf = async (event, deps, built) => {
   if (invocation.kind !== 'periodics' && stale !== undefined) {
     deps.log('dispatch-periodic', { level: 'info', repo: invocation.repo ?? null, kind: invocation.kind, counted: stale, outcome: 'mark ignored', reason: 'a fire queued before periodics had a fire of their own: its own work runs, and the next event or sweep counts what it carried' });
   }
-  /** One installation token a repo a turn, which the task keeps across turns where it can (`taskGithub`). @type {Map<string, Promise<string>>} */
-  const tokens = new Map();
   /** @param {string} repo */
-  const tokenFor = (repo) => {
-    let token = tokens.get(repo);
-    if (token === undefined) tokens.set(repo, token = deps.githubToken(repo));
-    return token;
-  };
+  const tokenFor = (repo) => deps.github.repo(repo).token();
   /** The stored login's text, read once a turn and kept as the turn puts it back: a read straight after a write need not see it. @type {Promise<string> | null} */
   let secretText = null;
-  /** @type {Deps['secret']} */
+  /** @type {CliDeps['secret']} */
   const secret = {
-    get: () => (secretText ??= deps.secret.get()),
+    get: () => (secretText ??= deps.cli.secret.get()),
     put: async (text) => {
-      await deps.secret.put(text);
+      await deps.cli.secret.put(text);
       secretText = Promise.resolve(text);
     },
   };
   /** The turn's one login (dispatch/turn-login.mjs): it alone restores, refreshes and stores it, its refresh held to the launch budget and the turn's clock. */
-  const login = turnLogin({ secret, workspace: deps.workspace, refreshLogin: () => clockOf(deps).within(() => deps.refreshLogin(), 'the login refresh', { maxMs: deps.launchTimeoutMs }), now: deps.now, log: deps.log });
+  const login = turnLogin({ secret, workspace: deps.cli.workspace, refreshLogin: () => clockOf(deps).within(() => deps.cli.refreshLogin(), 'the login refresh', { maxMs: deps.time.launchTimeoutMs }), now: deps.time.now, log: deps.log });
   built.login = login;
   /** The CLI children the turn runs past the launcher, each with the login it may refresh stored as it exits. The launcher's own is wrapped in its `cli` option. */
-  const children = { message: login.after(deps.message), review: login.after(deps.review) };
+  const children = { message: login.after(deps.cli.message), review: login.after(deps.cli.review) };
   /** The login's environment list, read at most once a turn, and only for a file naming its environment. @type {Promise<unknown> | null} */
   let listed = null;
   /**
@@ -569,7 +578,7 @@ const turnOf = async (event, deps, built) => {
   // Under the login's token, refreshed where it has expired: a turn for
   // such a repo alone may run no CLI before the list is needed.
   const environments = () => (listed ??= (async () => {
-    deps.workspace.prepare();
+    deps.cli.workspace.prepare();
     let token;
     try {
       token = await login.token('list the login\'s cloud environments');
@@ -577,10 +586,10 @@ const turnOf = async (event, deps, built) => {
       if (!(error instanceof TokenExpired)) refreshFailed = error;
       throw error;
     }
-    return deps.environments(token, await login.organization());
+    return deps.anthropic.environments(token, await login.organization());
   })());
-  const reads = { owners: deps.owners, token: tokenFor, config: deps.configFile, environments, log: deps.log };
-  const readAt = new Date(deps.now()).toISOString();
+  const reads = { owners: deps.github.owners, token: tokenFor, config: (/** @type {string} */ repo, /** @type {string} */ _token, /** @type {string | undefined} */ path) => deps.github.repo(repo).configFile(path), environments, log: deps.log };
+  const readAt = new Date(deps.time.now()).toISOString();
   /**
    * Each served repo's hooks, key versions and hourly caps, each of its
    * switches as {@link turnsOn} reads it, its ready labels, and the labels
@@ -611,7 +620,7 @@ const turnOf = async (event, deps, built) => {
       const hooks = turnsOn(config, 'hooks') ? config.hooks.map(({ name, keyVersion, perHour }) => ({ name, keyVersion, perHour: perHour ?? HOOK_PER_HOUR })) : [];
       const switches = Object.fromEntries(SWITCHES.map((name) => [name, turnsOn(config, name)]));
       try {
-        await deps.hookTable.publish(served, { hooks, switches, ready: config.labels.ready, reviewLabels: reviewLabelsOf(config), trust: { relay: relayOf(config) }, claim: config.labels.claim, measures: limitedMeasures(config), filtered: filteredMeasures(config) }, readAt);
+        await deps.state.hooks.publish(served, { hooks, switches, ready: config.labels.ready, reviewLabels: reviewLabelsOf(config), trust: { relay: relayOf(config) }, claim: config.labels.claim, measures: limitedMeasures(config), filtered: filteredMeasures(config) }, readAt);
         return null;
       } catch (error) {
         deps.log('hook-table-unwritten', { level: 'error', repo: served, error: messageOf(error) });
@@ -633,7 +642,7 @@ const turnOf = async (event, deps, built) => {
   /** @type {string | null} */
   let refusal = null;
   if (bare) {
-    ({ served, unread } = await servedRepos({ ...reads, installations: deps.installations }));
+    ({ served, unread } = await servedRepos({ ...reads, installations: deps.github.installations }));
     if (refreshFailed !== null) throw refreshFailed;
     unread.push(...await publishHooks(served));
   } else {
@@ -695,16 +704,16 @@ const turnOf = async (event, deps, built) => {
     let find = finders.get(token);
     // Only a fire naming its repo looks a session up by its branch.
     if (repo === undefined) throw new Error('the bare schedule fire names no repo to find a session in');
-    if (find === undefined) finders.set(token, find = branchFinder({ list: (after) => deps.sessions.list(token, after), get: async (id) => sessionRecord(await deps.sessions.get(id, token)) }, repo, { log: deps.log }));
+    if (find === undefined) finders.set(token, find = branchFinder({ list: (after) => deps.anthropic.sessions.list(token, after), get: async (id) => sessionRecord(await deps.anthropic.sessions.get(id, token)) }, repo, { log: deps.log }));
     return find;
   };
   /** The turn's one launch budget, and every message send the turn makes, each under its limit and the turn's clock. */
-  const { budgeted, send: sendLimited } = clocked({ ...deps, message: children.message }, clockOf(deps));
+  const { budgeted, send: sendLimited } = clocked({ message: children.message, time: deps.time, log: deps.log }, clockOf(deps));
   /** The turn's one launcher (dispatch/launcher.mjs). */
   const launches = launcher({
-    cli: login.after(deps.launch),
-    routine: routineLaunch({ secret, token: () => login.token('start a periodic as a routine run'), routines: deps.routines, log: deps.log, sleep: deps.sleep, uuid: deps.uuid }),
-    recordSession: (sessionUrl) => deps.state.recordSession(sessionUrl),
+    cli: login.after(deps.cli.launch),
+    routine: routineLaunch({ secret, token: () => login.token('start a periodic as a routine run'), routines: deps.anthropic.routines, log: deps.log, sleep: deps.time.sleep, uuid: deps.anthropic.uuid }),
+    recordSession: (sessionUrl) => deps.state.table.recordSession(sessionUrl),
     suffix: (launchRepo) => {
       const own = configIn(served, launchRepo);
       if (own === undefined) return SIGN_POSTS;
@@ -715,7 +724,7 @@ const turnOf = async (event, deps, built) => {
     budgeted,
     fireRepo: repo,
     environment: (launchRepo) => servedConfig(served, launchRepo).environment,
-    pending: deps.unrecorded,
+    pending: deps.task.unrecorded,
     log: deps.log,
   });
   built.launcher = launches;
@@ -724,7 +733,7 @@ const turnOf = async (event, deps, built) => {
   // The bare fire checks each served repo's session rules block beside the
   // turn's own work, so a slow read holds neither a launch nor the sweep.
   // It catches its own failures, so it never rejects.
-  const rulesChecked = bare ? checkRules(deps, tokenFor, served) : Promise.resolve([]);
+  const rulesChecked = bare ? checkRules(deps, served) : Promise.resolve([]);
   /** What the turn hands back for the work after it: the spec owner's teller, where the turn got that far. @type {Reach} */
   const reach = { teller: null };
   /** @type {Awaited<ReturnType<typeof turnFor>>} */
@@ -732,48 +741,50 @@ const turnOf = async (event, deps, built) => {
   try {
     turned = await turnFor(closingInstead ?? invocation, {
       ...deps,
-      secret,
-      review: children.review,
-      githubToken: tokenFor,
-      // The launcher in place of the CLI, so nothing below starts a session past it.
-      launch: launches.start,
-      message: async (message, limits) => {
-        const session = sessionId(message.session);
-        if (!woken.has(session)) woken.set(session, deps.now());
-        const sent = await sendLimited(message, limits?.until);
-        // An archived session cannot reply: neither wait for it nor defer it.
-        // A resend counts too: the first send may have blipped.
-        if (refusedAsArchived(sent)) woken.delete(session);
-        return sent;
+      cli: {
+        ...deps.cli,
+        secret,
+        review: children.review,
+        // The launcher in place of the CLI, so nothing below starts a session past it.
+        launch: launches.start,
+        message: async (message, limits) => {
+          const session = sessionId(message.session);
+          if (!woken.has(session)) woken.set(session, deps.time.now());
+          const sent = await sendLimited(message, limits?.until);
+          // An archived session cannot reply: neither wait for it nor defer it.
+          // A resend counts too: the first send may have blipped.
+          if (refusedAsArchived(sent)) woken.delete(session);
+          return sent;
+        },
       },
     }, finder, { served, bare, refusal, repo, beats: turnBeats, start: launches.start, budgeted, reach, login });
   } catch (error) {
     // A periodic that launched has moved its record, so no later fire
     // writes its line: it goes before the turn fails.
-    await writeBeats(deps, tokenFor, served, turnBeats);
+    await writeBeats(deps, served, turnBeats);
     throw error;
   }
   const rulesBeats = await rulesChecked;
   // The fires' lines go before the replies and the sweep, which may run
   // into the deadline; the sign-offs' marks after the sweep.
-  const beaten = await writeBeats(deps, tokenFor, served, [...turnBeats, ...rulesBeats]);
+  const beaten = await writeBeats(deps, served, [...turnBeats, ...rulesBeats]);
   // Read when called: a turn whose sweep skips never touches `sessions`.
   /** @type {import('../scripts/lib/session-signoff.mjs').Events} */
-  const events = (id, token, cursor) => deps.sessions.events(id, token, cursor);
+  const events = (id, token, cursor) => deps.anthropic.sessions.events(id, token, cursor);
   // Only a repo whose file turns sign-off on has its sessions archived, so
   // only there is a reply worth waiting for.
   const signing = served.filter((s) => turnsOn(s.config, 'signOff')).map((s) => s.repo);
-  if (signing.length > 0) await awaitReplies({ fires: deps.fires, woken, login: deps.workspace.readLogin(), clock: clockOf(deps), now: deps.now, sleep: deps.sleep, log: deps.log, events });
+  if (signing.length > 0) await awaitReplies({ fires: deps.lane.fires, woken, login: deps.cli.workspace.readLogin(), clock: clockOf(deps), now: deps.time.now, sleep: deps.time.sleep, log: deps.log, events });
   const signoffs = await sweepSignoffs({
-    archive: deps.archive,
-    login: deps.workspace.readLogin(),
+    archive: deps.anthropic.archive,
+    login: deps.cli.workspace.readLogin(),
     clock: clockOf(deps),
-    now: deps.now,
+    now: deps.time.now,
     log: deps.log,
     woken,
     repos: signing,
-    ...heldBy(deps, served, tokenFor, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS)),
-    list: (token) => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
+    ...heldBy(deps, served, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS)),
+    list: (token) => sessionRows((after) => deps.anthropic.sessions.list(token, after), { log: deps.log }),
     known: routineRuns(deps, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'periodics'))),
     lookup: sweepLookup(deps),
     events,
@@ -782,9 +793,9 @@ const turnOf = async (event, deps, built) => {
   // no PR: the release ends that claim in each signing repo turning pickup
   // on (dispatch/stopped.mjs). The sweep archived these sessions, so they
   // read as archived whatever their record says yet.
-  if (signoffs.archived.length > 0) await releaseArchived(deps, login, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'pickup')), tokenFor, new Set(signoffs.archived), reach.teller);
+  if (signoffs.archived.length > 0) await releaseArchived(deps, login, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'pickup')), new Set(signoffs.archived), reach.teller);
   // Only a periodic's line names a session, so only those repos are read.
-  const marked = signoffs.archived.length === 0 ? { written: [], unwritten: [] } : await writeBeats(deps, tokenFor, served, served.filter((s) => turnsOn(s.config, 'periodics')).map((s) => ({ repo: s.repo, beat: { signedOff: signoffs.archived } })));
+  const marked = signoffs.archived.length === 0 ? { written: [], unwritten: [] } : await writeBeats(deps, served, served.filter((s) => turnsOn(s.config, 'periodics')).map((s) => ({ repo: s.repo, beat: { signedOff: signoffs.archived } })));
   const heartbeatUnwritten = [...beaten.unwritten, ...marked.unwritten];
   const left = [...unread, ...('unread' in turned && Array.isArray(turned.unread) ? turned.unread : [])];
   return {
@@ -803,15 +814,14 @@ const turnOf = async (event, deps, built) => {
  * whatever its record says yet. Nothing here throws: a repo whose
  * tickets cannot be read is logged, and the pickup sweep looks again.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./turn-login.mjs').TurnLogin} login
  * @param {import('./repos.mjs').Served[]} served
- * @param {(repo: string) => Promise<string>} tokenFor
  * @param {ReadonlySet<string>} only
  * @param {Reach['teller']} teller
  * @returns {Promise<void>}
  */
-const releaseArchived = async (deps, login, served, tokenFor, only, teller) => {
+const releaseArchived = async (deps, login, served, only, teller) => {
   if (served.length === 0) return;
   const stopped = sessionStopped(deps, login);
   for (const { repo, config } of served) {
@@ -820,7 +830,8 @@ const releaseArchived = async (deps, login, served, tokenFor, only, teller) => {
       await releaseStopped({
         repo,
         config,
-        reader: deps.reader(await tokenFor(repo), await deps.appId(), repo),
+        // Read afresh: the sweep has just archived these sessions, after the replies wait.
+        reader: await deps.github.repo(repo).fresh(),
         stopped: async (session) => {
           const state = await read(session);
           return state === null ? null : { ...state, archived: true };
@@ -848,20 +859,25 @@ const releaseArchived = async (deps, login, served, tokenFor, only, teller) => {
  * which keeps the sweep inside the task's deadline. With no time left
  * before `until`, it writes no record, and a later sweep tells the session.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./repos.mjs').Served[]} served
- * @param {(repo: string) => Promise<string>} tokenFor
  * @param {SendLimited} send The turn's send ({@link clocked}).
  * @param {number} until
  * @returns {{ holds: import('../scripts/lib/session-signoff.mjs').Holds, onHeld: import('../scripts/lib/session-signoff.mjs').OnHeld }}
  */
-const heldBy = (deps, served, tokenFor, send, until) => {
+const heldBy = (deps, served, send, until) => {
   /** @type {Map<string, Promise<Reader>>} */
   const readers = new Map();
-  /** @param {string} repo The served repo's own spelling, so the turn's token for it is reused. */
+  /**
+   * The sweep's own reader for a repo, made on its first use, under the
+   * turn's token: a PR a session opened after the turn's own reader read
+   * the open list still holds it.
+   *
+   * @param {string} repo The served repo's own spelling, so the turn's token for it is reused.
+   */
   const readerOf = (repo) => {
     let reader = readers.get(repo);
-    if (reader === undefined) readers.set(repo, reader = (async () => deps.reader(await tokenFor(repo), await deps.appId(), repo))());
+    if (reader === undefined) readers.set(repo, reader = deps.github.repo(repo).fresh());
     return reader;
   };
   return {
@@ -877,14 +893,14 @@ const heldBy = (deps, served, tokenFor, send, until) => {
     },
     onHeld: async (session, prs, repos) => {
       if (!repos.some((repo) => configIn(served, repo)?.signOff?.heldMessage === true)) return {};
-      if (deps.now() >= until) return { told: false, reason: 'no time left in the sweep' };
-      if (!(await deps.state.recordHeld(session))) return { told: false, reason: 'told before' };
+      if (deps.time.now() >= until) return { told: false, reason: 'no time left in the sweep' };
+      if (!(await deps.state.table.recordHeld(session))) return { told: false, reason: 'told before' };
       // Counted after the record, which a sweep that holds the session
       // again would otherwise count each time. One the ceiling holds is not
       // told later: the session already hears plenty about its PR, and the
       // ceiling's page has gone. Each PR counts under its own repo.
       const subjects = prs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`);
-      const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.countMessage(session, subject, kind, deps.now(), deps.messageCeiling ?? MESSAGE_CEILING), log: deps.log }, session, subjects, 'signoff-held');
+      const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.table.countMessage(session, subject, kind, deps.time.now(), deps.limits.messageCeiling), log: deps.log }, session, subjects, 'signoff-held');
       if (capped !== null) return { told: false, reason: `held: ${capped}` };
       // The deploy is waited for only where a holding PR's repo sends
       // deploy messages: another repo the session names sends none for it.
@@ -934,20 +950,19 @@ export const SESSION_RULES_UNREAD = 'dispatch-session-rules-unread';
  * {@link SESSION_RULES_UNREAD} at warn and changes nothing. None of it
  * stops the repo being served or fails the turn, and it pages nobody.
  *
- * @param {Deps} deps
- * @param {(repo: string) => Promise<string>} tokenFor
+ * @param {TurnDeps} deps
  * @param {import('./repos.mjs').Served[]} served
  * @returns {Promise<RepoBeat[]>} A line or a clear for each repo whose
  *   heartbeat is on; `writeBeats` writes only where the line changes.
  */
-const checkRules = async (deps, tokenFor, served) => {
+const checkRules = async (deps, served) => {
   const checked = await Promise.all(served.map(async ({ repo, config }) => {
     /** @type {import('./heartbeat.mjs').RulesLine | null} */
     let rules = null;
     if (turnsOn(config, 'sessionRules')) {
       const file = rulesFile(config);
       try {
-        const block = blockIn(await deps.configFile(repo, await tokenFor(repo), file) ?? '');
+        const block = blockIn(await deps.github.repo(repo).configFile(file) ?? '');
         if (block !== 'current') {
           deps.log(SESSION_RULES_STALE, { level: 'warn', repo, file, block, reason: 'sessions a person starts in this repo are not given the session rules: copy the current block into the file (docs/serving-a-repo.md, The session rules)' });
           rules = { file, block };
@@ -971,13 +986,12 @@ const checkRules = async (deps, tokenFor, served) => {
  * never overwrites a ticket. A read or write that fails is logged, leaves
  * the other repos to go, and comes back so the turn fails.
  *
- * @param {Deps} deps
- * @param {(repo: string) => Promise<string>} tokenFor
+ * @param {TurnDeps} deps
  * @param {import('./repos.mjs').Served[]} served
  * @param {RepoBeat[]} beats
  * @returns {Promise<{ written: string[], unwritten: string[] }>}
  */
-const writeBeats = async (deps, tokenFor, served, beats) => {
+const writeBeats = async (deps, served, beats) => {
   /** @type {string[]} */
   const written = [];
   /** @type {string[]} */
@@ -999,7 +1013,7 @@ const writeBeats = async (deps, tokenFor, served, beats) => {
     // fails nothing: that line reports the repo's CLAUDE.md, not governor.
     const rulesOnly = own.every((b) => Object.keys(b).every((k) => k === 'rules'));
     const outcome = await writeHeartbeatIssue({
-      reader: async () => deps.reader(await tokenFor(repo), await deps.appId(), repo),
+      reader: () => deps.github.repo(repo).reader(),
       repo,
       issue,
       refusal: `the issue's body has no ${HEARTBEAT_MARKER} marker, so the heartbeat is not written: fix the issue number in the repo's ${CONFIG_PATH}, or add the marker to the issue`,
@@ -1029,7 +1043,7 @@ const writeBeats = async (deps, tokenFor, served, beats) => {
  * is in the list, and is not read here. A record or session that cannot be
  * read is logged and left out: it is not archived this turn.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./repos.mjs').Served[]} served
  * @returns {import('../scripts/lib/session-signoff.mjs').Known}
  */
@@ -1040,10 +1054,10 @@ const routineRuns = (deps, served) => async (token) => {
     for (const periodic of config.periodics ?? []) {
       if (periodic.connectors === undefined) continue;
       try {
-        const session = (await deps.state.periodic(repo, periodic.name))?.session ?? null;
+        const session = (await deps.state.table.periodic(repo, periodic.name))?.session ?? null;
         const id = session === null ? undefined : /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
         if (id === undefined) continue;
-        const row = sessionRecord(await deps.sessions.get(`cse_${id}`, token));
+        const row = sessionRecord(await deps.anthropic.sessions.get(`cse_${id}`, token));
         if (row !== null && row !== undefined) runs.push({ id: `cse_${id}`, row, repo });
       } catch (error) {
         deps.log('dispatch-signoff', { level: 'warn', repo, periodic: periodic.name, error: messageOf(error), reason: 'its last run\'s session could not be read: it is not swept this turn' });
@@ -1063,12 +1077,12 @@ const routineRuns = (deps, served) => async (token) => {
  * it read: a refusal names the source. A session the list leaves out
  * (`own`, from `routineRuns`) is read from its own record alone.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @returns {import('../scripts/lib/session-signoff.mjs').Lookup}
  */
 const sweepLookup = (deps) => async (id, token, own = false) => {
-  const listed = own ? undefined : await sessionRow((after) => deps.sessions.list(token, after), id);
-  return listed === undefined ? { row: sessionRecord(await deps.sessions.get(id, token)), from: 'record' } : { row: listed, from: 'list' };
+  const listed = own ? undefined : await sessionRow((after) => deps.anthropic.sessions.list(token, after), id);
+  return listed === undefined ? { row: sessionRecord(await deps.anthropic.sessions.get(id, token)), from: 'record' } : { row: listed, from: 'list' };
 };
 
 /**
@@ -1102,7 +1116,7 @@ const running = (record) => ('worker_status' in record ? record.worker_status ==
  * not sign off, and the sweep reaches a routine run's only while its
  * periodic's record names it (`routineRuns`).
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./turn-login.mjs').TurnLogin} login
  * @returns {{ open: (session: string) => Promise<boolean>, busy: import('./periodics.mjs').Busy }}
  */
@@ -1127,7 +1141,7 @@ const lastRun = (deps, login) => {
  * for a session it no longer has. A name that is no session link throws,
  * saying `what` it was.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./turn-login.mjs').TurnLogin} login
  * @param {string} why what the token is for
  * @param {string} what what the session is, for a name that is no link
@@ -1136,7 +1150,7 @@ const lastRun = (deps, login) => {
 const sessionRead = (deps, login, why, what) => async (session) => {
   const id = /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
   if (id === undefined) throw new Error(`${what} is not a session link: ${session}`);
-  return sessionRecord(await deps.sessions.get(`cse_${id}`, await login.token(why)));
+  return sessionRecord(await deps.anthropic.sessions.get(`cse_${id}`, await login.token(why)));
 };
 
 /**
@@ -1147,7 +1161,7 @@ const sessionRead = (deps, login, why, what) => async (session) => {
  * API no longer has it. A record with no status, or a refresh that fails,
  * throws: the ticket keeps its claim.
  *
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {import('./turn-login.mjs').TurnLogin} login
  * @returns {(repo: string) => (session: string) => Promise<import('./stopped.mjs').Stopped>}
  */
@@ -1176,9 +1190,9 @@ const sessionStopped = (deps, login) => {
  *   stopped: (repo: string) => (session: string) => Promise<import('./stopped.mjs').Stopped>,
  *   claims: Set<string>,
  *   beats: RepoBeat[],
- *   now: Deps['now'],
+ *   now: TimeDeps['now'],
  *   log: Deps['log'],
- *   sleep: Deps['sleep'],
+ *   sleep: TimeDeps['sleep'],
  *   cap: number,
  *   findEditor: import('./editor.mjs').FindEditor,
  * }} TurnContext
@@ -1241,7 +1255,7 @@ const sessionStopped = (deps, login) => {
  * schedule fire.
  *
  * @param {import('./webhook/fire.mjs').Fire} invocation
- * @param {Deps} deps
+ * @param {TurnDeps} deps
  * @param {(token: string) => import('../scripts/lib/session-branch.mjs').FindOnBranch} finder
  * @param {{ served: import('./repos.mjs').Served[], bare: boolean, refusal: string | null, repo: string | undefined, beats: RepoBeat[], start: import('./launcher.mjs').Launcher['start'], budgeted: import('./launcher.mjs').Budgeted, reach?: Reach, login: import('./turn-login.mjs').TurnLogin }} scope
  *   `repo`: the fire's, none for the bare schedule fire. `beats`: where the
@@ -1261,7 +1275,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * only the served repos it found; nothing falls back to a default repo.
    */
   const fireRepo = () => fireRepoOf({ kind: invocation.kind, repo });
-  deps.workspace.prepare(repo);
+  deps.cli.workspace.prepare(repo);
   await login.restore();
   if (refusal !== null) return { kind: invocation.kind, refusal };
   /**
@@ -1272,20 +1286,12 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    */
   const configOf = (repo) => servedConfig(served, repo);
 
-  /** One reader a repo a turn. @type {Map<string, Reader>} */
-  const readers = new Map();
   /**
-   * The reader for `repo`, under its own installation token. The App the
-   * token belongs to: the reader trusts a review marker only on its
-   * comments.
+   * The reader for `repo`, one a turn, under its own installation token.
    *
    * @param {string} repo
    */
-  const readerFor = async (repo) => {
-    let reader = readers.get(repo);
-    if (reader === undefined) readers.set(repo, reader = deps.reader(await deps.githubToken(repo), await deps.appId(), repo));
-    return reader;
-  };
+  const readerFor = (repo) => deps.github.repo(repo).reader();
   const getReader = () => readerFor(fireRepo());
 
   /**
@@ -1295,7 +1301,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * @param {string} asking What the lookup is for, for the error.
    */
   const sessionsFinder = (asking) => {
-    const usable = accessToken(deps.workspace.readLogin(), deps.now());
+    const usable = accessToken(deps.cli.workspace.readLogin(), deps.time.now());
     if ('reason' in usable) throw new Error(`cannot ask ${asking}: ${usable.reason}`);
     return finder(usable.token);
   };
@@ -1315,13 +1321,13 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    */
   const deliveriesOf = (own) => turnDeliveries({
     ...own,
-    send: (message, until) => deps.message(message, { until }),
-    count: ({ session, subject, kind }) => deps.state.countMessage(session, subject, kind, deps.now(), deps.messageCeiling ?? MESSAGE_CEILING),
+    send: (message, until) => deps.cli.message(message, { until }),
+    count: ({ session, subject, kind }) => deps.state.table.countMessage(session, subject, kind, deps.time.now(), deps.limits.messageCeiling),
     sessions: sessionsFinder,
-    now: deps.now,
+    now: deps.time.now,
     log: deps.log,
-    sleep: deps.sleep,
-    launchTimeoutMs: deps.launchTimeoutMs,
+    sleep: deps.time.sleep,
+    launchTimeoutMs: deps.time.launchTimeoutMs,
   });
   /** Each other served repo's deliveries, made on first use. @type {Map<string, ReturnType<typeof turnDeliveries>>} */
   const others = new Map();
@@ -1367,9 +1373,9 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   const sessionSearch = async () => {
     const token = await login.token('search the sessions for a body edit\'s editor');
     return {
-      list: () => sessionRows((after) => deps.sessions.list(token, after), { log: deps.log }),
+      list: () => sessionRows((after) => deps.anthropic.sessions.list(token, after), { log: deps.log }),
       /** @param {string} id @param {string | undefined} [cursor] */
-      events: (id, cursor) => deps.sessions.events(id, token, cursor),
+      events: (id, cursor) => deps.anthropic.sessions.events(id, token, cursor),
       repo: fireRepo(),
     };
   };
@@ -1490,13 +1496,13 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
         notice: moved.from === undefined ? null : told,
         config: configOf(repo),
         reader: getReader,
-        tellOnce: (session, kind) => deps.state.recordTold(session, kind),
+        tellOnce: (session, kind) => deps.state.table.recordTold(session, kind),
         deliveries: delivery(),
         log: deps.log,
       });
     }
     if (edit !== null && edited !== null && on !== undefined && repo !== undefined) {
-      nudged = await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.recordTold(session, kind), deliveries: delivery(), log: deps.log });
+      nudged = await tellEditor({ repo, on, edit, edited, asks, tellOnce: (session, kind) => deps.state.table.recordTold(session, kind), deliveries: delivery(), log: deps.log });
     }
     // The session is gone and nothing else was tried: the dispatcher reached
     // it with a live login, so the refusal is the caller's to read, not a
@@ -1540,7 +1546,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     /** @type {import('./coverage.mjs').Coverage} */
     let coverage;
     try {
-      coverage = await coverageOf({ invocation, reader, repo: fireRepo(), workflows, relay: relayOf(config), sleep: deps.sleep, cursor: (file, label) => deps.state.cursor(fireRepo(), file, label), onBranch: delivery().onBranch });
+      coverage = await coverageOf({ invocation, reader, repo: fireRepo(), workflows, relay: relayOf(config), sleep: deps.time.sleep, cursor: (file, label) => deps.state.table.cursor(fireRepo(), file, label), onBranch: delivery().onBranch });
     } catch (error) {
       if (invocation.kind === 'job') deps.log('dispatch-labels', { ...about, error: messageOf(error) });
       throw error;
@@ -1586,7 +1592,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
         const baseline = plan.range?.baseline ?? null;
         from = coverage.from;
         if (from === null && baseline !== null) from = pin = { runId: baseline.id, commit: baseline.commit, created: baseline.created };
-        before = await deps.state.delivered(fireRepo(), workflow, label, from?.runId ?? null);
+        before = await deps.state.table.delivered(fireRepo(), workflow, label, from?.runId ?? null);
       } catch (error) {
         reason = `could not read what the range from run ${from?.runId ?? 'none'} has delivered: ${messageOf(error)}`;
         deps.log('dispatch-stale-runs', { ...about, reason });
@@ -1605,10 +1611,10 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       if (commented.length > 0) {
         try {
           if (pin !== null) {
-            await deps.state.advance(fireRepo(), workflow, label, pin);
+            await deps.state.table.advance(fireRepo(), workflow, label, pin);
             pin = null;
           }
-          await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, { told: [], failed: [], tickets: commented.map((c) => c.ticket) });
+          await deps.state.table.record(fireRepo(), workflow, label, from?.runId ?? null, { told: [], failed: [], tickets: commented.map((c) => c.ticket) });
         } catch (error) {
           // The sends still go, and the hold path records the tickets
           // again; the turn fails, since a death before then loses them.
@@ -1675,8 +1681,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       // had, so the next run sends only the rest.
       if (plan.advance !== null && triage?.outcome !== 'failed' && untold > 0) {
         try {
-          if (pin !== null) await deps.state.advance(fireRepo(), workflow, label, pin);
-          await deps.state.record(fireRepo(), workflow, label, from?.runId ?? null, now);
+          if (pin !== null) await deps.state.table.advance(fireRepo(), workflow, label, pin);
+          await deps.state.table.record(fireRepo(), workflow, label, from?.runId ?? null, now);
           cursor = { held: untold };
         } catch (error) {
           cursor = { error: messageOf(error) };
@@ -1684,7 +1690,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
         deps.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `held, but what was delivered is unrecorded: ${cursor.error}` : `held: ${untold} note(s) untold` });
       } else if (plan.advance !== null && triage?.outcome !== 'failed') {
         try {
-          cursor = { moved: await deps.state.advance(fireRepo(), workflow, label, plan.advance) };
+          cursor = { moved: await deps.state.table.advance(fireRepo(), workflow, label, plan.advance) };
         } catch (error) {
           cursor = { error: messageOf(error) };
         }
@@ -1726,8 +1732,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     ({ head, checks } = await checkConflicts({
       invocation,
       reader: await getReader(),
-      sleep: deps.sleep,
-      record: (pr) => deps.state.recordConflict(fireRepo(), pr, invocation.sha),
+      sleep: deps.time.sleep,
+      record: (pr) => deps.state.table.recordConflict(fireRepo(), pr, invocation.sha),
       deliver: delivery().deliver,
       inTime: () => clockOf(deps).canStart(DELIVER_BUDGET_MS),
       prompts,
@@ -1744,7 +1750,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
   if (invocation.kind === 'review') {
     /** @type {import('./review.mjs').Reviewed[]} */
     const reviews = [];
-    const started = deps.now();
+    const started = deps.time.now();
     const reader = await getReader();
     // Every PR reviewed is into the default branch, so a sweep reads its required checks once.
     /** @type {Map<string, Promise<string[]>>} */
@@ -1778,8 +1784,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const judge = cliJudge({
       skill: review.checklist,
       // The run's model and effort are the file's for the review (`runOf`, dispatch/repo-config.mjs).
-      run: (request, pr) => budgeted(() => deps.review({ ...request, ...runOf(config, 'prReview') }), `review #${pr}`),
-      transcript: deps.transcript,
+      run: (request, pr) => budgeted(() => deps.cli.review({ ...request, ...runOf(config, 'prReview') }), `review #${pr}`),
+      transcript: deps.cli.transcript,
       log: deps.log,
       spent: (pr, usage) => { spent.set(pr, usage); },
     });
@@ -1791,8 +1797,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     /** @type {import('./review.mjs').Tell} */
     const tell = async (n, comment, message) => {
       if (!turnsOn(config, 'prMessages')) return `${fireRepo()}'s ${CONFIG_PATH} does not turn prMessages on: no session is told`;
-      if (deps.enqueue === undefined) throw new Error(`this turn has no fire lane to queue #${n}'s message to its owner on`);
-      await deps.enqueue({ fire: { ...message, repo: fireRepo() }, reason: `the PR review commented on ${fireRepo()}#${n}: its message to the PR's owner` }, ownerMessageId(fireRepo(), n, comment, started));
+      if (deps.lane.enqueue === undefined) throw new Error(`this turn has no fire lane to queue #${n}'s message to its owner on`);
+      await deps.lane.enqueue({ fire: { ...message, repo: fireRepo() }, reason: `the PR review commented on ${fireRepo()}#${n}: its message to the PR's owner` }, ownerMessageId(fireRepo(), n, comment, started));
       return "queued for the PR's owner";
     };
     // The owner's message writes the link of a session found on the head
@@ -1821,7 +1827,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
         break;
       }
       const outOfTime = leftMs < LAUNCH_TIMEOUT_MS + REVIEW_CHECK_MS;
-      const reviewed = await reviewPull({ ...target, reader: github, judge, sleep: deps.sleep, review, labels, base, started: deps.state.startedSession, verdicts: { read: (n) => deps.state.verdict(fireRepo(), n), record: (n, read, verdict) => deps.state.recordVerdict(fireRepo(), n, read, verdict) }, trusted, outOfTime, tell, ...(turnsOn(config, 'prMessages') ? { name } : {}), ...(workflows.ci === undefined || !review.waitForCi ? {} : { ci: workflows.ci }) });
+      const reviewed = await reviewPull({ ...target, reader: github, judge, sleep: deps.time.sleep, review, labels, base, started: deps.state.table.startedSession, verdicts: { read: (n) => deps.state.table.verdict(fireRepo(), n), record: (n, read, verdict) => deps.state.table.recordVerdict(fireRepo(), n, read, verdict) }, trusted, outOfTime, tell, ...(turnsOn(config, 'prMessages') ? { name } : {}), ...(workflows.ci === undefined || !review.waitForCi ? {} : { ci: workflows.ci }) });
       const usage = spent.get(reviewed.pr);
       // An owner's message the lane refused warns while a later review
       // turn will try it again, and is an error on its last try, which
@@ -1844,8 +1850,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       issue: invocation.issue,
       reader: await getReader(),
       config: configOf(fireRepo()),
-      run: (request, label) => budgeted(() => deps.review(request), label),
-      transcript: deps.transcript,
+      run: (request, label) => budgeted(() => deps.cli.review(request), label),
+      transcript: deps.cli.transcript,
       log: deps.log,
       tell: tellerFor({ readerFor: () => getReader(), configOf, delivery: () => delivery(), log: deps.log }, fireRepo(), GITHUB_SOURCE),
     });
@@ -1862,7 +1868,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     const freed = invocation.freed;
     const reader = await getReader();
     const rows = await reader.blocking(freed);
-    if (!rows.some((r) => r.state === 'open' && ownerListed(deps.owners, r.repo.split('/')[0] ?? ''))) {
+    if (!rows.some((r) => r.state === 'open' && ownerListed(deps.github.owners, r.repo.split('/')[0] ?? ''))) {
       deps.log('dispatch-unblocked', { repo: fireRepo(), closed: freed, queued: [], reason: `#${freed} blocked no open ticket in a listed owner's repo` });
       return { kind: invocation.kind, freed, queued: [], passedOver: [] };
     }
@@ -1872,10 +1878,10 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
       closed: { repo: fireRepo(), number: freed, title, ...(reason === null ? {} : { reason }), ...(closedAt === undefined ? {} : { closedAt }) },
       pr,
       rows,
-      owners: deps.owners,
+      owners: deps.github.owners,
       ownOff: !turnsOn(config, 'pickup') && !turnsOn(config, 'unblocked'),
     });
-    const enqueue = deps.enqueue;
+    const enqueue = deps.lane.enqueue;
     if (queue.length > 0 && enqueue === undefined) throw new Error(`#${freed} blocked open tickets, and this turn has no fire lane to queue them on`);
     /** @type {string[]} */
     const queued = [];
@@ -1884,7 +1890,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     for (const { fire, dedupId } of queue) {
       const ticket = `${fire.repo}#${fire.issue}`;
       try {
-        await /** @type {NonNullable<Deps['enqueue']>} */ (enqueue)({ fire, reason: `${fireRepo()}#${freed} closed, which blocked ${ticket}` }, dedupId);
+        await /** @type {NonNullable<LaneDeps['enqueue']>} */ (enqueue)({ fire, reason: `${fireRepo()}#${freed} closed, which blocked ${ticket}` }, dedupId);
         queued.push(ticket);
       } catch (error) {
         deps.log('dispatch-unblocked-unqueued', { level: 'error', repo: fireRepo(), closed: freed, ticket, error: messageOf(error), reason: 'its fire is lost: the ticket waits for its repo\'s sweep, or a fire by hand' });
@@ -1903,16 +1909,16 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     bare,
     prompts,
     delivery,
-    state: deps.state,
+    state: deps.state.table,
     start,
     ...lastRun(deps, login),
     stopped: sessionStopped(deps, login),
-    claims: deps.claims ?? new Set(),
+    claims: deps.task.claims ?? new Set(),
     beats,
-    now: deps.now,
+    now: deps.time.now,
     log: deps.log,
-    sleep: deps.sleep,
-    cap: deps.cap,
+    sleep: deps.time.sleep,
+    cap: deps.limits.cap,
     findEditor,
   };
   /** The plan a kind's planner returned. @type {Plan | undefined} */
@@ -2121,38 +2127,6 @@ const shippedRolesOf = async (tickets, { invocation, repo, coverage, commented, 
  */
 export const WORKFLOW_SEND_TRIES = 3;
 
-/** How long a PR review's verdict outlives its last write: a lost one only asks the model again. */
-const VERDICT_TTL_S = 90 * 24 * 60 * 60;
-
-/** How long a delivered record outlives its last write: past any cursor held that long, it is never read again. */
-const DELIVERED_TTL_S = 30 * 24 * 60 * 60;
-
-/** How long a PR's record of a merge's conflict is kept: a merge's fire is redelivered within hours, and never a month on. */
-const CONFLICT_TTL_S = 30 * 24 * 60 * 60;
-
-/**
- * How long a held session's record lasts: longer than a PR stays open, so a
- * session is told once. A lost item costs one more message.
- */
-const HELD_TTL_S = 90 * 24 * 60 * 60;
-
-/** How long a correction's record lasts, three months, as a held session's: a session is told once. */
-const TOLD_TTL_S = 90 * 24 * 60 * 60;
-
-/**
- * How long a merged pull request's files record lasts, three months: a
- * periodic's window rarely spans longer, and a lost item costs one read.
- */
-export const FILES_TTL_S = 90 * 24 * 60 * 60;
-
-/** The most a files record's list may take (dispatch/periodics.mjs). */
-export { FILES_RECORD_MAX_BYTES };
-
-/** The attribute the state table's TTL expires on (infra/governor.cfn.yml). */
-export const STATE_TTL_ATTRIBUTE = 'ttl';
-
-/** One clock hour, the window a session's count of messages about one subject covers. */
-const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * What one PR's `governor` check may take besides a model run: the
@@ -2162,982 +2136,3 @@ const HOUR_MS = 60 * 60 * 1000;
  * review, only while it has this left.
  */
 export const REVIEW_CHECK_MS = 4 * 60 * 1000;
-
-/**
- * What a transcript carries that the drop box must not: tokens and keys of
- * every shape a session's own export redacts, and the writer's own secret.
- *
- * @param {string} text
- * @param {string} secret
- */
-export const redactTranscript = (text, secret) => {
-  let out = text
-    .replace(/gh-token:[^\s\\"]+/g, 'gh-token:<redacted>')
-    .replace(/\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}/g, '<redacted-github-token>')
-    .replace(/\b(?:AKIA|ASIA|A3T[A-Z0-9])[A-Z0-9]{16}\b/g, '<redacted-aws-key-id>')
-    .replace(/(aws_secret_access_key(?:\\?")?\s*[=:]\s*(?:\\?")?)[^\s\\"]+/gi, '$1<redacted>')
-    .replace(/(Bearer\s+)[A-Za-z0-9\-._~+/]{20,}=*/g, '$1<redacted>')
-    .replace(/sk-ant-[A-Za-z0-9_-]{8,}/g, '<redacted-claude-token>');
-  if (secret.length >= 8) out = out.split(secret).join('<redacted>');
-  return out;
-};
-
-/**
- * A child run to its end: stdout and stderr as they arrived, and the exit
- * status. A spawn that never started rejects.
- *
- * @param {import('node:child_process').ChildProcess} child
- * @returns {Promise<LaunchResult>}
- */
-const collect = (child) =>
-  new Promise((resolveRun, rejectRun) => {
-    let output = '';
-    child.stdout?.on('data', (chunk) => { output += chunk; });
-    child.stderr?.on('data', (chunk) => { output += chunk; });
-    child.on('error', rejectRun);
-    child.on('close', (status) => resolveRun({ status, output }));
-  });
-
-/** The launcher: beside this file in the image, in .github/scripts in a checkout. */
-const launcherPath = () => {
-  const inImage = join(HERE, 'launch-session.py');
-  return existsSync(inImage) ? inImage : join(HERE, '..', '.github', 'scripts', 'launch-session.py');
-};
-
-const PROBE = [
-  'import os, pty',
-  'pid, fd = pty.fork()',
-  'if pid == 0:',
-  "    os.execvp('sh', ['sh', '-c', 'echo pty-ok'])",
-  "out = b''",
-  'while True:',
-  '    try:',
-  '        chunk = os.read(fd, 1024)',
-  '    except OSError:',
-  '        break',
-  '    if not chunk:',
-  '        break',
-  '    out += chunk',
-  'os.waitpid(pid, 0)',
-  "print(out.decode(errors='replace'))",
-].join('\n');
-
-/**
- * The dispatcher's fire lane (infra/governor.cfn.yml DispatchFiresQueue):
- * the fires on it, visible or in flight, which is all the task role may ask
- * of it.
- *
- * @param {Pick<SQSClient, 'send'>} client
- * @param {string} url
- * @returns {import('../scripts/lib/session-signoff.mjs').Fires}
- */
-export const sqsFires = (client, url) => ({
-  waiting: async () => {
-    const { Attributes } = await client.send(new GetQueueAttributesCommand({ QueueUrl: url, AttributeNames: [...LANE_COUNTS] }));
-    return laneCount(Attributes);
-  },
-});
-
-/**
- * A fire onto the dispatcher's fire lane, on its one message group, as the
- * receiver queues one (dispatch/webhook/handler.mjs): a close's
- * `unblocked` fires (dispatch/unblocked.mjs). The deduplication id drops
- * one a retried close queues again.
- *
- * @param {Pick<SQSClient, 'send'>} client
- * @param {string} url
- * @returns {NonNullable<Deps['enqueue']>}
- */
-export const sqsEnqueue = (client, url) => async (message, dedupId) => {
-  const sent = await client.send(new SendMessageCommand({ QueueUrl: url, MessageBody: JSON.stringify(message), MessageGroupId: LANE, MessageDeduplicationId: dedupId }));
-  return String(sent.MessageId ?? '');
-};
-
-/**
- * The sessions API the CLI archives a cloud session through (its
- * `archiveRemoteSession`): the session's `cse_` id, the login's bearer
- * token. Not a documented API; a refusal leaves the session for the next
- * sweep, and its sign-off line is still there for the operator.
- */
-const ARCHIVE_API = 'https://api.anthropic.com/v1/code/sessions';
-
-/** The API the routines and the connector list are on. */
-const API = 'https://api.anthropic.com';
-
-/** The beta each path of the routines API asks for, as the CLI sends it. */
-const ROUTINES_BETA = 'ccr-triggers-2026-01-30';
-const CONNECTORS_BETA = 'mcp-servers-2025-12-04';
-
-/**
- * The routines API and the account's connector list (dispatch/routines.mjs)
- * under the login's token and organization, as the CLI's routine commands
- * call them: each answer parsed, and any answer but a 2xx thrown as a
- * `RoutinesApiError` with its status, naming the path and status. A routine
- * id the path cannot carry rejects before any request, with a status of
- * null. A refusal's body is cut short: it may quote a prompt.
- *
- * @param {string} token
- * @param {string | null} organization
- * @returns {import('./routines.mjs').RoutinesApi}
- */
-export const routinesApi = (token, organization) => {
-  /** @param {'GET' | 'POST'} method @param {string} path @param {string} beta @param {object} [body] */
-  const call = async (method, path, beta, body) => {
-    const response = await fetch(`${API}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': beta,
-        ...(organization === null ? {} : { 'x-organization-uuid': organization }),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new RoutinesApiError(`${method} ${path.replace(/\?.*$/, '')}: ${response.status} ${text.slice(0, 200)}`, response.status);
-    return text === '' ? {} : JSON.parse(text);
-  };
-  /** @param {string} id */
-  const trigger = (id) => {
-    if (!/^[\w-]+$/.test(id)) throw new RoutinesApiError(`not a routine id: ${id}`, null);
-    return `/v1/code/triggers/${id}`;
-  };
-  return {
-    connectors: () => call('GET', '/v1/mcp_servers?limit=1000', CONNECTORS_BETA),
-    triggers: (cursor) => call('GET', cursor === undefined ? '/v1/code/triggers' : `/v1/code/triggers?cursor=${encodeURIComponent(cursor)}`, ROUTINES_BETA),
-    create: (body) => call('POST', '/v1/code/triggers', ROUTINES_BETA, body),
-    update: async (id, body) => call('POST', trigger(id), ROUTINES_BETA, body),
-    run: async (id) => call('POST', `${trigger(id)}/run`, ROUTINES_BETA, {}),
-    sessions: (id) => call('GET', `/v1/code/sessions?trigger_id=${encodeURIComponent(id)}&limit=100`, ROUTINES_BETA),
-  };
-};
-
-/**
- * One read of the sessions API, parsed; a 404 is null, and any other answer
- * but a 2xx throws. The
- * same API's list and one session's record, which the CLI reads with
- * `GET /v1/code/sessions?limit=100` and `GET /v1/code/sessions/<id>`: the
- * branch a session holds (scripts/lib/session-branch.mjs). A hundred a page,
- * newest first; the next page is the one `after_id` the last row, as the
- * CLI pages it.
- *
- * @param {string} url
- * @param {string} token
- * @returns {Promise<unknown>}
- */
-const sessionsCall = async (url, token) => {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01' },
-    signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-  });
-  const text = await response.text();
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`GET ${url.replace(ARCHIVE_API, '/v1/code/sessions')}: ${response.status} ${text.slice(0, 300)}`);
-  return JSON.parse(text);
-};
-
-/**
- * The environment every CLI call the task spawns runs under: the task's,
- * with its home, and the stored login's org named, so the CLI skips the
- * profile fetch it otherwise makes to find it. A login stored
- * without the ids leaves the CLI to look the org up.
- *
- * @param {Record<string, string | undefined>} env
- * @param {string} home
- * @param {import('../scripts/lib/claude-login.mjs').LoginAccount | null} account
- * @returns {Record<string, string | undefined>}
- */
-export const cliEnv = (env, home, account) => ({
-  ...env,
-  HOME: home,
-  ...(account === null ? {} : { CLAUDE_CODE_ORGANIZATION_UUID: account.organizationUuid }),
-});
-
-/**
- * The dispatcher's state in its DynamoDB table (infra/governor.cfn.yml,
- * docs/constraints/dispatcher-state.md): a label's cursor is the item `workflow#<repo>#<file>` /
- * `cursor#<label>` (one workflow earns dev, then prod, and a
- * run that stopped after dev moves dev's alone; two repos' runs
- * of one file keep apart), read consistently, and
- * written only over an older run's, so two turns racing cannot move it
- * back. CI's, which earns no label, is `cursor`. What a held cursor's range delivered is the item
- * `workflow#<repo>#<file>` / `delivered#<label>#<cursor's run id>` (CI's
- * `delivered#<run id>`), merged into by one update and expired by `ttl`
- * once the cursor moves on. A PR told of a merge's conflict is the
- * item `conflicts#<repo>` / `<pr>#<merge sha>`, put only where none stands
- * and expired by `ttl`. A periodic's record is the item `periodic#<repo>` /
- * `<name>`, put only over the record the turn read, and never expired: a
- * lost one costs a late run. A session governor started is the item
- * `session#<session id>` / `started`, under no repo, since a session may
- * open its PR in another served repo, and put with no expiry, since the
- * review reads it for every PR the session opens and a lost one lets a
- * mode label waive a human-only path. A repo's last pickup sweep is
- * the item `pickup#<repo>` / `sweep`, put only where none or an earlier
- * one stands, and never expired: a lost one means sweep now. A hook's last
- * session is the item `hook#<repo>` / `<name>`, put only over the record the
- * turn read, and never expired: a lost one costs one extra session. A PR
- * review's verdict is the item
- * `review#<repo>` / `<pr>`, put only over the item the review read, and
- * expired three months after its write: the review reads it back in place
- * of its comment's text, which a person can edit, and a lost one costs a
- * model call. It may hold the owner's message the review could not queue,
- * as JSON, which the next review turn at the same head and body sends: a
- * lost one costs that message. A ticket whose launch started nothing is the item
- * `pickup-failed#<repo>` / `<issue>`, holding the time pickup holds it
- * until, put after the launch over any earlier one, and expired at that
- * time: a lost one lets one more launch go. A merged pull request's files
- * are the item `files#<repo>` / `<number>`, its list as JSON and its
- * cut-short mark, put with no condition, since two writes hold the same
- * facts, and expired three months on: a lost one costs one files read.
- *
- * @param {Pick<DynamoDBClient, 'send'>} client
- * @param {string} table
- * @returns {DispatchState}
- */
-export const dynamoState = (client, table) => {
-  const pk = (/** @type {string} */ repo, /** @type {string} */ workflow) => ({ S: `workflow#${repo}#${workflow}` });
-  const key = (/** @type {string} */ repo, /** @type {string} */ workflow, /** @type {string | null} */ label) => ({ pk: pk(repo, workflow), sk: { S: label === null ? 'cursor' : `cursor#${label}` } });
-  const periodicKey = (/** @type {string} */ repo, /** @type {string} */ name) => ({ pk: { S: `periodic#${repo}` }, sk: { S: name } });
-  const hookKey = (/** @type {string} */ repo, /** @type {string} */ name) => ({ pk: { S: `hook#${repo}` }, sk: { S: name } });
-  const filesKey = (/** @type {string} */ repo, /** @type {number} */ number) => ({ pk: { S: `files#${repo}` }, sk: { S: String(number) } });
-  const sweepKey = (/** @type {string} */ repo) => ({ pk: { S: `pickup#${repo}` }, sk: { S: 'sweep' } });
-  const failedPk = (/** @type {string} */ repo) => ({ S: `pickup-failed#${repo}` });
-  /** @param {unknown} error */
-  const refused = (error) => error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException';
-  /**
-   * A verdict's owed message, from its JSON: undefined where it is
-   * malformed, which fails the read.
-   *
-   * @param {string | undefined} text
-   * @returns {import('./review.mjs').Owed | undefined}
-   */
-  const owedOf = (text) => {
-    if (text === undefined) return undefined;
-    try {
-      const owed = JSON.parse(text);
-      const ok = typeof owed?.comment === 'string' && Number.isInteger(owed.tries) && owed.tries > 0
-        && owed.message !== null && typeof owed.message === 'object' && owed.message.kind === 'message' && typeof owed.message.text === 'string';
-      return ok ? owed : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const verdictKey = (/** @type {string} */ repo, /** @type {number} */ pr) => ({ pk: { S: `review#${repo}` }, sk: { S: String(pr) } });
-  const sessionKey = (/** @type {string} */ session) => ({ pk: { S: `session#${sessionId(session)}` }, sk: { S: 'started' } });
-  const sent = (/** @type {string} */ repo, /** @type {string} */ workflow, /** @type {string | null} */ label, /** @type {number | null} */ from) => ({ pk: pk(repo, workflow), sk: { S: `delivered#${label === null ? '' : `${label}#`}${from ?? 'none'}` } });
-  return {
-    cursor: async (repo, workflow, label) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: key(repo, workflow, label), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const runId = Number(item.runId?.N);
-      const commit = item.commit?.S;
-      // A malformed item is a failed read, never a missing one.
-      if (!Number.isSafeInteger(runId) || commit === undefined) throw new Error(`the cursor item for ${repo} ${workflow} ${label ?? ''} is malformed: ${JSON.stringify(item)}`);
-      return { runId, commit, created: item.created?.S ?? '' };
-    },
-    delivered: async (repo, workflow, label, from) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: sent(repo, workflow, label, from), ConsistentRead: true }));
-      if (item === undefined) return { told: [], failed: [] };
-      const failed = (item.failed?.L ?? []).map((v) => v.S);
-      const tickets = (item.tickets?.NS ?? []).map(Number);
-      if ((item.told !== undefined && item.told.SS === undefined) || (item.failed !== undefined && item.failed.L === undefined) || failed.some((s) => s === undefined)
-        || (item.tickets !== undefined && item.tickets.NS === undefined) || tickets.some((n) => !Number.isSafeInteger(n))) {
-        throw new Error(`the delivered item for ${workflow} ${label ?? ''} from ${from ?? 'none'} is malformed: ${JSON.stringify(item)}`);
-      }
-      return { told: item.told?.SS ?? [], failed: /** @type {string[]} */ (failed), ...(tickets.length === 0 ? {} : { tickets: tickets.sort((a, b) => a - b) }) };
-    },
-    // One update merges into what a racing turn wrote: never a read, then a write.
-    record: async (repo, workflow, label, from, { told, failed, tickets = [] }) => {
-      if (told.length === 0 && failed.length === 0 && tickets.length === 0) return;
-      const added = [...(told.length === 0 ? [] : ['told :told']), ...(tickets.length === 0 ? [] : ['tickets :tickets'])];
-      await client.send(new UpdateItemCommand({
-        TableName: table,
-        Key: sent(repo, workflow, label, from),
-        UpdateExpression: [
-          `SET #ttl = :ttl${failed.length === 0 ? '' : ', failed = list_append(if_not_exists(failed, :none), :failed)'}`,
-          ...(added.length === 0 ? [] : [`ADD ${added.join(', ')}`]),
-        ].join(' '),
-        ExpressionAttributeNames: { '#ttl': STATE_TTL_ATTRIBUTE },
-        ExpressionAttributeValues: {
-          ':ttl': { N: String(Math.floor(Date.now() / 1000) + DELIVERED_TTL_S) },
-          ...(failed.length === 0 ? {} : { ':none': { L: [] }, ':failed': { L: failed.map((s) => ({ S: s })) } }),
-          ...(told.length === 0 ? {} : { ':told': { SS: [...new Set(told)] } }),
-          ...(tickets.length === 0 ? {} : { ':tickets': { NS: [...new Set(tickets)].map(String) } }),
-        },
-      }));
-    },
-    recordConflict: async (repo, pr, merge) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { pk: { S: `conflicts#${repo}` }, sk: { S: `${pr}#${merge}` }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + CONFLICT_TTL_S) } },
-          ConditionExpression: 'attribute_not_exists(pk)',
-        }));
-        return true;
-      } catch (error) {
-        if (error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException') return false;
-        throw error;
-      }
-    },
-    // The same put twice is one record: no condition, nothing to race.
-    recordSession: async (session) => {
-      await client.send(new PutItemCommand({ TableName: table, Item: { ...sessionKey(session), at: { S: new Date().toISOString() } } }));
-    },
-    // Put before the message, only where none stands: a session hears it once.
-    recordHeld: async (session) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { pk: { S: `held#${sessionId(session)}` }, sk: { S: 'told' }, at: { S: new Date().toISOString() }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + HELD_TTL_S) } },
-          ConditionExpression: 'attribute_not_exists(pk)',
-        }));
-        return true;
-      } catch (error) {
-        if (refused(error)) return false;
-        throw error;
-      }
-    },
-    // Put before the correction, only where none stands: a session hears each kind once.
-    recordTold: async (session, kind) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { pk: { S: `told#${sessionId(session)}` }, sk: { S: kind }, at: { S: new Date().toISOString() }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + TOLD_TTL_S) } },
-          ConditionExpression: 'attribute_not_exists(pk)',
-        }));
-        return true;
-      } catch (error) {
-        if (refused(error)) return false;
-        throw error;
-      }
-    },
-    startedSession: async (session) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: sessionKey(session), ConsistentRead: true }));
-      return item !== undefined;
-    },
-    verdict: async (repo, pr) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: verdictKey(repo, pr), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const headSha = item.headSha?.S;
-      const bodySha = item.bodySha?.S;
-      const at = item.at?.S;
-      const again = item.again?.BOOL;
-      const reason = item.passReason?.S;
-      const passAt = item.passAt?.S;
-      // A malformed item is a failed read, never a missing one.
-      const owed = item.owed === undefined ? null : owedOf(item.owed.S);
-      if (headSha === undefined || bodySha === undefined || at === undefined || typeof again !== 'boolean' || (item.readSha !== undefined && item.readSha.S === undefined) || (reason === undefined) !== (passAt === undefined) || owed === undefined) {
-        throw new Error(`the review verdict item for ${repo}#${pr} is malformed: ${JSON.stringify(item)}`);
-      }
-      return { headSha, bodySha, readSha: item.readSha?.S ?? null, pass: reason === undefined || passAt === undefined ? null : { reason, at: passAt }, again, at, ...(owed === null ? {} : { owed }) };
-    },
-    recordVerdict: async (repo, pr, read, { headSha, bodySha, readSha, pass, again, owed }) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: {
-            ...verdictKey(repo, pr),
-            headSha: { S: headSha },
-            bodySha: { S: bodySha },
-            ...(readSha === null ? {} : { readSha: { S: readSha } }),
-            ...(pass === null ? {} : { passReason: { S: pass.reason }, passAt: { S: pass.at } }),
-            again: { BOOL: again },
-            ...(owed == null ? {} : { owed: { S: JSON.stringify(owed) } }),
-            at: { S: new Date().toISOString() },
-            [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + VERDICT_TTL_S) },
-          },
-          ...(read === null
-            ? { ConditionExpression: 'attribute_not_exists(pk)' }
-            : { ConditionExpression: '#at = :read', ExpressionAttributeNames: { '#at': 'at' }, ExpressionAttributeValues: { ':read': { S: read.at } } }),
-        }));
-        return true;
-      } catch (error) {
-        if (refused(error)) return false;
-        throw error;
-      }
-    },
-    periodic: async (repo, name) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: periodicKey(repo, name), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const at = item.at?.S;
-      // A malformed item is a failed read, never a missing one.
-      if (at === undefined || Number.isNaN(Date.parse(at)) || (item.session !== undefined && item.session.S === undefined)) {
-        throw new Error(`the periodic item for ${repo} ${name} is malformed: ${JSON.stringify(item)}`);
-      }
-      // An item written before governor dropped its "nothing to do" fire may
-      // carry `nothing` and `lastRun`. Left out, it reads as a last fire at
-      // its `at` that started no session.
-      return { at, session: item.session?.S ?? null, baseline: item.baseline?.BOOL === true };
-    },
-    recordPeriodic: async (repo, name, read, { at, session, baseline }) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { ...periodicKey(repo, name), at: { S: at }, ...(session === null ? {} : { session: { S: session } }), ...(baseline ? { baseline: { BOOL: true } } : {}) },
-          ...(read === null
-            ? { ConditionExpression: 'attribute_not_exists(pk)' }
-            : { ConditionExpression: '#at = :read', ExpressionAttributeNames: { '#at': 'at' }, ExpressionAttributeValues: { ':read': { S: read.at } } }),
-        }));
-        return true;
-      } catch (error) {
-        if (error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException') return false;
-        throw error;
-      }
-    },
-    mergedFiles: async (repo, number) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: filesKey(repo, number), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const cut = item.cut?.BOOL;
-      /** @type {unknown} */
-      let files;
-      try {
-        files = JSON.parse(item.files?.S ?? '');
-      } catch {
-        files = undefined;
-      }
-      const count = (/** @type {unknown} */ n) => Number.isSafeInteger(n) && /** @type {number} */ (n) >= 0;
-      // A malformed item is a failed read, never a missing one.
-      if (typeof cut !== 'boolean' || !Array.isArray(files) || !files.every((f) => typeof f?.filename === 'string' && (f.previous === undefined || typeof f.previous === 'string') && count(f.additions) && count(f.deletions))) {
-        throw new Error(`the files item for ${repo}#${number} is malformed: ${JSON.stringify(item).slice(0, 1000)}`);
-      }
-      return { files: files.map((f) => ({ filename: f.filename, ...(f.previous === undefined ? {} : { previous: f.previous }), additions: f.additions, deletions: f.deletions })), cut };
-    },
-    // Two writes of one pull request's record hold the same facts: no condition.
-    recordMergedFiles: async (repo, number, { files, cut }) => {
-      let list = JSON.stringify(files);
-      const whole = Buffer.byteLength(list) <= FILES_RECORD_MAX_BYTES;
-      if (!whole) list = '[]';
-      await client.send(new PutItemCommand({
-        TableName: table,
-        Item: { ...filesKey(repo, number), files: { S: list }, cut: { BOOL: cut || !whole }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + FILES_TTL_S) } },
-      }));
-    },
-    hookSession: async (repo, name) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: hookKey(repo, name), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const session = item.session?.S;
-      const at = item.at?.S;
-      // A malformed item is a failed read, never a missing one.
-      if (session === undefined || at === undefined || Number.isNaN(Date.parse(at))) {
-        throw new Error(`the hook item for ${repo} ${name} is malformed: ${JSON.stringify(item)}`);
-      }
-      return { session, at };
-    },
-    recordHookSession: async (repo, name, read, { session, at }) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { ...hookKey(repo, name), session: { S: session }, at: { S: at } },
-          ...(read === null
-            ? { ConditionExpression: 'attribute_not_exists(pk)' }
-            : { ConditionExpression: '#session = :read', ExpressionAttributeNames: { '#session': 'session' }, ExpressionAttributeValues: { ':read': { S: read.session } } }),
-        }));
-        return true;
-      } catch (error) {
-        if (error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException') return false;
-        throw error;
-      }
-    },
-    sweep: async (repo) => {
-      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: sweepKey(repo), ConsistentRead: true }));
-      if (item === undefined) return null;
-      const at = item.at?.S;
-      // A malformed item is a failed read, never a missing one.
-      if (at === undefined || Number.isNaN(Date.parse(at))) throw new Error(`the pickup sweep item for ${repo} is malformed: ${JSON.stringify(item)}`);
-      return at;
-    },
-    recordSweep: async (repo, at) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { ...sweepKey(repo), at: { S: at } },
-          ConditionExpression: 'attribute_not_exists(pk) OR #at < :at',
-          ExpressionAttributeNames: { '#at': 'at' },
-          ExpressionAttributeValues: { ':at': { S: at } },
-        }));
-        return true;
-      } catch (error) {
-        if (error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException') return false;
-        throw error;
-      }
-    },
-    failedLaunches: async (repo) => {
-      /** @type {Array<{ issue: number, until: string }>} */
-      const found = [];
-      /** @type {Record<string, any> | undefined} */
-      let after;
-      do {
-        const page = await client.send(new QueryCommand({
-          TableName: table,
-          KeyConditionExpression: 'pk = :pk',
-          ExpressionAttributeValues: { ':pk': failedPk(repo) },
-          ConsistentRead: true,
-          ...(after === undefined ? {} : { ExclusiveStartKey: after }),
-        }));
-        for (const item of page.Items ?? []) {
-          const issue = Number(item.sk?.S);
-          const until = item.until?.S;
-          // A malformed item is a failed read, never a missing one.
-          if (!Number.isSafeInteger(issue) || issue <= 0 || typeof until !== 'string' || Number.isNaN(Date.parse(until))) {
-            throw new Error(`the failed-launch item ${item.pk?.S} ${item.sk?.S} is malformed: ${JSON.stringify(item)}`);
-          }
-          found.push({ issue, until });
-        }
-        after = page.LastEvaluatedKey;
-      } while (after !== undefined);
-      return found;
-    },
-    // Raised in one conditional update, never read then written: two turns
-    // racing cannot both take the last place. The refusal returns the item,
-    // its counts by kind; a second conditional update marks the hour's
-    // first refusal, so only that one pages.
-    countMessage: async (session, subject, kind, at, ceiling) => {
-      const hour = Math.floor(at / HOUR_MS) * HOUR_MS;
-      const Key = { pk: { S: `messages#${sessionId(session)}` }, sk: { S: `${subject ?? 'none'}@${new Date(hour).toISOString().slice(0, 13)}` } };
-      try {
-        await client.send(new UpdateItemCommand({
-          TableName: table,
-          Key,
-          UpdateExpression: 'ADD #count :one, #kind :one SET #ttl = :ttl',
-          ConditionExpression: 'attribute_not_exists(#count) OR #count < :ceiling',
-          ExpressionAttributeNames: { '#count': 'count', '#kind': `kind:${kind}`, '#ttl': STATE_TTL_ATTRIBUTE },
-          ExpressionAttributeValues: { ':one': { N: '1' }, ':ceiling': { N: String(ceiling) }, ':ttl': { N: String((hour + HOUR_MS) / 1000) } },
-          ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
-        }));
-        return { raised: true };
-      } catch (error) {
-        if (!refused(error)) throw error;
-        const item = /** @type {Record<string, { N?: string, BOOL?: boolean }> | undefined} */ (/** @type {any} */ (error).Item) ?? {};
-        /** @type {Record<string, number>} */
-        const counts = {};
-        for (const [name, value] of Object.entries(item)) if (name.startsWith('kind:') && value.N !== undefined) counts[name.slice('kind:'.length)] = Number(value.N);
-        const count = Number(item.count?.N ?? ceiling);
-        let first = item.capped?.BOOL !== true;
-        if (first) {
-          try {
-            await client.send(new UpdateItemCommand({
-              TableName: table,
-              Key,
-              UpdateExpression: 'SET #capped = :true',
-              ConditionExpression: 'attribute_exists(#count) AND attribute_not_exists(#capped)',
-              ExpressionAttributeNames: { '#count': 'count', '#capped': 'capped' },
-              ExpressionAttributeValues: { ':true': { BOOL: true } },
-            }));
-          } catch (marking) {
-            // Another turn marked it first. Any other failure pages again
-            // rather than not at all.
-            if (refused(marking)) first = false;
-          }
-        }
-        return { raised: false, first, count, counts };
-      }
-    },
-    // A later failure moves the record on: the same put again, nothing to race.
-    recordFailedLaunch: async (repo, issue, until) => {
-      await client.send(new PutItemCommand({
-        TableName: table,
-        Item: { pk: failedPk(repo), sk: { S: String(issue) }, until: { S: until }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.ceil(Date.parse(until) / 1000)) } },
-      }));
-    },
-    advance: async (repo, workflow, label, { runId, commit, created }) => {
-      try {
-        await client.send(new PutItemCommand({
-          TableName: table,
-          Item: { ...key(repo, workflow, label), runId: { N: String(runId) }, commit: { S: commit }, created: { S: created } },
-          ConditionExpression: 'attribute_not_exists(pk) OR runId < :runId',
-          ExpressionAttributeValues: { ':runId': { N: String(runId) } },
-        }));
-        return true;
-      } catch (error) {
-        if (error instanceof ConditionalCheckFailedException || /** @type {any} */ (error)?.name === 'ConditionalCheckFailedException') return false;
-        throw error;
-      }
-    },
-  };
-};
-
-/**
- * The stack's owner list (DispatchOwners): the accounts whose installations
- * the dispatcher serves. Unset is no owner, so nothing is served: never a
- * default account. The receiver reads it the same way (webhook/fire.mjs).
- */
-export const dispatchOwners = ownersOf;
-
-/**
- * The paths a turn writes under: the CLI's config and login under HOME, the
- * turn's own working directory, and each launch's beside it (`realDeps`).
- *
- * @param {Record<string, string | undefined>} env
- */
-const turnPaths = (env) => {
-  const home = env.HOME || '/home/dispatch';
-  const cwd = env.DISPATCH_WORKDIR || '/tmp/repo';
-  return { home, cwd, repos: join(dirname(cwd), 'repos') };
-};
-
-/**
- * Clear what a turn leaves behind, before the next fire's turn in the same
- * task (dispatch/lane.mjs): the CLI's config, login and transcripts, the
- * turn's working directory and each launch's. The turn's directory keeps
- * the first origin it is given, so left, a message for one repo would run
- * in the last fire's. Each turn restores the login from the secret anyway.
- *
- * @param {Record<string, string | undefined>} env
- */
-export const clearTurnState = (env) => {
-  const { home, cwd, repos } = turnPaths(env);
-  for (const path of [join(home, '.claude'), join(home, '.claude.json'), cwd, repos]) rmSync(path, { recursive: true, force: true });
-};
-
-/**
- * A turn's GitHub reads over what its task keeps (dispatch/task-memory.mjs):
- * each repo's token, minted where the task holds none or the one it holds
- * is close to its expiry, and minted again where GitHub refuses it; and
- * each config and prompt file, asked for with the ETag the task holds.
- * `fileReads` counts the turn's file reads GitHub answered 304 and 200.
- *
- * @param {{
- *   memory: import('./task-memory.mjs').TaskMemory,
- *   appKey: () => Promise<{ appId: string, privateKeyPem: string }>,
- *   log: (event: string, context?: Record<string, unknown>) => void,
- *   resends: import('../scripts/lib/github-app.mjs').Resends,
- *   fetch?: typeof globalThis.fetch,
- *   sleep?: (ms: number) => Promise<unknown>,
- * }} args
- */
-export const taskGithub = ({ memory, appKey, log, resends, fetch = globalThis.fetch, sleep }) => {
-  const io = { fetch, log, ...(sleep === undefined ? {} : { sleep }) };
-  const counts = { notModified: 0, read: 0 };
-  /** @type {import('../scripts/lib/github-app.mjs').HeldFiles} */
-  const files = {
-    held: memory.held,
-    keep: memory.keep,
-    answered: (status) => {
-      if (status === 304) counts.notModified += 1;
-      else counts.read += 1;
-    },
-  };
-  /** @param {string} repo */
-  const mint = (repo) => async () => installationGrant({ ...(await appKey()), repo, ...io, resends });
-  /** @param {string} repo */
-  const renew = (repo) => (/** @type {string} */ stale) => memory.renew(repo, stale, mint(repo));
-  return {
-    /** @param {string} repo */
-    githubToken: (repo) => memory.token(repo, mint(repo)),
-    /** @param {string} repo @param {string} token @param {string} [path] */
-    configFile: (repo, token, path) => githubReader({ token, repo, renew: renew(repo), files, ...io, resends }).configFile(path),
-    /** @param {string} token @param {number} appId @param {string} repo */
-    reader: (token, appId, repo) => githubReader({ token, repo, appId, renew: renew(repo), ...io, resends }),
-    fileReads: () => ({ ...counts }),
-  };
-};
-
-/**
- * The real dependencies of one turn. `memory` is what the task keeps from
- * one turn to the next (dispatch/cli.mjs makes one a task); without it the
- * turn keeps nothing past itself.
- *
- * @param {import('./task-memory.mjs').TaskMemory} [memory]
- * @returns {Deps}
- */
-export const realDeps = (memory = taskMemory({ now: Date.now })) => {
-  const env = process.env;
-  const { home, cwd, repos } = turnPaths(env);
-  const configPath = join(home, '.claude.json');
-  const credentials = join(home, '.claude', '.credentials.json');
-  /** The restored login's account, which every CLI call is handed. @type {import('../scripts/lib/claude-login.mjs').LoginAccount | null} */
-  let account = null;
-  const parameters = parameterStore(new SSMClient({}));
-  // The fire lane: counted by the sign-off wait, and sent to by a close.
-  const sqs = new SQSClient({});
-  const log = (/** @type {string} */ event, /** @type {Record<string, unknown>} */ context = {}) =>
-    console.log(JSON.stringify({ event, ...context }));
-
-  // One call that spends its sends in a GitHub outage stops every later
-  // call's resends for the rest of the turn, the reader's and the mints'.
-  const resends = turnResends();
-
-  /** The App's secret, read once a turn. @type {Promise<{ appId?: unknown, privateKey?: unknown }> | null} */
-  let appSecret = null;
-  const app = () => (appSecret ??= parameters.get(String(env.GITHUB_APP_PARAMETER)).then((text) => JSON.parse(text)));
-
-  /**
-   * The CLI trusts a working directory once told so, in the home's config.
-   *
-   * @param {string} dir
-   */
-  const trust = (dir) => {
-    const config = existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8')) : {};
-    config.hasCompletedOnboarding = true;
-    config.projects ??= {};
-    config.projects[dir] = { hasTrustDialogAccepted: true };
-    writeFileSync(configPath, JSON.stringify(config));
-  };
-
-  /**
-   * A launch's working directory for `launched`, beside the turn's own: a
-   * git checkout-less repo whose origin is the repo, so the CLI starts the
-   * session there, and the repo's cloud environment as its default.
-   *
-   * @param {string} launched
-   * @param {string} environment
-   */
-  const workspaceFor = (launched, environment) => {
-    const dir = join(repos, ...launched.split('/'));
-    if (!existsSync(join(dir, '.git'))) {
-      mkdirSync(dir, { recursive: true });
-      spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
-      spawnSync('git', ['remote', 'add', 'origin', `https://github.com/${launched}.git`], { cwd: dir, stdio: 'ignore' });
-    }
-    mkdirSync(join(dir, '.claude'), { recursive: true });
-    writeFileSync(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ remote: { defaultEnvironmentId: environment } }));
-    trust(dir);
-    return dir;
-  };
-
-  /** The App's id and key, as the token mints take them. */
-  const appKey = async () => {
-    const { appId, privateKey } = await app();
-    return { appId: String(appId), privateKeyPem: String(privateKey) };
-  };
-
-  const owners = dispatchOwners(env.DISPATCH_OWNERS);
-  const github = taskGithub({ memory, appKey, log, resends });
-  /** @param {number} ms @returns {Promise<void>} */
-  const sleep = (ms) => new Promise((resolveSleep) => { setTimeout(resolveSleep, ms); });
-
-  return {
-    owners,
-    installations: async () => appInstallations({ ...(await appKey()), owners, log, resends }),
-    configFile: github.configFile,
-    fileReads: github.fileReads,
-    environments: (token, organization) => environmentList({ fetch, sleep, log }, token, organization),
-    cap: dispatchCap(env.DISPATCH_CAP),
-    messageCeiling: messageCeiling(env.MESSAGE_CEILING),
-    now: () => Date.now(),
-    log,
-    secret: {
-      get: () => parameters.get(String(env.CLAUDE_LOGIN_PARAMETER)),
-      put: (text) => parameters.putLogin(String(env.CLAUDE_LOGIN_PARAMETER), text),
-    },
-    githubToken: github.githubToken,
-    appId: async () => {
-      const id = Number((await app()).appId);
-      if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
-      return id;
-    },
-    reader: github.reader,
-    workspace: {
-      // The turn's own directory, where a message and a review run, a
-      // checkout-less repo of the fire's; the bare schedule
-      // fire's has no origin, and each launch runs in its own repo's
-      // (`workspaceFor`). A login refresh prepares it first, naming no
-      // repo, so the origin is added whenever one is named and none is set.
-      prepare: (served) => {
-        mkdirSync(join(home, '.claude'), { recursive: true });
-        if (!existsSync(join(cwd, '.git'))) {
-          mkdirSync(cwd, { recursive: true });
-          spawnSync('git', ['init', '-q', '-b', 'main'], { cwd, stdio: 'ignore' });
-        }
-        if (served !== undefined) spawnSync('git', ['remote', 'add', 'origin', `https://github.com/${served}.git`], { cwd, stdio: 'ignore' });
-        trust(cwd);
-      },
-      writeLogin: (text) => {
-        writeFileSync(credentials, text, { mode: 0o600 });
-        chmodSync(credentials, 0o600);
-      },
-      readLogin: () => (existsSync(credentials) ? readFileSync(credentials, 'utf8') : null),
-      useAccount: (stored) => {
-        account = stored;
-      },
-    },
-    launch: async ({ prompt, sessionName, model, effort, repo: launched, environment, branch }) => {
-      const dir = mkdtempSync(join(tmpdir(), 'governor-'));
-      try {
-        const promptFile = join(dir, 'prompt.txt');
-        writeFileSync(promptFile, `${prompt}\n`);
-        const result = await collect(spawn('python3', [launcherPath(), promptFile], {
-          cwd: workspaceFor(launched, environment),
-          // Always set, empty for none, so the launch never takes an effort the task's own environment carries.
-          env: cliEnv({ ...env, CLAUDE_MODEL: model, DISPATCH_EFFORT: effort ?? '', CLAUDE_SESSION_NAME: sessionName, CLAUDE_ON_BRANCH: branch ?? '' }, home, account),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }));
-        log('dispatch-launcher-output', { sessionName, status: result.status, tail: outputTail(result.output) });
-        return result;
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    routines: routinesApi,
-    uuid: () => randomUUID(),
-    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
-    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
-    // No pseudo-terminal: with --print the CLI sends the text to the session
-    // and prints one JSON line, {ok, session_id, url} or {ok: false, error}.
-    // The text goes on stdin, which the CLI reads as the prompt: as an
-    // argument, one beginning with `-` (a markdown list) is an unknown option.
-    // A send that runs out of time aborts `signal`, which stops the child.
-    message: async ({ session, text }, limits) => {
-      const child = spawn('claude', ['-p', '--cloud', session, '--output-format', 'json'], {
-        cwd,
-        env: cliEnv(env, home, account),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        ...(limits?.signal === undefined ? {} : { signal: limits.signal }),
-      });
-      // A CLI that refuses before reading stdin closes the pipe on us; the
-      // answer is what it printed and its status, not the write that failed.
-      child.stdin.on('error', () => {});
-      child.stdin.end(text);
-      const result = await collect(child);
-      log('dispatch-message-output', { session, status: result.status, tail: outputTail(result.output) });
-      return result;
-    },
-    // The smallest call that reaches the API, so the CLI refreshes an
-    // expired login first: no tools, the smallest model, one word.
-    refreshLogin: async () => {
-      const child = spawn('claude', ['-p', '--output-format', 'json', '--model', 'haiku', '--tools', ''], {
-        cwd,
-        env: cliEnv(env, home, account),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end('Reply with OK.');
-      return collect(child);
-    },
-    // The checklist's run: the repo's checklist as the system prompt, the PR
-    // on stdin, no tools (the PR's text is someone else's, and the answer is
-    // a judgement over it), the answer held to the schema. The only process
-    // a review starts: it runs none of the served repo's code.
-    // Every review's frame and checklist go in place of Claude Code's own
-    // system prompt, which is written for a coding agent with tools.
-    // The model and effort are the repo's config file's for the review
-    // (`runOf`, dispatch/repo-config.mjs): with no effort the flag is left
-    // off, and the run takes its model's own default.
-    review: async ({ system, prompt, schema, model = BUILT_IN_RUN.model, effort }) => {
-      const dir = mkdtempSync(join(tmpdir(), 'governor-review-'));
-      try {
-        const systemFile = join(dir, 'system.md');
-        writeFileSync(systemFile, system);
-        const child = spawn('claude', [
-          '-p', '--output-format', 'json', '--model', model, ...(effort === undefined ? [] : ['--effort', effort]),
-          '--system-prompt-file', systemFile, '--json-schema', JSON.stringify(schema), '--tools', '',
-        ], { cwd, env: cliEnv(env, home, account), stdio: ['pipe', 'pipe', 'pipe'] });
-        child.stdin.on('error', () => {});
-        child.stdin.end(prompt);
-        const result = await collect(child);
-        log('dispatch-review-output', { status: result.status, tail: outputTail(result.output) });
-        return result;
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
-    // The run's transcript, to the drop box the stack names, under governor's
-    // own writer, named for the review so a reader tells it from a session's:
-    // the PR review's by its PR, an issue review's by the key it gives.
-    transcript: async (run) => {
-      const { sessionId } = run;
-      const url = env.SESSION_LOG_URL;
-      if (!url || !env.SESSION_LOG_PARAMETER) return { skipped: 'no drop box configured' };
-      const secret = (await parameters.getOptional(env.SESSION_LOG_PARAMETER)).trim();
-      if (!/^[0-9a-f]{32,}$/.test(secret)) return { skipped: 'the writer secret is not set' };
-      const projects = join(home, '.claude', 'projects');
-      const file = existsSync(projects)
-        ? readdirSync(projects).map((d) => join(projects, d, `${sessionId}.jsonl`)).find((f) => existsSync(f))
-        : undefined;
-      if (file === undefined) return { skipped: `no transcript for ${sessionId}` };
-      const name = 'key' in run ? run.key : `pr-review-${run.pr}-${sessionId}`;
-      const key = `${new Date().toISOString().slice(0, 10)}/${name}.jsonl.gz`;
-      const response = await fetch(`${url.replace(/\/+$/, '')}/${key}`, {
-        method: 'PUT',
-        headers: { referer: secret, 'content-type': 'application/gzip', ...('pr' in run ? { 'x-amz-meta-pr': String(run.pr) } : {}) },
-        body: gzipSync(redactTranscript(readFileSync(file, 'utf8'), secret)),
-      });
-      if (!response.ok) throw new Error(`PUT ${key} failed: ${response.status} ${response.statusText}`);
-      return { key };
-    },
-    sleep,
-    fires: env.DISPATCH_FIRES_QUEUE_URL ? sqsFires(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
-    enqueue: env.DISPATCH_FIRES_QUEUE_URL ? sqsEnqueue(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
-    // No table named: every read and write fails, so a workflow turn refuses, and a conflicts turn tells nobody, no periodic starts, no repo is swept, and every PR review fails, rather than guess.
-    state: env.DISPATCH_STATE_TABLE
-      ? dynamoState(new DynamoDBClient({}), env.DISPATCH_STATE_TABLE)
-      : {
-        cursor: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        advance: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        delivered: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        verdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordVerdict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        periodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordPeriodic: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        mergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordMergedFiles: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        sweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordSweep: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        failedLaunches: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordFailedLaunch: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        hookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordHookSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        record: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordConflict: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordHeld: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        recordTold: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        startedSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-        countMessage: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
-      },
-    // No table named: every write fails and is logged at error, and the
-    // turn goes on, its own checks on a hook fire unchanged.
-    hookTable: env.DISPATCH_HOOK_TABLE
-      ? hookTable(new DynamoDBClient({}), env.DISPATCH_HOOK_TABLE)
-      : { publish: async () => { throw new Error('DISPATCH_HOOK_TABLE is unset'); } },
-    sessions: {
-      list: (token, after) => sessionsCall(`${ARCHIVE_API}?limit=100${after === undefined ? '' : `&after_id=${encodeURIComponent(after)}`}`, token),
-      get: (id, token) => {
-        if (!/^(?:cse|session)_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
-        return sessionsCall(`${ARCHIVE_API}/${id}`, token);
-      },
-      // The newest hundred events, or the hundred older than the page whose
-      // `next_cursor` is `cursor`, as the CLI pages them: the endpoint
-      // ignores `before_id`. A refusal names its status alone: the
-      // body may quote the session, and the sweep logs what this throws.
-      events: async (id, token, cursor) => {
-        if (!/^cse_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
-        const page = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-        const response = await fetch(`${ARCHIVE_API}/${id}/events?limit=100&sort_order=desc${page}`, {
-          headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01' },
-          signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-        });
-        const text = await response.text();
-        if (!response.ok) throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}`);
-        try {
-          return JSON.parse(text);
-        } catch {
-          // JSON.parse's own message quotes the body.
-          throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}, not JSON`);
-        }
-      },
-    },
-    archive: async ({ session, token }) => {
-      const id = /^session_([A-Za-z0-9]+)$/.exec(session)?.[1];
-      if (id === undefined) throw new Error(`not a session id: ${session}`);
-      const response = await fetch(`${ARCHIVE_API}/cse_${id}/archive`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' },
-        body: '{}',
-        signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
-      });
-      return { status: response.status, body: await response.text() };
-    },
-    probe: async () => {
-      const pty = spawnSync('python3', ['-c', PROBE], { encoding: 'utf8' });
-      const cli = spawnSync('claude', ['--version'], { encoding: 'utf8', env: cliEnv(env, home, account) });
-      const ok = pty.status === 0 && /pty-ok/.test(pty.stdout) && cli.status === 0;
-      return {
-        ok,
-        detail: `pty: ${pty.status === 0 ? pty.stdout.trim() : (pty.stderr || `exit ${pty.status}`).trim()}; claude: ${(cli.stdout || cli.stderr || `exit ${cli.status}`).trim()}`,
-      };
-    },
-  };
-};

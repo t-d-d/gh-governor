@@ -13,7 +13,9 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DEADLINE_MS, exitCodeFor } from '../dispatch/cli.mjs';
-import { LAUNCH_TIMEOUT_MS, REVIEW_CHECK_MS, redactTranscript, run as runNamed } from '../dispatch/turn.mjs';
+import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, REVIEW_CHECK_MS, run as runNamed } from '../dispatch/turn.mjs';
+import { turnDeps } from './helpers/turn-deps.ts';
+import { redactTranscript } from '../dispatch/real-deps.mjs';
 import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { standingLine } from '../dispatch/deliveries.mjs';
@@ -191,6 +193,9 @@ const harness = (over: {
     installations: async () => [{ account: 'acme', repos: [REPO] }],
     configFile: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? over.config ?? factoryFile(CONFIG_PATH) : SKILL),
     cap: 2,
+    messageCeiling: MESSAGE_CEILING,
+    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
     now: over.now ?? (() => NOW),
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     secret: { get: async () => LOGIN, put: async () => {} },
@@ -260,7 +265,6 @@ const harness = (over: {
         return over.merge ? over.merge() : { merged: true, sha: 'm' };
       },
     }; },
-    heartbeat: async () => {},
     sessions: {
       list: async () => {
         if (typeof over.rows === 'string') throw new Error(over.rows);
@@ -318,8 +322,8 @@ type Review = { pr: number, outcome: string, reason?: string | null, error?: str
 type ReviewTurn = { kind: 'review', reviews: Review[] };
 
 /** A fire these tests write naming no repo is the factory's: every review fire is (dispatch/repo-config.mjs). */
-const run = (event: unknown, deps: Parameters<typeof runNamed>[1]) =>
-  runNamed('repo' in (event as object) ? event : { ...(event as object), repo: 'acme/factory' }, deps);
+const run = (event: unknown, deps: Record<string, unknown>) =>
+  runNamed('repo' in (event as object) ? event : { ...(event as object), repo: 'acme/factory' }, turnDeps(deps) as never);
 
 const review = async (event: unknown, h: ReturnType<typeof harness>) => (await run(event, h.deps as never)) as unknown as ReviewTurn;
 

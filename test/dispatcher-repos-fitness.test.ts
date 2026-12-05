@@ -19,7 +19,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CONFIG_PATH, GENERIC_SWITCHES, SWITCHES, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { repoServed, servedRepos } from '../dispatch/repos.mjs';
-import { run } from '../dispatch/turn.mjs';
+import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
+import { turnDeps } from './helpers/turn-deps.ts';
+
+/** The turn over the flat fakes below, grouped as it takes them. */
+const run = (event: unknown, deps: Record<string, unknown>) => runTurn(event, turnDeps(deps) as never);
 import { githubReader } from '../scripts/lib/github-app.mjs';
 import { storedLogin } from '../scripts/lib/claude-login.mjs';
 import { createHmac } from 'node:crypto';
@@ -115,6 +119,9 @@ const depsOver = (fetch: typeof globalThis.fetch) => {
     installations: async () => { throw new Error('a fire naming its repo lists no installations'); },
     configFile: (repo: string, token: string) => githubReader({ token, repo, fetch, sleep }).configFile(),
     cap: 2,
+    messageCeiling: MESSAGE_CEILING,
+    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
     now: () => NOW,
     sleep,
     log: () => {},
@@ -126,7 +133,6 @@ const depsOver = (fetch: typeof globalThis.fetch) => {
     launch: async () => ({ status: 0, output: 'https://claude.ai/code/session_01ABC' }),
     probe: async () => ({ ok: true, detail: '' }),
     message: async () => ({ status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01ABC' }) }),
-    skill: () => '',
     review: async () => ({ status: 1, output: '' }),
     transcript: async () => ({ skipped: 'none' }),
     archive: async () => ({ status: 200, body: '{}' }),

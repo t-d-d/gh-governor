@@ -11,6 +11,7 @@
  */
 
 import { test, describe } from 'node:test';
+import { LAUNCH_TIMEOUT_MS } from '../dispatch/clock.mjs';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { handle } from '../dispatch/webhook/route.mjs';
@@ -321,6 +322,7 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
       now: () => NOW,
       log: () => {},
       sleep: async () => {},
+      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
     });
     const ctx = { ...(c.ctx as Record<string, unknown>), delivery: () => real } as never;
     await planClosingPr(closingPr, ctx);
@@ -414,6 +416,7 @@ describe('a takeover of a PR that closes a ticket posts the dispatch comment on 
       now: () => NOW,
       log: () => {},
       sleep: async () => {},
+      launchTimeoutMs: LAUNCH_TIMEOUT_MS,
     });
     return { delivery, comments, edits };
   };

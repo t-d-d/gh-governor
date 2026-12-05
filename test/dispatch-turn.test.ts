@@ -11,15 +11,12 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEADLINE_MS, exitCodeFor } from '../dispatch/cli.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { CONFIG_PATH, SWITCHES, readConfig } from '../dispatch/repo-config.mjs';
 import { switched } from './helpers/governor-file.ts';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { STALE_RUNS_PAUSES_MS } from '../dispatch/runs.mjs';
 import { RUNS_PER_PAGE } from '../scripts/lib/github-app.mjs';
-import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, messageCeiling, cliEnv, dynamoState, sqsFires, WORKFLOW_SEND_TRIES, dispatchCap, realDeps, run as runNamed } from '../dispatch/turn.mjs';
+import { DELIVER_BUDGET_MS, LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, messageCeiling, WORKFLOW_SEND_TRIES, dispatchCap, run as runNamed } from '../dispatch/turn.mjs';
 import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { MAX_PAGES } from '../scripts/lib/session-branch.mjs';
 import { DEFAULT_SESSION_NAME, DISPATCHER_LABEL, GITHUB_SOURCE, fromDispatcher, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
@@ -42,6 +39,7 @@ import { LOGIN_EXPIRY_WARNING_MS, storedLogin } from '../scripts/lib/claude-logi
 import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/heartbeat.mjs';
 import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
 import { factoryFile } from './helpers/factory.ts';
+import { turnDeps } from './helpers/turn-deps.ts';
 import { HOOK_KEY_STALE, hookPrompt } from '../dispatch/hooks.mjs';
 import { WAIT_LABEL as WAIT_LABEL_EVENT, WAIT_UNREADABLE, WAIT_UNREADABLE_MARKER, waitPrompt } from '../dispatch/waits.mjs';
 import { waitOf } from '../scripts/lib/ready-work.mjs';
@@ -234,7 +232,10 @@ const harness = (over: Record<string, unknown> = {}) => {
     // session rules block, is its own too; any other path reads as the file.
     configFile: factoryFiles(FACTORY_FILE),
     cap: 2,
+    messageCeiling: MESSAGE_CEILING,
     now: () => NOW,
+    launchTimeoutMs: LAUNCH_TIMEOUT_MS,
+    messageTimeoutMs: MESSAGE_TIMEOUT_MS,
     sleep: async (ms: number) => {
       slept.push(ms);
     },
@@ -502,7 +503,7 @@ const asFactory = (event: unknown) => {
   return bare || 'repo' in e ? event : { ...e, repo: REPO };
 };
 
-const run = (event: unknown, deps: Parameters<typeof runNamed>[1]) => runNamed(asFactory(event), deps);
+const run = (event: unknown, deps: Record<string, unknown>) => runNamed(asFactory(event), turnDeps(deps) as never);
 
 type Turn = { dispatched: Array<{ issue: number | null; outcome: string; sessionUrl: string | null }>; heartbeat: boolean };
 
@@ -529,6 +530,41 @@ describe('run — probe', () => {
     const result = await run({ kind: 'probe' }, deps as never);
     assert.deepEqual(result, { kind: 'probe', ok: true, detail: 'pty forked' });
     assert.deepEqual(calls, ['probe']);
+  });
+});
+
+/**
+ * Every turn runs under its time budgets: a turn handed none would start
+ * launches and sends with no limit but the deadline, a path production
+ * never takes.
+ */
+describe('run: the time budgets', () => {
+  for (const budget of ['launchTimeoutMs', 'messageTimeoutMs'] as const) {
+    test(`a turn whose deps hold no ${budget} refuses before it reads anything`, async () => {
+      const { deps, calls } = harness();
+      const grouped = turnDeps(deps) as unknown as { time: Record<string, unknown> };
+      const time = { ...grouped.time, [budget]: undefined };
+      await assert.rejects(runNamed({ kind: 'dispatch', repo: REPO, prompt: 'hello', sessionName: 'TEST' }, { ...grouped, time } as never), new RegExp(budget));
+      assert.deepEqual(calls, []);
+    });
+  }
+});
+
+/**
+ * A turn asks for each repo's GitHub once (`githubFor`): the heartbeat and
+ * the fire's own work share one reader, and every reader the turn makes,
+ * the sign-off sweep's among them, is under one token.
+ */
+describe('run: one reader a repo a turn', () => {
+  test('the bare schedule fire, which picks up, writes the heartbeat and sweeps, builds the factory\'s reader once under one token', async () => {
+    const h = harness();
+    const reader = h.deps.reader;
+    const built: string[] = [];
+    h.deps.reader = (token: string, ...rest: unknown[]) => { built.push(token); return (reader as (...args: unknown[]) => unknown)(token, ...rest) as never; };
+    turn(await run({ source: 'aws.events' }, h.deps as never));
+    assert.ok(h.calls.includes('heartbeat'), 'the turn wrote the heartbeat through the reader');
+    assert.deepEqual(built, ['ghs_t']);
+    assert.equal(h.calls.filter((c) => c === 'githubToken').length, 1);
   });
 });
 
@@ -1891,19 +1927,6 @@ describe('run — a login near its refresh expiry', () => {
   test('a login further out, or with no refresh expiry, logs nothing', async () => {
     assert.equal((await expiringLines(30 * 86_400_000)).length, 0);
     assert.equal((await expiringLines(undefined)).length, 0);
-  });
-});
-
-describe('cliEnv', () => {
-  test('names the stored org to the CLI, under the task\'s home', () => {
-    const env = cliEnv({ PATH: '/usr/bin' }, '/home/dispatch', ACCOUNT);
-    assert.equal(env.CLAUDE_CODE_ORGANIZATION_UUID, 'org-1');
-    assert.equal(env.HOME, '/home/dispatch');
-    assert.equal(env.PATH, '/usr/bin');
-  });
-
-  test('with no stored account the CLI looks the org up, as before', () => {
-    assert.equal('CLAUDE_CODE_ORGANIZATION_UUID' in cliEnv({ PATH: '/usr/bin' }, '/home/dispatch', null), false);
   });
 });
 
@@ -4644,186 +4667,6 @@ describe('run — the merge message', () => {
 });
 
 /**
- * Runs `body` with a fake `claude` on PATH, whose script is `lines`, the
- * home and the working directory in a fresh temporary folder, and puts the
- * environment back after.
- */
-const withFakeClaude = async (lines: string[], body: () => Promise<void>) => {
-  const dir = mkdtempSync(join(tmpdir(), 'governor-test-'));
-  const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  mkdirSync(join(dir, 'repo'));
-  writeFileSync(join(bin, 'claude'), ['#!/usr/bin/env node', ...lines].join('\n'), { mode: 0o755 });
-  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, DISPATCH_WORKDIR: process.env.DISPATCH_WORKDIR };
-  process.env.PATH = `${bin}:${saved.PATH ?? ''}`;
-  process.env.HOME = dir;
-  process.env.DISPATCH_WORKDIR = join(dir, 'repo');
-  try {
-    await body();
-  } finally {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    }
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-/**
- * One call that spends its sends in a GitHub outage turns resends off for
- * the rest of the turn (scripts/lib/github-app.mjs). That holds only where
- * every GitHub client the turn builds shares the one switch.
- */
-describe('fitness: a turn\'s GitHub clients share one resend switch (github-calls.md)', () => {
-  test('every GitHub client realDeps builds is handed the turn\'s one resend switch', () => {
-    // Every client turn.mjs builds, wherever: each call is one line, and one
-    // built from a variable (`githubReader(args)`) shows no switch, so fails.
-    const source = readFileSync('dispatch/turn.mjs', 'utf8');
-    assert.equal((source.match(/= turnResends\(\)/g) ?? []).length, 1, 'realDeps makes one switch a turn');
-    const calls = [...source.matchAll(/\b(appInstallations|githubReader|installationToken|installationGrant|githubApi)\((.*)$/gm)];
-    assert.ok(calls.length >= 4, 'turn.mjs builds its GitHub clients');
-    for (const [call, name, rest] of calls) assert.match(rest!, /\bresends\b/, `${name} is handed the switch: ${call}`);
-  });
-});
-
-/**
- * The real message dependency hands the CLI the text on stdin, never as an
- * argument: the CLI's option parser reads a text that begins with `-` (a
- * markdown list, most review comments) as an option and refuses it
- * ("error: unknown option '- add a test'"). A fake `claude` on PATH
- * answers with what it was handed.
- */
-describe('realDeps().message', () => {
-  test('sends the text on stdin, with --cloud <session> and the JSON answer asked for', async () => {
-    await withFakeClaude([
-      "let stdin = '';",
-      "process.stdin.setEncoding('utf8');",
-      "process.stdin.on('data', (chunk) => { stdin += chunk; });",
-      "process.stdin.on('end', () => { process.stdout.write(`${JSON.stringify({ ok: true, argv: process.argv.slice(2), stdin })}\\n`); });",
-    ], async () => {
-      const { status, output } = await realDeps().message({ session: 'session_01ABC', text: '- add a test\n- run it\n' });
-      assert.equal(status, 0, output);
-      const answer = JSON.parse(output.trim().split('\n').pop() ?? '');
-      assert.deepEqual(answer.argv, ['-p', '--cloud', 'session_01ABC', '--output-format', 'json']);
-      assert.equal(answer.stdin, '- add a test\n- run it\n');
-    });
-  });
-});
-
-/**
- * The real review runner puts governor's system prompt in place of Claude
- * Code's own, for the PR review and the issue reviews alike: the default
- * prompt is written for a coding agent with tools, and a review has none. A
- * fake `claude` on PATH answers with its arguments and the text of the
- * file it was given as the system prompt, read before the runner removes it.
- */
-describe('fitness: pr-review.md, the review runner replaces Claude Code\'s system prompt', () => {
-  test('passes --system-prompt-file with the system prompt\'s text, never --append-system-prompt-file', async () => {
-    await withFakeClaude([
-      "const { readFileSync } = require('node:fs');",
-      'const argv = process.argv.slice(2);',
-      "const at = argv.indexOf('--system-prompt-file');",
-      "const system = at === -1 ? null : readFileSync(argv[at + 1], 'utf8');",
-      "let stdin = '';",
-      "process.stdin.setEncoding('utf8');",
-      "process.stdin.on('data', (chunk) => { stdin += chunk; });",
-      "process.stdin.on('end', () => { process.stdout.write(`${JSON.stringify({ argv, system, stdin })}\\n`); });",
-    ], async () => {
-      const schema = { type: 'object' };
-      const { status, output } = await realDeps().review({ system: 'You review pull requests.\n', prompt: 'PR #7', schema });
-      assert.equal(status, 0, output);
-      const answer = JSON.parse(output.trim().split('\n').pop() ?? '');
-      assert.ok(!answer.argv.includes('--append-system-prompt-file'), `appended to Claude Code's prompt: ${answer.argv.join(' ')}`);
-      assert.ok(answer.argv.includes('--system-prompt-file'), `no --system-prompt-file: ${answer.argv.join(' ')}`);
-      assert.equal(answer.system, 'You review pull requests.\n');
-      assert.equal(answer.stdin, 'PR #7');
-      assert.equal(answer.argv[answer.argv.indexOf('--json-schema') + 1], JSON.stringify(schema));
-      assert.equal(answer.argv[answer.argv.indexOf('--tools') + 1], '');
-    });
-  });
-});
-
-/**
- * The model and effort a repo's config file sets reach the CLI as its own
- * `--model` and `--effort`: a review's run directly, a session's launch
- * through the launcher script. With no effort the flag is left off, so the
- * run takes its model's own default, as before the keys existed. A fake
- * `claude` on PATH answers with its arguments.
- */
-describe('realDeps: the model and effort a launch or a review names reach the CLI', () => {
-  const ARGV = [
-    'const argv = process.argv.slice(2);',
-    "if (argv.includes('--help')) { process.stdout.write('  --cloud [description]  Create a cloud session\\n'); process.exit(0); }",
-    "let stdin = '';",
-    "process.stdin.setEncoding('utf8');",
-    "process.stdin.on('data', (chunk) => { stdin += chunk; });",
-    "const answer = () => { process.stdout.write(`${JSON.stringify({ argv })}\\nResume with: claude --cloud session_01FAKE\\n`); };",
-    "if (argv.includes('-p')) process.stdin.on('end', answer); else answer();",
-  ];
-  const argvOf = (output: string): string[] => JSON.parse(output.split('\n').find((line) => line.includes('"argv"')) ?? '{}').argv;
-
-  test('a review\'s run passes its model, and --effort only where it names one', async () => {
-    await withFakeClaude(ARGV, async () => {
-      const request = { system: 'You review.\n', prompt: 'PR #7', schema: { type: 'object' } };
-      const named = argvOf((await realDeps().review({ ...request, model: 'claude-haiku-5-5', effort: 'low' })).output);
-      assert.equal(named[named.indexOf('--model') + 1], 'claude-haiku-5-5');
-      assert.equal(named[named.indexOf('--effort') + 1], 'low');
-      const bare = argvOf((await realDeps().review({ ...request, model: 'claude-haiku-5-5' })).output);
-      assert.equal(bare[bare.indexOf('--model') + 1], 'claude-haiku-5-5');
-      assert.ok(!bare.includes('--effort'), bare.join(' '));
-      assert.equal(bare[bare.indexOf('--tools') + 1], '', 'still no tools');
-    });
-  });
-
-  test('a launch passes its model, and --effort only where it names one, whatever CLAUDE_EFFORT the task inherited', async () => {
-    const saved = { grace: process.env.DISPATCH_CONFIRM_GRACE, own: process.env.DISPATCH_EFFORT, inherited: process.env.CLAUDE_EFFORT };
-    process.env.DISPATCH_CONFIRM_GRACE = '0.1';
-    // What a task started from a Claude Code shell would inherit: not the launch's.
-    process.env.CLAUDE_EFFORT = 'max';
-    process.env.DISPATCH_EFFORT = 'max';
-    try {
-      await withFakeClaude(ARGV, async () => {
-        const launch = { prompt: 'Do the thing.', sessionName: '#7 t', repo: 'acme/factory', environment: 'env_01FACTORY' };
-        const named = await realDeps().launch({ ...launch, model: 'claude-sonnet-5-5', effort: 'xhigh' });
-        assert.equal(named.status, 0, named.output);
-        const argv = argvOf(named.output);
-        assert.equal(argv[argv.indexOf('--model') + 1], 'claude-sonnet-5-5');
-        assert.equal(argv[argv.indexOf('--effort') + 1], 'xhigh');
-        const bare = await realDeps().launch({ ...launch, model: 'claude-sonnet-5-5' });
-        assert.equal(bare.status, 0, bare.output);
-        assert.ok(!argvOf(bare.output).includes('--effort'), argvOf(bare.output).join(' '));
-      });
-    } finally {
-      for (const [name, value] of [['DISPATCH_CONFIRM_GRACE', saved.grace], ['DISPATCH_EFFORT', saved.own], ['CLAUDE_EFFORT', saved.inherited]] as const) {
-        if (value === undefined) delete process.env[name]; else process.env[name] = value;
-      }
-    }
-  });
-});
-
-// A login refresh prepares the workspace before the turn knows to
-// name its repo; the turn's own prepare still makes the fire's repo its origin.
-describe('realDeps().workspace.prepare', () => {
-  test('the fire\'s repo is the origin, even after a prepare naming none', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'governor-test-'));
-    const saved = { HOME: process.env.HOME, DISPATCH_WORKDIR: process.env.DISPATCH_WORKDIR };
-    process.env.HOME = dir;
-    process.env.DISPATCH_WORKDIR = join(dir, 'repo');
-    const origin = () => spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: join(dir, 'repo'), encoding: 'utf8' }).stdout.trim();
-    try {
-      const { workspace } = realDeps();
-      workspace.prepare();
-      assert.equal(origin(), '', 'the bare schedule fire\'s workspace has no origin');
-      workspace.prepare('acme/widget');
-      assert.equal(origin(), 'https://github.com/acme/widget.git');
-    } finally {
-      if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
-      if (saved.DISPATCH_WORKDIR === undefined) delete process.env.DISPATCH_WORKDIR; else process.env.DISPATCH_WORKDIR = saved.DISPATCH_WORKDIR;
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-/**
  * The fallback a message fire carries: when the session refuses (archived,
  * gone), the turn starts a fresh session with the fallback prompt, the way
  * a dispatch fire would, so the remark is answered either way.
@@ -6452,6 +6295,41 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(h.archives, []);
   });
 
+  // A reader reads the repo's open list once (scripts/lib/github-app.mjs).
+  // The sweep runs after the turn's own work and the replies wait, so it
+  // reads a reader of its own: a PR opened meanwhile holds its session.
+  test('a PR opened after the turn\'s own work read the open list still holds its session in the sweep', async () => {
+    const h = harness();
+    h.rows.push(sessionRow('cse_01OWNER'));
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    const open: Array<{ number: number; pull: boolean; title: string; html_url: string }> = [];
+    const base = h.deps.reader;
+    let firstRead = false;
+    (h.deps as { reader: unknown }).reader = (token: string) => {
+      // Each reader keeps the open list from its first read, as the real one does.
+      let held: typeof open | null = null;
+      const list = () => {
+        firstRead = true;
+        return (held ??= [...open]);
+      };
+      return {
+        ...base(token),
+        openClaimed: async () => { list(); return []; },
+        openNaming: async (id: string) => (id === 'session_01OWNER' ? list() : (list(), [])),
+      };
+    };
+    const launch = h.deps.launch;
+    (h.deps as { launch: unknown }).launch = async (l: Launch) => {
+      assert.ok(firstRead, 'the turn read the open list before the PR opened');
+      open.push({ number: 587, pull: true, title: 'T587', html_url: `https://github.com/${REPO}/pull/587` });
+      return launch(l);
+    };
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.ok(h.launches.length > 0, 'the fire launched, which opened the PR');
+    assert.deepEqual(h.archives, []);
+    assert.deepEqual(sweep.held, ['session_01OWNER']);
+  });
+
   // A repo with deploy messages off sends no deploy message to wait for.
   test('the held message says the session waits for a deploy only where the repo turns deploy messages on', async () => {
     const file = switched(JSON.parse(FACTORY_FILE), { deployMessages: false });
@@ -6998,612 +6876,6 @@ describe('run — waiting for the replies to its messages', () => {
     assert.equal(asked.length, 0);
     assert.equal(waits(h.slept), 0);
     assert.match(String(sweep.skipped), /expired/);
-  });
-});
-
-describe('realDeps: the state table', () => {
-  const CURSOR = { runId: 36879724895, commit: 'c'.repeat(40), created: '2026-10-01T15:00:00Z' };
-
-  // A cursor per label under its workflow, `cursor#<label>`;
-  // CI's is the label-less `cursor`. The workflow's repo is in its key.
-  test('a label\'s cursor is one item, read consistently by its workflow and label; CI\'s is label-less; a missing one is null', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        return command.input.Key.pk.S === 'workflow#acme/factory#deliver.yml' && command.input.Key.sk.S === 'cursor#deployed: dev'
-          ? { Item: { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'cursor#deployed: dev' }, runId: { N: String(CURSOR.runId) }, commit: { S: CURSOR.commit }, created: { S: CURSOR.created } } }
-          : {};
-      },
-    };
-    const state = dynamoState(client as never, 'governor-DispatchStateTable-X');
-    assert.deepEqual(await state.cursor(REPO, 'deliver.yml', 'deployed: dev'), CURSOR);
-    assert.equal(await state.cursor(REPO, 'deliver.yml', 'deployed: prod'), null);
-    assert.equal(await state.cursor(REPO, 'ci.yml', null), null);
-    assert.equal(sent[0]?.name, 'GetItemCommand');
-    assert.equal(sent[0]?.input.TableName, 'governor-DispatchStateTable-X');
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-    assert.deepEqual(sent[1]?.input.Key, { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'cursor#deployed: prod' } });
-    assert.deepEqual(sent[2]?.input.Key, { pk: { S: 'workflow#acme/factory#ci.yml' }, sk: { S: 'cursor' } });
-  });
-
-  test('fitness: two repos\' runs of one workflow file keep separate cursors and records (dispatcher-workflows.md)', async () => {
-    const keys: unknown[] = [];
-    const client = { send: async (command: { input: Record<string, any> }) => { keys.push(command.input.Key ?? { pk: command.input.Item.pk, sk: command.input.Item.sk }); return {}; } };
-    const state = dynamoState(client as never, 'T');
-    await state.cursor(REPO, 'ci.yml', null);
-    await state.cursor('t-d-d/askme-mcp', 'ci.yml', null);
-    await state.advance('t-d-d/askme-mcp', 'ci.yml', null, CURSOR);
-    await state.delivered('t-d-d/askme-mcp', 'ci.yml', null, 498);
-    await state.record('t-d-d/askme-mcp', 'ci.yml', null, 498, { told: ['1 s'], failed: [] });
-    assert.deepEqual(keys, [
-      { pk: { S: 'workflow#acme/factory#ci.yml' }, sk: { S: 'cursor' } },
-      { pk: { S: 'workflow#t-d-d/askme-mcp#ci.yml' }, sk: { S: 'cursor' } },
-      { pk: { S: 'workflow#t-d-d/askme-mcp#ci.yml' }, sk: { S: 'cursor' } },
-      { pk: { S: 'workflow#t-d-d/askme-mcp#ci.yml' }, sk: { S: 'delivered#498' } },
-      { pk: { S: 'workflow#t-d-d/askme-mcp#ci.yml' }, sk: { S: 'delivered#498' } },
-    ]);
-  });
-
-  test('a cursor moves only forward: the write is conditional, and a newer cursor standing is no fault', async () => {
-    const sent: Array<Record<string, any>> = [];
-    let refuse = false;
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        assert.equal(command.constructor.name, 'PutItemCommand');
-        sent.push(command.input);
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        return {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.equal(await state.advance(REPO, 'deliver.yml', 'deployed: dev', CURSOR), true);
-    assert.deepEqual(sent[0]?.Item, { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'cursor#deployed: dev' }, runId: { N: String(CURSOR.runId) }, commit: { S: CURSOR.commit }, created: { S: CURSOR.created } });
-    assert.match(String(sent[0]?.ConditionExpression), /attribute_not_exists/);
-    assert.match(String(sent[0]?.ConditionExpression), /runId < :runId/);
-    assert.equal(await state.advance(REPO, 'ci.yml', null, CURSOR), true);
-    assert.deepEqual(sent[1]?.Item.sk, { S: 'cursor' });
-    refuse = true;
-    assert.equal(await state.advance(REPO, 'deliver.yml', 'deployed: dev', CURSOR), false);
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.advance(REPO, 'deliver.yml', 'deployed: dev', CURSOR), /AccessDeniedException/);
-    await assert.rejects(failing.cursor(REPO, 'deliver.yml', 'deployed: dev'), /AccessDeniedException/);
-    // An item that holds no cursor is a failed read, never a missing item.
-    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'cursor#deployed: dev' }, commit: { S: CURSOR.commit } } }) } as never, 'T');
-    await assert.rejects(malformed.cursor(REPO, 'deliver.yml', 'deployed: dev'), /malformed/);
-  });
-
-  test('what a held cursor\'s range delivered is one item per label and cursor, merged by one update, and expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        return command.input.Key?.sk.S === 'delivered#deployed: dev#498'
-          ? { Item: { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'delivered#deployed: dev#498' }, told: { SS: ['799 s1'] }, failed: { L: [{ S: 's2' }, { S: 's2' }] } } }
-          : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.deepEqual(await state.delivered(REPO, 'deliver.yml', 'deployed: dev', 498), { told: ['799 s1'], failed: ['s2', 's2'] });
-    assert.deepEqual(await state.delivered(REPO, 'deliver.yml', 'deployed: dev', null), { told: [], failed: [] });
-    assert.deepEqual(await state.delivered(REPO, 'ci.yml', null, 498), { told: [], failed: [] });
-    assert.deepEqual(sent[1]?.input.Key, { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'delivered#deployed: dev#none' } });
-    assert.deepEqual(sent[2]?.input.Key, { pk: { S: 'workflow#acme/factory#ci.yml' }, sk: { S: 'delivered#498' } }, 'CI keeps its label-less items');
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-
-    sent.length = 0;
-    await state.record(REPO, 'deliver.yml', 'deployed: dev', 498, { told: [], failed: [] });
-    assert.equal(sent.length, 0, 'nothing delivered, nothing written');
-    await state.record(REPO, 'deliver.yml', 'deployed: dev', 498, { told: ['804 s3', '804 s3'], failed: ['s2'] });
-    const update = sent[0]!;
-    assert.equal(update.name, 'UpdateItemCommand', 'a merge, never a read then a put');
-    assert.deepEqual(update.input.Key, { pk: { S: 'workflow#acme/factory#deliver.yml' }, sk: { S: 'delivered#deployed: dev#498' } });
-    assert.match(update.input.UpdateExpression, /ADD told :told/);
-    assert.match(update.input.UpdateExpression, /list_append\(if_not_exists\(failed, :none\), :failed\)/);
-    assert.deepEqual(update.input.ExpressionAttributeValues[':told'], { SS: ['804 s3'] });
-    assert.deepEqual(update.input.ExpressionAttributeValues[':failed'], { L: [{ S: 's2' }] });
-    assert.equal(update.input.ExpressionAttributeNames['#ttl'], 'ttl');
-    assert.ok(Number(update.input.ExpressionAttributeValues[':ttl'].N) > Date.now() / 1000);
-
-    const malformed = dynamoState({ send: async () => ({ Item: { told: { S: '799 s1' } } }) } as never, 'T');
-    await assert.rejects(malformed.delivered(REPO, 'deliver.yml', 'deployed: dev', 498), /malformed/);
-  });
-  test('the delivered record also holds the tickets a green deploy commented on, merged by the same update, and leaves them out where there are none', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        return command.input.Key?.sk.S === 'delivered#deployed: dev#498'
-          ? { Item: { told: { SS: ['799 s1'] }, tickets: { NS: ['736', '730'] } } }
-          : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.deepEqual(await state.delivered(REPO, 'deliver.yml', 'deployed: dev', 498), { told: ['799 s1'], failed: [], tickets: [730, 736] });
-    sent.length = 0;
-    await state.record(REPO, 'deliver.yml', 'deployed: dev', 498, { told: [], failed: [], tickets: [736, 730, 736] });
-    assert.equal(sent.length, 1, 'tickets alone are worth a write');
-    assert.match(sent[0]!.input.UpdateExpression, /ADD tickets :tickets/);
-    assert.doesNotMatch(sent[0]!.input.UpdateExpression, /told|failed/);
-    assert.deepEqual(sent[0]!.input.ExpressionAttributeValues[':tickets'], { NS: ['736', '730'] });
-    const malformed = dynamoState({ send: async () => ({ Item: { tickets: { SS: ['730'] } } }) } as never, 'T');
-    await assert.rejects(malformed.delivered(REPO, 'deliver.yml', 'deployed: dev', 498), /malformed/);
-  });
-  // A merge's conflicts check tells each PR once, whichever turn reads it.
-  test('a PR told of a merge\'s conflict is one item per repo, PR and merge, put only where none stands, and expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        return {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.equal(await state.recordConflict('acme/factory', 804, 'a'.repeat(40)), true);
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand', 'one conditional put, never a read then a write');
-    assert.deepEqual({ pk: put.input.Item.pk, sk: put.input.Item.sk }, { pk: { S: 'conflicts#acme/factory' }, sk: { S: `804#${'a'.repeat(40)}` } });
-    assert.match(String(put.input.ConditionExpression), /attribute_not_exists\(pk\)/);
-    assert.ok(Number(put.input.Item.ttl.N) > Date.now() / 1000);
-    refuse = true;
-    assert.equal(await state.recordConflict('acme/factory', 804, 'a'.repeat(40)), false, 'a record standing is no fault: the PR was told');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.recordConflict('acme/factory', 804, 'a'.repeat(40)), /AccessDeniedException/);
-  });
-  // The sign-off sweep tells a held session once, whatever it does next.
-  test('a session told it was held is one item per session id, under no repo, put only where none stands, and expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        return {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.equal(await state.recordHeld('https://claude.ai/code/session_01OWNER'), true);
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand', 'one conditional put, never a read then a write');
-    assert.deepEqual({ pk: put.input.Item.pk, sk: put.input.Item.sk }, { pk: { S: 'held#session_01OWNER' }, sk: { S: 'told' } });
-    assert.match(String(put.input.ConditionExpression), /attribute_not_exists\(pk\)/);
-    assert.ok(Number(put.input.Item.ttl.N) > Date.now() / 1000 + 30 * 24 * 60 * 60, 'it outlasts a PR left open for a month');
-    refuse = true;
-    assert.equal(await state.recordHeld('session_01OWNER'), false, 'a record standing is no fault: the session was told');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.recordHeld('session_01OWNER'), /AccessDeniedException/);
-  });
-  // The review reads it back for every PR its session opens, so it never expires.
-  test('a session governor started is one item per session id, under no repo, put with no expiry, and read consistently', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (command.constructor.name !== 'GetItemCommand') return {};
-        return command.input.Key.pk.S === 'session#session_01ABC' ? { Item: { pk: { S: 'session#session_01ABC' }, sk: { S: 'started' } } } : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    await state.recordSession('https://claude.ai/code/session_01ABC');
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand');
-    assert.deepEqual({ pk: put.input.Item.pk, sk: put.input.Item.sk }, { pk: { S: 'session#session_01ABC' }, sk: { S: 'started' } });
-    assert.equal(put.input.Item.ttl, undefined, 'a lost record would waive: it outlasts every PR it guards');
-    assert.equal(await state.startedSession('https://claude.ai/code/session_01ABC'), true);
-    assert.equal(await state.startedSession('session_01ABC'), true, 'by URL or by id');
-    assert.equal(await state.startedSession('https://claude.ai/code/session_01PERSON'), false);
-    assert.equal(sent[1]?.input.ConsistentRead, true);
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.startedSession('session_01ABC'), /AccessDeniedException/);
-    await assert.rejects(failing.recordSession('session_01ABC'), /AccessDeniedException/);
-  });
-  // A lost verdict costs a model call, never a merge: no item reuses nothing.
-  test('a PR review\'s verdict is one item per repo and PR, read consistently, written only over the item the review read, and expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const AT = '2026-10-20T12:00:00.000Z';
-    const H = 'a'.repeat(40);
-    const B = 'b'.repeat(64);
-    const R = 'c'.repeat(64);
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        if (command.constructor.name !== 'GetItemCommand') return {};
-        if (command.input.Key.sk.S === '12') return { Item: { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, bodySha: { S: B }, readSha: { S: R }, passReason: { S: 'It holds.' }, passAt: { S: H }, again: { BOOL: false }, at: { S: AT } } };
-        if (command.input.Key.sk.S === '13') return { Item: { pk: { S: 'review#acme/factory' }, sk: { S: '13' }, headSha: { S: H }, bodySha: { S: B }, again: { BOOL: true }, at: { S: AT } } };
-        return {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    const read = await state.verdict(REPO, 12);
-    assert.deepEqual(read, { headSha: H, bodySha: B, readSha: R, pass: { reason: 'It holds.', at: H }, again: false, at: AT });
-    assert.deepEqual(await state.verdict(REPO, 13), { headSha: H, bodySha: B, readSha: null, pass: null, again: true, at: AT });
-    assert.equal(await state.verdict(REPO, 14), null);
-    assert.deepEqual(sent[0]?.input.Key, { pk: { S: 'review#acme/factory' }, sk: { S: '12' } });
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-
-    sent.length = 0;
-    assert.equal(await state.recordVerdict(REPO, 12, read, { headSha: H, bodySha: B, readSha: null, pass: null, again: false }), true);
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand');
-    const { at, ttl, ...item } = put.input.Item;
-    assert.deepEqual(item, { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, bodySha: { S: B }, again: { BOOL: false } });
-    assert.ok(!Number.isNaN(Date.parse(at.S)));
-    assert.ok(Number(ttl.N) > Date.now() / 1000);
-    assert.match(String(put.input.ConditionExpression), /#at = :read/);
-    assert.deepEqual(put.input.ExpressionAttributeValues[':read'], { S: AT });
-    await state.recordVerdict(REPO, 14, null, { headSha: H, bodySha: B, readSha: R, pass: { reason: 'It holds.', at: H }, again: false });
-    assert.deepEqual([sent[1]?.input.Item.readSha, sent[1]?.input.Item.passReason, sent[1]?.input.Item.passAt], [{ S: R }, { S: 'It holds.' }, { S: H }]);
-    assert.match(String(sent[1]?.input.ConditionExpression), /attribute_not_exists\(pk\)/);
-
-    refuse = true;
-    assert.equal(await state.recordVerdict(REPO, 12, read, { headSha: H, bodySha: B, readSha: null, pass: null, again: false }), false, 'another review\'s item standing is no fault');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.verdict(REPO, 12), /AccessDeniedException/);
-    await assert.rejects(failing.recordVerdict(REPO, 12, null, { headSha: H, bodySha: B, readSha: null, pass: null, again: false }), /AccessDeniedException/);
-    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, at: { S: AT } } }) } as never, 'T');
-    await assert.rejects(malformed.verdict(REPO, 12), /malformed/);
-    const halfPass = dynamoState({ send: async () => ({ Item: { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, bodySha: { S: B }, passReason: { S: 'It holds.' }, again: { BOOL: false }, at: { S: AT } } }) } as never, 'T');
-    await assert.rejects(halfPass.verdict(REPO, 12), /malformed/);
-  });
-
-  // A review whose owner's message the lane refused keeps the message on its verdict, so the next review turn sends it.
-  test('a PR review\'s verdict may hold an owed message, written as JSON and read back whole', async () => {
-    const H = 'a'.repeat(40);
-    const B = 'b'.repeat(64);
-    const AT = '2026-10-20T12:00:00.000Z';
-    const owed = { comment: 'Waits for an edit (test 3).\n\n<!-- marker -->', message: { kind: 'message', byBranch: true, text: 'Governor\'s PR review commented.', on: 12, authors: [] }, tries: 1 };
-    let stored: Record<string, any> | undefined;
-    const state = dynamoState({
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        if (command.constructor.name === 'PutItemCommand') { stored = { ...command.input.Item, at: { S: AT } }; return {}; }
-        return { Item: stored };
-      },
-    } as never, 'T');
-    await state.recordVerdict(REPO, 12, null, { headSha: H, bodySha: B, readSha: null, pass: null, again: false, owed: owed as never });
-    assert.deepEqual(stored?.owed, { S: JSON.stringify(owed) });
-    assert.deepEqual(await state.verdict(REPO, 12), { headSha: H, bodySha: B, readSha: null, pass: null, again: false, at: AT, owed });
-    await state.recordVerdict(REPO, 12, null, { headSha: H, bodySha: B, readSha: null, pass: null, again: false, owed: null });
-    assert.equal(stored?.owed, undefined, 'a verdict owing nothing writes no attribute');
-    for (const bad of ['not json', JSON.stringify({ ...owed, tries: 0 }), JSON.stringify({ ...owed, message: { kind: 'session' } }), JSON.stringify({ ...owed, comment: 3 })]) {
-      const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, bodySha: { S: B }, again: { BOOL: false }, at: { S: AT }, owed: { S: bad } } }) } as never, 'T');
-      await assert.rejects(malformed.verdict(REPO, 12), /malformed/, bad);
-    }
-  });
-
-  // A periodic's last fire, per repo and name, survives a lost item: no record is the baseline.
-  test('a periodic\'s record is one item per repo and name, read consistently, written only over the record the turn read, and never expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const AT = '2026-10-20T12:00:00.000Z';
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        if (command.constructor.name !== 'GetItemCommand') return {};
-        return command.input.Key.sk.S === 'Weekly retro'
-          ? { Item: { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Weekly retro' }, at: { S: AT }, session: { S: 'https://claude.ai/code/session_01OLD' } } }
-          : command.input.Key.sk.S === 'Baseline' ? { Item: { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Baseline' }, at: { S: AT }, baseline: { BOOL: true } } } : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    const read = await state.periodic(REPO, 'Weekly retro');
-    assert.deepEqual(read, { at: AT, session: 'https://claude.ai/code/session_01OLD', baseline: false });
-    assert.deepEqual(await state.periodic(REPO, 'Baseline'), { at: AT, session: null, baseline: true });
-    assert.equal(await state.periodic(REPO, 'Ticket review'), null);
-    assert.deepEqual(sent[0]?.input.Key, { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Weekly retro' } });
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-
-    sent.length = 0;
-    const next = { at: '2026-10-27T12:00:00.000Z', session: null, baseline: false };
-    assert.equal(await state.recordPeriodic(REPO, 'Weekly retro', read, next), true);
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand');
-    assert.deepEqual(put.input.Item, { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Weekly retro' }, at: { S: next.at } });
-    assert.match(String(put.input.ConditionExpression), /#at = :read/);
-    assert.deepEqual(put.input.ExpressionAttributeValues[':read'], { S: AT });
-    await state.recordPeriodic(REPO, 'Ticket review', null, { at: next.at, session: null, baseline: true });
-    assert.deepEqual(sent[1]?.input.Item, { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Ticket review' }, at: { S: next.at }, baseline: { BOOL: true } });
-    assert.match(String(sent[1]?.input.ConditionExpression), /attribute_not_exists\(pk\)/);
-    await state.recordPeriodic(REPO, 'Weekly retro', read, { at: next.at, session: 'https://claude.ai/code/session_01ABC', baseline: false });
-    assert.deepEqual(sent[2]?.input.Item.session, { S: 'https://claude.ai/code/session_01ABC' });
-    assert.ok(sent.every((s) => s.input.Item.ttl === undefined), 'a lost record costs a late run: never expire one');
-
-    refuse = true;
-    assert.equal(await state.recordPeriodic(REPO, 'Weekly retro', read, next), false, 'another record standing is no fault');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.periodic(REPO, 'Weekly retro'), /AccessDeniedException/);
-    await assert.rejects(failing.recordPeriodic(REPO, 'Weekly retro', read, next), /AccessDeniedException/);
-    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Weekly retro' }, at: { S: 'yesterday' } } }) } as never, 'T');
-    await assert.rejects(malformed.periodic(REPO, 'Weekly retro'), /malformed/);
-  });
-
-  // A hook's last session, per repo and name, survives a lost item: no record starts one session.
-  test('a hook\'s last session is one item per repo and name, read consistently, written only over the record the turn read, and never expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const AT = '2026-10-20T12:00:00.000Z';
-    const OPEN = 'https://claude.ai/code/session_01OPEN';
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        if (command.constructor.name !== 'GetItemCommand') return {};
-        return command.input.Key.sk.S === 'operator-prod' ? { Item: { pk: { S: 'hook#acme/factory' }, sk: { S: 'operator-prod' }, session: { S: OPEN }, at: { S: AT } } } : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    const read = await state.hookSession(REPO, 'operator-prod');
-    assert.deepEqual(read, { session: OPEN, at: AT });
-    assert.equal(await state.hookSession(REPO, 'operator-dev'), null);
-    assert.deepEqual(sent[0]?.input.Key, { pk: { S: 'hook#acme/factory' }, sk: { S: 'operator-prod' } });
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-
-    sent.length = 0;
-    const next = { session: 'https://claude.ai/code/session_01ABC', at: '2026-10-20T13:00:00.000Z' };
-    assert.equal(await state.recordHookSession(REPO, 'operator-prod', read, next), true);
-    assert.equal(sent[0]?.name, 'PutItemCommand');
-    assert.deepEqual(sent[0]?.input.Item, { pk: { S: 'hook#acme/factory' }, sk: { S: 'operator-prod' }, session: { S: next.session }, at: { S: next.at } });
-    assert.match(String(sent[0]?.input.ConditionExpression), /#session = :read/);
-    assert.deepEqual(sent[0]?.input.ExpressionAttributeValues[':read'], { S: OPEN });
-    await state.recordHookSession(REPO, 'operator-dev', null, next);
-    assert.match(String(sent[1]?.input.ConditionExpression), /attribute_not_exists\(pk\)/);
-    assert.ok(sent.every((s) => s.input.Item.ttl === undefined), 'a lost record costs one session: never expire one');
-
-    refuse = true;
-    assert.equal(await state.recordHookSession(REPO, 'operator-prod', read, next), false, 'another record standing is no fault');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.hookSession(REPO, 'operator-prod'), /AccessDeniedException/);
-    await assert.rejects(failing.recordHookSession(REPO, 'operator-prod', read, next), /AccessDeniedException/);
-    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'hook#acme/factory' }, sk: { S: 'operator-prod' }, at: { S: AT } } }) } as never, 'T');
-    await assert.rejects(malformed.hookSession(REPO, 'operator-prod'), /malformed/);
-  });
-
-  // A repo's last pickup sweep survives a lost item: no record means sweep now.
-  test('a repo\'s last sweep is one item per repo, read consistently, never moved back, and never expires', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    let refuse = false;
-    const AT = '2026-10-20T12:17:00.000Z';
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
-        if (command.constructor.name !== 'GetItemCommand') return {};
-        return command.input.Key.pk.S === 'pickup#acme/factory' ? { Item: { pk: { S: 'pickup#acme/factory' }, sk: { S: 'sweep' }, at: { S: AT } } } : {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    assert.equal(await state.sweep(REPO), AT);
-    assert.deepEqual(sent[0]?.input.Key, { pk: { S: 'pickup#acme/factory' }, sk: { S: 'sweep' } });
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-    assert.equal(await state.sweep('t-d-d/askme-mcp'), null);
-
-    sent.length = 0;
-    const next = '2026-10-20T14:17:00.000Z';
-    assert.equal(await state.recordSweep(REPO, next), true);
-    const put = sent[0]!;
-    assert.equal(put.name, 'PutItemCommand', 'one conditional put, never a read then a write');
-    assert.deepEqual(put.input.Item, { pk: { S: 'pickup#acme/factory' }, sk: { S: 'sweep' }, at: { S: next } });
-    assert.match(String(put.input.ConditionExpression), /attribute_not_exists\(pk\) OR #at < :at/);
-    assert.deepEqual(put.input.ExpressionAttributeValues[':at'], { S: next });
-
-    refuse = true;
-    assert.equal(await state.recordSweep(REPO, next), false, 'a later sweep standing is no fault');
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.sweep(REPO), /AccessDeniedException/);
-    await assert.rejects(failing.recordSweep(REPO, next), /AccessDeniedException/);
-    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'pickup#acme/factory' }, sk: { S: 'sweep' }, at: { S: 'yesterday' } } }) } as never, 'T');
-    await assert.rejects(malformed.sweep(REPO), /malformed/);
-  });
-
-  // A launch that started nothing holds its ticket from pickup for an hour,
-  // whoever puts its ready labels back. A lost item lets one more launch go.
-  test('a ticket\'s failed-launch record is one item per ticket, put with its time and expiry, and read by one query per repo', async () => {
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const UNTIL = '2026-10-20T13:17:00.000Z';
-    let pages = [
-      { Items: [{ pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '7' }, until: { S: UNTIL } }], LastEvaluatedKey: { pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '7' } } },
-      { Items: [{ pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '9' }, until: { S: UNTIL } }] },
-    ];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        if (command.constructor.name === 'QueryCommand') return pages.shift() ?? {};
-        return {};
-      },
-    };
-    const state = dynamoState(client as never, 'T');
-    await state.recordFailedLaunch(REPO, 7, UNTIL);
-    assert.equal(sent[0]?.name, 'PutItemCommand');
-    assert.deepEqual(sent[0]?.input.Item, { pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '7' }, until: { S: UNTIL }, ttl: { N: String(Date.parse(UNTIL) / 1000) } });
-    assert.equal(sent[0]?.input.ConditionExpression, undefined, 'a later failure moves the record on: nothing to race');
-
-    sent.length = 0;
-    assert.deepEqual(await state.failedLaunches(REPO), [{ issue: 7, until: UNTIL }, { issue: 9, until: UNTIL }]);
-    assert.equal(sent.length, 2, 'every page');
-    assert.deepEqual(sent[0]?.input.ExpressionAttributeValues, { ':pk': { S: 'pickup-failed#acme/factory' } });
-    assert.equal(sent[0]?.input.ConsistentRead, true);
-    assert.deepEqual(sent[1]?.input.ExclusiveStartKey, { pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '7' } });
-
-    pages = [{ Items: [{ pk: { S: 'pickup-failed#acme/factory' }, sk: { S: '7' }, until: { S: 'soon' } }] }];
-    await assert.rejects(state.failedLaunches(REPO), /malformed/);
-    pages = [{ Items: [{ pk: { S: 'pickup-failed#acme/factory' }, sk: { S: 'x' }, until: { S: UNTIL } }] }];
-    await assert.rejects(state.failedLaunches(REPO), /malformed/);
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.failedLaunches(REPO), /AccessDeniedException/);
-    await assert.rejects(failing.recordFailedLaunch(REPO, 7, UNTIL), /AccessDeniedException/);
-  });
-
-  // One item per session, subject and clock hour, raised by one conditional
-  // update under the ceiling and expired when the hour ends.
-  test('a session\'s count about one subject this hour is raised by one conditional update under the ceiling, by kind', async () => {
-    const AT = Date.parse('2026-11-06T18:42:00Z');
-    const sent: Array<{ name: string; input: Record<string, any> }> = [];
-    const state = dynamoState({ send: async (command: { constructor: { name: string }; input: Record<string, any> }) => { sent.push({ name: command.constructor.name, input: command.input }); return {}; } } as never, 'T');
-    assert.deepEqual(await state.countMessage('https://claude.ai/code/session_01ABC', 'acme/factory#7', 'relay', AT, 20), { raised: true });
-    assert.equal(sent[0]?.name, 'UpdateItemCommand');
-    const input = sent[0]!.input;
-    assert.deepEqual(input.Key, { pk: { S: 'messages#session_01ABC' }, sk: { S: 'acme/factory#7@2026-11-06T18' } });
-    assert.match(input.UpdateExpression, /ADD #count :one, #kind :one/);
-    assert.equal(input.ExpressionAttributeNames['#kind'], 'kind:relay');
-    assert.match(input.ConditionExpression, /attribute_not_exists\(#count\) OR #count < :ceiling/);
-    assert.equal(input.ExpressionAttributeValues[':ceiling'].N, '20');
-    assert.equal(input.ExpressionAttributeValues[':ttl'].N, String(Date.parse('2026-11-06T19:00:00Z') / 1000));
-    assert.equal(input.ReturnValuesOnConditionCheckFailure, 'ALL_OLD');
-    await state.countMessage('session_01ABC', null, 'hook', AT, 20);
-    assert.deepEqual(sent[1]?.input.Key, { pk: { S: 'messages#session_01ABC' }, sk: { S: 'none@2026-11-06T18' } });
-  });
-
-  test('at the ceiling the refusal returns the counts by kind, and the first refusal of the hour marks the item', async () => {
-    const AT = Date.parse('2026-11-06T18:42:00Z');
-    const OLD = { pk: { S: 'messages#session_01ABC' }, sk: { S: 'acme/factory#7@2026-11-06T18' }, count: { N: '20' }, 'kind:relay': { N: '14' }, 'kind:told': { N: '6' }, ttl: { N: '1' } };
-    let marked = false;
-    const sent: Array<Record<string, any>> = [];
-    const refusal = (item: unknown) => Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException', Item: item });
-    const state = dynamoState({
-      send: async (command: { input: Record<string, any> }) => {
-        sent.push(command.input);
-        if (String(command.input.UpdateExpression).startsWith('ADD')) throw refusal(marked ? { ...OLD, capped: { BOOL: true } } : OLD);
-        if (marked) throw refusal(undefined);
-        marked = true;
-        return {};
-      },
-    } as never, 'T');
-    assert.deepEqual(await state.countMessage('session_01ABC', 'acme/factory#7', 'relay', AT, 20), { raised: false, first: true, count: 20, counts: { relay: 14, told: 6 } });
-    assert.match(String(sent[1]?.ConditionExpression), /attribute_not_exists\(#capped\)/);
-    assert.deepEqual(await state.countMessage('session_01ABC', 'acme/factory#7', 'relay', AT, 20), { raised: false, first: false, count: 20, counts: { relay: 14, told: 6 } });
-    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
-    await assert.rejects(failing.countMessage('session_01ABC', null, 'hook', AT, 20), /AccessDeniedException/);
-  });
-
-  // Governor wrote a "nothing to do" record before it dropped that fire. Such
-  // an item still reads, as a last fire at its `at` that started no session.
-  test('a periodic\'s item from before the deploy, carrying nothing and lastRun, reads as a last fire at its time with no session', async () => {
-    const AT = '2026-10-27T12:00:00.000Z';
-    const RAN = '2026-10-20T12:00:00.000Z';
-    const state = dynamoState({
-      send: async (command: { constructor: { name: string } }) => (command.constructor.name === 'GetItemCommand' ? { Item: { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Code review' }, at: { S: AT }, nothing: { BOOL: true }, lastRun: { S: RAN } } } : {}),
-    } as never, 'T');
-    assert.deepEqual(await state.periodic(REPO, 'Code review'), { at: AT, session: null, baseline: false });
-  });
-
-  test('a periodic\'s record is written with its time, its session and its baseline, and no other field', async () => {
-    const AT = '2026-10-27T12:00:00.000Z';
-    const sent: Array<Record<string, any>> = [];
-    const state = dynamoState({ send: async (command: { input: Record<string, any> }) => { sent.push(command.input); return {}; } } as never, 'T');
-    await state.recordPeriodic(REPO, 'Code review', null, { at: AT, session: null, baseline: false });
-    assert.deepEqual(sent[0]?.Item, { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Code review' }, at: { S: AT } });
-  });
-});
-
-describe('realDeps: the fire lane, the sessions API and the archive', () => {
-  test('the lane counts the fires waiting and the ones in flight', async () => {
-    const sent: Array<{ name: string; input: Record<string, unknown> }> = [];
-    const client = {
-      send: async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
-        sent.push({ name: command.constructor.name, input: command.input });
-        return { Attributes: { ApproximateNumberOfMessages: '2', ApproximateNumberOfMessagesNotVisible: '1' } };
-      },
-    };
-    assert.equal(await sqsFires(client as never, 'https://sqs/q.fifo').waiting(), 3);
-    assert.deepEqual(sent, [{ name: 'GetQueueAttributesCommand', input: { QueueUrl: 'https://sqs/q.fifo', AttributeNames: ['ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible'] } }]);
-    const empty = sqsFires({ send: async () => ({ Attributes: { ApproximateNumberOfMessages: '0', ApproximateNumberOfMessagesNotVisible: '0' } }) } as never, 'q');
-    assert.equal(await empty.waiting(), 0);
-    const blank = sqsFires({ send: async () => ({}) } as never, 'q');
-    await assert.rejects(blank.waiting(), /ApproximateNumberOfMessages/);
-  });
-
-  test('no DISPATCH_FIRES_QUEUE_URL, no lane, so no wait', () => {
-    const saved = process.env.DISPATCH_FIRES_QUEUE_URL;
-    delete process.env.DISPATCH_FIRES_QUEUE_URL;
-    try {
-      assert.equal(realDeps().fires, undefined);
-      process.env.DISPATCH_FIRES_QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/1/governor-fires.fifo';
-      assert.ok(realDeps().fires);
-    } finally {
-      if (saved === undefined) delete process.env.DISPATCH_FIRES_QUEUE_URL; else process.env.DISPATCH_FIRES_QUEUE_URL = saved;
-    }
-  });
-
-  test('the archive posts to the session\'s cse_ id under the bearer token, as the CLI does', async () => {
-    const saved = globalThis.fetch;
-    const seen: Array<{ url: string; init: RequestInit }> = [];
-    globalThis.fetch = (async (url: string, init: RequestInit) => {
-      seen.push({ url, init });
-      return new Response('{"ok":true}', { status: 200 });
-    }) as typeof fetch;
-    try {
-      assert.deepEqual(await realDeps().archive({ session: 'session_01DONE', token: 'sk-ant-oat01-a' }), { status: 200, body: '{"ok":true}' });
-    } finally {
-      globalThis.fetch = saved;
-    }
-    assert.equal(seen[0]!.url, 'https://api.anthropic.com/v1/code/sessions/cse_01DONE/archive');
-    assert.equal(seen[0]!.init.method, 'POST');
-    const headers = seen[0]!.init.headers as Record<string, string>;
-    assert.equal(headers.Authorization, 'Bearer sk-ant-oat01-a');
-    assert.equal(headers['anthropic-version'], '2023-06-01');
-    assert.ok(seen[0]!.init.signal, 'a request with no timeout could hold the turn past its deadline');
-  });
-
-  test('refuses an id that is not a session id rather than building a URL from it', async () => {
-    await assert.rejects(realDeps().archive({ session: '../x', token: 't' }), /not a session id/);
-  });
-
-  test('a session\'s events are read under the bearer token, and a refusal names its status, never its body', async () => {
-    const saved = globalThis.fetch;
-    const seen: Array<{ url: string; init: RequestInit }> = [];
-    globalThis.fetch = (async (url: string, init: RequestInit) => {
-      seen.push({ url, init });
-      if (url.includes('cse_01BAD')) return new Response('Signing off.', { status: 200 });
-      return url.includes('cse_01DOWN') ? new Response('{"result":"Signing off."}', { status: 500 }) : new Response('{"data":[]}', { status: 200 });
-    }) as typeof fetch;
-    try {
-      assert.deepEqual(await realDeps().sessions.events('cse_01UP', 'sk-ant-oat01-a'), { data: [] });
-      await realDeps().sessions.events('cse_01UP', 'sk-ant-oat01-a', 'a1b2-c3/d');
-      await assert.rejects(realDeps().sessions.events('cse_01DOWN', 'sk-ant-oat01-a'), (error: Error) => /: 500$/.test(error.message) && !/Signing off/.test(error.message));
-      await assert.rejects(realDeps().sessions.events('cse_01BAD', 'sk-ant-oat01-a'), (error: Error) => !/Signing off/.test(error.message));
-      await assert.rejects(realDeps().sessions.events('../x', 't'), /not a session id/);
-    } finally {
-      globalThis.fetch = saved;
-    }
-    assert.equal(seen[0]!.url, 'https://api.anthropic.com/v1/code/sessions/cse_01UP/events?limit=100&sort_order=desc');
-    assert.equal(seen[1]!.url, 'https://api.anthropic.com/v1/code/sessions/cse_01UP/events?limit=100&sort_order=desc&cursor=a1b2-c3%2Fd', 'the page a next_cursor names, as the CLI reads it (#979)');
-    assert.equal((seen[0]!.init.headers as Record<string, string>).Authorization, 'Bearer sk-ant-oat01-a');
-    assert.ok(seen[0]!.init.signal, 'a request with no timeout could hold the turn past its deadline');
-  });
-
-  test('the sessions API is read as the CLI reads it: the list and one record under the bearer token, a 404 null and any other refusal thrown', async () => {
-    const saved = globalThis.fetch;
-    const seen: Array<{ url: string; init: RequestInit }> = [];
-    globalThis.fetch = (async (url: string, init: RequestInit) => {
-      seen.push({ url, init });
-      return url.endsWith('cse_01GONE') ? new Response('{"error":"not found"}', { status: 404 }) : url.endsWith('cse_01DOWN') ? new Response('upstream', { status: 503 }) : new Response('{"data":[]}', { status: 200 });
-    }) as typeof fetch;
-    try {
-      const { sessions } = realDeps();
-      assert.deepEqual(await sessions.list('sk-ant-oat01-a'), { data: [] });
-      assert.deepEqual(await sessions.list('sk-ant-oat01-a', 'cse_01LAST'), { data: [] }, 'the next page, after the last row of this one');
-      assert.deepEqual(await sessions.get('cse_01LOCAL', 'sk-ant-oat01-a'), { data: [] });
-      assert.equal(await sessions.get('cse_01GONE', 'sk-ant-oat01-a'), null, 'a session the API does not have');
-      await assert.rejects(sessions.get('cse_01DOWN', 'sk-ant-oat01-a'), /503/);
-      assert.throws(() => sessions.get('../x', 't'), /not a session id/);
-    } finally {
-      globalThis.fetch = saved;
-    }
-    assert.deepEqual(seen.map((s) => s.url), [
-      'https://api.anthropic.com/v1/code/sessions?limit=100',
-      'https://api.anthropic.com/v1/code/sessions?limit=100&after_id=cse_01LAST',
-      'https://api.anthropic.com/v1/code/sessions/cse_01LOCAL',
-      'https://api.anthropic.com/v1/code/sessions/cse_01GONE',
-      'https://api.anthropic.com/v1/code/sessions/cse_01DOWN',
-    ]);
-    const headers = seen[0]!.init.headers as Record<string, string>;
-    assert.equal(headers.Authorization, 'Bearer sk-ant-oat01-a');
-    assert.equal(headers['anthropic-version'], '2023-06-01');
-    assert.ok(seen[0]!.init.signal, 'a request with no timeout could hold the turn past its deadline');
   });
 });
 
@@ -8849,8 +8121,8 @@ describe('run — every served repo', () => {
   // falls back to a default repo.
   test('a fire naming no repo is refused, and starts nothing', async () => {
     const h = twoRepos();
-    await assert.rejects(runNamed({ kind: 'schedule', issue: 9 }, h.deps as never), /names its repo/);
-    await assert.rejects(runNamed({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never), /names its repo/);
+    await assert.rejects(runNamed({ kind: 'schedule', issue: 9 }, turnDeps(h.deps) as never), /names its repo/);
+    await assert.rejects(runNamed({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, turnDeps(h.deps) as never), /names its repo/);
     assert.deepEqual(h.launches, []);
     assert.deepEqual(h.messages, []);
   });

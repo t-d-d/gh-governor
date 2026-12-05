@@ -53,7 +53,7 @@ import { askedOf, rolesOf, rolesText } from './roles.mjs';
  *
  * @param {import('./webhook/fire.mjs').ScheduledRun} scheduled
  * @param {() => Promise<Pick<import('./workflow.mjs').WorkflowReader, 'workflowRuns'>>} getReader
- * @param {Pick<import('./turn.mjs').Deps, 'log' | 'sleep'>} deps
+ * @param {{ log: import('./turn.mjs').Deps['log'], sleep: import('./turn.mjs').TimeDeps['sleep'] }} deps
  * @returns {Promise<boolean>}
  */
 const redBefore = async ({ workflowId, runId, branch }, getReader, { log, sleep }) => {

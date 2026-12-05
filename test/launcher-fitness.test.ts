@@ -6,10 +6,11 @@
  * record for every launch, so a launch that goes around it starts a session
  * nobody records.
  *
- * In dispatch/turn.mjs and dispatch/cli.mjs, only the module-level
- * `realDeps` and `dynamoState`, which define the CLI launch and the record
- * write, and the `cli`, `routine` and `recordSession` options of the one
- * `launcher()` call, may read a `launch`, call `recordSession`, start a
+ * The CLI launch and the record write are defined by the module-level
+ * `realDeps` (dispatch/real-deps.mjs) and `dynamoState`
+ * (dispatch/state-table.mjs). In dispatch/turn.mjs and dispatch/cli.mjs,
+ * only the `cli`, `routine` and `recordSession` options of the one
+ * `launcher()` call may read a `launch`, call `recordSession`, start a
  * routine with `routineLaunch` or reach the launch script through
  * `launcherPath`. The deps `run` hands `turnFor` and the event periodics
  * carry the launcher's `start` as their `launch`, so no module past them
@@ -30,7 +31,10 @@ import { nodes, parseJs } from './helpers/ast.ts';
 /** The modules that plan or start a launch past turn.mjs and cli.mjs, which define none. */
 const PLANNERS = ['dispatch/launch-plan.mjs', 'dispatch/sweep.mjs', 'dispatch/hooks.mjs', 'dispatch/dispatch-fire.mjs', 'dispatch/unblocked-fire.mjs'];
 
-const FILES = ['dispatch/turn.mjs', 'dispatch/cli.mjs', ...PLANNERS];
+/** The modules that define the launch and the record write, read past those definitions as the rest are. */
+const ADAPTERS = ['dispatch/real-deps.mjs', 'dispatch/state-table.mjs'];
+
+const FILES = ['dispatch/turn.mjs', 'dispatch/cli.mjs', ...PLANNERS, ...ADAPTERS];
 
 /** The module-level functions that define the launch and the record write. */
 const DEFINERS = new Set(['realDeps', 'dynamoState']);
@@ -107,16 +111,19 @@ const launcherOption = (name: string) => (n: ts.Node) => (ts.isPropertyAssignmen
 
 const intoTurnFor = (statement: string) => into('dispatch/turn.mjs', TURN, variable('turnFor'), statement);
 
-/** The text of the `launch` that an object literal of deps ends up with, after every spread before it. */
-const launchOf = (deps: ts.Node | undefined) => {
-  if (deps === undefined || !ts.isObjectLiteralExpression(deps)) return undefined;
-  const last = (is: (p: ts.ObjectLiteralElementLike) => boolean) => deps.properties.reduce((found, p, i) => (is(p) ? i : found), -1);
-  const at = last((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'launch');
-  return at > last(ts.isSpreadAssignment) ? (deps.properties[at] as ts.PropertyAssignment).initializer.getText() : undefined;
+/** The initializer of the property `name` an object literal ends up with, after every spread before it. */
+const propertyOf = (literal: ts.Node | undefined, name: string) => {
+  if (literal === undefined || !ts.isObjectLiteralExpression(literal)) return undefined;
+  const last = (is: (p: ts.ObjectLiteralElementLike) => boolean) => literal.properties.reduce((found, p, i) => (is(p) ? i : found), -1);
+  const at = last((p) => ts.isPropertyAssignment(p) && p.name.getText() === name);
+  return at > last(ts.isSpreadAssignment) ? (literal.properties[at] as ts.PropertyAssignment).initializer : undefined;
 };
 
+/** The text of the `cli.launch` that an object literal of deps ends up with, after every spread before each. */
+const launchOf = (deps: ts.Node | undefined) => propertyOf(propertyOf(deps, 'cli'), 'launch')?.getText();
+
 describe('fitness: every launch goes through the launcher (pr-review.md)', () => {
-  test('turn.mjs, cli.mjs and the planners read a launch and start or record a session only in realDeps, dynamoState and the launcher() call\'s options', () => {
+  test('turn.mjs, cli.mjs, the planners and the adapters read a launch and start or record a session only in realDeps, dynamoState and the launcher() call\'s options', () => {
     const found = FILES.flatMap((path) => outside(path, TEXT[path]!).found);
     assert.deepEqual(found, []);
   });
@@ -134,10 +141,12 @@ describe('fitness: every launch goes through the launcher (pr-review.md)', () =>
     }
   });
 
-  test('turn.mjs builds its launcher in one launcher() call, and defines realDeps and dynamoState', () => {
+  test('turn.mjs builds its launcher in one launcher() call, and realDeps and dynamoState are defined in modules of their own', () => {
     assert.equal(outside('dispatch/turn.mjs', TURN).launchers, 1);
-    const declared = nodes(TURN_FILE).filter(isDefiner).map((n) => n.name.getText());
-    assert.deepEqual(declared.sort(), ['dynamoState', 'realDeps']);
+    assert.deepEqual(nodes(TURN_FILE).filter(isDefiner).map((n) => n.name.getText()), []);
+    for (const [path, name] of [['dispatch/real-deps.mjs', 'realDeps'], ['dispatch/state-table.mjs', 'dynamoState']] as const) {
+      assert.deepEqual(nodes(parseJs(path, readFileSync(path, 'utf8'))).filter(isDefiner).map((n) => n.name.getText()), [name], path);
+    }
   });
 
   test('run hands turnFor the launcher\'s start as its launch, and every periodic starts through turnFor\'s launch plan', () => {
