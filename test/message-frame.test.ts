@@ -15,7 +15,7 @@ import { offerText } from '../dispatch/offer.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { jobList } from '../dispatch/workflow.mjs';
 import { HANDOFF, SIGN_POSTS, UNSIGNED } from '../dispatch/session-lines.mjs';
-import { issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
+import { deliveryReads, issueEventFires, mentionFires, ticketFires } from '../dispatch/webhook/mention.mjs';
 import { said } from './helpers/message-text.ts';
 import { ticketSaid } from './helpers/ticket-about.ts';
 
@@ -206,7 +206,8 @@ describe('a relay about an issue to its spec owner', () => {
 
   test('a comment names the spec owner\'s role and its duty, not a subscriber\'s ask', () => {
     const comment = { id: 1, body: 'A thought.', html_url: `${URL}#issuecomment-1`, user: { login: 'bob', type: 'User' }, author_association: 'MEMBER' };
-    const { fires } = mentionFires({ event: 'issue_comment', payload: { action: 'created', issue: issue(), comment } })!;
+    const payload = { action: 'created', issue: issue(), comment };
+    const { fires } = mentionFires({ event: 'issue_comment', payload, reads: deliveryReads({ event: 'issue_comment', payload }) })!;
     const text = said(fires[0]?.fire);
     assert.doesNotMatch(text, /subscribe/i, text);
     assert.match(text, /You are its spec owner\.\nIf the comment calls for a change you agree with, edit the body\./);
@@ -215,7 +216,8 @@ describe('a relay about an issue to its spec owner', () => {
 
   test('a ticket fire carries facts, and the task writes the comment above the role lines', () => {
     const comment = { id: 1, body: 'A thought.', html_url: `${URL}#issuecomment-1`, user: { login: 'bob', type: 'User' }, author_association: 'MEMBER' };
-    const { fires } = ticketFires({ event: 'issue_comment', payload: { action: 'created', issue: issue({ labels: [{ name: 'claimed' }] }), comment } });
+    const payload = { action: 'created', issue: issue({ labels: [{ name: 'claimed' }] }), comment };
+    const { fires } = ticketFires({ event: 'issue_comment', payload, reads: deliveryReads({ event: 'issue_comment', payload }) });
     const text = ticketSaid(fires[0]?.fire);
     assert.doesNotMatch(text, /subscribe/i, text);
     assert.match(text, new RegExp(`^A comment on an issue\\.\\n\\n\\[#7 The ticket\\]\\(${URL}\\)\\n`));

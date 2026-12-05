@@ -883,16 +883,15 @@ const writtenFires = (written, event, payload, appId, relay, reads) => {
  * carries no mention and is on nothing a session owns (the caller has
  * a better reason).
  *
- * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], reads?: Reads }} args
+ * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], reads: Reads }} args
  * `appId`: the dispatcher's App, whose comment alone is the PR review's.
  * `relay`: whose text may reach a running session, the defaults where the
- * receiver knows no other (route.mjs). `bodies`: whose body may name a
- * session, `relay` where unset. The receiver widens `relay` to the three to
- * drop only a comment it is sure of, and reads bodies under the file's list.
- * `reads`: the delivery's remark and body, read once ({@link deliveryReads}).
+ * receiver knows no other (route.mjs). The receiver widens `relay` to the
+ * three to drop only a comment it is sure of. `reads`: the delivery's remark
+ * and body, the body read under the file's list ({@link deliveryReads}).
  * @returns {Fanout | null}
  */
-export const mentionFires = ({ event, payload, appId, relay = RELAY, bodies = relay, reads = deliveryReads({ event, payload, appId, bodies }) }) => {
+export const mentionFires = ({ event, payload, appId, relay = RELAY, reads }) => {
   const action = payload?.action;
   const written = WRITTEN[String(event)];
   if (written) return writtenFires(written, String(event), payload, appId, relay, reads);
@@ -1116,11 +1115,12 @@ export const prEditFires = (payload, { relay = RELAY, bodies = relay, appId } = 
  * A comment governor's App posted reaches no session: the turn that posted
  * it told the roles itself ({@link governorComment}).
  *
- * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], reads?: Reads }} args
- * `reads`: the delivery's remark and body, read once ({@link deliveryReads}).
+ * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], reads: Reads }} args
+ * `reads`: the delivery's remark and body ({@link deliveryReads}), read
+ * under `bodies`, which an edit's old body is read under too.
  * @returns {{ fires: TicketQueued[], reason: string }}
  */
-export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = relay, reads = deliveryReads({ event, payload, appId, bodies }) }) => {
+export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = relay, reads }) => {
   const none = { fires: [], reason: '' };
   const issue = payload?.issue;
   if (!Number.isInteger(issue?.number) || issue.number <= 0 || issue?.pull_request) return none;
@@ -1189,16 +1189,16 @@ export const ticketFires = ({ event, payload, appId, relay = RELAY, bodies = rel
  * `subscribeMessages` says. An issue whose body names an owner is offered
  * from the comment's relay, once the owner refuses as archived ({@link
  * messageFire}, dispatch/ticket-fire.mjs), and a person's body, with no
- * footer, is the person's. A body `bodies` masks names nobody and is no
- * session's post. No offer goes on a PR: governor takes a PR over when its
+ * footer, is the person's. A body the file's list masks names nobody and
+ * is no session's post. No offer goes on a PR: governor takes a PR over when its
  * owner is archived. What reaches no session gets no offer either: an
  * edited comment, governor's own, a stranger's.
  *
- * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], bodies?: readonly string[], reads?: Reads }} args
- * `reads`: the delivery's remark and body, read once ({@link deliveryReads}).
+ * @param {{ event: string | undefined, payload: any, appId?: number | undefined, relay?: readonly string[], reads: Reads }} args
+ * `reads`: the delivery's remark and body ({@link deliveryReads}).
  * @returns {{ fires: Array<{ fire: import('./fire.mjs').OfferFire, reason: string, key: string }>, reason: string }}
  */
-export const offerFires = ({ event, payload, appId, relay = RELAY, bodies = relay, reads = deliveryReads({ event, payload, appId, bodies }) }) => {
+export const offerFires = ({ event, payload, appId, relay = RELAY, reads }) => {
   const none = { fires: [], reason: '' };
   const issue = payload?.issue;
   const comment = payload?.comment;
