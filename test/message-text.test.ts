@@ -75,6 +75,7 @@ describe('a message fire carries facts, and the task writes its text', () => {
 });
 
 describe('the task writes each message from its facts', () => {
+  const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Put a new fact about the change in the description, not only in a reply. Do not open a new branch or PR.';
   const ref = { number: 724, title: 'Grant the public InvokeFunction', url: pr.html_url };
   const link = `[#724 Grant the public InvokeFunction](${pr.html_url})`;
   const remark: About = { what: 'comment', ref, pr: true, open: true, url: `${pr.html_url}#issuecomment-1`, author: { login: 't-d-d', kind: 'MEMBER' }, excerpt: 'Inverted.\nTwice.' };
@@ -87,8 +88,19 @@ describe('the task writes each message from its facts', () => {
       `[Comment](${pr.html_url}#issuecomment-1) by t-d-d (MEMBER):`,
       '> Inverted.\n> Twice.',
       '',
-      'This is your pull request. Decide what it needs: a code change (commit and push to its branch), a reply on the thread, or nothing. Do not open a new branch or PR.',
+      OWN_PR,
     ].join('\n'));
+  });
+
+  test('a comment, a review comment and a review on a PR each end by offering its owner an edit to the description', () => {
+    const post = { ref, head: 'claude/grant', url: `${pr.html_url}#r1`, author: { login: 't-d-d', kind: 'MEMBER' }, excerpt: 'Is it worth merging?' };
+    const abouts: About[] = [remark, { what: 'review comment', ...post, path: 'infra/stack.yml', line: 12 }, { what: 'review', ...post, state: 'commented' }];
+    for (const about of abouts) {
+      const text = messageText(about);
+      assert.ok(text.endsWith(`\n\n${OWN_PR}`), `${about.what}: ${text}`);
+      assert.match(text, /an edit to its description, a reply on the thread, or nothing\./, about.what);
+      assert.match(text, /Put a new fact about the change in the description, not only in a reply\./, about.what);
+    }
   });
 
   test('a session\'s unsigned post ends with what tells the reader it may be its own', () => {

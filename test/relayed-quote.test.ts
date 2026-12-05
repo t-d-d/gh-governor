@@ -17,7 +17,7 @@ const OWNERS = ['acme'];
 const APP_ID = 5075844;
 const SESSION = 'https://claude.ai/code/session_01PRSESSIONXYZ';
 const footer = `\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n${SESSION}`;
-const OWN_PR_CLOSE = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), a reply on the thread, or nothing. Do not open a new branch or PR.';
+const OWN_PR_CLOSE = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Put a new fact about the change in the description, not only in a reply. Do not open a new branch or PR.';
 
 /** Blank lines, a lone carriage return, its own quote, and governor's closing lines copied at its end. */
 const BODY = `Please rename the flag.\n\n> the old name\rIt reads as a count.\r\n\n${OWN_PR_CLOSE}`;

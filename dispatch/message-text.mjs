@@ -38,7 +38,13 @@ import { ownerLine } from './editor.mjs';
  *   whether governor asks the editor to comment instead (`sessionRules`).
  */
 
-const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), a reply on the thread, or nothing. Do not open a new branch or PR.';
+/**
+ * What a PR's owner decides on a comment, a review comment or a review. An
+ * edit to the description is among the choices, since a reply on the thread
+ * reaches only whoever reads the thread: the PR review reads the
+ * description and no comment, and an edit to it runs the review again.
+ */
+const OWN_PR = 'This is your pull request. Decide what it needs: a code change (commit and push to its branch), an edit to its description, a reply on the thread, or nothing. Put a new fact about the change in the description, not only in a reply. Do not open a new branch or PR.';
 
 /**
  * The first line of a message to a PR's owner: what was written on its PR.
