@@ -479,7 +479,7 @@ const reviewFire = (payload) => {
   const action = payload?.action;
   const pr = payload?.pull_request;
   if (!REVIEWED.has(String(action))) return nothing(`pull_request ${action}: not one the PR review reads`);
-  if (action === 'edited' && !bodyChanged(payload, pr?.body) && payload?.changes?.base === undefined) return nothing(`#${pr?.number} edited, its body and base unchanged: nothing for the PR review`);
+  if (action === 'edited' && !bodyChanged(payload, pr?.body) && payload?.changes?.base === undefined) return nothing(`#${pr?.number} edited, no body change it can read and its base unchanged: nothing for the PR review`);
   if (!Number.isInteger(pr?.number) || pr.number <= 0) return nothing(`pull_request ${action} names no PR number: nothing to review`);
   const head = pr?.head?.sha;
   return one({
