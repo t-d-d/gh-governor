@@ -19,7 +19,7 @@ Every 7 days. `when` in `entry.json` sets this.
 
 - `periodics` on in `.github/governor.json`, which holds this entry under `periodics.sessions`.
 - Session transcripts in a drop box. The [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships them, and its README says how to deploy the drop box.
-- Read access to the drop box from the session governor starts.
+- Access to the drop box from the session governor starts: to list and read the transcripts, and to write the digests back.
 - A reducer: a script that turns one transcript into a small signals file. This folder ships none. The skill's step 2 lists what it extracts, and a session can write one from that list, with tests.
 - One issue for the ledger.
 
@@ -29,7 +29,7 @@ Every 7 days. `when` in `entry.json` sets this.
 - Rewrite the skill's last section, "Running it here": the drop box and how the session reads it, the reducer's command, the ledger's number, the labels a defect's ticket carries, and where the repo keeps its hooks, checks and rules.
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there.
 - The retro readies its own defect tickets. Governor counts a ready label only from someone the repo's `trust.start` lets in, so check that the session's account is one of them.
-- A transcript can hold anything a session read. Keep the drop box private, and keep the skill's rule that nothing is quoted from one.
+- A transcript can hold anything a session read. Keep the drop box private, and keep the skill's rule that nothing is quoted from one. The ledger names each repo the sessions ran in, so keep it in a private repo where any of those is private.
 - Keep the prompt's last sentence, which tells the session to sign off.
 
 `docs/config-reference.md` lists every key a periodic takes.

@@ -24,11 +24,11 @@ A person can act on the ledger in ten minutes: a handful of proposals, each a co
 
 The window runs from the last run to now, or over the seven days ending today on a first run. The caller may give another.
 
-Copy the window's transcripts from the drop box into the session's scratch space, never into the repo. The plugin's README gives the key layout: one prefix for each writer, and one for each day under it. Read only the prefixes of writers you know. Name an unknown one in the ledger comment and leave it unread.
+Copy the window's transcripts from the drop box into the session's scratch space, never into the repo. The plugin's README gives the key layout: one prefix for each writer, and one for each day under it. The day is the one the session started on, so take a transcript by when it was last written, not by its day: a session that began before the window and ran on into it belongs to the window. Read only the prefixes of writers you know. Name an unknown one in the ledger comment and leave it unread.
 
 For each transcript, record its ETag and the repo it came from, which is the upload's `repo` metadata. A transcript whose metadata cannot be read is still digested, with no ETag.
 
-Skip a session that an earlier run digested, where the digest's `source-etag` line equals the transcript's ETag. A session that has moved on since is digested again.
+Skip a session that an earlier run digested, where the digest's `source-etag` line equals the transcript's ETag. A session that has moved on since is digested again. Keep its earlier digest: in step 4 it counts in this window only for what the earlier digest does not hold.
 
 ## 2. Reduce
 

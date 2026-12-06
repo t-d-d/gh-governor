@@ -6,7 +6,7 @@ A loop that reads a repo's architectural rules as one set, for rules that disagr
 
 Governor starts a session, and the session follows the skill. It groups the constraint files by subject and gives each group to a fresh reader, which looks for a fact stated two ways, a pointer to a rule that is not there, and decisions that no longer fit together. The session corrects plain errors in the text in one pull request. Where two rules cannot both hold, it files an issue for a person and settles nothing itself.
 
-A session about to edit code reads only the rules its task matches, so nobody else reads the set whole. A run that finds no constraint file changed since the last one records a skip and stops.
+A session about to edit code reads only the rules its task matches, so nobody else reads the set whole. A run that finds no constraint file changed since the last one, and a full read in the last six weeks, records a skip and stops.
 
 ## When it runs
 

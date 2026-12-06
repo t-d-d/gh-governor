@@ -21,9 +21,9 @@ Unattended. Push and raise the pull request without asking.
 Collect every `Module review: <module>` record, with its date, from two places:
 
 - **Pull request titles.** Search the repo's pull requests for titles that start `Module review:`. A record's date is the day the pull request was opened. Read every page.
-- **Clean reviews.** The comments on the record issue, each dated by when it was posted. Read every page.
+- **Reviews with no pull request.** The comments on the record issue, each dated by when it was posted. Read every page.
 
-Search ignores the colon, so it also returns titles that only mention a module review. Count a record only when it starts `Module review: ` and then a module name from the list.
+Search ignores the colon, so it also returns titles that only mention a module review. Count a record only when it starts `Module review: ` and then a module's whole name from the list. A record for `api-gateway` is not one for `api`.
 
 For each module on the list, find its newest record. Take the module whose newest record is oldest. A module with no record goes first, and on a tie the earlier row wins.
 
@@ -37,14 +37,14 @@ Each finding ends one of four ways:
 
 - **Dismissed**, after you traced it through the code and it is wrong.
 - **Fixed**, in this pull request.
-- **Declined**: correct but not worth doing. It is a `Declined:` line in the pull request, not an issue.
+- **Declined**: correct but not worth doing. It is a `Declined:` line in the pull request, or on the record where the run opens none, not an issue.
 - **Filed** as an issue, which says what leaving it costs.
 
 ## 4. Fix, push, record
 
 Fix each finding test first: turn a test that covers it red on the unfixed tree, then make the edit. Push and raise the pull request by the repo's own steps. Title it `Module review: <module>`. Its description opens with one line of counts: findings found / fixed / filed / declined / dismissed.
 
-Open a pull request only when it carries a change. Record a module that comes back clean as a comment on the record issue, `Module review: <module>: clean`. Without the comment, step 1 picks the same module again next time.
+Open a pull request only when it carries a change. A run that opens none records the module as a comment on the record issue: `Module review: <module>: clean` where it found nothing, and otherwise `Module review: <module>: no change`, then the line of counts and each `Declined:` line. Without the comment, step 1 picks the same module again next time.
 
 ## Running it here
 
@@ -57,7 +57,7 @@ Replace each line with this repo's own.
   |---|---|
   | `<name>` | `<paths>` |
 
-- **Record issue:** one issue, opened once and then closed, that holds a comment for each clean review: `<its number>`.
+- **Record issue:** one issue, opened once and then closed, that holds a comment for each review that opened no pull request: `<its number>`.
 - **Written rules:** where the repo keeps them, such as `docs/constraints/`, and how a rule names the paths it binds.
 - **Code review:** the command that reviews paths, such as `/code-review high <paths>`.
 - **Push steps:** the repo's own skill or checklist for a push, such as a `pre-push` skill.

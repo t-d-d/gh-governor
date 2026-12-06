@@ -74,14 +74,14 @@ The code decides which side is in force. Code that disagrees with a set that agr
 Route each finding by the repo's route for changing a constraint:
 
 - **The text is wrong and nothing has to be decided.** A pointer names the wrong file, a restatement lags an owner the code agrees with, or a file's task match misses a task its rule binds. Correct it in this run's pull request.
-- **Two files each state a rule and one implementation cannot hold both, or the finding is level 2.** Do not choose. File one issue for each decision, with both quotes, what the code does today, the question, and what not deciding costs. The pull request never settles a disagreement between two stated rules.
+- **Two files each state a rule and one implementation cannot hold both, or the finding is level 2.** Do not choose. File one issue for each decision, with both quotes, what the code does today, the question, and what not deciding costs. Search the open issues first: a decision an open issue already asks for is not filed again, and the record names that issue. The pull request never settles a disagreement between two stated rules.
 - **A disagreement that would lead no session to a wrong edit** gets no issue. It is a `Declined:` line on the record, with both quotes.
 
 Where a reader said a finding needed a file from another group, the record names both files. That is the evidence for judging the grouping.
 
 ## 5. A repeated kind becomes a check
 
-Before filing, read the findings on the earlier records. A kind of finding that an earlier run also reported is a class. Raise one ticket to hold the class with the cheapest mechanism that can see it, most often a check over the constraint files, and name both runs' findings in it. This review exists for what no check can see, so its own findings should fall over time.
+Before filing, read the findings on the earlier records. A kind of finding that an earlier run also reported is a class. The same finding read again while its issue is open is not one. Raise one ticket to hold the class with the cheapest mechanism that can see it, most often a check over the constraint files, and name both runs' findings in it. This review exists for what no check can see, so its own findings should fall over time.
 
 ## 6. Fix, push, record
 

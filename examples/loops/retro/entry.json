@@ -2,7 +2,7 @@
   "periodics": {
     "sessions": {
       "Retro": {
-        "prompt": "This session is unattended. Read `.claude/skills/retro/SKILL.md` and follow it. Window: from when this periodic last fired, which governor gives below, to now; on the first run, the seven days ending today. You are done when each defect has its ticket, the ledger is rewritten and carries this window's comment, and the digests are written back so the next run can skip them. Open no weekly issue. If the week was clean, say so in a two-line comment on the ledger. An empty retro is a valid retro. Tickets you file are hand-offs and do not keep this session open. Once the ledger comment is posted, make `Signing off.` the last line of your reply.",
+        "prompt": "This session is unattended. Read `.claude/skills/retro/SKILL.md` and follow it. Window: from when this periodic last fired, which governor gives below, to now; on the first run, the seven days ending today. You are done when each defect has its ticket, the ledger is rewritten and carries this window's comment, and the digests are written back so the next run can skip them. Open no weekly issue. If the week was clean, say so in a two-line comment on the ledger. An empty retro is a valid retro. Tickets you file are hand-offs and do not keep this session open. Once the ledger comment is posted and any digests are written back, make `Signing off.` the last line of your reply.",
         "when": {
           "days": 7
         }

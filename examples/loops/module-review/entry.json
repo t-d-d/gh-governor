@@ -2,7 +2,7 @@
   "periodics": {
     "sessions": {
       "Module review": {
-        "prompt": "This session is unattended. Read `.claude/skills/module-review/SKILL.md` and follow it. An open pull request from an earlier run is that module's record: review another module, and leave its findings to it. Push and raise the pull request without asking. You are done when the module's pull request is open and mergeable, or when your reply names the module you reviewed, says it came back clean, and the clean review is recorded as the skill says. Issues you file are hand-offs and do not keep this session open. If you raise no pull request, make `Signing off.` the last line of your reply when you are done.",
+        "prompt": "This session is unattended. Read `.claude/skills/module-review/SKILL.md` and follow it. An open pull request from an earlier run is that module's record: review another module, and leave its findings to it. Push and raise the pull request without asking. You are done when the module's pull request is open and mergeable, or when your reply names the module you reviewed, says why it needed no pull request, and the review is recorded as the skill says. Issues you file are hand-offs and do not keep this session open. If you raise no pull request, make `Signing off.` the last line of your reply when you are done.",
         "when": {
           "days": 7
         }
