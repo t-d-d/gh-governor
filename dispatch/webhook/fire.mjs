@@ -247,6 +247,18 @@ export const DEPENDABOT = 'dependabot[bot]';
  */
 export const LANE = 'dispatch';
 
+/**
+ * A fire's body on the lane: its JSON, with U+FFFE and U+FFFF written as
+ * the escapes `￾` and `￿`. SQS refuses either in a message body,
+ * JSON.stringify writes both as they are, and anyone can put one in an
+ * issue title or comment. JSON.parse reads the escapes back as the same
+ * characters, so the task takes the fire unchanged. JSON.stringify already
+ * escapes the control characters and lone surrogates SQS refuses.
+ *
+ * @param {unknown} message
+ */
+export const laneBody = (message) => JSON.stringify(message).replace(/[￾￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+
 // ── A ticket's wait ──────────────────────────────────────────────────────
 
 /** A ticket's wait line: its body's first non-empty line, in any case. */

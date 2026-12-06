@@ -16,7 +16,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { poking } from './poke.mjs';
 import { hookTable } from './hook-table.mjs';
-import { LANE, ownersOf } from './fire.mjs';
+import { LANE, laneBody, ownersOf } from './fire.mjs';
 import { appIdOf, cachedSecret, handle, handleSchedule } from './route.mjs';
 
 const env = process.env;
@@ -61,7 +61,7 @@ const deps = {
   enqueue: async (message, dedupId) => {
     const sent = await sqs.send(new SendMessageCommand({
       QueueUrl: String(env.FIRES_QUEUE_URL),
-      MessageBody: JSON.stringify(message),
+      MessageBody: laneBody(message),
       MessageGroupId: LANE,
       ...(dedupId ? { MessageDeduplicationId: dedupId } : {}),
     }));
