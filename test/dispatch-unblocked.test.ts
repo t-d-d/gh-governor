@@ -209,6 +209,16 @@ describe('the texts', () => {
     assert.match(unblockedNotice(fire, { asked: [], archived: [], unreached: ['C'], what: 'this close' }, 'The step'), /could not reach \[its builder\]\(C\), so nobody was asked\.$/);
   });
 
+  test('a spec owner\'s notice numbers its builders once across every group', () => {
+    const groups = unblockedNotice(fire, { asked: ['A', 'B'], archived: ['C', 'D'], unreached: ['E', 'F'], what: 'what merged' }, 'The step');
+    assert.match(groups, /Its builders, \[builder 1\]\(A\) and \[builder 2\]\(B\), were asked/);
+    assert.match(groups, /Its builders, \[builder 3\]\(C\) and \[builder 4\]\(D\), are archived\./);
+    assert.match(groups, /could not reach its builders, \[builder 5\]\(E\) and \[builder 6\]\(F\)\.$/);
+    // A lone builder keeps its words and takes no number, so the next group's count starts after the last numbered one.
+    const lone = unblockedNotice(fire, { asked: ['A'], archived: ['B', 'C'], unreached: ['D', 'E'], what: 'what merged' }, 'The step');
+    assert.match(lone, /\[Its builder\]\(A\) was asked[\s\S]*Its builders, \[builder 1\]\(B\) and \[builder 2\]\(C\), are archived\.[\s\S]*\[builder 3\]\(D\) and \[builder 4\]\(E\)\.$/);
+  });
+
   test('a not-planned close leaves a comment naming the blocker', () => {
     const text = notPlannedComment({ kind: 'unblocked', repo: FACTORY, issue: 7, blocker: { ...closed, reason: 'not_planned' } }, {});
     assert.match(text, /#41 \(`The parser`\) closed as not planned/);
