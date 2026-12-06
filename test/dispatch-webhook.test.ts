@@ -1132,6 +1132,21 @@ describe('routeEvent — owners', () => {
     }
   });
 
+  test('a title change carrying a body field with no string old body, or an old body equal to the new, queues no review', () => {
+    for (const body of [{}, { from: null }, { from: 7 }, { from: prBody() }]) {
+      const payload = pullRequestEvent('edited', { changes: { title: { from: 'Old' }, body } });
+      assert.deepEqual(reviews(messages('pull_request', payload).all), [], JSON.stringify(body));
+    }
+  });
+
+  test('a base change queues one review whatever its body field holds', () => {
+    const base = { ref: { from: 'claude/the-pr-below' }, sha: { from: 'x' } };
+    for (const body of [undefined, {}, { from: null }, { from: 7 }, { from: prBody() }, { from: 'The old body.' }]) {
+      const payload = pullRequestEvent('edited', { changes: body === undefined ? { base } : { base, body } });
+      assert.deepEqual(reviews(messages('pull_request', payload).all).map((f) => f.fire), [REVIEW], JSON.stringify(body ?? null));
+    }
+  });
+
   test('a review fire with no usable head still names the PR, and the task reads the head itself', () => {
     const payload = pullRequestEvent('opened', { pull_request: { ...pullRequestEvent('opened').pull_request, head: { ref: 'x' } } });
     assert.deepEqual(reviews(messages('pull_request', payload).all).map((f) => f.fire), [{ kind: 'review', pr: 724, repo: REPO }]);
