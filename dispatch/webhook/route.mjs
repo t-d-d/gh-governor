@@ -110,7 +110,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { HOOK_KEY_STALE, HOOK_PER_HOUR, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
-import { MENTION, MENTION_EVENTS, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, deliveryReads, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
+import { MENTION, MENTION_EVENTS, bodyChanged, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, deliveryReads, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
 import { oneLine } from './wording.mjs';
 import { droppedBy } from './switches.mjs';
 import { pastReadingBound } from './subscribe.mjs';
@@ -464,7 +464,7 @@ const jobFire = (payload, main) => {
   });
 };
 
-/** The `pull_request` actions the PR review runs on; `edited` only when the body or the base changed. */
+/** The `pull_request` actions the PR review runs on; `edited` only when the body ({@link bodyChanged}) or the base changed. */
 const REVIEWED = new Set(['opened', 'ready_for_review', 'synchronize', 'edited']);
 
 /**
@@ -479,7 +479,7 @@ const reviewFire = (payload) => {
   const action = payload?.action;
   const pr = payload?.pull_request;
   if (!REVIEWED.has(String(action))) return nothing(`pull_request ${action}: not one the PR review reads`);
-  if (action === 'edited' && payload?.changes?.body === undefined && payload?.changes?.base === undefined) return nothing(`#${pr?.number} edited, its body and base unchanged: nothing for the PR review`);
+  if (action === 'edited' && !bodyChanged(payload, pr?.body) && payload?.changes?.base === undefined) return nothing(`#${pr?.number} edited, no body change it can read and its base unchanged: nothing for the PR review`);
   if (!Number.isInteger(pr?.number) || pr.number <= 0) return nothing(`pull_request ${action} names no PR number: nothing to review`);
   const head = pr?.head?.sha;
   return one({
