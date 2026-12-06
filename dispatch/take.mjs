@@ -46,6 +46,7 @@ import { brokenRule } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { relinkSession, sameSession, sessionId, unlinkSession } from './webhook/subscribe.mjs';
 import { ownerNamed } from './webhook/owner.mjs';
+import { goneAs, ownerlessBy } from './offer.mjs';
 
 /** The log event for what governor made of a body edit that moved the owner link. */
 export const TAKE = 'dispatch-take';
@@ -69,13 +70,13 @@ export const TAKE = 'dispatch-take';
  * The confirmation of a take.
  *
  * @param {number} issue
- * @param {'archived' | 'unsigned'} why the old owner refused as archived, or a session filed the issue unsigned
+ * @param {import('./offer.mjs').Ownerless} why the old owner refused as archived or as kept for trusted devices, or a session filed the issue unsigned
  * @returns {string}
  */
 export const takeText = (issue, why) => [
-  why === 'archived'
-    ? `You now own #${issue}: the session its body named as owner is archived, and your edit ended the body with this session's link.`
-    : `You now own #${issue}: a session filed it without signing it, and your edit ended the body with this session's link.`,
+  why === 'unsigned'
+    ? `You now own #${issue}: a session filed it without signing it, and your edit ended the body with this session's link.`
+    : `You now own #${issue}: the session its body named as owner is ${goneAs(why)}, and your edit ended the body with this session's link.`,
   `Comments on #${issue} now reach you, and you write its body. Signing off gives it up.`,
 ].join(' ');
 
@@ -179,7 +180,7 @@ export const settleMove = async ({ repo, issue, editor, moved, notice, builders,
   const builds = builders.some((b) => sameSession(b, editor));
   const refused = notice?.refused === true;
   if (!builds && (moved.old === 'unsigned' || (moved.old === 'owned' && refused))) {
-    const sent = await deliveries.deliver({ session: editor }, takeText(issue, refused ? 'archived' : 'unsigned'), { source: GITHUB_SOURCE, kind: 'take', on: [issue] });
+    const sent = await deliveries.deliver({ session: editor }, takeText(issue, refused && notice !== null ? ownerlessBy(notice) : 'unsigned'), { source: GITHUB_SOURCE, kind: 'take', on: [issue] });
     if (sent.capped !== true) log(TAKE, { ...at, outcome: sent.ok ? 'the take confirmed' : sent.refused ? `the editor is ${refusedAs(sent)}` : 'the take not confirmed', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
     return { sent, taken: true };
   }

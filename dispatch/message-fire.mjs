@@ -90,11 +90,12 @@ export const handleMessage = async (invocation, ctx) => {
       owns: on === undefined || invocation.subscribed === true ? [] : [on],
     },
   );
-  // An issue's owner refused as archived: nobody owns the issue, so the
-  // session that signed the comment is offered it, unless it builds the
-  // ticket (dispatch/offer.mjs). The ticket is read only here.
+  // An issue's owner refused, archived or kept for trusted devices: nobody
+  // owns the issue, so the session that signed the comment is offered it,
+  // unless it builds the ticket (dispatch/offer.mjs). The ticket is read
+  // only here.
   if (told.refused && invocation.offer !== undefined && on !== undefined && repo !== undefined) {
-    offered = await offerAfterRefusal({ repo, issue: on, session: invocation.offer, config: ctx.configOf(repo), reader: ctx.reader, deliveries: ctx.delivery(), log: ctx.log });
+    offered = await offerAfterRefusal({ repo, issue: on, session: invocation.offer, refusal: told, config: ctx.configOf(repo), reader: ctx.reader, deliveries: ctx.delivery(), log: ctx.log });
   }
   if (moved !== null && 'session' in invocation && on !== undefined && repo !== undefined) {
     took = await takeAfterNotice({

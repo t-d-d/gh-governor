@@ -2861,6 +2861,23 @@ describe('run — an unblocked fire', () => {
     assert.equal(exitCodeFor(result as never), 0);
   });
 
+  test('claimed, the marker\'s session kept for trusted devices: the spec owner\'s notice says it is kept for trusted devices, not archived', async () => {
+    const texts: string[] = [];
+    const message = async (m: { session: string; text: string }) => {
+      texts.push(m.text);
+      return m.session === WORK
+        ? { status: 1, output: JSON.stringify({ ok: false, session_id: m.session, error: 'elevated session requires a trusted device (HTTP 403)' }) }
+        : { status: 0, output: JSON.stringify({ ok: true, session_id: 'session_01SPEC', url: SPEC }) };
+    };
+    const h = ticketTurn({ labels: [CLAIM], comments: [{ body: OLD_MARKER }], body: specBody(SPEC), over: { cli: { message } } });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.equal(texts.length, 2);
+    assert.match(texts[1]!, /\[Its builder\]\(https:\/\/claude\.ai\/code\/session_01WORK\) is kept for trusted devices, so nobody was asked/);
+    assert.doesNotMatch(texts[1]!, /archived/);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-unblocked' && /goes to nobody/.test(String(l.outcome))));
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
   test('claimed, the marker\'s session and the body\'s both archived: the builder\'s ask goes to nobody, the body\'s session is sent a notice, and the turn does not fail', async () => {
     const sent: string[] = [];
     const bothArchived = async ({ session }: { session: string }) => {
@@ -4761,6 +4778,20 @@ describe('run: an issue\'s owner refuses as archived, and the session that comme
     assert.ok(h.countsAsked.some((c) => c.session === COMMENTER && c.subject === 'acme/factory#7' && c.kind === 'offer'));
   });
 
+  test('an owner kept for trusted devices: the offer says it is kept for trusted devices, not archived', async () => {
+    const sent: Array<{ session: string; text: string }> = [];
+    const message = async (m: { session: string; text: string }) => {
+      sent.push(m);
+      if (m.session === OWNER) return { status: 1, output: JSON.stringify({ ok: false, session_id: 'session_01OLD', error: 'elevated session requires a trusted device (HTTP 403)' }) };
+      return cli()(m);
+    };
+    const h = harness({ cli: { message } });
+    await run(fire, h.deps as never);
+    assert.deepEqual(sent.map((m) => m.session), [OWNER, COMMENTER]);
+    assert.ok(sent[1]!.text.includes('the session its body names as owner is kept for trusted devices.'), sent[1]!.text);
+    assert.doesNotMatch(sent[1]!.text, /archived/);
+  });
+
   test('a live owner, a fire naming nobody to offer, and a repo with sessionRules off make no offer', async () => {
     const live = harness();
     await run(fire, live.deps as never);
@@ -4834,13 +4865,14 @@ describe('run: an issue owner\'s message of a body edit that moved its owner lin
   const EDITOR = 'https://claude.ai/code/session_01EDITOR';
   const TAKEN = `The spec, changed.\n\n${EDITOR}`;
   const fire = { kind: 'message', authors: [], session: EDITOR, text: 'The body of issue #7 was edited.', on: 7, event: 'comments', subscribed: true, moved: { old: 'owned', from: OWNER } };
-  /** A harness whose issue 7 reads `body`, whose CLI answers `archived` sessions archived. */
-  const edited = ({ body = TAKEN, archived = [] as string[], file = undefined as string | undefined } = {}) => {
+  /** A harness whose issue 7 reads `body`, whose CLI answers `archived` sessions archived and `kept` ones kept for trusted devices. */
+  const edited = ({ body = TAKEN, archived = [] as string[], kept = [] as string[], file = undefined as string | undefined } = {}) => {
     const sent: Array<{ session: string; text: string }> = [];
     const h = harness({
       cli: {
         message: async (m: { session: string; text: string }) => {
           sent.push(m);
+          if (kept.includes(m.session)) return { status: 1, output: JSON.stringify({ ok: false, session_id: m.session.slice(m.session.lastIndexOf('/') + 1), error: 'elevated session requires a trusted device (HTTP 403)' }) };
           if (archived.includes(m.session)) return { status: 1, output: JSON.stringify({ ok: false, session_id: m.session.slice(m.session.lastIndexOf('/') + 1), error: `cloud session ${m.session.slice(m.session.lastIndexOf('/') + 1)} is archived and cannot accept new messages` }) };
           return { status: 0, output: JSON.stringify({ ok: true, session_id: m.session.slice(m.session.lastIndexOf('/') + 1), url: m.session }) };
         },
@@ -4876,6 +4908,16 @@ describe('run: an issue owner\'s message of a body edit that moved its owner lin
     const result = await run(fire, h.deps as never);
     assert.deepEqual(sent.map((m) => m.session), [OWNER, EDITOR]);
     assert.match(sent[1]!.text, /You now own #7/);
+    assert.deepEqual(h.issueEdits, []);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('an old owner kept for trusted devices: the editor is told it owns the issue, and that the owner is kept for trusted devices, not archived', async () => {
+    const { h, sent } = edited({ kept: [OWNER] });
+    const result = await run(fire, h.deps as never);
+    assert.deepEqual(sent.map((m) => m.session), [OWNER, EDITOR]);
+    assert.match(sent[1]!.text, /You now own #7: the session its body named as owner is kept for trusted devices,/);
+    assert.doesNotMatch(sent[1]!.text, /archived/);
     assert.deepEqual(h.issueEdits, []);
     assert.equal(exitCodeFor(result as never), 0);
   });
