@@ -342,20 +342,28 @@ export const unblockedNotice = (fire, ask, title) => {
   if ('started' in ask) {
     who = `Governor started ${ask.started === null ? 'a builder' : `[a builder](${ask.started})`} for the ticket and asked it to check the spec against ${fire.pr === undefined ? 'this close' : 'what merged'} before it builds.`;
   } else {
-    // One builder as a link with `single` for its words, several numbered.
-    // The count runs across the whole notice, so each number names one
-    // session; a lone builder takes no number.
-    let numbered = 0;
-    const linked = (/** @type {readonly string[]} */ s, /** @type {string} */ single) => (s.length === 1 ? sessionLink(single, String(s[0])) : joined(s.map((b) => sessionLink(`builder ${++numbered}`, b))));
-    const one = (/** @type {readonly string[]} */ s) => (s.length === 1 ? linked(s, 'Its builder') : `Its builders, ${linked(s, '')},`);
-    const asked = ask.asked.length === 0 ? '' : `${one(ask.asked)} ${ask.asked.length === 1 ? 'was' : 'were'} asked to check its work against ${ask.what}.`;
+    // Where every group holds at most one builder, each is a link whose
+    // words are "Its builder". Where any group holds several, every builder
+    // takes a number from one count across the whole notice, so each number
+    // names one session, and a lone one reads "one builder, [builder N]".
     const kept = ask.kept ?? [];
+    const numbering = [ask.asked, ask.archived, kept, ask.unreached].some((s) => s.length > 1);
+    let numbered = 0;
+    const links = (/** @type {readonly string[]} */ s) => joined(s.map((b) => sessionLink(`builder ${++numbered}`, b)));
+    // A group's words: `its` is "Its" or "its", for where they fall in the sentence.
+    const words = (/** @type {readonly string[]} */ s, /** @type {string} */ its) => {
+      if (s.length > 1) return `${its} builders, ${links(s)}`;
+      return numbering ? `${its === 'Its' ? 'One' : 'one'} builder, ${links(s)}` : sessionLink(`${its} builder`, String(s[0]));
+    };
+    // A sentence's subject: a numbered group names its builders in an aside, closed by a comma before the verb.
+    const lead = (/** @type {readonly string[]} */ s) => `${words(s, 'Its')}${numbering ? ',' : ''}`;
+    const asked = ask.asked.length === 0 ? '' : `${lead(ask.asked)} ${ask.asked.length === 1 ? 'was' : 'were'} asked to check its work against ${ask.what}.`;
     // Where nobody was asked, the last sentence says so.
     const so = (/** @type {boolean} */ last) => (ask.asked.length === 0 && last ? ', so nobody was asked' : '');
-    const refused = (/** @type {readonly string[]} */ s, /** @type {string} */ as, /** @type {boolean} */ last) => (s.length === 0 ? '' : `${one(s)} ${s.length === 1 ? 'is' : 'are'} ${as}${so(last)}.`);
+    const refused = (/** @type {readonly string[]} */ s, /** @type {string} */ as, /** @type {boolean} */ last) => (s.length === 0 ? '' : `${lead(s)} ${s.length === 1 ? 'is' : 'are'} ${as}${so(last)}.`);
     const archived = refused(ask.archived, refusedAs({ refused: true }), kept.length === 0 && ask.unreached.length === 0);
     const keptFor = refused(kept, refusedAs({ refused: true, kept: true }), ask.unreached.length === 0);
-    const unreached = ask.unreached.length === 0 ? '' : `Governor could not reach ${ask.unreached.length === 1 ? linked(ask.unreached, 'its builder') : `its builders, ${linked(ask.unreached, '')}`}${so(true)}.`;
+    const unreached = ask.unreached.length === 0 ? '' : `Governor could not reach ${words(ask.unreached, 'its')}${so(true)}.`;
     who = [asked, archived, keptFor, unreached].filter((t) => t !== '').join(' ');
   }
   return `${unblockedFacts(fire, { title })}\n\nThis is a notice: it asks nothing of you. You are the ticket's spec owner, and may still edit its body where what counts as done has moved. ${who}`;
