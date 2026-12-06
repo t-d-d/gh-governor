@@ -12,8 +12,10 @@
  * - The checklist concludes `success`, `failure` or `neutral`. A success
  *   (a pass, below) merges with a merge commit, pinned to the head the review read,
  *   once GitHub has computed the PR's mergeable state, then says so in a
- *   comment: a merge GitHub refuses leaves no
- *   marker, so the next fire reads the PR again. A conflict is a comment
+ *   comment. A merge GitHub refuses because the pass's own `governor`
+ *   check still reads pending is tried again, as the mergeable read is.
+ *   Any other refusal leaves no marker, so the next fire reads the PR
+ *   again, and a check saying the merge failed. A conflict is a comment
  *   telling the author session the base merge is its to push. In a repo
  *   whose `review.merge` is false, a pass is the comment alone, and
  *   nothing merges: the owner does. Nothing approves.
@@ -251,6 +253,9 @@ const DID_NOT_RUN = 'The PR review did not run.';
 /** What a review that did not finish or start tells the reader to do. */
 const RUNS_AGAIN = 'A push or an edit to the description runs it again.';
 
+/** The `governor` check's title for a pass whose merge GitHub refused: the review ran. */
+const MERGE_FAILED = 'The merge failed.';
+
 /**
  * A check's title: the first sentence of `text`, cut at {@link TITLE_CHARS}.
  *
@@ -268,6 +273,32 @@ const repoOf = (url) => /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exe
 /** How often, and how far apart, a PR is read again for GitHub to compute its mergeable state. */
 const MERGEABLE_READS = 10;
 const MERGEABLE_WAIT_MS = 3000;
+
+/**
+ * GitHub's refusal of a merge while the `governor` check it requires reads
+ * pending: the pass's own check, written just before the merge, not yet
+ * seen by the ruleset.
+ */
+const OWN_CHECK_PENDING = new RegExp(`Required status check "${CHECK}" is (?:in progress|expected)`);
+
+/**
+ * `attempt`'s first answer other than undefined, trying it up to
+ * {@link MERGEABLE_READS} times, {@link MERGEABLE_WAIT_MS} apart, or
+ * undefined. `attempt` is told whether this try is the last.
+ *
+ * @template T
+ * @param {(ms: number) => Promise<void>} sleep
+ * @param {(last: boolean) => Promise<T | undefined>} attempt
+ * @returns {Promise<T | undefined>}
+ */
+const tryAgain = async (sleep, attempt) => {
+  for (let tried = 0; tried < MERGEABLE_READS; tried += 1) {
+    if (tried > 0) await sleep(MERGEABLE_WAIT_MS);
+    const done = await attempt(tried + 1 === MERGEABLE_READS);
+    if (done !== undefined) return done;
+  }
+  return undefined;
+};
 
 /**
  * The required status checks red on the PR's head, and those not finished
@@ -505,6 +536,9 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
   // check: the review ran, and its comment says what the check does.
   let merged = false;
   let said = false;
+  // Set once a pass's success check is written and its merge is sent: a
+  // fault after that is the merge's, not a review that did not run.
+  let merging = false;
   /**
    * The `governor` check at the head read. A 403 on the read of the runs
    * already there, or on the write, is an installation that has not granted
@@ -636,17 +670,13 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
 
     let conflict = false;
     if (answer.conclusion === 'success') {
-      /** @type {boolean | null} */
-      let mergeable = null;
-      for (let read = 0; read < MERGEABLE_READS && mergeable === null; read += 1) {
-        if (read > 0) await sleep(MERGEABLE_WAIT_MS);
+      const mergeable = await tryAgain(sleep, async () => {
         const now = await reader.pullRequest(number);
-        if (now.headSha !== pull.headSha || now.state !== 'open' || now.draft || now.base !== base || bodyDigest(now.body) !== bodySha) {
-          return skip(`#${number} changed while the review ran: the change's own fire reviews it`);
-        }
-        mergeable = now.mergeable;
-      }
-      if (mergeable === null) throw new Error(`GitHub had not computed #${number}'s mergeable state after ${MERGEABLE_READS} reads`);
+        if (now.headSha !== pull.headSha || now.state !== 'open' || now.draft || now.base !== base || bodyDigest(now.body) !== bodySha) return 'changed';
+        return now.mergeable ?? undefined;
+      });
+      if (mergeable === 'changed') return skip(`#${number} changed while the review ran: the change's own fire reviews it`);
+      if (mergeable === undefined) throw new Error(`GitHub had not computed #${number}'s mergeable state after ${MERGEABLE_READS} reads`);
       conflict = !mergeable;
       if (conflict && bump) return skip(`#${number} conflicts with ${base}: Dependabot rebases its own PRs, and the rebase's push is reviewed`);
     }
@@ -659,7 +689,17 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // session's to push, so `failure`: `neutral` passes a required check.
     await check(answer.conclusion === 'success' && !conflict ? 'success' : acts ? 'failure' : 'neutral', firstSentence(text), text);
     if (outcome === 'merged') {
-      const done = await reader.merge(number, { sha: pull.headSha });
+      merging = true;
+      // A refusal on the pass's own check still pending is tried again: the
+      // ruleset reads the success just written a moment late.
+      const done = /** @type {{ merged: boolean, sha: string }} */ (await tryAgain(sleep, async (last) => {
+        try {
+          return await reader.merge(number, { sha: pull.headSha });
+        } catch (error) {
+          if (last || /** @type {{ status?: number }} */ (error)?.status !== 405 || !OWN_CHECK_PENDING.test(messageOf(error))) throw error;
+          return undefined;
+        }
+      }));
       if (!done.merged) throw new Error(`GitHub did not merge #${number}`);
       merged = true;
     }
@@ -709,7 +749,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       // that fails here too leaves the review's own error as the one told.
       const quoted = message.length <= ERROR_CHARS ? message : `${upTo(message, ERROR_CHARS - 1).trimEnd()}…`;
       const why = limited ? `The claude.ai login's usage limit stopped it: ${quoted}` : `It failed: ${quoted}`;
-      await check('failure', DID_NOT_RUN, `${sentence(why)} ${RUNS_AGAIN}`).catch(() => {});
+      await check('failure', merging ? MERGE_FAILED : DID_NOT_RUN, `${sentence(why)} ${RUNS_AGAIN}`).catch(() => {});
     }
     return { ...reviewed, outcome: limited ? 'limited' : 'failed', error: message };
   }
