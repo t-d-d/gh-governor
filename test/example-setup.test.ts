@@ -1,0 +1,78 @@
+/**
+ * The directions an agent follows to set a repo up or add a loop
+ * (examples/setup.md). The file is written to an agent working in the repo
+ * being set up. It points at the starter kit and the loop folders, so every
+ * path under `examples/` it names has to exist, and it maps the repo's labels
+ * to the roles the ticket workflow's table names, so it names each of them.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+
+const root = new URL('../', import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+const SETUP = 'examples/setup.md';
+const text = () => read(SETUP);
+
+/** The text after `marker`, up to `end` where given. */
+const between = (body: string, marker: string, end?: string): string => {
+  const at = body.indexOf(marker);
+  assert.ok(at >= 0, `finds ${marker}`);
+  const rest = body.slice(at + marker.length);
+  return end === undefined ? rest : rest.split(end)[0] ?? '';
+};
+
+/** The first cell of each row in the ticket workflow's roles table, up to any colon. */
+const roles = (): string[] => {
+  const readme = read('examples/loops/ticket-workflow/README.md');
+  const table = between(readme, '## The roles', '\n## ');
+  return table
+    .split('\n')
+    .filter((line) => line.startsWith('| ') && !line.startsWith('| Role') && !line.startsWith('|---'))
+    .map((line) => (line.split('|')[1] ?? '').trim().split(':')[0] ?? '');
+};
+
+describe('examples/setup.md', () => {
+  test('exists', () => {
+    assert.ok(existsSync(new URL(SETUP, root)), SETUP);
+  });
+
+  test('every path under examples/ it names exists', () => {
+    const paths = [...text().matchAll(/examples\/[\w./-]*[\w/]/g)].map((m) => m[0]);
+    assert.ok(paths.length > 0, 'names some path under examples/');
+    for (const path of new Set(paths)) assert.ok(existsSync(new URL(path, root)), path);
+  });
+
+  test('names every role in the ticket workflow\'s table', () => {
+    const names = roles();
+    assert.equal(names.length, 6, `the table has six roles: ${names.join(', ')}`);
+    for (const role of names) assert.ok(text().includes(role), role);
+  });
+
+  test('covers both jobs: setting a repo up and adding one loop', () => {
+    const body = text();
+    assert.match(body, /^## Set a repo up$/m);
+    assert.match(body, /^## Add one loop$/m);
+    const setUp = between(body, '## Set a repo up', '## Add one loop');
+    for (const part of ['labels', 'default branch', 'pickup', 'prMessages', 'config-check.yml', 'runsOn.environment', 'pull request']) {
+      assert.ok(setUp.includes(part), `setting a repo up names ${part}`);
+    }
+    const addLoop = between(body, '## Add one loop');
+    for (const part of ['skill', 'entry.json', 'pull request']) {
+      assert.ok(addLoop.includes(part), `adding a loop names ${part}`);
+    }
+  });
+
+  test('names no environment, account or session id', () => {
+    const body = text();
+    assert.doesNotMatch(body, /\benv_\w+/, 'an environment id');
+    assert.doesNotMatch(body, /\bsession_\w+/, 'a session id');
+    assert.doesNotMatch(body, /\b\d{12}\b/, 'an account id');
+  });
+
+  test('is short', () => {
+    const lines = text().trimEnd().split('\n').length;
+    assert.ok(lines <= 80, `${lines} lines`);
+  });
+});
