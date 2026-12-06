@@ -243,6 +243,24 @@ describe('sqsLane', () => {
     assert.ok(cut.length <= 1000);
   });
 
+  // JSON.parse quotes the offending UTF-16 unit in its error, so a body that
+  // starts with an emoji gives a reason holding half a pair well before the cut.
+  test('a lane body whose parse error quotes half a pair reaches the dead-letter queue with a well-formed reason', async () => {
+    const sent: { input: { MessageBody: string, MessageAttributes: { reason: { StringValue: string } } } }[] = [];
+    const lane = sqsLane({ send: async (c: never) => { sent.push(c); return {}; } } as never, { lane: 'lane-url', dead: 'dead-url' });
+    const body = '\u{1F600} not json';
+    const { deps, calls } = harness([{ messageId: 'm1', receiptHandle: 'rh-m1', body }], { deadLetter: lane.deadLetter });
+    await work(deps as never);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.input.MessageBody, body);
+    const reason = sent[0]!.input.MessageAttributes.reason.StringValue;
+    assert.match(reason, /the task refuses it/);
+    // UTF-8 has no form for a lone surrogate, so a round trip changes only a text that holds one.
+    assert.equal(Buffer.from(reason, 'utf8').toString('utf8'), reason, 'the reason holds a lone surrogate');
+    assert.match(reason, /\uFFFD/);
+    assert.ok(calls.includes('remove rh-m1'));
+  });
+
   // SQS takes only tab, LF, CR, U+0020 to U+D7FF, U+E000 to U+FFFD and
   // U+10000 up. JSON.stringify, which quotes a refused value, writes U+FFFE
   // and U+FFFF as they are, and JSON.parse's error can quote half a pair.

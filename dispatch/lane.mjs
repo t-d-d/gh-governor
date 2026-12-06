@@ -59,6 +59,27 @@ export const TAKE_FIRES_FOR_MS = 30 * 60 * 1000;
  * }} Deps
  */
 
+/**
+ * The characters SQS refuses in a message attribute: the C0 controls other
+ * than tab, LF and CR, U+FFFE and U+FFFF, and a surrogate that is not half
+ * of a pair.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are what this replaces
+const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * `text` with every character SQS refuses replaced by U+FFFD. A refused
+ * fire's reason quotes the fire: JSON.parse's error can quote half a
+ * surrogate pair, and JSON.stringify writes U+FFFE and U+FFFF as they are.
+ * Each replacement is one UTF-16 unit for one, so a cut after it lands
+ * where it would have. For lone surrogates this is what
+ * String.prototype.toWellFormed does; the type-check's ES2022 library does
+ * not know that method.
+ *
+ * @param {string} text
+ */
+const sqsText = (text) => text.replace(SQS_REFUSES, '\uFFFD');
+
 /** @param {unknown} error */
 const messageOf = (error) => String(/** @type {any} */ (error)?.message ?? error);
 
@@ -149,25 +170,6 @@ export const work = async (deps) => {
 };
 
 /**
- * The characters SQS refuses in a message attribute: the C0 controls other
- * than tab, LF and CR, U+FFFE and U+FFFF, and a surrogate that is not half
- * of a pair.
- */
-// eslint-disable-next-line no-control-regex -- control characters are what this replaces
-const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
-
-/**
- * `text` with every character SQS refuses replaced by U+FFFD. A refused
- * fire's reason quotes the fire: JSON.parse's error can quote half a
- * surrogate pair, and JSON.stringify writes U+FFFE and U+FFFF as they are.
- * Each replacement is one UTF-16 unit for one, so a cut after it lands
- * where it would have.
- *
- * @param {string} text
- */
-const sqsText = (text) => text.replace(SQS_REFUSES, '\uFFFD');
-
-/**
  * The lane and its dead-letter queue, as the task role may use them: take
  * one fire at a time, delete it, and move a refused one.
  *
@@ -187,6 +189,8 @@ export const sqsLane = (client, { lane, dead }) => ({
   },
   // The body as it came, so a redrive returns it to the lane unchanged; the
   // reason rides beside it. The message id deduplicates a retried move.
+  // SQS can refuse an attribute with a lone surrogate, and a parse error can
+  // quote one, so the reason is made well formed before it is cut.
   deadLetter: async (body, reason, messageId) => {
     await client.send(new SendMessageCommand({
       QueueUrl: dead,
