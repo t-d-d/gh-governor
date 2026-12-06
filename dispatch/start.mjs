@@ -193,6 +193,31 @@ export const countedLabels = async ({ reader, repo, ticket, labels, start }) => 
   return { counted: labels.filter((l) => !out.has(l)), uncounted: refused.map((r) => ({ label: r.label, actor: r.actor })) };
 };
 
+/**
+ * Which of `labels` the repo's owner added last, by a ticket's `labeled`
+ * events, oldest first: the stricter rule a pickup `byLabel` entry whose
+ * environment is a Remote Control bridge counts by (`pickupRun`,
+ * dispatch/pickup.mjs). The owner is the login the repo's slug starts
+ * with, matched in any case, so on an organization's repo nobody is.
+ * Governor's own App is not the owner, and neither is anyone else in
+ * `trust.start`. `unnamed` holds each label no event names.
+ *
+ * @param {{ repo: string, adds: ReadonlyArray<import('../scripts/lib/ready-work.mjs').LabelAdd>, labels: readonly string[] }} args
+ * @returns {{ owned: string[], others: Array<{ label: string, actor: string | null }>, unnamed: string[] }}
+ */
+export const ownerAdded = ({ repo, adds, labels }) => {
+  const owner = String(repo.split('/')[0] ?? '').toLowerCase();
+  /** @type {ReturnType<typeof ownerAdded>} */
+  const out = { owned: [], others: [], unnamed: [] };
+  for (const label of labels) {
+    const last = adds.filter((a) => a.label.toLowerCase() === label.toLowerCase()).at(-1);
+    if (last === undefined) out.unnamed.push(label);
+    else if (last.ours !== true && last.actor.toLowerCase() === owner) out.owned.push(label);
+    else out.others.push({ label, actor: last.actor });
+  }
+  return out;
+};
+
 /** A reader that cannot look anyone up. @returns {Promise<never>} */
 const noLookup = async () => {
   throw new Error('this reader cannot look up who added a label');

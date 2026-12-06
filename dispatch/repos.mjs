@@ -17,7 +17,7 @@
  * missing or empty is `dispatch-config-invalid`, naming the key and path.
  */
 
-import { CONFIG_PATH, OLD_CONFIG_PATH, environmentFrom, namesEnvironment, readConfig, resolveFiles } from './repo-config.mjs';
+import { CONFIG_PATH, OLD_CONFIG_PATH, environmentFrom, isBridge, namesEnvironment, readConfig, resolveFiles } from './repo-config.mjs';
 import { ownerListed } from './webhook/fire.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
@@ -39,7 +39,8 @@ export const CONFIG_INVALID = 'dispatch-config-invalid';
  *   text of the file at `path` beside it (a prompt file), null
  *   when GitHub says it is not there; any other failure throws.
  *   `environments`: the login's cloud environment list, parsed, read only
- *   for a file that names its environment; a read that fails throws.
+ *   for a file that names its environment, or whose pickup `byLabel`
+ *   entries name any environment; a read that fails throws.
  */
 
 /** Whether `account` is on the owner list: the receiver's own test (webhook/fire.mjs). */
@@ -90,23 +91,29 @@ const judge = async ({ token: mint, config, environments, log }, repo) => {
     return { notServed: true };
   }
   // The file's environment and each pickup `byLabel` entry's, each a name
-  // or an ID. The login's list is read once, and only where one is a name.
+  // or an ID. The login's list is read once, where one is a name, or where
+  // an entry names any environment: an entry's label counts by a stricter
+  // rule where its environment is a bridge (`pickupRun`,
+  // dispatch/pickup.mjs), and only the list gives an environment's kind.
   const routes = read.config.pickup?.byLabel ?? [];
   const named = [{ path: 'environment', environment: read.config.environment }, ...routes.flatMap((r, i) => (r.environment === undefined ? [] : [{ path: `pickup.byLabel.${i}.runsOn.environment`, environment: r.environment }]))];
-  if (!named.some(({ environment }) => namesEnvironment(environment))) return { served: { repo, token, config: read.config } };
+  if (named.length === 1 && !namesEnvironment(read.config.environment)) return { served: { repo, token, config: read.config } };
   /** @type {unknown} */
   let listed;
   /** @type {string[]} */
   const ids = [];
+  /** @type {boolean[]} */
+  const bridges = [];
   try {
     listed = await environments();
-    for (const { path, environment } of named) {
+    for (const [at, { path, environment }] of named.entries()) {
       const resolved = environmentFrom(environment, listed);
       if ('fault' in resolved) {
         log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${resolved.fault}` });
         return { notServed: true };
       }
       ids.push(resolved.id);
+      if (at > 0) bridges.push(isBridge(resolved.id, listed));
     }
   } catch (error) {
     log('dispatch-environments-unread', { level: 'error', repo, error: messageOf(error) });
@@ -117,7 +124,15 @@ const judge = async ({ token: mint, config, environments, log }, repo) => {
   const resolvedConfig = { ...read.config, environment };
   if (read.config.pickup?.byLabel !== undefined) {
     let at = 0;
-    resolvedConfig.pickup = { ...read.config.pickup, byLabel: read.config.pickup.byLabel.map((r) => (r.environment === undefined ? r : { ...r, environment: routed[at++] ?? r.environment })) };
+    resolvedConfig.pickup = {
+      ...read.config.pickup,
+      byLabel: read.config.pickup.byLabel.map((r) => {
+        if (r.environment === undefined) return r;
+        const bridge = bridges[at];
+        const id = routed[at++] ?? r.environment;
+        return { ...r, environment: id, ...(bridge === true ? { bridge: /** @type {const} */ (true) } : {}) };
+      }),
+    };
   }
   return { served: { repo, token, config: resolvedConfig } };
 };

@@ -2024,13 +2024,17 @@ describe('run: pickup\'s byLabel applies on every path that picks a ticket up', 
   };
   const ROUTED_FILE = (() => {
     const file = JSON.parse(FACTORY_FILE);
-    file.pickup.byLabel = [{ labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01MAC' } }];
+    file.pickup.byLabel = [{ labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01ASKME' } }];
     return JSON.stringify(file);
   })();
+  // An entry naming an environment reads the login's list, to learn
+  // whether it is a bridge; env_01ASKME is a cloud one.
+  const ENVIRONMENTS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
   const routedTurn = () => {
     const base = harness();
     const labels = [...READY_LABELS, 'Size: Hard'];
     return harness({
+      anthropic: { environments: async () => ENVIRONMENTS },
       github: {
         repo: (repo: string) => ({
           configFile: async () => (repo === REPO ? ROUTED_FILE : null),
@@ -2051,7 +2055,7 @@ describe('run: pickup\'s byLabel applies on every path that picks a ticket up', 
       await run(fire, h.deps as never);
       assert.equal(h.launches.length, 1, JSON.stringify(h.logged.filter((l) => l.issue === 9)));
       const [launch] = h.launches as Launch[];
-      assert.deepEqual({ model: launch!.model, effort: launch!.effort, environment: launch!.environment }, { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01MAC' });
+      assert.deepEqual({ model: launch!.model, effort: launch!.effort, environment: launch!.environment }, { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01ASKME' });
     });
   }
 });
