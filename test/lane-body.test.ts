@@ -11,17 +11,17 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { laneBody } from '../dispatch/webhook/fire.mjs';
+import { FIRE_BUDGET, fireWeight, laneBody } from '../dispatch/webhook/fire.mjs';
 import { sqsEnqueue } from '../dispatch/real-deps.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
 /** A character SQS refuses in a message body: anything outside #x9, #xA, #xD, #x20 to #xD7FF, #xE000 to #xFFFD and #x10000 to #x10FFFF. */
-const REFUSED = /[^\t\n\r\x20-퟿-�\u{10000}-\u{10FFFF}]/u;
+const REFUSED = /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
 
 /** A fire whose title and comment hold the two characters, beside text SQS takes. */
 const FIRE = {
-  fire: { kind: 'comment', repo: 'acme/factory', number: 7, title: 'odd ￿ title', body: 'a ￾ and ￿, then 😀 and é' },
+  fire: { kind: 'comment', repo: 'acme/factory', number: 7, title: 'odd \uFFFF title', body: 'a \uFFFE and \uFFFF, then \u{1F600} and \u00E9' },
   reason: 'issue_comment created',
 };
 
@@ -35,8 +35,14 @@ describe('a queued fire\'s body', () => {
   });
 
   test('leaves a fire without them as JSON.stringify writes it', () => {
-    const plain = { fire: { kind: 'schedule' }, reason: 'é 😀 �' };
+    const plain = { fire: { kind: 'schedule' }, reason: '\u00E9 \u{1F600} \uFFFD' };
     assert.equal(laneBody(plain), JSON.stringify(plain));
+  });
+
+  test('a fire\'s weight counts its escaped body, so the budget holds on the lane', () => {
+    const fire = { kind: 'comment', repo: 'acme/factory', body: '\uFFFF'.repeat(60000) };
+    assert.equal(fireWeight(fire), Buffer.byteLength(laneBody(fire)));
+    assert.ok(fireWeight(fire) > FIRE_BUDGET);
   });
 
   test('a turn queues the escaped body on the lane', async () => {
