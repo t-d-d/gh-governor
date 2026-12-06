@@ -35,6 +35,18 @@ import { parseLogin } from './claude-login.mjs';
 import { messageOf } from './error-message.mjs';
 import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs';
 
+/**
+ * The backend's words for a session elevated to its owner's trusted
+ * devices: one allowed the owner's computer or other sessions. It is kept
+ * from every other device for good, governor included, so a send to it and
+ * a read of its events are refused. Governor reads that as the session
+ * archived: it can never reach it again.
+ */
+export const TRUSTED_DEVICE_REFUSAL = 'elevated session requires a trusted device';
+
+/** Whether an answer or an error is the trusted-device refusal. */
+export const TRUSTED_DEVICE = new RegExp(`\\b${TRUSTED_DEVICE_REFUSAL}\\b`);
+
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';
 
@@ -506,7 +518,7 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
   /** @type {unknown[]} */
   let listed;
   /** How many rows each test turned away. */
-  const turnedAway = { id: 0, archived: 0, busy: 0, unnamed: 0, unserved: 0 };
+  const turnedAway = { id: 0, archived: 0, busy: 0, unnamed: 0, unserved: 0, trusted: 0 };
   /** @param {keyof typeof turnedAway} test */
   const away = (test) => {
     turnedAway[test] += 1;
@@ -563,6 +575,13 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
       read = replied.read;
       page = { data: replied.data };
     } catch (error) {
+      // A session kept for the owner's trusted devices is out of governor's
+      // reach for good, as an archived one is: turned away, no failure.
+      if (TRUSTED_DEVICE.test(messageOf(error))) {
+        away('trusted');
+        log('dispatch-signoff', { session, decision: 'turned away', archived: false, reason: `its events read was refused: ${TRUSTED_DEVICE_REFUSAL}` });
+        continue;
+      }
       read = { unreadable: `could not read the events: ${messageOf(error)}` };
     }
     if ('unreadable' in read) {

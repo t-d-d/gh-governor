@@ -42,6 +42,7 @@ import { commitSession } from './branch-run.mjs';
 import { markOwnerUnknown, ownerUnknownSince, relayedBody, relinkSession, sameSession, sessionId } from './webhook/subscribe.mjs';
 import { ownerNamed, ownerOf as ownerOfRow } from './webhook/owner.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
+import { TRUSTED_DEVICE } from '../scripts/lib/session-signoff.mjs';
 import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { tellBuilderChange } from './told.mjs';
@@ -207,12 +208,13 @@ export const standingLine = (open, { repo, closing, prompts = {}, error }) => {
 const ARCHIVED = /\bsession \S+ is archived\b/;
 
 /**
- * Whether a send was refused: the CLI answered the session archived. Any
- * other failure, answered or not, says nothing of the session.
+ * Whether a send was refused: the CLI answered the session archived, or kept
+ * for its owner's trusted devices, which governor can never reach again
+ * either. Any other failure, answered or not, says nothing of the session.
  *
  * @param {{ ok: boolean, answered: boolean, error: string | null }} sent
  */
-const refusedBy = (sent) => !sent.ok && sent.answered && ARCHIVED.test(sent.error ?? '');
+const refusedBy = (sent) => !sent.ok && sent.answered && (ARCHIVED.test(sent.error ?? '') || TRUSTED_DEVICE.test(sent.error ?? ''));
 
 /**
  * The event the first send of an hour held at the ceiling logs, at error,

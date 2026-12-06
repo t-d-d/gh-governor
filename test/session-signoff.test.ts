@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, SWEEP_COST_MS, awaitReplies, heldMessage, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, SWEEP_COST_MS, TRUSTED_DEVICE, awaitReplies, heldMessage, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
 import { turnClock } from '../dispatch/clock.mjs';
 
@@ -223,6 +223,31 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
     assert.deepEqual(sweep.kept.map((k: { session: string }) => k.session).sort(), ['session_01FAILED', 'session_01ODD']);
   });
 
+  // A session allowed the owner's computer or other sessions is kept for
+  // the owner's trusted devices for good: governor is not one, so it can
+  // never read the session's events. That is not a failure, and the sweep
+  // turns the session away as it does an archived one.
+  test('a session whose events read is refused for a trusted device is turned away: not kept, not archived, logged as no failure', async () => {
+    const rows = [row('cse_01ELEVATED'), row('cse_01FAILED')];
+    const { archived, sweep, logged } = await sweepOver(rows, {
+      cse_01ELEVATED: new Error('GET /v1/code/sessions/cse_01ELEVATED/events: 403, elevated session requires a trusted device'),
+      cse_01FAILED: new Error('GET /v1/code/sessions/cse_01FAILED/events: 403'),
+    });
+    assert.deepEqual(archived, []);
+    assert.deepEqual(sweep.kept.map((k: { session: string }) => k.session), ['session_01FAILED'], 'a 403 of any other kind is still a failed read');
+    const line = logged.find((l) => l.session === 'session_01ELEVATED');
+    assert.equal(line?.decision, 'turned away', JSON.stringify(logged));
+    assert.notEqual(line?.level, 'error');
+    const summary = logged.find((l) => 'turnedAway' in l);
+    assert.equal((summary?.turnedAway as Record<string, number>).trusted, 1, JSON.stringify(summary));
+  });
+
+  test('the trusted-device refusal is matched on the backend\'s words, and nothing else', () => {
+    assert.match('elevated session requires a trusted device (HTTP 403)', TRUSTED_DEVICE);
+    assert.doesNotMatch('GET /v1/code/sessions/cse_01X/events: 403', TRUSTED_DEVICE);
+    assert.doesNotMatch('cloud session session_01OLD is archived and cannot accept new messages', TRUSTED_DEVICE);
+  });
+
   // The candidate row is read before the events: a prompt that lands during
   // that read sets the session to work, and the archive reads it afresh.
   test('a session set to work while its events are read is not archived', async () => {
@@ -343,7 +368,7 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
     const line = logged.find((l) => l.event === 'dispatch-signoff' && 'candidates' in l)!;
     assert.equal(line.listed, 6);
     assert.equal(line.candidates, 1);
-    assert.deepEqual(line.turnedAway, { id: 1, archived: 1, busy: 1, unnamed: 1, unserved: 1 });
+    assert.deepEqual(line.turnedAway, { id: 1, archived: 1, busy: 1, unnamed: 1, unserved: 1, trusted: 0 });
     assert.equal(line.samples, undefined);
     assert.doesNotMatch(JSON.stringify(line), /secret title|claude\/x|askme|cse_|session_/);
   });

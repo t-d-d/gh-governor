@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cliEnv, sqsFires, realDeps, repoGithubs } from '../dispatch/real-deps.mjs';
+import { TRUSTED_DEVICE } from '../scripts/lib/session-signoff.mjs';
 
 
 const ACCOUNT = { accountUuid: 'acc-1', organizationUuid: 'org-1' };
@@ -299,6 +300,23 @@ describe('realDeps: the fire lane, the sessions API and the archive', () => {
     assert.equal(seen[1]!.url, 'https://api.anthropic.com/v1/code/sessions/cse_01UP/events?limit=100&sort_order=desc&cursor=a1b2-c3%2Fd', 'the page a next_cursor names, as the CLI reads it (#979)');
     assert.equal((seen[0]!.init.headers as Record<string, string>).Authorization, 'Bearer sk-ant-oat01-a');
     assert.ok(seen[0]!.init.signal, 'a request with no timeout could hold the turn past its deadline');
+  });
+
+  // The backend keeps a session elevated to the owner's trusted devices
+  // from governor for good, and says so in a 403's body. The error names
+  // that in fixed words, so the sweep can tell it from any other refusal,
+  // and still quotes nothing of the body.
+  test('an events read refused for a trusted device says so in fixed words, and a 403 of any other kind names its status alone', async () => {
+    const saved = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => (url.includes('cse_01ELEVATED')
+      ? new Response('{"type":"error","error":{"type":"permission_error","message":"elevated session requires a trusted device; Signing off."}}', { status: 403 })
+      : new Response('{"error":"Signing off."}', { status: 403 }))) as typeof fetch;
+    try {
+      await assert.rejects(realDeps().anthropic.sessions.events('cse_01ELEVATED', 't'), (error: Error) => error.message === 'GET /v1/code/sessions/cse_01ELEVATED/events: 403, elevated session requires a trusted device' && TRUSTED_DEVICE.test(error.message));
+      await assert.rejects(realDeps().anthropic.sessions.events('cse_01OTHER', 't'), (error: Error) => error.message === 'GET /v1/code/sessions/cse_01OTHER/events: 403' && !TRUSTED_DEVICE.test(error.message));
+    } finally {
+      globalThis.fetch = saved;
+    }
   });
 
   test('the sessions API is read as the CLI reads it: the list and one record under the bearer token, a 404 null and any other refusal thrown', async () => {

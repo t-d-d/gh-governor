@@ -59,6 +59,13 @@ type Told = {
 
 const accepted = (session = 'session_01ABC'): Answer => ({ status: 0, output: JSON.stringify({ ok: true, session_id: session, url: `https://claude.ai/code/${session}` }) });
 const archived = async ({ session }: Message): Promise<Answer> => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) });
+/**
+ * The backend's answer for a session elevated to the owner's trusted devices,
+ * as the CLI printed it on 6 December 2026: governor is not a trusted device,
+ * so it can never reach that session again.
+ */
+const TRUSTED_DEVICE = 'elevated session requires a trusted device (HTTP 403)';
+const trustedDevice = async ({ session }: Message): Promise<Answer> => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: TRUSTED_DEVICE }) });
 /** An answer that is not the session being gone: the dispatcher's fault, not the session's refusal. */
 const orgLookup = async ({ session }: Message): Promise<Answer> => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'Unable to get organization UUID' }) });
 
@@ -156,6 +163,16 @@ describe('deliver — a message into a session', () => {
     assert.equal(told.refused, true);
     assert.match(String(told.error), /archived/);
     assert.ok(f.logged.some((l) => l.event === 'dispatch-message' && l.ok === false));
+  });
+
+  test('a session the backend keeps for trusted devices is refused, as an archived one is, and not sent again', async () => {
+    const f = fakes({ send: trustedDevice });
+    const told = await f.deliver({ session: 'session_01ELEVATED' }, 'hi');
+    assert.equal(told.ok, false);
+    assert.equal(told.refused, true);
+    assert.equal(told.error, TRUSTED_DEVICE);
+    assert.equal(f.sent.length, 1);
+    assert.ok(f.logged.some((l) => l.event === 'dispatch-message' && l.ok === false && l.level === 'info'), JSON.stringify(f.logged));
   });
 
   test('any other answer, or one naming something else archived, is not a refusal', async () => {
@@ -397,6 +414,14 @@ describe('deliver — with a fallback', () => {
     const f = fakes({ send: archived, reader: { pull: async (n: number) => ({ number: n, body: PR_BODY, head: '', defaultBranch: 'main', open: false }) } });
     const told = await f.deliver({ session: 'session_01OLD' }, 'CI is red', { fallback: onPr, takeover: false });
     assert.equal(f.launches.length, 1);
+    assert.deepEqual(told.fallback, { outcome: 'dispatched', sessionUrl: FRESH });
+  });
+
+  test('a session kept for trusted devices launches the fallback, as an archived one does', async () => {
+    const f = fakes({ send: trustedDevice });
+    const told = await f.deliver({ session: 'session_01ELEVATED' }, fallback.prompt, { fallback, takeover: true });
+    assert.equal(f.launches.length, 1);
+    assert.equal(told.refused, true);
     assert.deepEqual(told.fallback, { outcome: 'dispatched', sessionUrl: FRESH });
   });
 
