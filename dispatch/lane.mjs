@@ -150,10 +150,11 @@ export const work = async (deps) => {
 
 /**
  * The characters SQS refuses in a message attribute: the C0 controls other
- * than tab, LF and CR, and U+FFFE and U+FFFF. A lone surrogate is refused
- * too, and `toWellFormed` replaces those.
+ * than tab, LF and CR, U+FFFE and U+FFFF, and a surrogate that is not half
+ * of a pair.
  */
-const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+// eslint-disable-next-line no-control-regex -- control characters are what this replaces
+const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /**
  * `text` with every character SQS refuses replaced by U+FFFD. A refused
@@ -164,7 +165,7 @@ const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
  *
  * @param {string} text
  */
-const sqsText = (text) => text.toWellFormed().replace(SQS_REFUSES, '\uFFFD');
+const sqsText = (text) => text.replace(SQS_REFUSES, '\uFFFD');
 
 /**
  * The lane and its dead-letter queue, as the task role may use them: take
