@@ -222,6 +222,9 @@ describe('the texts', () => {
     // A lone builder keeps its words and takes no number, so the next group's count starts after the last numbered one.
     const lone = unblockedNotice(fire, { asked: ['A'], archived: ['B', 'C'], unreached: ['D', 'E'], what: 'what merged' }, 'The step');
     assert.match(lone, /\[Its builder\]\(A\) was asked[\s\S]*Its builders, \[builder 1\]\(B\) and \[builder 2\]\(C\), are archived\.[\s\S]*\[builder 3\]\(D\) and \[builder 4\]\(E\)\.$/);
+    // Builders kept for trusted devices share the count.
+    const kept = unblockedNotice(fire, { asked: [], archived: ['A', 'B'], kept: ['C', 'D'], unreached: [], what: 'this close' }, 'The step');
+    assert.match(kept, /Its builders, \[builder 1\]\(A\) and \[builder 2\]\(B\), are archived\. Its builders, \[builder 3\]\(C\) and \[builder 4\]\(D\), are kept for trusted devices, so nobody was asked\.$/);
   });
 
   test('a not-planned close leaves a comment naming the blocker', () => {
