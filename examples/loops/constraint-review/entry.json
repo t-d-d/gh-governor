@@ -1,0 +1,12 @@
+{
+  "periodics": {
+    "sessions": {
+      "Constraint review": {
+        "prompt": "This session is unattended. Read `.claude/skills/constraint-review/SKILL.md` and follow it. An open pull request from an earlier run holds that run's fixes: leave those findings to it, and neither raise them again nor count them as a kind an earlier run reported. Push and raise the pull request without asking. You are done when the run's record is posted as the skill says and its pull request, if it has one, is open and mergeable. A run with no finding is a valid review, and its record says so. Issues you file are hand-offs and do not keep this session open. If you raise no pull request, make `Signing off.` the last line of your reply when you are done.",
+        "when": {
+          "days": 7
+        }
+      }
+    }
+  }
+}
