@@ -22,7 +22,7 @@ import { taskMemory } from './task-memory.mjs';
 import { environmentList } from './environment-list.mjs';
 import { parameterStore } from './parameter-store.mjs';
 import { ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
-import { LANE, LANE_COUNTS, laneCount, ownersOf } from './webhook/fire.mjs';
+import { LANE, LANE_COUNTS, laneBody, laneCount, ownersOf } from './webhook/fire.mjs';
 import { outputTail } from './deliveries.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
 import { LAUNCH_TIMEOUT_MS } from './clock.mjs';
@@ -122,7 +122,7 @@ export const sqsFires = (client, url) => ({
  * @returns {NonNullable<import('./turn.mjs').LaneDeps['enqueue']>}
  */
 export const sqsEnqueue = (client, url) => async (message, dedupId) => {
-  const sent = await client.send(new SendMessageCommand({ QueueUrl: url, MessageBody: JSON.stringify(message), MessageGroupId: LANE, MessageDeduplicationId: dedupId }));
+  const sent = await client.send(new SendMessageCommand({ QueueUrl: url, MessageBody: laneBody(message), MessageGroupId: LANE, MessageDeduplicationId: dedupId }));
   return String(sent.MessageId ?? '');
 };
 
