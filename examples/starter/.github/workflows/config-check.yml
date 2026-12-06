@@ -30,6 +30,6 @@ permissions:
 
 jobs:
   check:
-    uses: t-d-d/gh-governor/.github/workflows/config-check.yml@6c6d1c500ac286cb9088d1472da9ba05f80bbf3c
+    uses: t-d-d/gh-governor/.github/workflows/config-check.yml@1797eadd238113aca030f576a0d80d082dd2c715
     with:
-      commit: 6c6d1c500ac286cb9088d1472da9ba05f80bbf3c
+      commit: 1797eadd238113aca030f576a0d80d082dd2c715
