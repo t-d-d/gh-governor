@@ -187,6 +187,7 @@ describe('takeText and correctionText', () => {
   test('a take tells the session it owns the issue, and why', () => {
     assert.match(takeText(7, 'archived'), /You now own #7/);
     assert.match(takeText(7, 'archived'), /archived/);
+    assert.match(takeText(7, 'archived'), /the session its body named as owner is archived,/);
     assert.match(takeText(7, 'unsigned'), /without signing/);
     assert.doesNotMatch(takeText(7, 'unsigned'), /—/);
   });
@@ -209,18 +210,19 @@ describe('takeText and correctionText', () => {
 });
 
 type Sent = { session: string, text: string, opts: Record<string, unknown> };
-type Delivery = { ok: boolean, answered: boolean | null, refused: boolean, capped?: boolean, sessionUrl: string | null, error: string | null, fallback: null, dropped: boolean | null, skipped: null, relinked: null };
+type Delivery = { ok: boolean, answered: boolean | null, refused: boolean, kept?: boolean, capped?: boolean, sessionUrl: string | null, error: string | null, fallback: null, dropped: boolean | null, skipped: null, relinked: null };
 
 const MARKER = dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: BUILDER });
 
 /**
  * A `TurnContext` whose reader holds issue 7 with `body` (as it reads now),
- * its thread `comments`; `archived` the sessions that refuse, `capped`
+ * its thread `comments`; `archived` the sessions that refuse, `kept` those
+ * refused for a trusted device, `capped`
  * those the ceiling holds back, `fails` those whose send faults, `throws`
  * those whose send rejects.
  */
 const context = ({
-  body = TAKEN, comments = [{ body: MARKER }] as Array<{ body: string }>, archived = [] as string[], capped = [] as string[], fails = [] as string[], throws = [] as string[],
+  body = TAKEN, comments = [{ body: MARKER }] as Array<{ body: string }>, archived = [] as string[], kept = [] as string[], capped = [] as string[], fails = [] as string[], throws = [] as string[],
   config = CONFIG, readFails = false, writeFails = false, told = new Set<string>(),
 } = {}) => {
   const sent: Sent[] = [];
@@ -242,6 +244,7 @@ const context = ({
   const answer = (session: string): Delivery => {
     if (fails.includes(session)) return { ok: false, answered: false, refused: false, sessionUrl: null, error: 'the CLI printed nothing', fallback: null, dropped: null, skipped: null, relinked: null };
     if (capped.includes(session)) return { ok: false, answered: null, refused: false, capped: true, sessionUrl: null, error: 'held at the message ceiling', fallback: null, dropped: null, skipped: null, relinked: null };
+    if (kept.includes(session)) return { ok: false, answered: true, refused: true, kept: true, sessionUrl: session, error: 'elevated session requires a trusted device (HTTP 403)', fallback: null, dropped: true, skipped: null, relinked: null };
     const gone = archived.includes(session);
     return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : null, fallback: null, dropped: gone ? true : null, skipped: null, relinked: null };
   };
@@ -321,6 +324,16 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     assert.deepEqual(unsigned.writes, []);
     assert.deepEqual(to(unsigned.sent), [EDITOR, BUILDER]);
     assert.equal(unsigned.sent[0]!.text, takeText(7, 'unsigned'));
+  });
+
+  test('an old owner kept for trusted devices is a take, and the editor is told that owner is kept for trusted devices, not archived', async () => {
+    const kept = context({ kept: [OWNER] });
+    await planTicket(editFire(), kept.ctx);
+    assert.deepEqual(kept.writes, []);
+    const texts = kept.sent.filter((s) => s.session === EDITOR).map((s) => s.text);
+    assert.deepEqual(texts, [takeText(7, 'kept')]);
+    assert.match(texts[0]!, /the session its body named as owner is kept for trusted devices,/);
+    assert.doesNotMatch(texts[0]!, /archived/);
   });
 
   test('a take is no correction: a second take is confirmed again', async () => {

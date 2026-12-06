@@ -217,9 +217,10 @@ const MARKER = dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessio
 
 /**
  * A `TurnContext` whose reader holds ticket 7 with `body` and `labels`,
- * its thread `comments`; `archived` the sessions that refuse.
+ * its thread `comments`; `archived` the sessions that refuse, `kept` those
+ * refused for a trusted device.
  */
-const context = ({ body = UNSIGNED, labels = ['mode: afk'], comments = [{ body: MARKER }] as Array<{ body: string }>, archived = [] as string[], config = CONFIG, row = {} as Record<string, unknown>, fails = false, unreadable = false } = {}) => {
+const context = ({ body = UNSIGNED, labels = ['mode: afk'], comments = [{ body: MARKER }] as Array<{ body: string }>, archived = [] as string[], kept = [] as string[], config = CONFIG, row = {} as Record<string, unknown>, fails = false, unreadable = false } = {}) => {
   const sent: Sent[] = [];
   const logged: Array<Record<string, unknown>> = [];
   const reader = {
@@ -242,6 +243,7 @@ const context = ({ body = UNSIGNED, labels = ['mode: afk'], comments = [{ body: 
       deliver: async ({ session }: { session: string }, text: string, opts: Record<string, unknown>) => {
         sent.push({ session, text, opts });
         if (fails) return { ok: false, answered: false, refused: false, sessionUrl: null, error: 'the CLI printed nothing', fallback: null, dropped: null, skipped: null, relinked: null };
+        if (kept.includes(session)) return { ok: false, answered: true, refused: true, kept: true, sessionUrl: session, error: 'elevated session requires a trusted device (HTTP 403)', fallback: null, dropped: true, skipped: null, relinked: null };
         const gone = archived.includes(session);
         return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : null, fallback: null, dropped: gone ? true : null, skipped: null, relinked: null };
       },
@@ -272,6 +274,7 @@ describe('offerText', () => {
       assert.doesNotMatch(text, /—/, 'no em dashes');
     }
     assert.match(offerText(OFFERED, 'archived'), /archived/);
+    assert.match(offerText(OFFERED, 'archived'), /the session its body names as owner is archived\./);
     assert.match(offerText(OFFERED, 'unsigned'), /names no session|without signing/);
   });
 
@@ -355,6 +358,15 @@ describe('planTicket: a claimed ticket whose spec owner refuses as archived', ()
     await planTicket(ticketFire({ labels: ['mode: afk'] }), ctx);
     assert.deepEqual(sent.map((s) => s.session), [SPEC, COMMENTER]);
     assert.equal(sent[1]!.text, offerText(OFFERED, 'archived'));
+  });
+
+  test('a spec owner kept for trusted devices: the offer says it is kept for trusted devices, not archived', async () => {
+    const { ctx, sent } = context({ body: OWNED, kept: [SPEC] });
+    await planTicket(ticketFire({ labels: ['mode: afk'] }), ctx);
+    assert.deepEqual(sent.map((s) => s.session), [SPEC, COMMENTER]);
+    assert.equal(sent[1]!.text, offerText(OFFERED, 'kept'));
+    assert.match(sent[1]!.text, /the session its body names as owner is kept for trusted devices\./);
+    assert.doesNotMatch(sent[1]!.text, /archived/);
   });
 
   // The roles have heard the comment by then, so a failed read must not

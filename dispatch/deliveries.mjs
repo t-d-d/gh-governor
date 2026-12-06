@@ -225,9 +225,10 @@ const refusedBy = (sent) => !sent.ok && sent.answered && (ARCHIVED.test(sent.err
 const keptBy = (sent) => refusedBy(sent) && TRUSTED_DEVICE.test(sent.error ?? '');
 
 /**
- * A refused delivery's state in words, for a log line: `archived`, or
- * `kept for trusted devices` where the backend keeps the session for its
- * owner's trusted devices. Both are handled alike; only the words differ.
+ * A refused delivery's state in words, for a log line or a message to a
+ * session: `archived`, or `kept for trusted devices` where the backend
+ * keeps the session for its owner's trusted devices. Both are handled
+ * alike; only the words differ.
  *
  * @param {{ refused: boolean, kept?: boolean }} delivery
  */
@@ -414,12 +415,12 @@ export const readSend = (sent) => {
 };
 
 /**
- * Whether a send was the CLI's refusal of an archived session, which no
- * reply can follow.
+ * Whether a send was the CLI's refusal of a session, archived or kept for
+ * its owner's trusted devices, which no reply can follow.
  *
  * @param {import('./turn.mjs').LaunchResult} sent
  */
-export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
+export const sendRefused = (sent) => refusedBy(readSend(sent));
 
 /**
  * @typedef {{
@@ -547,7 +548,8 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   What came of it. `ok`: the session took it. `answered`: the CLI
  *   answered at all, null when nothing was sent. `refused`: it answered the
  *   session archived, or kept for its owner's trusted devices. `kept`: it
- *   was the latter, which only the log's words tell apart. `fallback`: what a refusal with one did: forwarded to
+ *   was the latter, which only the words of a log line or of a message
+ *   about the refusal tell apart. `fallback`: what a refusal with one did: forwarded to
  *   the session a takeover's PR body names now, skipped for a takeover of
  *   a PR that has closed or that an unconfirmed takeover holds, or
  *   launched (dispatched,
@@ -985,11 +987,12 @@ export const deliveries = (deps) => {
     if (sent.capped) return { ok: false, answered: false, refused: false, sessionUrl: null, error: sent.error, fallback: null, relinked: null, capped: true };
     const { ok, sessionUrl, error, answered } = sent;
     const refused = refusedBy(sent);
-    // A refusal is an archived session, never a fault: it pages nobody.
+    // A refusal, archived or kept for trusted devices, is never a fault: it
+    // pages nobody.
     deps.log('dispatch-message', { ...(refused ? { level: 'info' } : {}), session, ok, sessionUrl, error, status: sent.status });
     /** @type {Delivery['fallback']} */
     let fallback = null;
-    // Only a refusal (archived) starts anything: any other failure says
+    // Only a refusal starts anything: any other failure says
     // nothing of the session, and a fresh session told to take the PR over
     // would orphan a live one; the exit code pages it instead. A fresh
     // session starts on the fallback's prompt and nothing is posted where

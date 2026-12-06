@@ -211,8 +211,8 @@ export const planUnblocked = async (invocation, ctx) => {
     const text = posted !== undefined ? unmarked(posted) : notPlanned ?? unblockedMessage(invocation, ctx.prompts, ticket.title);
     /** @type {import('./deliveries.mjs').Delivery[]} */
     const sent = [];
-    /** @type {{ asked: string[], archived: string[], unreached: string[] }} */
-    const asks = { asked: [], archived: [], unreached: [] };
+    /** @type {{ asked: string[], archived: string[], kept: string[], unreached: string[] }} */
+    const asks = { asked: [], archived: [], kept: [], unreached: [] };
     for (const { session, owns, merged } of builders) {
       // A PR's builder that answers archived hands the message to the live
       // session on its PRs' head branches, as a PR's owner does. One whose
@@ -226,13 +226,13 @@ export const planUnblocked = async (invocation, ctx) => {
       const took = forwarded ? told.fallback?.sessionUrl ?? session : session;
       if (told.ok || forwarded) {
         if (!asks.asked.some((s) => sameSession(s, took))) asks.asked.push(took);
-      } else if (told.refused && told.fallback?.outcome !== 'failed') asks.archived.push(session);
+      } else if (told.refused && told.fallback?.outcome !== 'failed') (told.kept === true ? asks.kept : asks.archived).push(session);
       else asks.unreached.push(session);
       ctx.log('dispatch-unblocked', { ...about, session, builder: roles.by, ...(owns.length === 0 ? {} : { prs: owns }), outcome: outcomeOf(told) });
     }
     // A refused builder leaves the role vacant: its ask goes to nobody,
     // and the spec owner is not asked in its place.
-    if (asks.asked.length === 0 && asks.unreached.length === 0 && asks.archived.length > 0) {
+    if (asks.asked.length === 0 && asks.unreached.length === 0 && asks.archived.length + asks.kept.length > 0) {
       ctx.log('dispatch-unblocked', { ...about, builders: roles.builders, outcome: 'no builder took the ask, so it goes to nobody: the builder role is vacant' });
     }
     // The spec owner hears the close as a notice that asks nothing and
