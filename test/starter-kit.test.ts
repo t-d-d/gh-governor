@@ -139,7 +139,7 @@ describe('the starter kit\'s config file', () => {
       const p = String(prompt);
       assert.doesNotMatch(p, /skill|CLAUDE\.md/i, `${name}: the starter kit ships no skills`);
       assert.match(p, /governor lists below|governor gives below/, `${name}: acts on the window governor writes under it`);
-      assert.match(p, /`Signing off\.`/, `${name}: a run that never signs off holds the next fire`);
+      assert.match(p, /`Signing off\.`/, `${name}: a run that never signs off stays open, and the next fire starts a new session beside it`);
     }
   });
 
