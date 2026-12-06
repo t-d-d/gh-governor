@@ -451,18 +451,19 @@ describe('run: the model and effort the review\'s run uses', () => {
   const file = JSON.parse(factoryFile(CONFIG_PATH)) as { prReview: Record<string, unknown> } & Record<string, unknown>;
 
   test('with neither set, the run is handed governor\'s built-in model and no effort', async () => {
-    const { model: _model, effort: _effort, ...prReview } = file.prReview;
+    const { runsOn: _runsOn, ...prReview } = file.prReview;
     const h = harness({ config: JSON.stringify({ ...file, prReview }) });
     await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(h.judged.map((r) => [r.model, 'effort' in r]), [['claude-opus-5-5', false]]);
   });
 
   test('the run is handed prReview\'s own model and effort, then the file\'s', async () => {
-    const { model: _model, effort: _effort, ...prReview } = file.prReview;
-    const whole = harness({ config: JSON.stringify({ ...file, model: 'file-model', effort: 'medium', prReview }) });
+    const { runsOn: _runsOn, ...prReview } = file.prReview;
+    const runsOn = { ...(file.runsOn as object), model: 'file-model', effort: 'medium' };
+    const whole = harness({ config: JSON.stringify({ ...file, runsOn, prReview }) });
     await review({ kind: 'review', pr: 767 }, whole);
     assert.deepEqual(whole.judged.map((r) => [r.model, r.effort]), [['file-model', 'medium']]);
-    const own = harness({ config: JSON.stringify({ ...file, model: 'file-model', effort: 'medium', prReview: { ...prReview, model: 'review-model', effort: 'low' } }) });
+    const own = harness({ config: JSON.stringify({ ...file, runsOn, prReview: { ...prReview, runsOn: { model: 'review-model', effort: 'low' } } }) });
     await review({ kind: 'review', pr: 767 }, own);
     assert.deepEqual(own.judged.map((r) => [r.model, r.effort]), [['review-model', 'low']]);
     assert.ok(own.judged[0]!.system.startsWith(`${PR_FRAME}\n\n${SKILL}`), 'still the frame and the skill, and nothing else changed');
@@ -2084,7 +2085,7 @@ describe('run — a review of every open PR', () => {
 const TAGALONG = 't-d-d/tagalong';
 const TAGALONG_CHECKLIST = '# Tagalong review\n\nPass a PR that says what it changes.';
 const tagalongFile = (review: Record<string, unknown> = {}, features: Record<string, boolean | undefined> = { prReview: true, prMessages: true }) => JSON.stringify(switched({
-  environment: 'env_01TAG',
+  runsOn: { environment: 'env_01TAG' },
   pickup: { enabled: false, ready: ['ready'], claim: 'claimed' },
   prReview: { prompt: TAGALONG_CHECKLIST, merge: false, ...review },
 }, features));
@@ -2377,7 +2378,7 @@ describe('fitness: the settings checks decide before the model (pr-review.md)', 
   });
 
   test('a ticket carrying a label the claim takes off, in another case, is told to claim it, as pickup reads it ready', async () => {
-    const config = JSON.stringify(switched({ environment: 'env_01TAG', pickup: { enabled: false, ready: ['ready'], claim: 'claimed', claimRemoves: ['ready'] }, prReview: { prompt: TAGALONG_CHECKLIST, merge: false } }, { prReview: true, prMessages: true }));
+    const config = JSON.stringify(switched({ runsOn: { environment: 'env_01TAG' }, pickup: { enabled: false, ready: ['ready'], claim: 'claimed', claimRemoves: ['ready'] }, prReview: { prompt: TAGALONG_CHECKLIST, merge: false } }, { prReview: true, prMessages: true }));
     const h = tagalong({ config, tickets: { 748: { labels: ['Ready'] } } });
     await reviewTagalong(h);
     assert.match(h.comments[0]!.body, /^Waits for its ticket to be claimed: the ticket it closes, #748, is not yet `claimed`/);

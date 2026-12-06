@@ -52,7 +52,7 @@ const onDisk = (dir: string, more: Partial<Reads> = {}): Reads => ({
 });
 
 const base = (): Record<string, any> => ({
-  environment: 'my-env',
+  runsOn: { environment: 'my-env' },
   pickup: { ready: ['mode: afk'], claim: 'claimed' },
 });
 const file = (config: unknown) => JSON.stringify(config, null, 2);
@@ -108,7 +108,7 @@ describe('the check fails on a file governor refuses', () => {
   });
 
   test('a pull request that has only the older .github/dispatch.json warns that governor no longer reads it, naming the file to add', async () => {
-    const old = JSON.stringify({ environment: 'my-env', labels: { ready: ['mode: afk'], claim: 'claimed' }, features: { pickup: true } });
+    const old = JSON.stringify({ runsOn: { environment: 'my-env' }, labels: { ready: ['mode: afk'], claim: 'claimed' }, features: { pickup: true } });
     const got = await check(reads({ '.github/dispatch.json': old }));
     assert.deepEqual(got.errors, []);
     assert.equal(got.warnings.length, 1);
@@ -250,7 +250,7 @@ describe('the check warns, without failing, on a valid file that cannot work', (
  */
 describe('the check warns where sessionRules is on and the CLAUDE.md block is missing or old', () => {
   const OLD_BLOCK = '<!-- governor:session-rules v0 -->\nOlder rules.\n<!-- governor:session-rules-end -->';
-  const tree = (sessionRules: unknown, more: Files = {}): Files => ({ '.github/governor.json': file({ environment: 'my-env', ...(sessionRules === undefined ? {} : { sessionRules }) }), ...more });
+  const tree = (sessionRules: unknown, more: Files = {}): Files => ({ '.github/governor.json': file({ runsOn: { environment: 'my-env' }, ...(sessionRules === undefined ? {} : { sessionRules }) }), ...more });
 
   test('a root CLAUDE.md carrying the current block warns of nothing', async () => {
     assert.deepEqual(await check(reads(tree({}, { 'CLAUDE.md': `# Here\n\n${SESSION_RULES_BLOCK}\n` }))), { errors: [], templates: [], warnings: [] });

@@ -21,7 +21,7 @@ const FACTORY_PROMPTS = ['.claude/skills/pr-review/SKILL.md', '.github/issue-rev
 const factoryFilesOf = (repo: string) => Object.fromEntries([[repo, FACTORY_FILE], ...FACTORY_PROMPTS.map((path) => [`${repo}:${path}`, factoryFile(path)])]);
 const FACTORY_FILES = factoryFilesOf('acme/factory');
 const ASKME_FILE = JSON.stringify({
-  environment: 'env_01ASK',
+  runsOn: { environment: 'env_01ASK' },
   pickup: { ready: ['mode: afk'], claim: 'claimed' },
 });
 /** The askme file with `more` laid over it, as text. */
@@ -50,7 +50,7 @@ const reads = (files: Record<string, string | null | Error>) => {
 
 /** The login's environment list, as `GET /v1/environment_providers` answers it. */
 const ENVIRONMENTS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
-const named = (environment: string) => JSON.stringify({ environment, pickup: { ready: ['mode: afk'], claim: 'claimed' } });
+const named = (environment: string) => JSON.stringify({ runsOn: { environment }, pickup: { ready: ['mode: afk'], claim: 'claimed' } });
 
 describe('readConfig', () => {
   test('the factory\'s own file turns every feature on', () => {
@@ -76,7 +76,7 @@ describe('readConfig', () => {
   });
 
   test('a file names the labels that keep a ticket out, in place of the default', () => {
-    const read = readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['mode: afk'], claim: 'claimed', exclude: ['epic', 'needs design'] } }));
+    const read = readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['mode: afk'], claim: 'claimed', exclude: ['epic', 'needs design'] } }));
     assert.ok(read.ok, JSON.stringify(read));
     assert.deepEqual(read.config.labels.exclude, ['epic', 'needs design']);
   });
@@ -237,24 +237,24 @@ describe('readConfig', () => {
 
   test('refuses text that is not JSON, a missing environment, and a claim that removes a label it never read', () => {
     assert.match((readConfig('{') as { fault: string }).fault, /not JSON/);
-    assert.match((readConfig(JSON.stringify({ pickup: { ready: ['x'], claim: 'y' } })) as { fault: string }).fault, /environment/);
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['x'], claim: 'y', claimRemoves: ['z'] } })) as { fault: string }).fault, /claimRemoves/);
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['x'], claim: 'x' } })) as { fault: string }).fault, /claim label/);
+    assert.match((readConfig(JSON.stringify({ pickup: { ready: ['x'], claim: 'y' } })) as { fault: string }).fault, /runsOn/);
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['x'], claim: 'y', claimRemoves: ['z'] } })) as { fault: string }).fault, /claimRemoves/);
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['x'], claim: 'x' } })) as { fault: string }).fault, /claim label/);
     // A ticket would need the label to be ready and lack it to be picked up.
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['x', 'afk'], claim: 'y', exclude: ['afk'] } })) as { fault: string }).fault, /exclude cannot name a ready label/);
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['x', 'afk'], claim: 'y', exclude: ['afk'] } })) as { fault: string }).fault, /exclude cannot name a ready label/);
     // Labels match in any case, as GitHub matches them, so these are the same label.
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['X'], claim: 'x' } })) as { fault: string }).fault, /claim label/);
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['x', 'AFK'], claim: 'y', exclude: ['afk'] } })) as { fault: string }).fault, /exclude cannot name a ready label/);
-    assert.ok(!('fault' in readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['X'], claim: 'y', claimRemoves: ['x'] } }))), 'claimRemoves names a ready label in another case');
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['X'], claim: 'x' } })) as { fault: string }).fault, /claim label/);
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['x', 'AFK'], claim: 'y', exclude: ['afk'] } })) as { fault: string }).fault, /exclude cannot name a ready label/);
+    assert.ok(!('fault' in readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['X'], claim: 'y', claimRemoves: ['x'] } }))), 'claimRemoves names a ready label in another case');
     // GitHub's issues query splits its labels on commas.
-    assert.match((readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['ready, afk'], claim: 'y' } })) as { fault: string }).fault, /comma/);
+    assert.match((readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['ready, afk'], claim: 'y' } })) as { fault: string }).fault, /comma/);
   });
 
   test('refuses a wait label that is a ready label or the claim label, in any case', () => {
     // The hourly fire takes the wait label off at the date, so a ready
     // label there would unready the ticket, and the claim label would
     // free a ticket a session is building.
-    const fault = (waits: Record<string, unknown>) => (readConfig(JSON.stringify({ environment: 'env_1', pickup: { ready: ['x', 'afk'], claim: 'y' }, waits })) as { fault?: string }).fault;
+    const fault = (waits: Record<string, unknown>) => (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['x', 'afk'], claim: 'y' }, waits })) as { fault?: string }).fault;
     assert.match(fault({ label: 'AFK' }) ?? '', /wait label cannot be a ready label or the claim label/);
     assert.match(fault({ label: 'y' }) ?? '', /wait label cannot be a ready label or the claim label/);
     assert.equal(fault({ label: 'waiting' }), undefined);
@@ -268,7 +268,7 @@ describe('readConfig', () => {
  * held before reads as the old key did.
  */
 describe('one section per feature, in .github/governor.json', () => {
-  const MINIMAL = { environment: 'env_1' };
+  const MINIMAL = { runsOn: { environment: 'env_1' } };
   const PICKUP = { ready: ['mode: afk'], claim: 'claimed' };
   const ok = (file: Record<string, unknown>) => {
     const read = readConfig(JSON.stringify(file));
@@ -437,7 +437,7 @@ describe('one section per feature, in .github/governor.json', () => {
 
   test('a file in the layout before #525 is refused, naming a key it does not know', () => {
     const old = {
-      environment: 'env_1',
+      runsOn: { environment: 'env_1' },
       labels: { ready: ['mode: afk'], claim: 'claimed' },
       features: { pickup: true },
       prompts: { signOff: 'Sign off.' },
@@ -447,7 +447,7 @@ describe('one section per feature, in .github/governor.json', () => {
     for (const key of ['labels', 'features', 'prompts', 'review']) {
       assert.match(said, new RegExp(`"${key}"`), `names ${key}`);
       const { [key]: kept } = old as Record<string, unknown>;
-      assert.match(fault({ environment: 'env_1', pickup: PICKUP, [key]: kept }), new RegExp(`Unrecognized key: "${key}"`), `${key} alone is refused`);
+      assert.match(fault({ runsOn: { environment: 'env_1' }, pickup: PICKUP, [key]: kept }), new RegExp(`Unrecognized key: "${key}"`), `${key} alone is refused`);
     }
   });
 
@@ -488,7 +488,7 @@ describe('one section per feature, in .github/governor.json', () => {
   });
 });
 
-describe('model and effort: a default for the file, and each place\'s own', () => {
+describe('runsOn: model and effort, a default for the file, and each place\'s own', () => {
   const read = (file: Record<string, unknown>) => {
     const got = readConfig(askme(file));
     assert.ok(got.ok, JSON.stringify(got));
@@ -499,6 +499,8 @@ describe('model and effort: a default for the file, and each place\'s own', () =
     assert.ok(!got.ok, 'the file should be refused');
     return got.fault;
   };
+  /** The file's own `runsOn`, its environment the askme file's, with `more` laid over it. */
+  const top = (more: Record<string, unknown>) => ({ runsOn: { environment: 'env_01ASK', ...more } });
   /** A section that is on with nothing but what `more` sets, its required settings filled in. */
   const section = (name: string, more: Record<string, unknown>) => ({ [name]: { ...(name === 'pickup' ? JSON.parse(ASKME_FILE).pickup : name === 'prReview' ? { prompt: 'Check it.' } : {}), ...more } });
 
@@ -509,38 +511,38 @@ describe('model and effort: a default for the file, and each place\'s own', () =
   });
 
   test('the file\'s model and effort are every place\'s, where the place sets none', () => {
-    const config = read({ model: 'claude-sonnet-5-5', effort: 'high' });
+    const config = read(top({ model: 'claude-sonnet-5-5', effort: 'high' }));
+    assert.equal(config.environment, 'env_01ASK');
     for (const name of [...RUN_SECTIONS, 'periodics', 'hooks', 'issueReviews']) assert.deepEqual(runOf(config, name), { model: 'claude-sonnet-5-5', effort: 'high' }, name);
-    assert.deepEqual(runOf(read({ effort: 'low' }), 'pickup'), { model: DEFAULT_MODEL, effort: 'low' }, 'an effort alone leaves the built-in model');
-    assert.deepEqual(runOf(read({ model: 'opus' }), 'pickup'), { model: 'opus' }, 'a model alone passes no effort');
+    assert.deepEqual(runOf(read(top({ effort: 'low' })), 'pickup'), { model: DEFAULT_MODEL, effort: 'low' }, 'an effort alone leaves the built-in model');
+    assert.deepEqual(runOf(read(top({ model: 'opus' })), 'pickup'), { model: 'opus' }, 'a model alone passes no effort');
   });
 
-  test('each section that starts a session or runs the model takes its own, which win over the file\'s, one key at a time', () => {
+  test('each section that starts a session or runs the model takes its own runsOn, which wins over the file\'s, one key at a time', () => {
     assert.deepEqual([...RUN_SECTIONS].sort(), ['ciMessages', 'conflicts', 'deployMessages', 'pickup', 'prMessages', 'prReview', 'redScheduledRun', 'summons', 'unblocked']);
     for (const name of RUN_SECTIONS) {
-      const both = read({ model: 'claude-sonnet-5-5', effort: 'medium', ...section(name, { model: 'claude-haiku-5-5', effort: 'max' }) });
+      const both = read({ ...top({ model: 'claude-sonnet-5-5', effort: 'medium' }), ...section(name, { runsOn: { model: 'claude-haiku-5-5', effort: 'max' } }) });
       assert.deepEqual(runOf(both, name), { model: 'claude-haiku-5-5', effort: 'max' }, name);
       const other = RUN_SECTIONS.find((n) => n !== name) as string;
       assert.deepEqual(runOf(both, other), { model: 'claude-sonnet-5-5', effort: 'medium' }, `${name} leaves ${other} at the file's`);
-      assert.deepEqual(runOf(read({ model: 'claude-sonnet-5-5', effort: 'medium', ...section(name, { effort: 'xhigh' }) }), name), { model: 'claude-sonnet-5-5', effort: 'xhigh' }, `${name}: an effort alone takes the file's model`);
-      assert.deepEqual(runOf(read({ model: 'claude-sonnet-5-5', effort: 'medium', ...section(name, { model: 'fable' }) }), name), { model: 'fable', effort: 'medium' }, `${name}: a model alone takes the file's effort`);
-      assert.deepEqual(runOf(read(section(name, { effort: 'low' })), name), { model: DEFAULT_MODEL, effort: 'low' }, `${name}: with no file default`);
+      assert.deepEqual(runOf(read({ ...top({ model: 'claude-sonnet-5-5', effort: 'medium' }), ...section(name, { runsOn: { effort: 'xhigh' } }) }), name), { model: 'claude-sonnet-5-5', effort: 'xhigh' }, `${name}: an effort alone takes the file's model`);
+      assert.deepEqual(runOf(read({ ...top({ model: 'claude-sonnet-5-5', effort: 'medium' }), ...section(name, { runsOn: { model: 'fable' } }) }), name), { model: 'fable', effort: 'medium' }, `${name}: a model alone takes the file's effort`);
+      assert.deepEqual(runOf(read(section(name, { runsOn: { effort: 'low' } })), name), { model: DEFAULT_MODEL, effort: 'low' }, `${name}: with no file default`);
     }
   });
 
-  test('a section set off still reads: its keys are settings, not the switch', () => {
-    const config = read({ summons: { enabled: false, model: 'opus' } });
+  test('a section set off still reads: its runsOn is a setting, not the switch', () => {
+    const config = read({ summons: { enabled: false, runsOn: { model: 'opus' } } });
     assert.equal(turnsOn(config, 'summons'), false);
     assert.deepEqual(runOf(config, 'summons'), { model: 'opus' });
   });
 
-  test('each periodic, hook and issue review takes its own, over the file\'s', () => {
+  test('each periodic, hook and issue review takes its own runsOn, over the file\'s', () => {
     const config = read({
-      model: 'claude-sonnet-5-5',
-      effort: 'medium',
-      periodics: { sessions: { Retro: { prompt: 'Retro.', when: { days: 14 }, model: 'claude-haiku-5-5', effort: 'low' }, Tidy: { prompt: 'Tidy.', when: { days: 7 } } } },
-      hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, effort: 'max' } } },
-      issueReviews: { reviews: { triage: { model: 'fable' }, shape: {} } },
+      ...top({ model: 'claude-sonnet-5-5', effort: 'medium' }),
+      periodics: { sessions: { Retro: { prompt: 'Retro.', when: { days: 14 }, runsOn: { model: 'claude-haiku-5-5', effort: 'low' } }, Tidy: { prompt: 'Tidy.', when: { days: 7 } } } },
+      hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, runsOn: { effort: 'max' } } } },
+      issueReviews: { reviews: { triage: { runsOn: { model: 'fable' } }, shape: {} } },
     });
     const [retro, tidy] = config.periodics;
     assert.deepEqual(runOf(config, 'periodics', retro), { model: 'claude-haiku-5-5', effort: 'low' });
@@ -554,31 +556,73 @@ describe('model and effort: a default for the file, and each place\'s own', () =
 
   test('effort is one of the CLI\'s five levels, and anything else is a fault naming the key', () => {
     assert.deepEqual([...EFFORTS], ['low', 'medium', 'high', 'xhigh', 'max']);
-    for (const effort of EFFORTS) read({ effort });
-    for (const effort of ['High', 'ultra', '', 3, null]) assert.match(faultOf({ effort }), /^effort: /, JSON.stringify(effort));
-    assert.match(faultOf({ summons: { effort: 'huge' } }), /^summons\.effort: /);
-    assert.match(faultOf({ hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, effort: 'huge' } } } }), /^hooks\.sessions\.operator-prod\.effort: /);
+    for (const effort of EFFORTS) read(top({ effort }));
+    for (const effort of ['High', 'ultra', '', 3, null]) assert.match(faultOf(top({ effort })), /^runsOn\.effort: /, JSON.stringify(effort));
+    assert.match(faultOf({ summons: { runsOn: { effort: 'huge' } } }), /^summons\.runsOn\.effort: /);
+    assert.match(faultOf({ hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, runsOn: { effort: 'huge' } } } } }), /^hooks\.sessions\.operator-prod\.runsOn\.effort: /);
   });
 
   test('a model is one word the CLI takes as --model\'s value, never an option or two words', () => {
-    for (const model of ['opus', 'claude-opus-5-5', 'claude-fable-5-2', 'opus[1m]', 'us.anthropic.claude-sonnet-5-5-v1']) assert.equal(runOf(read({ model }), 'pickup').model, model);
-    for (const model of ['', ' ', '--dangerously-skip-permissions', '-m', 'opus --effort max', 'opus\nmax', 'a'.repeat(101), 7]) assert.match(faultOf({ model }), /^model: /, JSON.stringify(model));
-    assert.match(faultOf({ prReview: { prompt: 'Check it.', model: '--tools' } }), /^prReview\.model: /);
-    assert.match(faultOf({ issueReviews: { reviews: { triage: { model: 'two words' } } } }), /^issueReviews\.reviews\.triage\.model: /);
+    for (const model of ['opus', 'claude-opus-5-5', 'claude-fable-5-2', 'opus[1m]', 'us.anthropic.claude-sonnet-5-5-v1']) assert.equal(runOf(read(top({ model })), 'pickup').model, model);
+    for (const model of ['', ' ', '--dangerously-skip-permissions', '-m', 'opus --effort max', 'opus\nmax', 'a'.repeat(101), 7]) assert.match(faultOf(top({ model })), /^runsOn\.model: /, JSON.stringify(model));
+    assert.match(faultOf({ prReview: { prompt: 'Check it.', runsOn: { model: '--tools' } } }), /^prReview\.runsOn\.model: /);
+    assert.match(faultOf({ issueReviews: { reviews: { triage: { runsOn: { model: 'two words' } } } } }), /^issueReviews\.reviews\.triage\.runsOn\.model: /);
   });
 
-  test('a section that starts no session and runs no model refuses the keys', () => {
-    for (const name of ['subscribeMessages', 'branchRunMessages', 'signOff', 'sessionRules', 'heartbeat', 'periodics', 'hooks', 'issueReviews']) {
+  test('a section that starts no session and runs no model refuses runsOn', () => {
+    for (const name of ['subscribeMessages', 'branchRunMessages', 'signOff', 'sessionRules', 'heartbeat', 'periodics', 'hooks', 'issueReviews', 'waits']) {
       assert.ok(!RUN_SECTIONS.includes(name), name);
-      for (const key of ['model', 'effort']) assert.match(faultOf({ [name]: { enabled: false, [key]: key === 'model' ? 'opus' : 'high' } }), /Unrecognized key/, `${name}.${key}`);
+      assert.match(faultOf({ [name]: { enabled: false, runsOn: { model: 'opus' } } }), /Unrecognized key: "runsOn"/, name);
     }
   });
 
-  test('a periodic that names connectors takes a model and no effort: a routine run has none to set', () => {
-    const routine = { prompt: 'Read the feed.', when: { days: 1 }, connectors: ['feed_prod'] };
-    const config = read({ effort: 'high', periodics: { sessions: { Feed: { ...routine, model: 'claude-haiku-5-5' } } } });
-    assert.deepEqual(runOf(config, 'periodics', config.periodics[0]), { model: 'claude-haiku-5-5', effort: 'high' }, 'the launcher drops the file\'s effort for a routine run');
-    assert.match(faultOf({ periodics: { sessions: { Feed: { ...routine, effort: 'high' } } } }), /^periodics\.sessions\.Feed\.effort: .*connectors.*routine/);
+  test('the retired keys are refused: model, effort or environment at the top, model, effort or connectors beside a place\'s other keys', () => {
+    for (const [key, value] of [['model', 'opus'], ['effort', 'high'], ['environment', 'env_01ASK']] as const) {
+      assert.match(faultOf({ [key]: value }), new RegExp(`Unrecognized key: "${key}"`), `top-level ${key}`);
+    }
+    for (const name of RUN_SECTIONS) {
+      for (const [key, value] of [['model', 'opus'], ['effort', 'high']] as const) {
+        assert.match(faultOf(section(name, { [key]: value })), new RegExp(`${name}: Unrecognized key: "${key}"`), `${name}.${key}`);
+      }
+    }
+    const periodic = { prompt: 'Read the feed.', when: { days: 1 } };
+    for (const [key, value] of [['model', 'opus'], ['effort', 'high'], ['connectors', ['feed_prod']]] as const) {
+      assert.match(faultOf({ periodics: { sessions: { Feed: { ...periodic, [key]: value } } } }), new RegExp(`periodics\\.sessions\\.Feed: Unrecognized key: "${key}"`), `periodic ${key}`);
+    }
+    for (const [key, value] of [['model', 'opus'], ['effort', 'high']] as const) {
+      assert.match(faultOf({ hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, [key]: value } } } }), new RegExp(`hooks\\.sessions\\.operator-prod: Unrecognized key: "${key}"`), `hook ${key}`);
+      assert.match(faultOf({ issueReviews: { reviews: { triage: { [key]: value } } } }), new RegExp(`issueReviews\\.reviews\\.triage: Unrecognized key: "${key}"`), `issue review ${key}`);
+    }
+  });
+
+  test('a file with no runsOn, or a runsOn with no environment, is refused', () => {
+    const { runsOn: _gone, ...rest } = JSON.parse(ASKME_FILE);
+    const none = readConfig(JSON.stringify(rest));
+    assert.ok(!none.ok);
+    assert.match(none.fault, /^runsOn: /);
+    assert.match(faultOf({ runsOn: { model: 'opus' } }), /^runsOn\.environment: /);
+  });
+
+  test('environment in any runsOn but the file\'s is refused', () => {
+    for (const name of RUN_SECTIONS) assert.match(faultOf(section(name, { runsOn: { environment: 'other' } })), new RegExp(`${name}\\.runsOn: Unrecognized key: "environment"`), name);
+    assert.match(faultOf({ periodics: { sessions: { Feed: { prompt: 'Feed.', when: { days: 1 }, runsOn: { environment: 'other' } } } } }), /periodics\.sessions\.Feed\.runsOn: Unrecognized key: "environment"/);
+    assert.match(faultOf({ hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, runsOn: { environment: 'other' } } } } }), /hooks\.sessions\.operator-prod\.runsOn: Unrecognized key: "environment"/);
+    assert.match(faultOf({ issueReviews: { reviews: { triage: { runsOn: { environment: 'other' } } } } }), /issueReviews\.reviews\.triage\.runsOn: Unrecognized key: "environment"/);
+  });
+
+  test('connectors sit only in a periodic\'s runsOn', () => {
+    assert.match(faultOf(top({ connectors: ['feed_prod'] })), /runsOn: Unrecognized key: "connectors"/);
+    assert.match(faultOf(section('summons', { runsOn: { connectors: ['feed_prod'] } })), /summons\.runsOn: Unrecognized key: "connectors"/);
+    assert.match(faultOf({ hooks: { sessions: { 'operator-prod': { prompt: 'Look.', keyVersion: 2, runsOn: { connectors: ['feed_prod'] } } } } }), /hooks\.sessions\.operator-prod\.runsOn: Unrecognized key: "connectors"/);
+  });
+
+  test('a periodic whose runsOn names connectors starts as it does today, and takes a model and no effort: a routine run has none to set', () => {
+    const routine = { prompt: 'Read the feed.', when: { days: 1 } };
+    const config = read({ ...top({ effort: 'high' }), periodics: { sessions: { Feed: { ...routine, runsOn: { connectors: ['feed_prod'], model: 'claude-haiku-5-5' } } } } });
+    const [feed] = config.periodics;
+    assert.deepEqual(feed?.connectors, ['feed_prod']);
+    assert.deepEqual(runOf(config, 'periodics', feed), { model: 'claude-haiku-5-5', effort: 'high' }, 'the launcher drops the file\'s effort for a routine run');
+    assert.match(faultOf({ periodics: { sessions: { Feed: { ...routine, runsOn: { connectors: ['feed_prod'], effort: 'high' } } } } }), /^periodics\.sessions\.Feed\.runsOn\.effort: .*connectors.*routine/);
   });
 });
 

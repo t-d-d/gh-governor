@@ -105,7 +105,8 @@ describe('a $schema key in the config file', () => {
     };
     walk(configJsonSchema(), '$');
     assert.deepEqual(defaultedRequired, []);
-    assert.deepEqual(configJsonSchema().required, ['environment']);
+    assert.deepEqual(configJsonSchema().required, ['runsOn']);
+    assert.deepEqual((configJsonSchema() as { properties: Record<string, { required?: string[] }> }).properties.runsOn?.required, ['environment']);
   });
 });
 

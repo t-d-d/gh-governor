@@ -141,7 +141,7 @@ describe('an issues limit with labels', () => {
 });
 
 describe('the config file\'s labels', () => {
-  const file = (when: unknown, enabled = true) => JSON.stringify({ environment: 'env_01ASK', periodics: { ...(enabled ? {} : { enabled: false }), sessions: { 'Bug review': { prompt: 'p', when } } } });
+  const file = (when: unknown, enabled = true) => JSON.stringify({ runsOn: { environment: 'env_01ASK' }, periodics: { ...(enabled ? {} : { enabled: false }), sessions: { 'Bug review': { prompt: 'p', when } } } });
 
   test('the object form of issuesOpened and of issuesClosed takes labels, read into the periodic\'s filters', () => {
     for (const kind of ['issuesOpened', 'issuesClosed']) {
@@ -166,7 +166,7 @@ describe('the config file\'s labels', () => {
 
   test('the measures with a limit that has labels, in the table\'s order, listed under labels, and none with periodics off', () => {
     const config = (when: Record<string, unknown>, enabled = true) => {
-      const read = readConfig(JSON.stringify({ environment: 'env_01ASK', periodics: { ...(enabled ? {} : { enabled: false }), sessions: { A: { prompt: 'p', when }, B: { prompt: 'p', when: { issuesOpened: 3 } } } } }));
+      const read = readConfig(JSON.stringify({ runsOn: { environment: 'env_01ASK' }, periodics: { ...(enabled ? {} : { enabled: false }), sessions: { A: { prompt: 'p', when }, B: { prompt: 'p', when: { issuesOpened: 3 } } } } }));
       assert.ok(read.ok, read.ok ? '' : read.fault);
       return read.config as never;
     };

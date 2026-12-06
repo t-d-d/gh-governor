@@ -1,8 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/t-d-d/gh-governor/6c6d1c500ac286cb9088d1472da9ba05f80bbf3c/schema/governor.schema.json",
-  "environment": "my-env",
-  "model": "claude-opus-5-5",
-  "effort": "medium",
+  "runsOn": { "environment": "my-env", "model": "claude-opus-5-5", "effort": "medium" },
   "pickup": { "ready": ["mode: afk"], "claim": "claimed", "claimRemoves": [], "sweepHours": 1 },
   "summons": {},
   "prMessages": {},

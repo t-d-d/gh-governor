@@ -31,8 +31,8 @@ const CONFIG = (() => {
   return read.config as RepoConfig;
 })();
 /**
- * `file` with a model and an effort for the whole file, and one or both set
- * again at some places, so a test can tell whose a launch took: `file-model`
+ * `file` with a model and an effort in the file's `runsOn`, and one or both
+ * set again in some places' own `runsOn`, so a test can tell whose a launch took: `file-model`
  * at `medium` unless the place says otherwise.
  */
 const tuned = (file: typeof FILE) => {
@@ -40,14 +40,13 @@ const tuned = (file: typeof FILE) => {
   const [hook] = Object.keys(file.hooks.sessions) as [string];
   const read = readConfig(JSON.stringify({
     ...file,
-    model: 'file-model',
-    effort: 'medium',
-    pickup: { ...file.pickup, effort: 'high' },
-    summons: { ...file.summons, model: 'summons-model' },
-    redScheduledRun: { ...file.redScheduledRun, model: 'red-model', effort: 'low' },
-    unblocked: { ...file.unblocked, effort: 'xhigh' },
-    periodics: { ...file.periodics, sessions: { ...file.periodics.sessions, [retro]: { ...file.periodics.sessions[retro], model: 'retro-model' } } },
-    hooks: { ...file.hooks, sessions: { ...file.hooks.sessions, [hook]: { ...file.hooks.sessions[hook], effort: 'max' } } },
+    runsOn: { ...file.runsOn, model: 'file-model', effort: 'medium' },
+    pickup: { ...file.pickup, runsOn: { effort: 'high' } },
+    summons: { ...file.summons, runsOn: { model: 'summons-model' } },
+    redScheduledRun: { ...file.redScheduledRun, runsOn: { model: 'red-model', effort: 'low' } },
+    unblocked: { ...file.unblocked, runsOn: { effort: 'xhigh' } },
+    periodics: { ...file.periodics, sessions: { ...file.periodics.sessions, [retro]: { ...file.periodics.sessions[retro], runsOn: { model: 'retro-model' } } } },
+    hooks: { ...file.hooks, sessions: { ...file.hooks.sessions, [hook]: { ...file.hooks.sessions[hook], runsOn: { effort: 'max' } } } },
   }));
   assert.ok(read.ok, JSON.stringify(read));
   return read.config as RepoConfig;

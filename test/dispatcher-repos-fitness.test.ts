@@ -47,7 +47,7 @@ import type { PathDeps } from './helpers/test-deps.ts';
 const FACTORY = 'acme/factory';
 const ASKME = 't-d-d/askme-mcp';
 const FACTORY_FILE = factoryFile(CONFIG_PATH);
-const ASKME_FILE = JSON.stringify({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed' }, summons: {}, prMessages: {}, subscribeMessages: {} });
+const ASKME_FILE = JSON.stringify({ runsOn: { environment: 'env_01ASK' }, pickup: { ready: ['mode: afk'], claim: 'claimed' }, summons: {}, prMessages: {}, subscribeMessages: {} });
 const NOW = Date.parse('2026-10-27T12:00:00Z');
 
 describe('fitness: the factory\'s config file, shaped like a served repo\'s, passes the committed schema (repo-config.md)', () => {
@@ -70,7 +70,7 @@ describe('fitness: a repo without the file, or with a file that fails the schema
   });
 
   test('by the bare schedule fire or a fire naming it', async () => {
-    for (const file of [null, '{', '{}', JSON.stringify({ ...JSON.parse(ASKME_FILE), heartbeat: {} }), JSON.stringify({ ...JSON.parse(ASKME_FILE), environment: 'nowhere' })]) {
+    for (const file of [null, '{', '{}', JSON.stringify({ ...JSON.parse(ASKME_FILE), heartbeat: {} }), JSON.stringify({ ...JSON.parse(ASKME_FILE), runsOn: { environment: 'nowhere' } })]) {
       const listed = await servedRepos({ ...reads(file), installations: async () => [{ account: 't-d-d', repos: [ASKME] }] });
       assert.deepEqual(listed.served, [], String(file));
       assert.equal(await repoServed({ ...reads(file), repo: ASKME }), null, String(file));

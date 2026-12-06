@@ -14,7 +14,7 @@ import * as trust from '../dispatch/trust.mjs';
 import { AUTO, BOT, RELAY, REVIEW, START, autoOf, fitsInside, lets, narrowedLists, relayOf, reviewOf, startNarrowed, startOf, taskOf, trustExposures } from '../dispatch/trust.mjs';
 import { factoryFile } from './helpers/factory.ts';
 
-const BASE = { environment: 'my-env', pickup: { ready: ['mode: afk'], claim: 'claimed' } };
+const BASE = { runsOn: { environment: 'my-env' }, pickup: { ready: ['mode: afk'], claim: 'claimed' } };
 const file = (over: Record<string, unknown>) => JSON.stringify({ ...BASE, ...over, pickup: { ...BASE.pickup, ...(over.pickup as Record<string, unknown> | undefined) } });
 const config = (over: Record<string, unknown>) => {
   const read = readConfig(file(over));

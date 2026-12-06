@@ -156,10 +156,10 @@ describe('the starter kit\'s config file', () => {
 // the starter follows.
 describe('the starter kit\'s config files write the default model and effort out', () => {
   for (const path of [CONFIG_FILE, DARK_FILE]) {
-    test(`${path} sets governor's built-in model and a medium effort at the top level`, () => {
-      const file = JSON.parse(read(path)) as { model?: string, effort?: string };
-      assert.equal(file.model, BUILT_IN_RUN.model, 'the starter names the built-in model');
-      assert.equal(file.effort, 'medium');
+    test(`${path} sets governor's built-in model and a medium effort in the file's runsOn`, () => {
+      const file = JSON.parse(read(path)) as { runsOn: { model?: string, effort?: string } };
+      assert.equal(file.runsOn.model, BUILT_IN_RUN.model, 'the starter names the built-in model');
+      assert.equal(file.runsOn.effort, 'medium');
       const got = readConfig(read(path));
       assert.ok(got.ok, JSON.stringify(got));
       // No section, periodic, hook or issue review sets its own: each start takes the file's.

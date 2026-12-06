@@ -164,7 +164,7 @@ const posted = (name: string, conclusion: string, key: string, ours = true, id =
 });
 
 describe('the issueReviews config', () => {
-  const BASE = { environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' } };
+  const BASE = { runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' } };
   const file = (issueReviews: unknown, over: Record<string, unknown> = {}) => readConfig(JSON.stringify({ ...BASE, issueReviews, ...over }));
   const reviews = (list: Array<{ name: string } & Record<string, unknown>>) => file(section(list));
 
@@ -193,7 +193,7 @@ describe('the issueReviews config', () => {
     assert.equal(file({ reviews: {} }).ok, false);
     assert.equal(file({}).ok, false);
     assert.equal(file({ enabled: true }).ok, false);
-    assert.equal(file({ reviews: { triage: {} }, model: 'x' }).ok, false);
+    assert.equal(file({ reviews: { triage: {} }, runsOn: { model: 'x' } }).ok, false);
     assert.equal(file([{ name: 'triage', when: {} }]).ok, false, 'the old list shape');
   });
 
@@ -224,7 +224,7 @@ describe('the issueReviews config', () => {
       ['by BOT', { triage: { when: { by: ['BOT'] } } }],
       ['by a stranger', { triage: { when: { by: ['STRANGER'] } } }],
       ['a key no slice has built', { triage: { tools: ['Read'] } }],
-      ['an effort the CLI does not take', { triage: { effort: 'huge' } }],
+      ['an effort the CLI does not take', { triage: { runsOn: { effort: 'huge' } } }],
       ['an empty prompt', { triage: { prompt: ' ' } }],
       ['a conclusion GitHub does not use', { triage: { conclusions: { passed: ['ok'] } } }],
       ['a conclusion that is not a list', { triage: { conclusions: { success: 'ok' } } }],
@@ -289,7 +289,7 @@ describe('the issueReviews config', () => {
 describe('the config check warns of an issue review trust.review never lets in', () => {
   const outsiders = ['CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'];
   const checkOf = async (over: Record<string, unknown>) => {
-    const text = JSON.stringify(shaped({ environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, ...over }));
+    const text = JSON.stringify(shaped({ runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, ...over }));
     assert.ok(readConfig(text).ok, 'governor reads the file');
     return check({ read: async (path: string) => (path === CONFIG_PATH ? text : null), paths: async () => ({ paths: [], truncated: false }), labels: async () => ['mode: afk', 'claimed'], issueBody: async () => null } as never);
   };
@@ -322,7 +322,7 @@ describe('the config check warns of an issue review trust.review never lets in',
 });
 
 describe('fitness: issue-reviews.md and trust.md, the conclusions a config may name', () => {
-  const base = { environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk', 'triage: build'], claim: 'claimed' } };
+  const base = { runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk', 'triage: build'], claim: 'claimed' } };
   const text = (over: Record<string, unknown>) => JSON.stringify(shaped({ ...base, ...over }));
   const refused = async (over: Record<string, unknown>, ...words: RegExp[]) => {
     const read = readConfig(text(over));
@@ -431,7 +431,7 @@ describe('fitness: issue-reviews.md and trust.md, the conclusions a config may n
 
 describe('fitness: repo-config.md, an issue review\'s prompts are prompt values read from the default branch', () => {
   const config = (issueReviews: Array<{ name: string } & Record<string, unknown>>) => {
-    const read = readConfig(JSON.stringify({ environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, issueReviews: section(issueReviews) }));
+    const read = readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, issueReviews: section(issueReviews) }));
     assert.ok(read.ok, JSON.stringify(read));
     return read.config;
   };
@@ -459,7 +459,7 @@ describe('fitness: repo-config.md, an issue review\'s prompts are prompt values 
   });
 
   test('the config check fails a missing checklist file as governor\'s read does', async () => {
-    const text = JSON.stringify({ environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, issueReviews: section([{ name: 'triage', when: {}, byLabel: [{ labels: ['type: bug'], prompt: { file: '.github/bug.md' } }] }]) });
+    const text = JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk'], claim: 'claimed' }, issueReviews: section([{ name: 'triage', when: {}, byLabel: [{ labels: ['type: bug'], prompt: { file: '.github/bug.md' } }] }]) });
     const checked = await check({ read: async (path: string) => (path === CONFIG_PATH ? text : null), paths: async () => ({ paths: [], truncated: false }), labels: async () => ['mode: afk', 'claimed'], issueBody: async () => null } as never);
     assert.equal(checked.errors.length, 1);
     assert.match(checked.errors[0]!, /issueReviews\.reviews\.triage\.byLabel\.0\.prompt: \.github\/bug\.md/);
@@ -478,7 +478,7 @@ describe('fitness: repo-config.md, an issue review\'s prompts are prompt values 
 });
 
 describe('fitness: issue-reviews.md and trust.md, the conclusions a byLabel entry may name', () => {
-  const base = { environment: 'env_1', pickup: { enabled: false, ready: ['mode: afk', 'triage: build'], claim: 'claimed' } };
+  const base = { runsOn: { environment: 'env_1' }, pickup: { enabled: false, ready: ['mode: afk', 'triage: build'], claim: 'claimed' } };
   const text = (over: Record<string, unknown>) => JSON.stringify(shaped({ ...base, ...over }));
   const refused = async (over: Record<string, unknown>, ...words: RegExp[]) => {
     const read = readConfig(text(over));
@@ -1274,15 +1274,16 @@ describe('run: an issueReview fire through the turn', () => {
   });
 
   test('each review\'s run is handed the review\'s own model and effort, then the file\'s, and the built-in model with no effort where the file sets none', async () => {
-    const file = JSON.parse(factoryFile(CONFIG_PATH)) as { model?: string, effort?: string, issueReviews: { reviews: Record<string, { model?: string, effort?: string }> } };
+    const file = JSON.parse(factoryFile(CONFIG_PATH)) as { runsOn: Record<string, unknown>, issueReviews: { reviews: Record<string, { runsOn?: { model?: string, effort?: string } }> } };
     const [name] = Object.keys(file.issueReviews.reviews) as [string];
-    for (const review of Object.values(file.issueReviews.reviews)) { delete review.model; delete review.effort; }
+    for (const review of Object.values(file.issueReviews.reviews)) delete review.runsOn;
     const bare = await turn(JSON.stringify(file));
     assert.deepEqual((bare.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, 'effort' in r]), [['claude-opus-5-5', false]]);
-    const whole = await turn(JSON.stringify({ ...file, model: 'file-model', effort: 'medium' }));
+    const runsOn = { ...file.runsOn, model: 'file-model', effort: 'medium' };
+    const whole = await turn(JSON.stringify({ ...file, runsOn }));
     assert.deepEqual((whole.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, r.effort]), [['file-model', 'medium']]);
-    file.issueReviews.reviews[name] = { ...file.issueReviews.reviews[name], effort: 'low' };
-    const own = await turn(JSON.stringify({ ...file, model: 'file-model', effort: 'medium' }));
+    file.issueReviews.reviews[name] = { ...file.issueReviews.reviews[name], runsOn: { effort: 'low' } };
+    const own = await turn(JSON.stringify({ ...file, runsOn }));
     assert.deepEqual((own.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, r.effort]), [['file-model', 'low']]);
   });
 

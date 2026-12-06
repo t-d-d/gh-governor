@@ -12,7 +12,7 @@ import { SWEEP_HOURS, SWEEP_SLACK_MS, byOf, sweepDue, sweepHoursOf } from '../di
 import { factoryFile } from './helpers/factory.ts';
 
 const LABELS = { ready: ['mode: afk'], claim: 'claimed' };
-const BASE = { environment: 'env_01ASK', pickup: LABELS };
+const BASE = { runsOn: { environment: 'env_01ASK' }, pickup: LABELS };
 /** A file whose pickup section holds the labels and `pickup`, and the rest of `over` at the top. */
 const file = ({ pickup = {}, ...over }: Record<string, unknown>) => JSON.stringify({ ...BASE, pickup: { ...LABELS, ...(pickup as object) }, ...over });
 const HOUR = 60 * 60 * 1000;
@@ -52,7 +52,7 @@ describe('the config file\'s pickup section', () => {
       assert.ok(!read.ok);
       assert.match(read.ok ? '' : read.fault, new RegExp(`pickup\\.${key}: pickup is on`));
     }
-    const off = readConfig(JSON.stringify({ environment: 'env_01ASK', pickup: { enabled: false } }));
+    const off = readConfig(JSON.stringify({ runsOn: { environment: 'env_01ASK' }, pickup: { enabled: false } }));
     assert.ok(off.ok, JSON.stringify(off));
     assert.equal(off.config.features.pickup, false);
   });
