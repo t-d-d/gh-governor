@@ -59,18 +59,26 @@ export const TAKE_FIRES_FOR_MS = 30 * 60 * 1000;
  * }} Deps
  */
 
-// A lone surrogate: a high half with no low half after it, or a low half
-// with no high half before it.
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+/**
+ * The characters SQS refuses in a message attribute: the C0 controls other
+ * than tab, LF and CR, U+FFFE and U+FFFF, and a surrogate that is not half
+ * of a pair.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are what this replaces
+const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /**
- * The text with each lone surrogate replaced by U+FFFD, as
+ * `text` with every character SQS refuses replaced by U+FFFD. A refused
+ * fire's reason quotes the fire: JSON.parse's error can quote half a
+ * surrogate pair, and JSON.stringify writes U+FFFE and U+FFFF as they are.
+ * Each replacement is one UTF-16 unit for one, so a cut after it lands
+ * where it would have. For lone surrogates this is what
  * String.prototype.toWellFormed does; the type-check's ES2022 library does
  * not know that method.
  *
  * @param {string} text
  */
-const wellFormed = (text) => text.replace(LONE_SURROGATE, '\uFFFD');
+const sqsText = (text) => text.replace(SQS_REFUSES, '\uFFFD');
 
 /** @param {unknown} error */
 const messageOf = (error) => String(/** @type {any} */ (error)?.message ?? error);
@@ -189,7 +197,7 @@ export const sqsLane = (client, { lane, dead }) => ({
       MessageBody: body,
       MessageGroupId: LANE,
       MessageDeduplicationId: messageId,
-      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(wellFormed(reason), 1000) } },
+      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(sqsText(reason), 1000) } },
     }));
   },
 });
