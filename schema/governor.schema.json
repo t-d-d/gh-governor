@@ -244,13 +244,13 @@
                   "maxLength": 50,
                   "pattern": "^[^,]*$"
                 },
-                "description": "The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor's own App, as a ready label does: one that does not count matches no entry, and governor logs that at warn."
+                "description": "The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor's own App, as a ready label does. Where the entry's `runsOn.environment` is a Remote Control bridge, one the login's environment list gives `kind: bridge`, a label counts only where the repo's owner added it last: governor's App and the rest of `trust.start` do not count. A label that does not count matches no entry, and governor logs that at warn."
               },
               "runsOn": {
                 "type": "object",
                 "properties": {
                   "environment": {
-                    "description": "The claude.ai cloud environment a matching ticket's session starts in, in place of the file's `runsOn.environment`: its name as `/remote-env` lists it, or its ID.",
+                    "description": "The claude.ai cloud environment a matching ticket's session starts in, in place of the file's `runsOn.environment`: its name as `/remote-env` lists it, or its ID. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry's labels count only where the repo's owner added them, and governor reads the login's environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.",
                     "type": "string",
                     "minLength": 1
                   },

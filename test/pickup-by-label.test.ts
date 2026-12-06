@@ -123,3 +123,57 @@ describe('an entry naming its environment', () => {
     assert.match(String(invalid?.fault), /^pickup\.byLabel\.0\.runsOn\.environment: no cloud environment is named "nowhere"/);
   });
 });
+
+// A bridge's entry counts only where the owner added its label
+// (`pickupRun`, dispatch/pickup.mjs), so the repo's read marks each entry
+// whose environment the login's list gives `kind: bridge`.
+describe('fitness: trust.md, an entry whose environment is a bridge is marked from the environment list', () => {
+  const ENVIRONMENTS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
+  const reads = (text: string, environments: () => Promise<unknown> = async () => ENVIRONMENTS) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      owners: ['t-d-d'],
+      repo: 't-d-d/a',
+      log: () => {},
+      token: async () => 'ghs_x',
+      config: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? text : null),
+      environments: async () => { asked.push('environments'); return environments(); },
+    };
+  };
+  const entries = (...environments: string[]) => file({ pickup: { byLabel: environments.map((environment, i) => ({ labels: [`route: ${i}`], runsOn: { environment } })) } });
+
+  test('an entry giving a bridge\'s ID reads the list, and is marked a bridge', async () => {
+    const r = reads(entries('env_01MAC'));
+    const served = await repoServed(r);
+    assert.deepEqual(r.asked, ['environments']);
+    assert.deepEqual(served?.config.pickup?.byLabel?.[0], { labels: ['route: 0'], environment: 'env_01MAC', bridge: true });
+  });
+
+  test('an entry naming a bridge is marked one, and a cloud entry is not', async () => {
+    const served = await repoServed(reads(entries('my-mac', 'acme', 'env_01ASKME')));
+    assert.deepEqual(served?.config.pickup?.byLabel, [
+      { labels: ['route: 0'], environment: 'env_01MAC', bridge: true },
+      { labels: ['route: 1'], environment: 'env_01FACTORY' },
+      { labels: ['route: 2'], environment: 'env_01ASKME' },
+    ]);
+  });
+
+  // A session-create whose environment ID is not in the list falls back to
+  // the list's first entry (dispatch/environment-list.mjs), which may be a
+  // bridge, so an ID the list does not hold is judged as one.
+  test('an entry giving an ID the list does not hold is marked a bridge', async () => {
+    const served = await repoServed(reads(entries('env_01GONE')));
+    assert.deepEqual(served?.config.pickup?.byLabel?.[0], { labels: ['route: 0'], environment: 'env_01GONE', bridge: true });
+  });
+
+  test('a failed list read refuses the repo for the turn, so none of its tickets is claimed', async () => {
+    await assert.rejects(repoServed(reads(entries('env_01MAC'), async () => { throw new Error('GET /v1/environment_providers: 503'); })), /environment list/);
+  });
+
+  test('a file whose entries name no environment does not read the list', async () => {
+    const r = reads(file({ pickup: { byLabel: [HARD] } }));
+    await repoServed(r);
+    assert.deepEqual(r.asked, []);
+  });
+});

@@ -25,7 +25,8 @@
 
 import { HOUR_MS } from './periodics.mjs';
 import { startOf, taskOf } from './trust.mjs';
-import { countedLabels } from './start.mjs';
+import { countedLabels, ownerAdded } from './start.mjs';
+import { authorHasSay } from '../scripts/lib/ready-work.mjs';
 import { routedRunOf } from './repo-config.mjs';
 import { carriedName } from './webhook/label-names.mjs';
 
@@ -58,7 +59,8 @@ export const PICKUP_FAILED_HOLD_MS = HOUR_MS;
 
 /**
  * The log event for a `byLabel` entry's label on a ready ticket that does
- * not count, since nobody in `trust.start` added it last: it matches no
+ * not count, since nobody in `trust.start` added it last, or, for an entry
+ * whose environment is a bridge, the repo's owner did not: it matches no
  * entry. Logged at warn, never error, so a stranger cannot page the
  * operator (trust.md).
  */
@@ -137,12 +139,18 @@ export const sweepDue = (last, hours, now) => last === null || hours <= SWEEP_HO
  * What a ready ticket's session runs on, from pickup's `byLabel` entries
  * (`routedRunOf`, dispatch/repo-config.mjs), read at the claim, which every
  * path that picks a ticket up passes. Only the entries' labels the ticket
- * carries are judged, by who added each last (`countedLabels`,
- * dispatch/start.mjs): one that does not count matches no entry, and is
- * logged at warn. A ticket carrying no entry's label reads nothing, and
- * gets null: its plan's run stands. Where who added a label could not be
- * read or looked up, `unread` says why, and nothing starts for the ticket
- * that turn.
+ * carries are judged, by who added each last. An entry whose environment
+ * is a Remote Control bridge (`bridge`, set by dispatch/repos.mjs) counts
+ * only where the repo's owner added its label last (`ownerAdded`,
+ * dispatch/start.mjs) and `trust.start` holds the owner: a bridge session
+ * runs on the owner's own machine as its user. Any other entry counts where
+ * someone in `trust.start`, or governor's App, added it last
+ * (`countedLabels`, dispatch/start.mjs). A label that does not count for
+ * an entry matches no entry, and is logged at warn. A ticket carrying no
+ * entry's label reads nothing, and gets null: its plan's run stands. Where
+ * who added a label could not be read or looked up, or no event names a
+ * bridge entry's label yet on a ticket whose author has a say, `unread`
+ * says why, and nothing starts for the ticket that turn.
  *
  * @param {{
  *   config: import('./repo-config.mjs').RepoConfig,
@@ -155,19 +163,41 @@ export const sweepDue = (last, hours, now) => last === null || hours <= SWEEP_HO
  */
 export const pickupRun = async ({ config, reader, repo, ticket, log }) => {
   const entries = config.pickup?.byLabel ?? [];
-  // Each entry's label as the ticket carries it, once.
-  const carried = [...new Set(entries.flatMap((e) => e.labels.flatMap((l) => carriedName(ticket.labels ?? [], l) ?? [])))];
+  /** Each of `chosen`'s labels as the ticket carries it, once. @param {typeof entries} chosen */
+  const carriedOf = (chosen) => [...new Set(chosen.flatMap((e) => e.labels.flatMap((l) => carriedName(ticket.labels ?? [], l) ?? [])))];
+  const carried = carriedOf(entries);
   if (carried.length === 0) return { run: null };
+  const bridged = carriedOf(entries.filter((e) => e.bridge === true));
+  // The label events are read once, whichever rule reads them.
+  /** @type {ReturnType<typeof reader.labelAdds> | undefined} */
+  let adds;
+  const once = { ...reader, labelAdds: (/** @type {number} */ n) => (adds ??= reader.labelAdds(n)) };
   /** @type {Awaited<ReturnType<typeof countedLabels>>} */
   let judged;
+  /** @type {ReturnType<typeof ownerAdded>} */
+  let owned = { owned: [], others: [], unnamed: [] };
   try {
-    judged = await countedLabels({ reader, repo, ticket, labels: carried, start: startOf(config) });
+    judged = await countedLabels({ reader: once, repo, ticket, labels: carried, start: startOf(config) });
+    if (bridged.length > 0) owned = ownerAdded({ repo, adds: await once.labelAdds(ticket.number), labels: bridged });
   } catch (error) {
     return { unread: `who added ${carried.join(', ')} could not be read: ${error instanceof Error ? error.message : String(error)}` };
   }
   if ('unread' in judged) return { unread: `who added ${judged.unread} could not be looked up` };
-  if (judged.uncounted.length > 0) {
-    log(PICKUP_ROUTE_UNCOUNTED, { level: 'warn', repo, issue: ticket.number, labels: judged.uncounted.map((u) => u.label), addedBy: judged.uncounted.map((u) => u.actor), reason: 'nobody in trust.start, nor governor\'s App, added these labels last, so they match no byLabel entry and the ticket starts on pickup\'s own settings' });
+  // As `countedLabels` reads a lagging label: on a ticket whose author has
+  // a say, a label no event names yet is most likely one whose event lags.
+  if (owned.unnamed.length > 0 && authorHasSay(ticket)) return { unread: `no labeled event names ${owned.unnamed.join(', ')} yet` };
+  const counted = new Set(judged.counted.map((l) => l.toLowerCase()));
+  const byOwner = new Set(owned.owned.map((l) => l.toLowerCase()));
+  // A bridge entry's label passes both rules: trust.start's, and the owner's.
+  /** @param {(typeof entries)[number]} entry @param {string} label */
+  const counts = (entry, label) => counted.has(label.toLowerCase()) && (entry.bridge !== true || byOwner.has(label.toLowerCase()));
+  const kept = entries.filter((e) => e.labels.some((l) => counts(e, l)));
+  // A carried label matches no entry where no entry naming it counts it.
+  const uncounted = carried.filter((label) => !entries.some((e) => e.labels.some((l) => l.toLowerCase() === label.toLowerCase() && counts(e, l))));
+  if (uncounted.length > 0) {
+    /** Who added each label last, where a rule refused it. @type {Map<string, string | null>} */
+    const actors = new Map([...owned.others, ...owned.unnamed.map((label) => ({ label, actor: null })), ...judged.uncounted].map((u) => [u.label.toLowerCase(), u.actor]));
+    log(PICKUP_ROUTE_UNCOUNTED, { level: 'warn', repo, issue: ticket.number, labels: uncounted, addedBy: uncounted.map((l) => actors.get(l.toLowerCase()) ?? null), reason: 'these labels match no byLabel entry: an entry\'s label counts where someone in trust.start, or governor\'s App, added it last, and an entry whose environment is a bridge only where the repo\'s owner did and trust.start holds the owner, so the ticket starts on the settings of the entries that do count, or on pickup\'s own' });
   }
-  return { run: judged.counted.length === 0 ? null : routedRunOf(config, judged.counted) };
+  return { run: kept.length === 0 ? null : routedRunOf({ ...config, pickup: { ...config.pickup, byLabel: kept } }, carried) };
 };
