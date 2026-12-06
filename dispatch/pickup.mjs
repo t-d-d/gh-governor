@@ -142,8 +142,8 @@ export const sweepDue = (last, hours, now) => last === null || hours <= SWEEP_HO
  * carries are judged, by who added each last. An entry whose environment
  * is a Remote Control bridge (`bridge`, set by dispatch/repos.mjs) counts
  * only where the repo's owner added its label last (`ownerAdded`,
- * dispatch/start.mjs): a bridge session runs
- * on the owner's own machine as its user. Any other entry counts where
+ * dispatch/start.mjs) and `trust.start` holds the owner: a bridge session
+ * runs on the owner's own machine as its user. Any other entry counts where
  * someone in `trust.start`, or governor's App, added it last
  * (`countedLabels`, dispatch/start.mjs). A label that does not count for
  * an entry matches no entry, and is logged at warn. A ticket carrying no
@@ -188,14 +188,16 @@ export const pickupRun = async ({ config, reader, repo, ticket, log }) => {
   if (owned.unnamed.length > 0 && authorHasSay(ticket)) return { unread: `no labeled event names ${owned.unnamed.join(', ')} yet` };
   const counted = new Set(judged.counted.map((l) => l.toLowerCase()));
   const byOwner = new Set(owned.owned.map((l) => l.toLowerCase()));
-  const kept = entries.filter((e) => e.labels.some((l) => (e.bridge === true ? byOwner : counted).has(l.toLowerCase())));
-  const uncounted = [
-    ...judged.uncounted,
-    ...[...owned.others, ...owned.unnamed.map((label) => ({ label, actor: /** @type {string | null} */ (null) }))]
-      .filter((u) => !judged.uncounted.some((j) => j.label === u.label)),
-  ];
+  // A bridge entry's label passes both rules: trust.start's, and the owner's.
+  /** @param {(typeof entries)[number]} entry @param {string} label */
+  const counts = (entry, label) => counted.has(label.toLowerCase()) && (entry.bridge !== true || byOwner.has(label.toLowerCase()));
+  const kept = entries.filter((e) => e.labels.some((l) => counts(e, l)));
+  // A carried label matches no entry where no entry naming it counts it.
+  const uncounted = carried.filter((label) => !entries.some((e) => e.labels.some((l) => l.toLowerCase() === label.toLowerCase() && counts(e, l))));
   if (uncounted.length > 0) {
-    log(PICKUP_ROUTE_UNCOUNTED, { level: 'warn', repo, issue: ticket.number, labels: uncounted.map((u) => u.label), addedBy: uncounted.map((u) => u.actor), reason: 'these labels match no byLabel entry: an entry\'s label counts where someone in trust.start, or governor\'s App, added it last, and an entry whose environment is a bridge only where the repo\'s owner did, so the ticket starts on the settings of the entries that do count, or on pickup\'s own' });
+    /** Who added each label last, where a rule refused it. @type {Map<string, string | null>} */
+    const actors = new Map([...owned.others, ...owned.unnamed.map((label) => ({ label, actor: null })), ...judged.uncounted].map((u) => [u.label.toLowerCase(), u.actor]));
+    log(PICKUP_ROUTE_UNCOUNTED, { level: 'warn', repo, issue: ticket.number, labels: uncounted, addedBy: uncounted.map((l) => actors.get(l.toLowerCase()) ?? null), reason: 'these labels match no byLabel entry: an entry\'s label counts where someone in trust.start, or governor\'s App, added it last, and an entry whose environment is a bridge only where the repo\'s owner did and trust.start holds the owner, so the ticket starts on the settings of the entries that do count, or on pickup\'s own' });
   }
   return { run: kept.length === 0 ? null : routedRunOf({ ...config, pickup: { ...config.pickup, byLabel: kept } }, carried) };
 };

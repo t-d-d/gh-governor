@@ -41,8 +41,9 @@ text as its task works with push access on the operator's login.
   matches no entry, and is logged at warn with no comment. A failed lookup
   of who added it starts nothing for the ticket that turn.
 - A pickup `byLabel` entry whose environment is a Remote Control bridge,
-  one the login's environment list gives `kind: bridge`, counts only where
-  its label's latest `labeled` event was by the repo's owner (`ownerAdded`,
+  one the login's environment list gives `kind: bridge` or does not hold,
+  counts only where its label's latest `labeled` event was by the repo's
+  owner, and the label also counts by `trust.start` (`ownerAdded`,
   dispatch/start.mjs; `pickupRun`, dispatch/pickup.mjs). Governor's own App
   and the rest of `trust.start` do not count for it. A failed read of the
   environment list or of who added the label starts nothing for the ticket

@@ -472,7 +472,7 @@ const waitsSchema = z.strictObject({
 const pickupByLabelSchema = z.strictObject({
   labels: z.array(label).min(1).meta({ description: 'The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor\'s own App, as a ready label does. Where the entry\'s `runsOn.environment` is a Remote Control bridge, one the login\'s environment list gives `kind: bridge`, a label counts only where the repo\'s owner added it last: governor\'s App and the rest of `trust.start` do not count. A label that does not count matches no entry, and governor logs that at warn.' }),
   runsOn: z.strictObject({
-    environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').optional().meta({ description: 'The claude.ai cloud environment a matching ticket\'s session starts in, in place of the file\'s `runsOn.environment`: its name as `/remote-env` lists it, or its ID. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry\'s labels count only where the repo\'s owner added them, and governor reads the login\'s environment list to learn its kind even when this gives an ID.' }),
+    environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').optional().meta({ description: 'The claude.ai cloud environment a matching ticket\'s session starts in, in place of the file\'s `runsOn.environment`: its name as `/remote-env` lists it, or its ID. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry\'s labels count only where the repo\'s owner added them, and governor reads the login\'s environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.' }),
     model: modelName.optional().meta({ description: 'The model a matching ticket\'s session runs on, in place of pickup\'s `runsOn.model` and the file\'s.' }),
     effort: z.enum(EFFORTS).optional().meta({ description: 'The effort a matching ticket\'s session runs at, in place of pickup\'s `runsOn.effort` and the file\'s.' }),
   })
@@ -1400,10 +1400,13 @@ const environmentList = z.object({
 export const BRIDGE_KIND = 'bridge';
 
 /**
- * Whether the environment `id` is a Remote Control bridge: the login's
- * list gives it `kind: bridge`. An ID the list does not hold is not one.
- * A list not in the shape {@link environmentFrom} reads throws: a failed
- * read, never a cloud environment.
+ * Whether the environment `id` is judged a Remote Control bridge: the
+ * login's list gives it `kind: bridge`, or does not hold it at all. A
+ * session-create whose ID is not in the list falls back to the list's
+ * first entry (dispatch/environment-list.mjs), which may be a bridge, so
+ * an unknown ID is never taken for a cloud one. A list not in the shape
+ * {@link environmentFrom} reads throws: a failed read, never a cloud
+ * environment.
  *
  * @param {string} id
  * @param {unknown} listed The environment list's answer, parsed.
@@ -1411,7 +1414,8 @@ export const BRIDGE_KIND = 'bridge';
 export const isBridge = (id, listed) => {
   const read = environmentList.safeParse(listed);
   if (!read.success) throw new Error(`the login's environment list is not in the shape the CLI reads: ${read.error.issues[0]?.message ?? ''}`);
-  return read.data.environments.some((e) => e.environment_id === id && e.kind === BRIDGE_KIND);
+  const held = read.data.environments.find((e) => e.environment_id === id);
+  return held === undefined || held.kind === BRIDGE_KIND;
 };
 
 /**

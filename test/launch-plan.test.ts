@@ -675,8 +675,9 @@ describe('the claim gives a ready ticket the run its byLabel entries choose', ()
 // added it last; governor's App and the rest of trust.start do not count.
 describe('fitness: trust.md, a byLabel entry naming a bridge counts only where the owner added its label', () => {
   /** The factory's file with a cloud entry and a bridge entry, the bridge marked as repos.mjs marks it from the environment list. */
-  const bridged = () => {
+  const bridged = (trust?: Record<string, unknown>) => {
     const file = JSON.parse(factoryFile('.github/governor.json'));
+    if (trust !== undefined) file.trust = trust;
     file.pickup.byLabel = [
       { labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', environment: 'env_01CLOUD' } },
       { labels: ['needs: mac'], runsOn: { environment: 'env_01MAC' } },
@@ -707,6 +708,21 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where t
     assert.equal(asked[0]!.environment, 'env_01MAC');
   });
 
+  test('a bridge entry\'s label the owner added last matches no entry where trust.start leaves the owner out', async () => {
+    const { ctx, asked, logged } = context({
+      config: bridged({ start: ['MEMBER', 'COLLABORATOR'] }),
+      labels: () => [...READY, 'needs: mac'],
+      reader: {
+        repoOwnerType: async () => 'User',
+        outsideCollaborators: async () => [],
+        labelAdds: async () => [...READY.map((label) => ({ label, actor: 'pat', bot: false, ours: false })), { label: 'needs: mac', actor: 'acme', bot: false, ours: false }],
+      },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }], JSON.stringify(logged));
+    assert.ok(logged.some((l) => l.event === PICKUP_ROUTE_UNCOUNTED && l.level === 'warn'), JSON.stringify(logged));
+  });
+
   test('a bridge entry\'s label governor\'s own App added last matches no entry', async () => {
     const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: macBy({ actor: 'governor-app[bot]', bot: true, ours: true }) });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
@@ -724,6 +740,21 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where t
     assert.equal(asked.length, 1);
     assert.equal(asked[0]!.model, 'claude-fable-5-2');
     assert.equal(asked[0]!.environment, 'env_01CLOUD', 'the cloud entry\'s environment, since the bridge entry\'s label does not count');
+  });
+
+  test('a label a cloud entry and a bridge entry share, added by someone in trust.start, matches the cloud entry with no warn line', async () => {
+    const config = bridged();
+    const byLabel = config.pickup!.byLabel!;
+    byLabel[1] = { ...byLabel[1]!, labels: ['needs: mac', 'size: hard'] };
+    const { ctx, asked, logged } = context({
+      config,
+      labels: () => [...READY, 'size: hard'],
+      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }] },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.environment, 'env_01CLOUD');
+    assert.deepEqual(logged.filter((l) => l.event === PICKUP_ROUTE_UNCOUNTED), []);
   });
 
   test('a failed read of who added a bridge entry\'s label, or no event naming it yet, leaves the ticket unclaimed', async () => {

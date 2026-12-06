@@ -159,6 +159,14 @@ describe('fitness: trust.md, an entry whose environment is a bridge is marked fr
     ]);
   });
 
+  // A session-create whose environment ID is not in the list falls back to
+  // the list's first entry (dispatch/environment-list.mjs), which may be a
+  // bridge, so an ID the list does not hold is judged as one.
+  test('an entry giving an ID the list does not hold is marked a bridge', async () => {
+    const served = await repoServed(reads(entries('env_01GONE')));
+    assert.deepEqual(served?.config.pickup?.byLabel?.[0], { labels: ['route: 0'], environment: 'env_01GONE', bridge: true });
+  });
+
   test('a failed list read refuses the repo for the turn, so none of its tickets is claimed', async () => {
     await assert.rejects(repoServed(reads(entries('env_01MAC'), async () => { throw new Error('GET /v1/environment_providers: 503'); })), /environment list/);
   });
