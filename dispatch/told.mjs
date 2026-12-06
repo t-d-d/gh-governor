@@ -24,6 +24,7 @@ import { sameSession, sessionId } from './webhook/subscribe.mjs';
 import { rolesFrom, rolesOf, rolesText, sessionLink, titleLink } from './roles.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { relayOf } from './trust.mjs';
+import { refusedAs } from './deliveries.mjs';
 
 /** The log event for a message a turn sends about its own comment on an issue. */
 export const TOLD = 'dispatch-told';
@@ -64,7 +65,7 @@ export const specOwnerNote = (issue, comment) => [
  */
 
 /** What came of a send, for the log. @param {import('./deliveries.mjs').Delivery} told */
-export const outcomeOf = (told) => (told.ok ? 'messaged' : told.refused ? 'its session is archived' : told.capped ? 'held at the message ceiling' : 'not messaged');
+export const outcomeOf = (told) => (told.ok ? 'messaged' : told.refused ? `its session is ${refusedAs(told)}` : told.capped ? 'held at the message ceiling' : 'not messaged');
 
 /**
  * Send each of `sends`, in turn, logging each under {@link TOLD}. A send

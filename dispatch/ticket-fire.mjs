@@ -52,7 +52,7 @@
  */
 
 import { carries } from './webhook/label-names.mjs';
-import { GITHUB_SOURCE } from './deliveries.mjs';
+import { GITHUB_SOURCE, refusedAs } from './deliveries.mjs';
 import { relayOf } from './trust.mjs';
 import { rolesOf } from './roles.mjs';
 import { fireRepoOf } from './repos.mjs';
@@ -165,7 +165,7 @@ export const planTicket = async (invocation, ctx) => {
     sent.push(delivered);
     if (role !== 'builder') notice = delivered;
     if (role !== 'builder' && delivered.refused) ownerGone = true;
-    ctx.log('dispatch-ticket', { ...about, session, role: role ?? 'spec owner', ...(owns.length === 0 ? {} : { prs: owns }), outcome: delivered.ok ? 'messaged' : delivered.refused ? 'its session is archived' : delivered.capped ? 'held at the message ceiling' : 'not messaged', ...(skipped.length === 0 ? {} : { skipped }) });
+    ctx.log('dispatch-ticket', { ...about, session, role: role ?? 'spec owner', ...(owns.length === 0 ? {} : { prs: owns }), outcome: delivered.ok ? 'messaged' : delivered.refused ? `its session is ${refusedAs(delivered)}` : delivered.capped ? 'held at the message ceiling' : 'not messaged', ...(skipped.length === 0 ? {} : { skipped }) });
   };
   // On an edit that moved the owner link, the old owner hears it first,
   // since its answer decides the take, and the builders once it is settled.

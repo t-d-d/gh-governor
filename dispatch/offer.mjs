@@ -26,7 +26,7 @@
  * the cap holds back counts as not sent, and logs nothing more here.
  */
 
-import { GITHUB_SOURCE } from './deliveries.mjs';
+import { GITHUB_SOURCE, refusedAs } from './deliveries.mjs';
 import { relayOf } from './trust.mjs';
 import { rolesOf, titleLink } from './roles.mjs';
 import { fireRepoOf } from './repos.mjs';
@@ -87,7 +87,7 @@ export const offerIssue = async ({ repo, issue, title, session, why, builders, d
   }
   const sent = await deliveries.deliver({ session }, offerText({ issue, title, url: `https://github.com/${repo}/issues/${issue}` }, why), { source: GITHUB_SOURCE, kind: 'offer', on: [issue] });
   // A send the cap held back logs itself.
-  if (sent.capped !== true) log('dispatch-offer', { ...about, outcome: sent.ok ? 'offered' : sent.refused ? 'its session is archived' : 'not sent', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
+  if (sent.capped !== true) log('dispatch-offer', { ...about, outcome: sent.ok ? 'offered' : sent.refused ? `its session is ${refusedAs(sent)}` : 'not sent', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
   return sent;
 };
 

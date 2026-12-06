@@ -50,6 +50,7 @@ type Told = {
   ok: boolean;
   answered: boolean | null;
   refused: boolean;
+  kept?: true;
   sessionUrl: string | null;
   error: string | null;
   fallback: { outcome: string; sessionUrl: string | null } | null;
@@ -162,6 +163,7 @@ describe('deliver — a message into a session', () => {
     assert.equal(told.ok, false);
     assert.equal(told.refused, true);
     assert.match(String(told.error), /archived/);
+    assert.equal(told.kept, undefined, 'an archived refusal is not one kept for trusted devices');
     assert.ok(f.logged.some((l) => l.event === 'dispatch-message' && l.ok === false));
   });
 
@@ -171,6 +173,7 @@ describe('deliver — a message into a session', () => {
     assert.equal(told.ok, false);
     assert.equal(told.refused, true);
     assert.equal(told.error, TRUSTED_DEVICE);
+    assert.equal(told.kept, true, 'the delivery says which refusal it was');
     assert.equal(f.sent.length, 1);
     assert.ok(f.logged.some((l) => l.event === 'dispatch-message' && l.ok === false && l.level === 'info'), JSON.stringify(f.logged));
   });

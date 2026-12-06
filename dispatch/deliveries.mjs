@@ -217,6 +217,23 @@ const ARCHIVED = /\bsession \S+ is archived\b/;
 const refusedBy = (sent) => !sent.ok && sent.answered && (ARCHIVED.test(sent.error ?? '') || TRUSTED_DEVICE.test(sent.error ?? ''));
 
 /**
+ * Whether a refused send was refused for a trusted device: the session is
+ * still running, kept for its owner's trusted devices, and not archived.
+ *
+ * @param {{ ok: boolean, answered: boolean, error: string | null }} sent
+ */
+const keptBy = (sent) => refusedBy(sent) && TRUSTED_DEVICE.test(sent.error ?? '');
+
+/**
+ * A refused delivery's state in words, for a log line: `archived`, or
+ * `kept for trusted devices` where the backend keeps the session for its
+ * owner's trusted devices. Both are handled alike; only the words differ.
+ *
+ * @param {{ refused: boolean, kept?: boolean }} delivery
+ */
+export const refusedAs = (delivery) => (delivery.kept === true ? 'kept for trusted devices' : 'archived');
+
+/**
  * The event the first send of an hour held at the ceiling logs, at error,
  * naming the session, the subject and its counts by kind: a session and
  * governor may be answering each other in a loop, and the
@@ -519,6 +536,7 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  *   ok: boolean,
  *   answered: boolean | null,
  *   refused: boolean,
+ *   kept?: true,
  *   sessionUrl: string | null,
  *   error: string | null,
  *   fallback: { outcome: LaunchOutcome | 'forwarded' | 'skipped', sessionUrl: string | null } | null,
@@ -528,7 +546,8 @@ export const refusedAsArchived = (sent) => refusedBy(readSend(sent));
  * }} Delivery
  *   What came of it. `ok`: the session took it. `answered`: the CLI
  *   answered at all, null when nothing was sent. `refused`: it answered the
- *   session archived. `fallback`: what a refusal with one did: forwarded to
+ *   session archived, or kept for its owner's trusted devices. `kept`: it
+ *   was the latter, which only the log's words tell apart. `fallback`: what a refusal with one did: forwarded to
  *   the session a takeover's PR body names now, skipped for a takeover of
  *   a PR that has closed or that an unconfirmed takeover holds, or
  *   launched (dispatched,
@@ -1084,7 +1103,7 @@ export const deliveries = (deps) => {
       deps.log('dispatch-message-fallback', { session, issue: issue ?? null, sessionName, branch: branch === '' ? null : branch, ...fallback, relinked: named, ...(reason === null ? {} : { [fallback?.outcome === 'failed' ? 'error' : 'reason']: reason }) });
     }
     // Handed to a live session the ceiling held: no fault, and nothing started beside it.
-    return { ok, answered, refused, sessionUrl, error, fallback, relinked, ...(held ? { capped: /** @type {const} */ (true) } : {}) };
+    return { ok, answered, refused, ...(keptBy(sent) ? { kept: /** @type {const} */ (true) } : {}), sessionUrl, error, fallback, relinked, ...(held ? { capped: /** @type {const} */ (true) } : {}) };
   };
 
   /** @type {Deliveries['deliver']} */

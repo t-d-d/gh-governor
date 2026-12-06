@@ -66,6 +66,7 @@ import { instruction } from './prompts.mjs';
 import { sessionLink, titleLink } from './roles.mjs';
 import { carriedName, carries } from './webhook/label-names.mjs';
 import { UNREADIED_MARKER, ticketStatus } from '../scripts/lib/ready-work.mjs';
+import { refusedAs } from './deliveries.mjs';
 
 /**
  * @typedef {import('./webhook/fire.mjs').UnblockedFire} UnblockedFire
@@ -281,12 +282,12 @@ export const ownerMessage = ({ issue, facts, kind, labels, prompts }) => `${fact
  * What came of a not-ready ticket's owner's message, for the log
  * (dispatch/unblocked-fire.mjs).
  *
- * @param {{ ok: boolean, refused: boolean, capped?: boolean, fallback: { outcome: string } | null }} told
+ * @param {{ ok: boolean, refused: boolean, kept?: boolean, capped?: boolean, fallback: { outcome: string } | null }} told
  * @param {string} unstarted Why no spec session started in place of an archived owner, where none was tried.
  */
 export const ownerOutcome = (told, unstarted) => (told.ok ? 'its owner was asked to rewrite its spec'
-  : told.fallback !== null ? `its owner is archived; the spec session: ${told.fallback.outcome}`
-    : told.refused ? `its owner is archived, and ${unstarted}`
+  : told.fallback !== null ? `its owner is ${refusedAs(told)}; the spec session: ${told.fallback.outcome}`
+    : told.refused ? `its owner is ${refusedAs(told)}, and ${unstarted}`
       : told.capped ? 'its owner is held at the message ceiling' : 'its owner was not messaged');
 
 /**

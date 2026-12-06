@@ -37,7 +37,7 @@
  * takeover, and tells B once.
  */
 
-import { GITHUB_SOURCE, SPEC_OWNER } from './deliveries.mjs';
+import { GITHUB_SOURCE, refusedAs, SPEC_OWNER } from './deliveries.mjs';
 import { turnsOn } from './repo-config.mjs';
 import { relayOf } from './trust.mjs';
 import { fireRepoOf } from './repos.mjs';
@@ -180,7 +180,7 @@ export const settleMove = async ({ repo, issue, editor, moved, notice, builders,
   const refused = notice?.refused === true;
   if (!builds && (moved.old === 'unsigned' || (moved.old === 'owned' && refused))) {
     const sent = await deliveries.deliver({ session: editor }, takeText(issue, refused ? 'archived' : 'unsigned'), { source: GITHUB_SOURCE, kind: 'take', on: [issue] });
-    if (sent.capped !== true) log(TAKE, { ...at, outcome: sent.ok ? 'the take confirmed' : sent.refused ? 'the editor is archived' : 'the take not confirmed', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
+    if (sent.capped !== true) log(TAKE, { ...at, outcome: sent.ok ? 'the take confirmed' : sent.refused ? `the editor is ${refusedAs(sent)}` : 'the take not confirmed', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
     return { sent, taken: true };
   }
   /** @type {Correction} */
@@ -222,7 +222,7 @@ const correctOnce = async ({ at, on, editor, kind, restore, tellOnce, deliveries
     return null;
   }
   const sent = await deliveries.deliver({ session: editor }, correctionText(on, kind, restore), { source: GITHUB_SOURCE, kind: 'correction', on: [on] });
-  if (sent.capped !== true) log(TAKE, { ...at, kind, outcome: sent.ok ? 'the editor told' : sent.refused ? 'the editor is archived' : 'the editor not told', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
+  if (sent.capped !== true) log(TAKE, { ...at, kind, outcome: sent.ok ? 'the editor told' : sent.refused ? `the editor is ${refusedAs(sent)}` : 'the editor not told', ...(sent.ok || sent.refused ? {} : { level: 'error', error: sent.error }) });
   return sent;
 };
 

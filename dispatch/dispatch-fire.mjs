@@ -33,7 +33,7 @@
 import { carries } from './webhook/label-names.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { strangerReason } from '../scripts/lib/dispatch-router.mjs';
-import { DEFAULT_SESSION_NAME, GITHUB_SOURCE } from './deliveries.mjs';
+import { DEFAULT_SESSION_NAME, GITHUB_SOURCE, refusedAs } from './deliveries.mjs';
 import { runOf, turnsOn } from './repo-config.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { STALE_RUNS_PAUSES_MS, baselineIn, freshRuns } from './runs.mjs';
@@ -236,9 +236,9 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, summoned }, ctx) =>
     const { session, role, owns } = holder;
     let told = await ctx.delivery().deliver({ session }, `${roleNotice({ issue: on, assigner, remark })}\n\n${rolesText(roles, holder, asked)}`, { source: GITHUB_SOURCE, kind: 'summons-notice', on: [on], owns, strict: true });
     // A refusal is no fault: what failed is handing the notice on.
-    if (told.refused && faults(told)) told = { ...told, error: `${session} is archived, and the live session on the head branch of PR ${owns.map((n) => `#${n}`).join(', ')} could not be found or did not take the notice` };
+    if (told.refused && faults(told)) told = { ...told, error: `${session} is ${refusedAs(told)}, and the live session on the head branch of PR ${owns.map((n) => `#${n}`).join(', ')} could not be found or did not take the notice` };
     sent.push(told);
-    const outcome = told.ok ? 'forwarded' : taken(told) ? 'handed to the live session on its PR\'s head branch' : told.capped ? 'held at the message ceiling' : faults(told) ? 'not forwarded' : 'its session is archived';
+    const outcome = told.ok ? 'forwarded' : taken(told) ? 'handed to the live session on its PR\'s head branch' : told.capped ? 'held at the message ceiling' : faults(told) ? 'not forwarded' : `its session is ${refusedAs(told)}`;
     ctx.log('dispatch-launch', { ...(faults(told) ? {} : { level: 'info' }), repo, issue: on, session, role, outcome, ...(faults(told) ? { error: told.error } : {}) });
   }
   const faulted = sent.find(faults);
