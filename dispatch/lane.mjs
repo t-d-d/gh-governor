@@ -149,6 +149,24 @@ export const work = async (deps) => {
 };
 
 /**
+ * The characters SQS refuses in a message attribute: the C0 controls other
+ * than tab, LF and CR, and U+FFFE and U+FFFF. A lone surrogate is refused
+ * too, and `toWellFormed` replaces those.
+ */
+const SQS_REFUSES = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+/**
+ * `text` with every character SQS refuses replaced by U+FFFD. A refused
+ * fire's reason quotes the fire: JSON.parse's error can quote half a
+ * surrogate pair, and JSON.stringify writes U+FFFE and U+FFFF as they are.
+ * Each replacement is one UTF-16 unit for one, so a cut after it lands
+ * where it would have.
+ *
+ * @param {string} text
+ */
+const sqsText = (text) => text.toWellFormed().replace(SQS_REFUSES, '\uFFFD');
+
+/**
  * The lane and its dead-letter queue, as the task role may use them: take
  * one fire at a time, delete it, and move a refused one.
  *
@@ -174,7 +192,7 @@ export const sqsLane = (client, { lane, dead }) => ({
       MessageBody: body,
       MessageGroupId: LANE,
       MessageDeduplicationId: messageId,
-      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(reason, 1000) } },
+      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(sqsText(reason), 1000) } },
     }));
   },
 });
