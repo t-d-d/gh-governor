@@ -5,7 +5,9 @@
  * kit's config file, each entry is still a valid file. The three review loops'
  * entries are the starter kit's periodics of the same names, which the kit
  * keeps inline so copying `.github/` still works alone. The ticket workflow's
- * README names the role each label plays.
+ * README names the role each label plays. A loop that carries a skill holds a
+ * `SKILL.md` too, which a repo copies into `.claude/skills/<loop>/`, and its
+ * entry's prompt reads the skill from there.
  */
 
 import { test, describe } from 'node:test';
@@ -43,14 +45,22 @@ const REVIEW_LOOPS: Record<string, string> = {
   'weekly-review': 'Weekly review',
 };
 
+/** The loops that carry a skill, by folder, each with its periodic's name. */
+const SKILL_LOOPS: Record<string, string> = {
+  'module-review': 'Module review',
+  'constraint-review': 'Constraint review',
+  retro: 'Retro',
+};
+
 describe('examples/loops/', () => {
-  test('holds the three review loops and the ticket workflow', () => {
-    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), 'ticket-workflow'].sort());
+  test('holds the three review loops, the three loops with a skill, and the ticket workflow', () => {
+    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), 'ticket-workflow'].sort());
   });
 
-  test('every folder holds README.md and entry.json, and nothing else', () => {
+  test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, and nothing else', () => {
     for (const folder of folders) {
-      assert.deepEqual(readdirSync(new URL(`${LOOPS}${folder}`, root)).sort(), ['README.md', 'entry.json'], folder);
+      const want = folder in SKILL_LOOPS ? ['README.md', 'SKILL.md', 'entry.json'] : ['README.md', 'entry.json'];
+      assert.deepEqual(readdirSync(new URL(`${LOOPS}${folder}`, root)).sort(), want, folder);
     }
   });
 
@@ -108,9 +118,39 @@ describe('examples/loops/', () => {
     assert.match(text, /Projects/, 'says governor reads no Projects field');
   });
 
-  test('no prompt calls a skill', () => {
+  test('no review loop\'s prompt calls a skill', () => {
     for (const folder of Object.keys(REVIEW_LOOPS)) {
       assert.doesNotMatch(read(`${LOOPS}${folder}/entry.json`), /skill|CLAUDE\.md/i, folder);
+    }
+  });
+
+  test('a loop with a skill has one periodic, whose prompt reads the skill where a repo copies it and says when to sign off', () => {
+    for (const [folder, name] of Object.entries(SKILL_LOOPS)) {
+      const entry = entryOf(folder) as { periodics: { sessions: Record<string, { prompt: unknown }> } };
+      assert.deepEqual(Object.keys(entry), ['periodics'], folder);
+      assert.deepEqual(Object.keys(entry.periodics.sessions), [name], folder);
+      const prompt = entry.periodics.sessions[name]?.prompt;
+      assert.equal(typeof prompt, 'string', `${folder}: the prompt is text, so the entry stands alone`);
+      assert.ok(String(prompt).includes(`\`.claude/skills/${folder}/SKILL.md\``), `${folder}: names its skill's path`);
+      assert.match(String(prompt), /`Signing off\.`/, `${folder}: says when to sign off`);
+    }
+  });
+
+  test('each skill carries its folder\'s name, says in one section what a repo supplies, and cites no issue', () => {
+    for (const folder of Object.keys(SKILL_LOOPS)) {
+      const text = read(`${LOOPS}${folder}/SKILL.md`);
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1];
+      assert.ok(front, `${folder}: opens with front matter`);
+      assert.match(front, new RegExp(`^name: ${folder}$`, 'm'), `${folder}: named for its folder`);
+      assert.match(front, /^description: .+/m, `${folder}: has a description`);
+      assert.equal(text.match(/^## Running it here$/gm)?.length, 1, `${folder}: one "Running it here" section`);
+      assert.doesNotMatch(text, /#[0-9]/, `${folder}: an issue number here would be another repo's`);
+    }
+  });
+
+  test('a loop with a skill says in its README where the skill goes', () => {
+    for (const folder of Object.keys(SKILL_LOOPS)) {
+      assert.ok(read(`${LOOPS}${folder}/README.md`).includes(`.claude/skills/${folder}/`), folder);
     }
   });
 });
