@@ -993,6 +993,8 @@ export const configSchema = fileSchema.transform(toConfig)
     const readyKeys = new Set(c.labels.ready.map((l) => l.toLowerCase()));
     /** The wait label, lower-cased, or null: no conclusion may name it, since the hourly fire cannot tell its own add from a review's. */
     const waitKey = c.waits?.label.toLowerCase() ?? null;
+    /** Whether the wait label's clash with a conclusion is reported: once is enough, however many places name it. */
+    let waitClash = false;
     // A shipping job adds `deployed: <target>`, its target read from a job
     // name, so the wait label may not start with the prefix at all.
     if (waitKey !== null && waitKey.startsWith(LABEL_PREFIX)) ctx.addIssue({ code: 'custom', path: ['waits', 'label'], message: `waits.label "${c.waits?.label}" starts with "${LABEL_PREFIX}", the prefix of the label a shipping job adds to the tickets it shipped: the hourly fire takes the wait label off a ticket with no line where governor added it last, so it would take off the deployed label too. Give the wait label a name no other governor feature writes` });
@@ -1039,7 +1041,10 @@ export const configSchema = fileSchema.transform(toConfig)
             if (key === claimKey) ctx.addIssue({ code: 'custom', path, message: `the ${name} review names "${l}" under ${conclusion}, and it is pickup.claim: a run would add or take the claim off a ticket. Give the conclusion a label of its own` });
             else if (selector !== undefined) ctx.addIssue({ code: 'custom', path, message: `the ${name} review names "${l}" under ${conclusion}, and its own ${selector} names it too: applying it would change whether the review runs on the ticket again. Give the conclusion a label the review does not select on` });
             if (readyKeys.has(key) && !ready.has(l)) ready.set(l, at);
-            if (key === waitKey) ctx.addIssue({ code: 'custom', path: ['waits', 'label'], message: `waits.label "${c.waits?.label}" is the label the ${name} review adds under ${conclusion}: the hourly fire takes the wait label off a ticket with no line where governor added it last, so it would take off the review's label too. Give the wait label a name no other governor feature writes` });
+            if (key === waitKey && !waitClash) {
+              waitClash = true;
+              ctx.addIssue({ code: 'custom', path: ['waits', 'label'], message: `waits.label "${c.waits?.label}" is the label the ${name} review adds under ${conclusion}: the hourly fire takes the wait label off a ticket with no line where governor added it last, so it would take off the review's label too. Give the wait label a name no other governor feature writes` });
+            }
           }
         }
       }

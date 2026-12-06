@@ -275,6 +275,12 @@ describe('readConfig', () => {
     const off = (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['afk'], claim: 'y' }, issueReviews: { enabled: false, reviews }, waits: { label: 'triage: passed' } })) as { fault?: string }).fault;
     assert.match(off ?? '', /waits\.label.*triage review.*success/);
   });
+
+  test('reports a wait label a review names in several places once', () => {
+    const reviews = { triage: { conclusions: { neutral: ['triage: hold'] }, byLabel: [{ labels: ['type: bug'], conclusions: { neutral: ['triage: hold'] } }] } };
+    const got = (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['afk'], claim: 'y' }, issueReviews: { reviews }, waits: { label: 'triage: hold' } })) as { fault?: string }).fault ?? '';
+    assert.equal(got.match(/waits\.label "triage: hold" is the label/g)?.length, 1, got);
+  });
 });
 
 /**
