@@ -44,6 +44,18 @@ describe('examples/setup.md', () => {
     for (const path of new Set(paths)) assert.ok(existsSync(new URL(path, root)), path);
   });
 
+  test('every relative link it holds points at a file that exists', () => {
+    const links = [...text().matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1] ?? '').filter((href) => !/^[a-z]+:/i.test(href));
+    assert.ok(links.length > 0, 'holds some relative link');
+    for (const href of new Set(links)) assert.ok(existsSync(new URL(href.split('#')[0] ?? '', new URL(SETUP, root))), href);
+  });
+
+  test('adding a loop turns on the sections the loop\'s README says it needs', () => {
+    const addLoop = between(text(), '## Add one loop');
+    assert.ok(addLoop.includes('"What it needs"'), 'points at the README\'s "What it needs" section');
+    assert.ok(addLoop.includes('heartbeat'), 'names the heartbeat the backlog review needs');
+  });
+
   test('names every role in the ticket workflow\'s table', () => {
     const names = roles();
     assert.equal(names.length, 6, `the table has six roles: ${names.join(', ')}`);
