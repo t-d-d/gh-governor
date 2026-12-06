@@ -21,8 +21,9 @@ a reader at a ticket they cannot open, or at the wrong one here.
 - No issue or pull request reference has four or more digits, except a
   full link to this repo's own issue or pull request:
   `https://github.com/t-d-d/gh-governor/issues/` or `/pull/` and the
-  number. A full link names its repo, so it cannot be the old home's. A
-  bare `#` and four digits, or a four-digit link to any other repo or with
+  number. A full link names its repo, so a reader knows where it points.
+  The scan cannot tell an old home's number mapped onto such a link, so
+  the Do not below still binds the writer. A bare `#` and four digits, or a four-digit link to any other repo or with
   no repo, is refused. A comment that needs a reason writes the reason, not
   a number. A test's fixture issues and pull requests have three digits or
   fewer, and are fakes.

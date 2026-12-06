@@ -65,8 +65,10 @@ const NOT_BARE = new RegExp(
 
 /**
  * This repo's own issues and pull requests, as a full link. Its numbers
- * passed 1000, so a four-digit link to it is allowed; the lookbehind keeps
- * a longer host or path before it from passing as this repo.
+ * passed 1000, so a four-digit link to it is allowed. The lookbehind keeps
+ * a longer host or path, such as `api.` before the host or an owner before
+ * this repo's path, from passing as this repo. Only this exact lowercase
+ * spelling passes.
  */
 const OWN_LINK = '(?<![A-Za-z0-9_./:-])https://github\\.com/t-d-d/gh-governor';
 
