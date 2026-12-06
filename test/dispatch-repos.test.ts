@@ -733,7 +733,7 @@ describe('servedRepos', () => {
   });
 
   test('a repo with only the older .github/dispatch.json is not served, and the warn line names the file to add', async () => {
-    const oldLayout = JSON.stringify({ runsOn: { environment: 'env_1' }, labels: { ready: ['mode: afk'], claim: 'claimed' }, features: { pickup: true } });
+    const oldLayout = JSON.stringify({ environment: 'env_1', labels: { ready: ['mode: afk'], claim: 'claimed' }, features: { pickup: true } });
     const r = reads({ 't-d-d/old': null, 't-d-d/old:.github/dispatch.json': oldLayout, 't-d-d/none': null });
     const { served, unread } = await servedRepos({ ...r, installations: async () => [{ account: 't-d-d', repos: ['t-d-d/old', 't-d-d/none'] }] });
     assert.deepEqual(served, []);

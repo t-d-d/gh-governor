@@ -47,7 +47,7 @@ A session per ready ticket, picked up on its label, on the close of its last ope
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `pickup.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `pickup.runsOn` | object (`model`, `effort`) |  | What the session a ready ticket starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `pickup.runsOn` | object (`model`, `effort`) |  | What the session a ready ticket starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `pickup.runsOn.model` | string |  | The model for the session a ready ticket starts, in place of the file's `runsOn.model`. |
 | `pickup.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the session a ready ticket starts, in place of the file's `runsOn.effort`. |
 | `pickup.ready` | list of string |  | Required when pickup, `unblocked`, `prReview` or `issueReviews` is on. Every label a ready ticket carries. |
@@ -64,7 +64,7 @@ A session per `@gov` remark, and a dispatch started by hand.
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `summons.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `summons.runsOn` | object (`model`, `effort`) |  | What the session a summons starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `summons.runsOn` | object (`model`, `effort`) |  | What the session a summons starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `summons.runsOn.model` | string |  | The model for the session a summons starts, in place of the file's `runsOn.model`. A dispatch by hand that names its own model keeps it. |
 | `summons.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the session a summons starts, in place of the file's `runsOn.effort`. |
 
@@ -75,7 +75,7 @@ Messages into the session a PR names, or the newest live session holding its bra
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `prMessages.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `prMessages.runsOn` | object (`model`, `effort`) |  | What the session that takes a PR over where the session a message was for is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `prMessages.runsOn` | object (`model`, `effort`) |  | What the session that takes a PR over where the session a message was for is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `prMessages.runsOn.model` | string |  | The model for the session that takes a PR over where the session a message was for is archived, in place of the file's `runsOn.model`. |
 | `prMessages.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the session that takes a PR over where the session a message was for is archived, in place of the file's `runsOn.effort`. |
 
@@ -95,7 +95,7 @@ A fresh session on a scheduled run on the default branch that went red.
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `redScheduledRun.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `redScheduledRun.runsOn` | object (`model`, `effort`) |  | What the session a red scheduled run starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `redScheduledRun.runsOn` | object (`model`, `effort`) |  | What the session a red scheduled run starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `redScheduledRun.runsOn.model` | string |  | The model for the session a red scheduled run starts, in place of the file's `runsOn.model`. |
 | `redScheduledRun.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the session a red scheduled run starts, in place of the file's `runsOn.effort`. |
 | `redScheduledRun.prompt` | text, or `{ "file": "<path>" }` |  | Replaces the default wording of a red scheduled run's session prompt, below the run. It may name no fact. The text, or { "file": "&lt;path>" }. |
@@ -107,7 +107,7 @@ What a blocker's close does to a ticket that is not ready to pick up: a comment 
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `unblocked.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `unblocked.runsOn` | object (`model`, `effort`) |  | What the spec session a blocker's close starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `unblocked.runsOn` | object (`model`, `effort`) |  | What the spec session a blocker's close starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `unblocked.runsOn.model` | string |  | The model for the spec session a blocker's close starts, in place of the file's `runsOn.model`. |
 | `unblocked.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the spec session a blocker's close starts, in place of the file's `runsOn.effort`. |
 | `unblocked.prompts` | object (`ready`, `spec`, `ownerSpec`, `claimed`, `notPlanned`) |  | Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `ready`, `spec`, `ownerSpec`, `claimed`, `notPlanned`. |
@@ -124,7 +124,7 @@ A red CI run tells the sessions of the merges it may blame. Needs `workflows.ci`
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `ciMessages.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `ciMessages.runsOn` | object (`model`, `effort`) |  | What a session a red CI run starts, its triage session or the fix session that stands in for an archived one runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `ciMessages.runsOn` | object (`model`, `effort`) |  | What a session a red CI run starts, its triage session or the fix session that stands in for an archived one runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `ciMessages.runsOn.model` | string |  | The model for a session a red CI run starts, its triage session or the fix session that stands in for an archived one, in place of the file's `runsOn.model`. |
 | `ciMessages.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for a session a red CI run starts, its triage session or the fix session that stands in for an archived one, in place of the file's `runsOn.effort`. |
 | `ciMessages.prompts` | object (`breaker`, `triage`, `bumpTriage`) |  | Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `breaker`, `triage`, `bumpTriage`. |
@@ -139,7 +139,7 @@ A shipping job, or a red deploy, tells the sessions of the merges it shipped. Go
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `deployMessages.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `deployMessages.runsOn` | object (`model`, `effort`) |  | What the triage session a red deploy starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `deployMessages.runsOn` | object (`model`, `effort`) |  | What the triage session a red deploy starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `deployMessages.runsOn.model` | string |  | The model for the triage session a red deploy starts, in place of the file's `runsOn.model`. |
 | `deployMessages.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the triage session a red deploy starts, in place of the file's `runsOn.effort`. |
 | `deployMessages.triage` | list of string | `[]` | The deploy targets whose failure starts one fresh session, rather than messages to the sessions of the merges it shipped. Default none. |
@@ -167,7 +167,7 @@ A merge into the default branch tells each PR it left conflicted.
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `conflicts.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `conflicts.runsOn` | object (`model`, `effort`) |  | What the session that takes a conflicted PR over where its own session is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `conflicts.runsOn` | object (`model`, `effort`) |  | What the session that takes a conflicted PR over where its own session is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `conflicts.runsOn.model` | string |  | The model for the session that takes a conflicted PR over where its own session is archived, in place of the file's `runsOn.model`. |
 | `conflicts.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the session that takes a conflicted PR over where its own session is archived, in place of the file's `runsOn.effort`. |
 | `conflicts.prompt` | text, or `{ "file": "<path>" }` |  | Replaces the default wording of a conflicted PR's ask, to its session or the fallback's. It may name the fact {base}, which governor writes in. The text, or { "file": "&lt;path>" }. |
@@ -179,7 +179,7 @@ The PR review: its prompt, and the lists it checks a PR against. The review conc
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `prReview.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
-| `prReview.runsOn` | object (`model`, `effort`) |  | What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `prReview.runsOn` | object (`model`, `effort`) |  | What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `prReview.runsOn.model` | string |  | The model for the review's model run, in place of the file's `runsOn.model`. |
 | `prReview.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the review's model run, in place of the file's `runsOn.effort`. |
 | `prReview.prompt` | text, or `{ "file": "<path>" }` |  | Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { "file": "&lt;path>" }. The frame defines the three conclusions, and the prompt says which fits a PR. A prompt still written for a pass or a fail gets what it got before: every test met is `success`, a first failed test an edit can meet is `failure`, and one no edit can meet is `neutral`. |
@@ -238,7 +238,7 @@ A session per periodic in `sessions`, each time one of the limits in its `when` 
 | `periodics.sessions.<name>.when.issuesClosed.count` | whole number, at least 1, required |  | The limit, a whole number of at least one. |
 | `periodics.sessions.<name>.when.issuesClosed.labels` | list of string |  | Count only the issues closed that carry every one of these labels, a list of at least one, matched in any case. Governor reads the labels an issue carries when the check runs, not the ones it had when it closed, and a label added to an issue or taken off one checks the limit again. `{ "count": 10, "labels": ["type: bug"] }` runs after ten such issues carry `type: bug`, and `{ "count": 1, "labels": ["type: bug", "sev: 1"] }` runs for each issue that carries both. |
 | `periodics.sessions.<name>.gapHours` | whole number, at least 1 |  | The fewest whole hours between two of the periodic's runs, at least one. A limit reached inside the gap fires on the first event or sweep after it. |
-| `periodics.sessions.<name>.runsOn` | object (`model`, `effort`, `connectors`) |  | What the periodic's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, and `connectors`. Default the file's. |
+| `periodics.sessions.<name>.runsOn` | object (`model`, `effort`, `connectors`) |  | What the periodic's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's, and `connectors`, which defaults to none. |
 | `periodics.sessions.<name>.runsOn.model` | string |  | The model for the periodic's session, in place of the file's `runsOn.model`. |
 | `periodics.sessions.<name>.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the periodic's session, in place of the file's `runsOn.effort`. A periodic that names `connectors` cannot set it: a routine run takes a model and no effort. |
 | `periodics.sessions.<name>.runsOn.connectors` | list of string |  | The claude.ai connectors the periodic's session needs, each named once by its name in the account's connector list. A periodic naming any starts as a run of a routine governor keeps for it, with those connectors attached and no others. |
@@ -254,7 +254,7 @@ A session on a hook's prompt when a signed request fires one of the hooks `sessi
 | `hooks.sessions.<name>.prompt` | text, or `{ "file": "<path>" }`, required |  | What the hook's session runs: the text, or { "file": "&lt;path>" }. Governor adds lines under it saying which hook fired and when, and quoting the caller's text as the caller's data. |
 | `hooks.sessions.<name>.keyVersion` | whole number, 1 to 999999999, required |  | Required. The version of the hook's key a request must be signed with, a positive whole number of at most nine digits. Raising it revokes the key before it. It is not a secret. |
 | `hooks.sessions.<name>.perHour` | whole number, 1 to 100 |  | The most fires governor queues for the hook in one clock hour, a positive whole number up to 100. A fire past it gets 429. Default 20. |
-| `hooks.sessions.<name>.runsOn` | object (`model`, `effort`) |  | What the hook's session runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `hooks.sessions.<name>.runsOn` | object (`model`, `effort`) |  | What the hook's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `hooks.sessions.<name>.runsOn.model` | string |  | The model for the hook's session, in place of the file's `runsOn.model`. |
 | `hooks.sessions.<name>.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the hook's session, in place of the file's `runsOn.effort`. |
 
@@ -310,6 +310,6 @@ The issue reviews: `reviews`, each keyed by its name, with its selector `when`, 
 | `issueReviews.reviews.<name>.byLabel[].conclusions.success` | list of string |  | The labels a `success` adds on a matching ticket, in place of the review's. |
 | `issueReviews.reviews.<name>.byLabel[].conclusions.failure` | list of string |  | The labels a `failure` adds on a matching ticket, in place of the review's. |
 | `issueReviews.reviews.<name>.byLabel[].conclusions.neutral` | list of string |  | The labels a `neutral` adds on a matching ticket, in place of the review's. |
-| `issueReviews.reviews.<name>.runsOn` | object (`model`, `effort`) |  | What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's. |
+| `issueReviews.reviews.<name>.runsOn` | object (`model`, `effort`) |  | What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's. |
 | `issueReviews.reviews.<name>.runsOn.model` | string |  | The model for the review's model run, in place of the file's `runsOn.model`. |
 | `issueReviews.reviews.<name>.runsOn.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` |  | The effort for the review's model run, in place of the file's `runsOn.effort`. |

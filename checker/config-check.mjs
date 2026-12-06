@@ -16,7 +16,7 @@
  * `by` the repo's `trust.review` lets none of in, and, where the file turns
  * `sessionRules` on, a `CLAUDE.md` (or the file `sessionRules.file` names)
  * without the current session rules block. Only governor can check
- * that `environment` resolves, because that needs the claude.ai login. It
+ * that `runsOn.environment` resolves, because that needs the claude.ai login. It
  * warns too, in wording of its own, where a `trust` list reaches beyond
  * owners, members and collaborators, and notes each unset list governor
  * narrowed (dispatch/trust.mjs).

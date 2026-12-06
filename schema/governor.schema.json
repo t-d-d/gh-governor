@@ -178,7 +178,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the session a ready ticket starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the session a ready ticket starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "ready": {
           "description": "Required when pickup, `unblocked`, `prReview` or `issueReviews` is on. Every label a ready ticket carries.",
@@ -283,7 +283,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the session a summons starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the session a summons starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         }
       },
       "additionalProperties": false
@@ -317,7 +317,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the session that takes a PR over where the session a message was for is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the session that takes a PR over where the session a message was for is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         }
       },
       "additionalProperties": false
@@ -384,7 +384,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the session a red scheduled run starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the session a red scheduled run starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompt": {
           "anyOf": [
@@ -441,7 +441,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the spec session a blocker's close starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the spec session a blocker's close starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompts": {
           "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `ready`, `spec`, `ownerSpec`, `claimed`, `notPlanned`.",
@@ -597,7 +597,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What a session a red CI run starts, its triage session or the fix session that stands in for an archived one runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What a session a red CI run starts, its triage session or the fix session that stands in for an archived one runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompts": {
           "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `breaker`, `triage`, `bumpTriage`.",
@@ -707,7 +707,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the triage session a red deploy starts runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the triage session a red deploy starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "triage": {
           "default": [],
@@ -905,7 +905,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the session that takes a conflicted PR over where its own session is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the session that takes a conflicted PR over where its own session is archived runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompt": {
           "anyOf": [
@@ -962,7 +962,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+          "description": "What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompt": {
           "description": "Required when on. The review model's system prompt, after governor's fixed frame and before a suffix naming what the code decided: the text, or { \"file\": \"<path>\" }. The frame defines the three conclusions, and the prompt says which fits a PR. A prompt still written for a pass or a fail gets what it got before: every test met is `success`, a first failed test an edit can meet is `failure`, and one no edit can meet is `neutral`.",
@@ -1448,7 +1448,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "What the periodic's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, and `connectors`. Default the file's."
+                "description": "What the periodic's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's, and `connectors`, which defaults to none."
               }
             },
             "required": [
@@ -1535,7 +1535,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "What the hook's session runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+                "description": "What the hook's session runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
               }
             },
             "required": [
@@ -1858,7 +1858,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`. Default the file's."
+                "description": "What the review's model run runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
               }
             },
             "additionalProperties": false

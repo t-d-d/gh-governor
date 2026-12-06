@@ -181,7 +181,7 @@ const runsOnSchema = ({ starts, connectors = false, modelNote = '' } = {}) => {
       };
   const description = starts === undefined
     ? 'Required. What every session governor starts in the repo runs on, and each review\'s model run: `environment`, which is required, `model` and `effort`. A place whose own `runsOn` sets `model` or `effort` uses that key instead.'
-    : `What ${starts} runs on, each key in place of the file's \`runsOn\`: \`model\` and \`effort\`${connectors ? ', and `connectors`' : ''}. Default the file's.`;
+    : `What ${starts} runs on, each key in place of the file's \`runsOn\`: \`model\` and \`effort\`, each defaulting to the file's${connectors ? ', and `connectors`, which defaults to none' : ''}.`;
   return z.strictObject(shape)
     .superRefine((run, ctx) => {
       const held = /** @type {Record<string, unknown>} */ (run);
@@ -1092,7 +1092,7 @@ export const configSchema = fileSchema.transform(toConfig)
  *   session the first time it holds it from its sign-off.
  *   `sessionRules`: where the file sets `file`, the file that carries the
  *   session rules' block in place of `CLAUDE.md`.
- *   `runs`: the file's `model` and `effort` and each section's own,
+ *   `runs`: the file's `runsOn` model and effort and each section's own,
  *   where the file sets any ({@link runOf}).
  *   `periodics`: the recurring sessions the schedule fire starts.
  *   `hooks`: the hooks an outside system fires.
@@ -1349,10 +1349,10 @@ export const resolveFiles = async (config, read) => {
   return { ok: true, config: { ...rest, prompts, periodics, hooks, ...(review === undefined ? {} : { review }), ...(config.issueReviews === undefined ? {} : { issueReviews: { ...config.issueReviews, reviews: issueReviews } }) } };
 };
 
-/** A cloud environment ID: anything else in `environment` is a name. */
+/** A cloud environment ID: anything else in `runsOn.environment` is a name. */
 const ENVIRONMENT_ID = /^env_[A-Za-z0-9]+$/;
 
-/** Whether a file's `environment` names its environment rather than giving its ID. */
+/** Whether a file's `runsOn.environment` names its environment rather than giving its ID. */
 export const namesEnvironment = (/** @type {string} */ environment) => !ENVIRONMENT_ID.test(environment);
 
 const environmentList = z.object({
@@ -1360,7 +1360,7 @@ const environmentList = z.object({
 });
 
 /**
- * A file's `environment` as an ID: an ID as it is, a name as the ID of the
+ * A file's `runsOn.environment` as an ID: an ID as it is, a name as the ID of the
  * one environment in the login's list (`GET /v1/environment_providers`,
  * which `/remote-env` lists) of that name. No match, or more than one, is
  * the fault that keeps the repo unserved. A list not in that shape throws:
