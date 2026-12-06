@@ -129,7 +129,7 @@ describe('examples/loops/', () => {
       const entry = entryOf(folder) as { periodics: { sessions: Record<string, { prompt: unknown }> } };
       assert.deepEqual(Object.keys(entry), ['periodics'], folder);
       assert.deepEqual(Object.keys(entry.periodics.sessions), [name], folder);
-      const { prompt } = entry.periodics.sessions[name];
+      const prompt = entry.periodics.sessions[name]?.prompt;
       assert.equal(typeof prompt, 'string', `${folder}: the prompt is text, so the entry stands alone`);
       assert.ok(String(prompt).includes(`\`.claude/skills/${folder}/SKILL.md\``), `${folder}: names its skill's path`);
       assert.match(String(prompt), /`Signing off\.`/, `${folder}: says when to sign off`);
@@ -139,10 +139,10 @@ describe('examples/loops/', () => {
   test('each skill carries its folder\'s name, says in one section what a repo supplies, and cites no issue', () => {
     for (const folder of Object.keys(SKILL_LOOPS)) {
       const text = read(`${LOOPS}${folder}/SKILL.md`);
-      const front = /^---\n([\s\S]*?)\n---\n/.exec(text);
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1];
       assert.ok(front, `${folder}: opens with front matter`);
-      assert.match(front[1], new RegExp(`^name: ${folder}$`, 'm'), `${folder}: named for its folder`);
-      assert.match(front[1], /^description: .+/m, `${folder}: has a description`);
+      assert.match(front, new RegExp(`^name: ${folder}$`, 'm'), `${folder}: named for its folder`);
+      assert.match(front, /^description: .+/m, `${folder}: has a description`);
       assert.equal(text.match(/^## Running it here$/gm)?.length, 1, `${folder}: one "Running it here" section`);
       assert.doesNotMatch(text, /#[0-9]/, `${folder}: an issue number here would be another repo's`);
     }
