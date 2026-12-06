@@ -1755,6 +1755,60 @@ describe('run — the merge', () => {
     assert.deepEqual(h.comments, []);
   });
 
+  test('a merge GitHub refuses while the review\'s own governor check reads pending is tried again, and the pass keeps its success check', async () => {
+    let refusals = 2;
+    const h = harness({
+      merge: async () => {
+        if (refusals > 0) {
+          refusals -= 1;
+          throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Repository rule violations found\n\nRequired status check "governor" is in progress.'), { status: 405 });
+        }
+        return { merged: true, sha: 'm' };
+      },
+    });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['merged']);
+    assert.deepEqual(h.writes.filter((w) => w.startsWith('check') || w === 'merge'), ['check success', 'merge', 'merge', 'merge']);
+    assert.equal(h.checkRuns.at(-1)!.state, 'success');
+    assert.equal(h.comments.length, 1);
+  });
+
+  test('a merge refused for another required check is not tried again', async () => {
+    const h = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "gate" is in progress.'), { status: 405 }); } });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.equal(h.merges.length, 1);
+  });
+
+  test('a merge refused for a pending governor check beside another rule is not tried again', async () => {
+    const h = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Repository rule violations found\n\nRequired status check "gate" is failing.\nRequired status check "governor" is in progress.'), { status: 405 }); } });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.equal(h.merges.length, 1);
+  });
+
+  test('a merge refused for a governor check the installation could not write is not tried again', async () => {
+    const h = harness({
+      checkRun: async () => { throw Object.assign(new Error('POST /check-runs failed: 403 Resource not accessible by integration'), { status: 403 }); },
+      merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "governor" is expected.'), { status: 405 }); },
+    });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.equal(h.merges.length, 1);
+  });
+
+  test('a merge still refused for a pending governor check after every try says the merge failed, not that the review did not run', async () => {
+    const h = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "governor" is in progress.'), { status: 405 }); } });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.ok(h.merges.length > 1);
+    const last = h.checkRuns.at(-1)!;
+    assert.equal(last.state, 'failure');
+    assert.equal(last.title, 'The merge failed.');
+    assert.match(last.summary, /in progress/);
+    assert.match(last.summary, /A push or an edit to the description runs it again\./);
+  });
+
   test('a PR turned back into a draft while the review ran is not merged', async () => {
     const h = harness({ pulls: { 767: [pullRow(), pullRow({ draft: true })] } });
     const result = await review({ kind: 'review', pr: 767 }, h);
@@ -2275,16 +2329,16 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     assert.deepEqual(h.writes, ['check neutral']);
   });
 
-  test('a review that does not finish posts failure, saying it did not run, why, and that a push or an edit runs it again', async () => {
+  test('a review that does not finish posts failure, saying it did not run or its merge failed, why, and that a push or an edit runs it again', async () => {
     const refusal = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your session limit · resets 12:40am (UTC)', session_id: 's' });
     const limited = harness({ answers: () => refusal });
     const refused = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed'), { status: 405 }); } });
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, limited)).reviews.map((r) => r.outcome), ['limited']);
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, refused)).reviews.map((r) => r.outcome), ['failed']);
-    for (const [h, why] of [[limited, /session limit/], [refused, /405/]] as const) {
+    for (const [h, why, title] of [[limited, /session limit/, /did not run/], [refused, /405/, /^The merge failed\.$/]] as const) {
       const last = h.checkRuns.at(-1)!;
       assert.deepEqual([last.name, last.sha, last.state], ['governor', HEAD, 'failure']);
-      assert.match(last.title, /did not run/);
+      assert.match(last.title, title);
       assert.match(last.summary, why);
       assert.match(last.summary, /A push or an edit to the description runs it again\./);
       assert.deepEqual(h.comments, [], 'no marker, so the next fire reads it again');

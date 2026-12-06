@@ -1915,8 +1915,8 @@ export { DELIVER_BUDGET_MS };
 
 /**
  * What one PR's `governor` check may take besides a model run: the
- * mergeable reads, the upload and the check, a few calls with no limit of
- * their own. A review starts only while the turn's clock has a model run at
+ * mergeable reads, the merge's tries, the upload and the check, a few
+ * calls with no limit of their own. A review starts only while the turn's clock has a model run at
  * the launch budget and this left; a check on a PR the turn has no time to
  * review, only while it has this left.
  */
