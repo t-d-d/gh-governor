@@ -35,11 +35,27 @@ import { sameSession, sessionId } from './webhook/subscribe.mjs';
 import { readOwned } from './webhook/owner.mjs';
 
 /**
- * Why an issue has no owner: its owner refused as archived, or a session
- * filed it unsigned.
+ * Why an issue has no owner: its owner refused as archived, or as kept for
+ * its owner's trusted devices, or a session filed it unsigned.
  *
- * @typedef {'archived' | 'unsigned'} Ownerless
+ * @typedef {'archived' | 'kept' | 'unsigned'} Ownerless
  */
+
+/**
+ * Why a refused owner leaves its issue with no owner, from the refusal:
+ * `kept` where the session is kept for trusted devices, else `archived`.
+ *
+ * @param {{ kept?: boolean }} refusal
+ * @returns {'archived' | 'kept'}
+ */
+export const ownerlessBy = (refusal) => (refusal.kept === true ? 'kept' : 'archived');
+
+/**
+ * The owner's state in an ownerless issue's words.
+ *
+ * @param {'archived' | 'kept'} why
+ */
+export const goneAs = (why) => refusedAs({ refused: true, kept: why === 'kept' });
 
 /**
  * The offer, as the commenting session reads it. It names the issue once,
@@ -53,9 +69,9 @@ import { readOwned } from './webhook/owner.mjs';
 export const offerText = ({ issue, title, url }, why) => {
   const named = titleLink(`#${issue}`, title, url);
   return [
-    why === 'archived'
-      ? `Nobody owns ${named}: the session its body names as owner is archived.`
-      : `Nobody owns ${named}: a session filed it without signing it, so its body names no session as owner.`,
+    why === 'unsigned'
+      ? `Nobody owns ${named}: a session filed it without signing it, so its body names no session as owner.`
+      : `Nobody owns ${named}: the session its body names as owner is ${goneAs(why)}.`,
     'No owner reads your comments on it.',
     "If your comment changes what the issue asks, take it: edit its body to say what it now asks, and end the body with this session's link, alone on the body's last line. You then own it.",
     'If your comment changes nothing it asks, there is nothing more to do.',
@@ -92,16 +108,18 @@ export const offerIssue = async ({ repo, issue, title, session, why, builders, d
 };
 
 /**
- * After an issue owner's message refused as archived: with `sessionRules`
- * on, the ticket is read for its title and its builders, and `session`,
- * which signed the comment, is offered the issue unless it builds the
- * ticket. Returns the delivery, or null where nothing was sent. A read that
- * fails rejects.
+ * After an issue owner's message was refused (`refusal`): with
+ * `sessionRules` on, the ticket is read for its title and its builders, and
+ * `session`, which signed the comment, is offered the issue unless it
+ * builds the ticket. The offer says whether the owner is archived or kept
+ * for trusted devices. Returns the delivery, or null where nothing was
+ * sent. A read that fails rejects.
  *
  * @param {{
  *   repo: string,
  *   issue: number,
  *   session: string,
+ *   refusal: { kept?: boolean },
  *   config: import('./repo-config.mjs').RepoConfig,
  *   reader: () => Promise<import('./builders.mjs').BuilderReader & { ticket: (n: number) => Promise<import('../scripts/lib/github-app.mjs').TicketRow> }>,
  *   deliveries: Pick<import('./deliveries.mjs').Deliveries, 'deliver' | 'ownerOf'>,
@@ -109,12 +127,12 @@ export const offerIssue = async ({ repo, issue, title, session, why, builders, d
  * }} args
  * @returns {Promise<import('./deliveries.mjs').Delivery | null>}
  */
-export const offerAfterRefusal = async ({ repo, issue, session, config, reader, deliveries, log }) => {
+export const offerAfterRefusal = async ({ repo, issue, session, refusal, config, reader, deliveries, log }) => {
   if (!turnsOn(config, 'sessionRules')) return null;
   const read = await reader();
   const ticket = await read.ticket(issue);
   const { builders } = await rolesOf({ issue, relay: relayOf(config), claim: config.labels.claim, ticket, owner: null, reader: read, ownerOf: (pr) => deliveries.ownerOf(pr) });
-  return offerIssue({ repo, issue, title: ticket.title, session, why: 'archived', builders, deliveries, log });
+  return offerIssue({ repo, issue, title: ticket.title, session, why: ownerlessBy(refusal), builders, deliveries, log });
 };
 
 /**

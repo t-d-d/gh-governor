@@ -207,6 +207,11 @@ describe('the texts', () => {
     assert.match(mixed, /\[Its builder\]\(A\) was asked[\s\S]*\[Its builder\]\(B\) is archived\.$/);
     assert.match(unblockedNotice(fire, { asked: [], archived: ['B'], unreached: [], what: 'this close' }, 'The step'), /\[Its builder\]\(B\) is archived, so nobody was asked\.$/);
     assert.match(unblockedNotice(fire, { asked: [], archived: [], unreached: ['C'], what: 'this close' }, 'The step'), /could not reach \[its builder\]\(C\), so nobody was asked\.$/);
+    const kept = unblockedNotice(fire, { asked: [], archived: [], kept: ['K'], unreached: [], what: 'this close' }, 'The step');
+    assert.match(kept, /\[Its builder\]\(K\) is kept for trusted devices, so nobody was asked\.$/);
+    assert.doesNotMatch(kept, /archived/);
+    const both = unblockedNotice(fire, { asked: [], archived: ['B'], kept: ['K'], unreached: ['C'], what: 'this close' }, 'The step');
+    assert.match(both, /\[Its builder\]\(B\) is archived\. \[Its builder\]\(K\) is kept for trusted devices\. Governor could not reach \[its builder\]\(C\), so nobody was asked\.$/);
   });
 
   test('a not-planned close leaves a comment naming the blocker', () => {

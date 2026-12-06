@@ -60,7 +60,7 @@ import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { relayedBody, sameSession, sessionId } from './webhook/subscribe.mjs';
 import { tellBuilderChange } from './told.mjs';
-import { offerIssue } from './offer.mjs';
+import { offerIssue, ownerlessBy } from './offer.mjs';
 import { settleMove } from './take.mjs';
 import { turnsOn } from './repo-config.mjs';
 import { tellEditor } from './editor.mjs';
@@ -145,8 +145,8 @@ export const planTicket = async (invocation, ctx) => {
   const sent = [];
   /** The offer made to the session that commented, if one was sent. @type {import('./deliveries.mjs').Delivery | null} */
   let offered = null;
-  /** Whether the spec owner refused as archived. */
-  let ownerGone = false;
+  /** How the spec owner refused, archived or kept for trusted devices, or null where it did not. @type {'archived' | 'kept' | null} */
+  let ownerGone = null;
   /** The spec owner's delivery, where it was sent. @type {import('./deliveries.mjs').Delivery | null} */
   let notice = null;
   /** The take's confirmation or the correction, where one was sent. @type {import('./deliveries.mjs').Delivery | null} */
@@ -164,7 +164,7 @@ export const planTicket = async (invocation, ctx) => {
     });
     sent.push(delivered);
     if (role !== 'builder') notice = delivered;
-    if (role !== 'builder' && delivered.refused) ownerGone = true;
+    if (role !== 'builder' && delivered.refused) ownerGone = ownerlessBy(delivered);
     ctx.log('dispatch-ticket', { ...about, session, role: role ?? 'spec owner', ...(owns.length === 0 ? {} : { prs: owns }), outcome: delivered.ok ? 'messaged' : delivered.refused ? `its session is ${refusedAs(delivered)}` : delivered.capped ? 'held at the message ceiling' : 'not messaged', ...(skipped.length === 0 ? {} : { skipped }) });
   };
   // On an edit that moved the owner link, the old owner hears it first,
@@ -172,18 +172,19 @@ export const planTicket = async (invocation, ctx) => {
   const first = moved === null ? sends : sends.filter((s) => s.role !== 'builder');
   const after = moved === null ? [] : sends.filter((s) => s.role === 'builder');
   for (const one of first) await send(one, owner);
-  // The spec owner refused as archived: nobody owns the ticket, so the
+  // The spec owner refused, archived or kept for trusted devices: nobody
+  // owns the ticket, so the
   // session that signed the comment is offered it (dispatch/offer.mjs).
   // The offer names the ticket by its title, which the fire does not
   // carry. The roles have heard the comment by now, so a read that fails
   // leaves the link the number alone, and does not fail the turn and
   // send them the comment again.
-  if (ownerGone && event === 'comments' && poster !== undefined && asks) {
+  if (ownerGone !== null && event === 'comments' && poster !== undefined && asks) {
     const title = await ctx.readerFor(repo).then((reader) => reader.ticket(issue)).then((row) => row.title, (error) => {
       ctx.log('dispatch-offer', { repo, issue, session: sessionId(poster), level: 'warn', outcome: 'its title could not be read, so the offer links the number alone', error: messageOf(error) });
       return undefined;
     });
-    offered = await offerIssue({ repo, issue, title, session: poster, why: 'archived', builders, deliveries: ctx.delivery(), log: ctx.log });
+    offered = await offerIssue({ repo, issue, title, session: poster, why: ownerGone, builders, deliveries: ctx.delivery(), log: ctx.log });
   }
   // The edit moved the owner link: the take confirmed, or the old link
   // written back (dispatch/take.mjs).

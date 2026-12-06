@@ -121,7 +121,7 @@ import { cliJudge } from './checklist.mjs';
 import { ownerMessageId, reviewPull } from './review.mjs';
 import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
-import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, refusedAsArchived } from './deliveries.mjs';
+import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
 import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
 import { SIGN_POSTS } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
@@ -723,9 +723,10 @@ const turnOf = async (event, deps, built) => {
           const session = sessionId(message.session);
           if (!woken.has(session)) woken.set(session, deps.time.now());
           const sent = await sendLimited(message, limits?.until);
-          // An archived session cannot reply: neither wait for it nor defer it.
+          // A refused session, archived or kept for trusted devices, cannot
+          // reply: neither wait for it nor defer it.
           // A resend counts too: the first send may have blipped.
-          if (refusedAsArchived(sent)) woken.delete(session);
+          if (sendRefused(sent)) woken.delete(session);
           return sent;
         },
       },
