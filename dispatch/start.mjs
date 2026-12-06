@@ -163,8 +163,9 @@ const kindsOf = async ({ reader, repo, ticket, adds, labels, start }) => {
  * by someone in `start`, or by governor's own App. Pickup's `byLabel`
  * entries match only the labels that count (`pickupRun`,
  * dispatch/pickup.mjs). A label a template, a bot or no event added does
- * not count. Where someone who added one could not be looked up, `unread`
- * says why, and the caller starts nothing that turn. A read of the label
+ * not count. Where someone who added one could not be looked up, or no
+ * event names one yet on a ticket whose author has a say, `unread` says
+ * why, and the caller starts nothing that turn. A read of the label
  * events that fails throws.
  *
  * @param {{
@@ -181,6 +182,11 @@ export const countedLabels = async ({ reader, repo, ticket, labels, start }) => 
   const adds = await reader.labelAdds(ticket.number);
   const { kindOf, failed } = await kindsOf({ reader, repo, ticket, adds, labels, start });
   const refused = startRefused(ticket, adds, labels, start, kindOf);
+  // A label no event names yet, on a ticket whose author has a say, is
+  // most likely one whose event lags the label, as `judgeReady` reads a
+  // ready label: the next turn reads again.
+  const lagging = authorHasSay(ticket) ? refused.filter((r) => r.why === 'unknown') : [];
+  if (lagging.length > 0) return { unread: `no labeled event names ${lagging.map((r) => r.label).join(', ')} yet` };
   const unread = refused.filter((r) => r.why === 'unread');
   if (unread.length > 0) return { unread: `${unread.map((r) => `${r.label} (added by ${r.actor})`).join(', ')}: ${failed ?? 'no lookup placed them'}` };
   const out = new Set(refused.map((r) => r.label));

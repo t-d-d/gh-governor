@@ -474,7 +474,7 @@ const pickupByLabelSchema = z.strictObject({
     effort: z.enum(EFFORTS).optional().meta({ description: 'The effort a matching ticket\'s session runs at, in place of pickup\'s `runsOn.effort` and the file\'s.' }),
   })
     .refine((run) => Object.keys(run).length > 0, 'names at least one of model, effort and environment')
-    .meta({ description: 'Required. What a matching ticket\'s session runs on: any of `model`, `effort` and `environment`, at least one. Each key comes from the first matching entry that names it, then from pickup\'s `runsOn`, then from the file\'s.' }),
+    .meta({ minProperties: 1, description: 'Required. What a matching ticket\'s session runs on: any of `model`, `effort` and `environment`, at least one. Each key comes from the first matching entry that names it. Where none does, `model` and `effort` come from pickup\'s `runsOn`, then from the file\'s, and `environment` from the file\'s.' }),
 });
 
 /**
@@ -493,7 +493,7 @@ const pickupSchema = z.strictObject({
   claimRemoves: z.array(label).default([]).meta({ description: 'The ready labels the claim takes off, and a failed launch puts back. Default none.' }),
   exclude: z.array(label).default(['type: prd']).meta({ description: 'Labels that keep a ticket out: a ticket carrying any of them is never picked up, and a blocker\'s close starts no session for it. It cannot name a ready label. Default `["type: prd"]`. A hold label, one that marks a ticket as needing a person or staying not ready (`mode: human`, say), belongs here, or a blocker\'s close starts a session to rewrite that ticket\'s spec.' }),
   sweepHours: z.number().int().min(1).optional().meta({ description: 'How many whole hours the hourly fire leaves between two sweeps of the repo\'s ready tickets, at least one. Default one, which sweeps at every fire.' }),
-  byLabel: z.array(pickupByLabelSchema).min(1).optional().meta({ description: 'What a ready ticket\'s session runs on, per label, each entry matched by label. An entry never makes a ticket ready: `ready`, `claim` and `exclude` decide that. Each of `model`, `effort` and `environment` comes from the first matching entry whose `runsOn` names it, then from pickup\'s `runsOn`, then from the file\'s, whichever way pickup reaches the ticket: its ready label, a blocker\'s close or the sweep. A ticket matching no entry starts as it would with no `byLabel`. Default none.' }),
+  byLabel: z.array(pickupByLabelSchema).min(1).optional().meta({ description: 'What a ready ticket\'s session runs on, per label, each entry matched by label. An entry never makes a ticket ready: `ready`, `claim` and `exclude` decide that. Each of `model` and `effort` comes from the first matching entry whose `runsOn` names it, then from pickup\'s `runsOn`, then from the file\'s, and `environment` from the first matching entry that names it, then from the file\'s, whichever way pickup reaches the ticket: its ready label, a blocker\'s close or the sweep. A ticket matching no entry starts as it would with no `byLabel`. Default none.' }),
   ...promptFields('pickup'),
 });
 

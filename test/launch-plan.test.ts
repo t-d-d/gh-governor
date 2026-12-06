@@ -650,4 +650,21 @@ describe('the claim gives a ready ticket the run its byLabel entries choose', ()
       assert.deepEqual(held, [], 'no failed-launch record: the next fire tries again');
     }
   });
+
+  // On a ticket whose author has a say, a label no labeled event names yet
+  // is most likely one whose event lags the label, as judgeReady reads a
+  // ready label. Starting on pickup's own settings would send the session
+  // to the wrong environment for good, since the claim holds the ticket.
+  test('an entry\'s label no labeled event names yet leaves the ticket unclaimed, and nothing starts', async () => {
+    const { ctx, asked, writes, held } = context({
+      config: routed(['OWNER', 'MEMBER']),
+      labels: () => [...READY, 'needs: mac'],
+      reader: { labelAdds: async () => READY.map((label) => ({ label, actor: 'acme', bot: false, ours: false })), repoOwnerType: async () => 'User', outsideCollaborators: async () => [] },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, []);
+    assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
+    assert.deepEqual(held, [], 'no failed-launch record: the next fire reads again');
+  });
+
 });
