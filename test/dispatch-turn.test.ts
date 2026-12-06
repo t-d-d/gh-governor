@@ -2014,6 +2014,48 @@ describe('run: ready labels under a narrowed trust.start', () => {
   });
 });
 
+describe('run: pickup\'s byLabel applies on every path that picks a ticket up', () => {
+  const READY_LABELS = [READY, 'mode: afk'];
+  const blocker = { repo: 'acme/tools', number: 41, title: 'The parser', reason: 'completed' };
+  const FIRES = {
+    'the label webhook': { kind: 'schedule', issue: 9 },
+    'the sweep': { source: 'aws.events' },
+    'a blocker\'s close': { kind: 'unblocked', repo: REPO, issue: 9, blocker, pr: { number: 52, title: 'Parse it', url: 'https://github.com/acme/tools/pull/52' } },
+  };
+  const ROUTED_FILE = (() => {
+    const file = JSON.parse(FACTORY_FILE);
+    file.pickup.byLabel = [{ labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01MAC' } }];
+    return JSON.stringify(file);
+  })();
+  const routedTurn = () => {
+    const base = harness();
+    const labels = [...READY_LABELS, 'Size: Hard'];
+    return harness({
+      github: {
+        repo: (repo: string) => ({
+          configFile: async () => (repo === REPO ? ROUTED_FILE : null),
+          reader: async () => ({
+            ...base.reader(),
+            readyIssues: async () => [{ ...issue(9), labels }],
+            ticket: async (n: number) => ({ number: n, title: `Issue ${n}`, body: '', state: 'open', labels, pull: false, author: 'acme', association: 'OWNER' }),
+            allComments: async () => [],
+          }),
+        }),
+      },
+    });
+  };
+
+  for (const [path, fire] of Object.entries(FIRES)) {
+    test(`${path}: a ticket matching an entry starts on its model, effort and environment`, async () => {
+      const h = routedTurn();
+      await run(fire, h.deps as never);
+      assert.equal(h.launches.length, 1, JSON.stringify(h.logged.filter((l) => l.issue === 9)));
+      const [launch] = h.launches as Launch[];
+      assert.deepEqual({ model: launch!.model, effort: launch!.effort, environment: launch!.environment }, { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01MAC' });
+    });
+  }
+});
+
 /**
  * The CLI resolves the org UUID for each cloud call from
  * CLAUDE_CODE_ORGANIZATION_UUID, then `.claude.json`'s `oauthAccount`, then a

@@ -108,24 +108,7 @@ export const startKinds = async ({ reader, repo, logins }) => {
 export const judgeReady = async ({ reader, repo, ticket, ready, start }) => {
   if (!readsAdders(ticket, start)) return { counts: true };
   const adds = await reader.labelAdds(ticket.number);
-  const narrowed = narrows(start);
-  /** @type {((login: string) => string | null) | undefined} */
-  let kindOf;
-  /** @type {string | undefined} */
-  let failed;
-  if (narrowed) {
-    // Only the people whose add is the latest of a ready label, other than
-    // the author, governor's App and a bot, are looked up.
-    const author = String(ticket.author ?? '').toLowerCase();
-    const logins = startRefused(ticket, adds, ready, start, () => null)
-      .filter((r) => r.why === 'unread' && r.actor !== null && r.actor.toLowerCase() !== author)
-      .map((r) => String(r.actor));
-    const { kinds, error } = logins.length === 0
-      ? { kinds: new Map(), error: undefined }
-      : await startKinds({ reader: { repoOwnerType: reader.repoOwnerType ?? noLookup, outsideCollaborators: reader.outsideCollaborators ?? noLookup }, repo, logins });
-    failed = error;
-    kindOf = (login) => kinds.get(login.toLowerCase()) ?? null;
-  }
+  const { kindOf, failed } = await kindsOf({ reader, repo, ticket, adds, labels: ready, start });
   const refused = startRefused(ticket, adds, ready, start, kindOf);
   if (refused.length === 0) return { counts: true };
   // A label no event names yet, on a ticket whose author has a say, is
@@ -144,6 +127,64 @@ export const judgeReady = async ({ reader, repo, ticket, ready, start }) => {
     return { counts: false, unread: { repo, issue: ticket.number, logins: [...new Set(unread.map((r) => String(r.actor)))], error: failed ?? 'no lookup placed them' } };
   }
   return { counts: false, unstarted: { repo, issue: ticket.number, start, by: refused.map((r) => ({ label: r.label, actor: String(r.actor), kind: String(r.kind) })) } };
+};
+
+/**
+ * Where `start` is narrowed, what each person whose add is the latest of
+ * one of `labels` counts as, other than the author, governor's App and a
+ * bot, looked up ({@link startKinds}); `failed` says why a lookup failed.
+ * At the default `start` nobody is looked up, and `kindOf` is undefined.
+ *
+ * @param {{
+ *   reader: Partial<StartLookups>,
+ *   repo: string,
+ *   ticket: { author?: string, association?: string },
+ *   adds: import('../scripts/lib/ready-work.mjs').LabelAdd[],
+ *   labels: readonly string[],
+ *   start: readonly string[],
+ * }} args
+ * @returns {Promise<{ kindOf?: (login: string) => string | null, failed?: string }>}
+ */
+const kindsOf = async ({ reader, repo, ticket, adds, labels, start }) => {
+  if (!narrows(start)) return {};
+  const author = String(ticket.author ?? '').toLowerCase();
+  const logins = startRefused(ticket, adds, labels, start, () => null)
+    .filter((r) => r.why === 'unread' && r.actor !== null && r.actor.toLowerCase() !== author)
+    .map((r) => String(r.actor));
+  const { kinds, error } = logins.length === 0
+    ? { kinds: new Map(), error: undefined }
+    : await startKinds({ reader: { repoOwnerType: reader.repoOwnerType ?? noLookup, outsideCollaborators: reader.outsideCollaborators ?? noLookup }, repo, logins });
+  return { kindOf: (login) => kinds.get(login.toLowerCase()) ?? null, ...(error === undefined ? {} : { failed: error }) };
+};
+
+/**
+ * Which of `labels` on a ticket count under the repo's `trust.start`, by
+ * the rule a ready label counts by ({@link judgeReady}): its latest add was
+ * by someone in `start`, or by governor's own App. Pickup's `byLabel`
+ * entries match only the labels that count (`pickupRun`,
+ * dispatch/pickup.mjs). A label a template, a bot or no event added does
+ * not count. Where someone who added one could not be looked up, `unread`
+ * says why, and the caller starts nothing that turn. A read of the label
+ * events that fails throws.
+ *
+ * @param {{
+ *   reader: Partial<StartLookups> & { labelAdds: (n: number) => Promise<import('../scripts/lib/ready-work.mjs').LabelAdd[]> },
+ *   repo: string,
+ *   ticket: { number: number, author?: string, association?: string },
+ *   labels: readonly string[],
+ *   start: readonly string[],
+ * }} args
+ * @returns {Promise<{ counted: string[], uncounted: Array<{ label: string, actor: string | null }> } | { unread: string }>}
+ */
+export const countedLabels = async ({ reader, repo, ticket, labels, start }) => {
+  if (labels.length === 0 || !readsAdders(ticket, start)) return { counted: [...labels], uncounted: [] };
+  const adds = await reader.labelAdds(ticket.number);
+  const { kindOf, failed } = await kindsOf({ reader, repo, ticket, adds, labels, start });
+  const refused = startRefused(ticket, adds, labels, start, kindOf);
+  const unread = refused.filter((r) => r.why === 'unread');
+  if (unread.length > 0) return { unread: `${unread.map((r) => `${r.label} (added by ${r.actor})`).join(', ')}: ${failed ?? 'no lookup placed them'}` };
+  const out = new Set(refused.map((r) => r.label));
+  return { counted: labels.filter((l) => !out.has(l)), uncounted: refused.map((r) => ({ label: r.label, actor: r.actor })) };
 };
 
 /** A reader that cannot look anyone up. @returns {Promise<never>} */

@@ -228,6 +228,60 @@
           "minimum": 1,
           "maximum": 9007199254740991
         },
+        "byLabel": {
+          "description": "What a ready ticket's session runs on, per label, each entry matched by label. An entry never makes a ticket ready: `ready`, `claim` and `exclude` decide that. Each of `model`, `effort` and `environment` comes from the first matching entry whose `runsOn` names it, then from pickup's `runsOn`, then from the file's, whichever way pickup reaches the ticket: its ready label, a blocker's close or the sweep. A ticket matching no entry starts as it would with no `byLabel`. Default none.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50,
+                  "pattern": "^[^,]*$"
+                },
+                "description": "The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor's own App, as a ready label does: one that does not count matches no entry, and governor logs that at warn."
+              },
+              "runsOn": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "description": "The claude.ai cloud environment a matching ticket's session starts in, in place of the file's `runsOn.environment`: its name as `/remote-env` lists it, or its ID.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "model": {
+                    "description": "The model a matching ticket's session runs on, in place of pickup's `runsOn.model` and the file's.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._[\\]-]{0,99}$"
+                  },
+                  "effort": {
+                    "description": "The effort a matching ticket's session runs at, in place of pickup's `runsOn.effort` and the file's.",
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Required. What a matching ticket's session runs on: any of `model`, `effort` and `environment`, at least one. Each key comes from the first matching entry that names it, then from pickup's `runsOn`, then from the file's."
+              }
+            },
+            "required": [
+              "labels",
+              "runsOn"
+            ],
+            "additionalProperties": false
+          }
+        },
         "prompt": {
           "anyOf": [
             {
