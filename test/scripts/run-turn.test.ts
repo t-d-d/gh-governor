@@ -165,15 +165,23 @@ describe('runTask', () => {
   });
 
   test('escapes U+FFFE and U+FFFF in the body it queues, so SQS takes it, and the fire parses back the same', async () => {
-    const { aws, calls } = fakeAws(happy());
-    const { log } = collect();
-    const prompt = 'odd \uFFFF prompt, a \uFFFE, then \u{1F600}';
-    assert.equal(await runTask({ args: parseArgs(['--kind', 'dispatch', '--repo', 'acme/factory', '--prompt', prompt, '--no-wait']), aws, log, ...laneIo() }), 0);
-    const send = calls.find((c) => c[0] === 'sqs' && c[1] === 'send-message')!;
-    const body = send[send.indexOf('--message-body') + 1]!;
-    // A character SQS refuses in a message body: anything outside XML's set.
-    assert.doesNotMatch(body, /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u);
-    assert.deepEqual(JSON.parse(body), { fire: { kind: 'dispatch', prompt, repo: 'acme/factory' }, reason: `by hand ${NONCE}` });
+    const odd = 'odd \uFFFF, a \uFFFE, then \u{1F600}';
+    const cases = [
+      ['--kind', 'dispatch', '--repo', 'acme/factory', '--prompt', odd],
+      ['--kind', 'message', '--repo', 'acme/factory', '--session', 'session_01ABC', '--text', odd],
+    ];
+    for (const argv of cases) {
+      const { aws, calls } = fakeAws(happy());
+      const { log } = collect();
+      const args = parseArgs([...argv, '--no-wait']);
+      assert.equal(await runTask({ args, aws, log, ...laneIo() }), 0);
+      const send = calls.find((c) => c[0] === 'sqs' && c[1] === 'send-message')!;
+      const body = send[send.indexOf('--message-body') + 1]!;
+      // A character SQS refuses in a message body: anything outside XML's set.
+      assert.doesNotMatch(body, /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u, argv[1]);
+      assert.deepEqual(JSON.parse(body), { fire: eventFor(args), reason: `by hand ${NONCE}` }, argv[1]);
+      assert.ok(JSON.stringify(JSON.parse(body)).includes(odd), argv[1]);
+    }
   });
 
   test('a task that exited non-zero is that code, with its log still shown', async () => {
