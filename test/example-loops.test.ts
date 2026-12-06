@@ -83,7 +83,11 @@ describe('examples/loops/', () => {
     const kit = starter.pickup as Json;
     assert.deepEqual(entry.pickup.ready, kit.ready);
     assert.equal(entry.pickup.claim, kit.claim);
+    assert.deepEqual(entry.pickup.claimRemoves, kit.claimRemoves);
+    assert.equal(entry.pickup.sweepHours, kit.sweepHours);
     assert.deepEqual(entry.pickup.exclude, ['type: prd', 'mode: human']);
+    const laid = layOver(starter, entry) as { waits: Json };
+    assert.notEqual(laid.waits.enabled, false, 'laid over the kit, whose waits is off, the entry turns waits on');
   });
 
   test('the ticket workflow\'s README names each role, who sets it and the key that reads it', () => {

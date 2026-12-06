@@ -20,6 +20,6 @@ Every 7 days, or sooner once 10 pull requests have merged, with at least 4 hours
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there. The key, `Code review`, names the session and governor's record of its runs.
 - Change `when.days` and `when.merges` to the repo's pace. `{ "count": 10, "paths": ["src/**"] }` in place of `10` counts only the merges that touch those paths.
 - The prompt is plain text and calls no skill, so it works in a repo that has none. Where the repo has a review skill or written conventions, name them in the prompt, or put the prompt in a file and give `{ "file": "<path>" }`.
-- Keep the last line of the prompt, which tells the session to sign off. A run that never signs off holds the next one.
+- Keep the last line of the prompt, which tells the session to sign off. A run left open does not stop the next one, which starts beside it, so open sessions pile up.
 
 `docs/config-reference.md` lists every key a periodic takes.

@@ -18,7 +18,7 @@ How tickets move from filed to built. Governor reads a repo's labels by the role
 | Waiting for a date | the filer, with a `Blocked until:` line | `waits.label` | none |
 | Order between tickets | the filer | pickup, from the native blocked-by link | no label |
 
-A ticket is picked up when it carries every `pickup.ready` label, does not carry the claim label or any `pickup.exclude` label, has no open blocker, and its body's first line holds no `Blocked until:` date still to come. A ready label counts only where someone in `trust.start` added it.
+A ticket is picked up when it carries every `pickup.ready` label, does not carry the claim label or any `pickup.exclude` label, has no open blocker, was opened by someone in `trust.task`, and its body's first non-empty line holds no `Blocked until:` date still to come and no such line governor cannot read. A ready label counts only where someone in `trust.start` added it last, or governor's App did, as an issue review that passes does.
 
 ## What it does
 

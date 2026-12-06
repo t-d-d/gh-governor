@@ -11,5 +11,7 @@
     ],
     "sweepHours": 1
   },
-  "waits": {}
+  "waits": {
+    "enabled": true
+  }
 }
