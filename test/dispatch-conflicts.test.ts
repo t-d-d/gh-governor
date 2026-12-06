@@ -9,8 +9,9 @@ describe('the conflicts message', () => {
     // "Conflicts #1 " is 13 units, so a title of of emoji puts unit 100 between the two halves of a pair.
     const title = '😀'.repeat(60);
     const { fallback } = conflictMessage({ pr: { number: 1, title, html_url: 'u1' }, base: 'main', head: 'c'.repeat(40), merged: { pr: 2, sha: 'd'.repeat(40) } });
-    assert.ok(fallback.sessionName.length <= 100, `${fallback.sessionName.length} units`);
-    assert.doesNotMatch(fallback.sessionName, LONE, 'no lone surrogate');
-    assert.ok(fallback.sessionName.startsWith('Conflicts #1 😀'), fallback.sessionName);
+    const name = String(fallback.sessionName);
+    assert.ok(name.length <= 100, `${name.length} units`);
+    assert.doesNotMatch(name, LONE, 'no lone surrogate');
+    assert.ok(name.startsWith('Conflicts #1 😀'), name);
   });
 });
