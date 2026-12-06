@@ -81,6 +81,12 @@ describe('the check fails on a file governor refuses', () => {
     assert.deepEqual(counts.errors, [], 'counts alone are a valid when');
   });
 
+  test('a wait label an issue review adds is refused, naming both', async () => {
+    const text = file({ ...base(), issueReviews: { reviews: { triage: { conclusions: { neutral: ['triage: hold'] } } } }, waits: { label: 'triage: hold' } });
+    const got = await check(reads({ '.github/governor.json': text }));
+    assert.match(String(got.errors[0]), /waits\.label.*"triage: hold".*triage review.*neutral/);
+  });
+
   test('prReview on with no prompt is refused', async () => {
     const got = await check(reads({ '.github/governor.json': file({ ...base(), prReview: {} }) }));
     assert.match(String(got.errors[0]), /prReview\.prompt: prReview is on, so its section needs a prompt/);

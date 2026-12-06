@@ -37,7 +37,7 @@
 
 import { z } from 'zod';
 import { MEASURES, measureNames } from './webhook/measures.mjs';
-import { ASSOCIATIONS, HOOK_NAME, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, SUMMONERS, WORKFLOW_PATH } from './webhook/fire.mjs';
+import { ASSOCIATIONS, HOOK_NAME, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, LABEL_PREFIX, SUMMONERS, WORKFLOW_PATH } from './webhook/fire.mjs';
 import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
 import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
@@ -455,7 +455,7 @@ const heartbeatSchema = z.strictObject({
  */
 const waitsSchema = z.strictObject({
   enabled,
-  label: label.optional().meta({ description: 'A label the filer adds with a ticket\'s `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come or whose line governor cannot read. It takes it off a ticket with no line only where governor\'s App added it last, read from the ticket\'s label events, and leaves it where a person did. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label or the claim label. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.' }),
+  label: label.optional().meta({ description: 'A label the filer adds with a ticket\'s `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come or whose line governor cannot read. It takes it off a ticket with no line only where governor\'s App added it last, read from the ticket\'s label events, and leaves it where a person did. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label, the claim label, a label an issue review\'s conclusion names, or a label starting `deployed: `, which a shipping job adds: governor reads only who added the label last, so it would take off another feature\'s label of the same name. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.' }),
 });
 
 /**
@@ -991,6 +991,11 @@ export const configSchema = fileSchema.transform(toConfig)
     const review = reviewOf(c);
     const claimKey = c.labels.claim.toLowerCase();
     const readyKeys = new Set(c.labels.ready.map((l) => l.toLowerCase()));
+    /** The wait label, lower-cased, or null: no conclusion may name it, since the hourly fire cannot tell its own add from a review's. */
+    const waitKey = c.waits?.label.toLowerCase() ?? null;
+    // A shipping job adds `deployed: <target>`, its target read from a job
+    // name, so the wait label may not start with the prefix at all.
+    if (waitKey !== null && waitKey.startsWith(LABEL_PREFIX)) ctx.addIssue({ code: 'custom', path: ['waits', 'label'], message: `waits.label "${c.waits?.label}" starts with "${LABEL_PREFIX}", the prefix of the label a shipping job adds to the tickets it shipped: the hourly fire takes the wait label off a ticket with no line where governor added it last, so it would take off the deployed label too. Give the wait label a name no other governor feature writes` });
     /** @type {Map<string, string>} Each label a `byLabel` entry matches on, lower-cased, and the review whose entry names it. */
     const typeKeys = new Map();
     // A section the schema refused reaches here unread: its reviews are
@@ -1034,6 +1039,7 @@ export const configSchema = fileSchema.transform(toConfig)
             if (key === claimKey) ctx.addIssue({ code: 'custom', path, message: `the ${name} review names "${l}" under ${conclusion}, and it is pickup.claim: a run would add or take the claim off a ticket. Give the conclusion a label of its own` });
             else if (selector !== undefined) ctx.addIssue({ code: 'custom', path, message: `the ${name} review names "${l}" under ${conclusion}, and its own ${selector} names it too: applying it would change whether the review runs on the ticket again. Give the conclusion a label the review does not select on` });
             if (readyKeys.has(key) && !ready.has(l)) ready.set(l, at);
+            if (key === waitKey) ctx.addIssue({ code: 'custom', path: ['waits', 'label'], message: `waits.label "${c.waits?.label}" is the label the ${name} review adds under ${conclusion}: the hourly fire takes the wait label off a ticket with no line where governor added it last, so it would take off the review's label too. Give the wait label a name no other governor feature writes` });
           }
         }
       }
