@@ -214,9 +214,22 @@ describe('the texts', () => {
     assert.match(groups, /Its builders, \[builder 1\]\(A\) and \[builder 2\]\(B\), were asked/);
     assert.match(groups, /Its builders, \[builder 3\]\(C\) and \[builder 4\]\(D\), are archived\./);
     assert.match(groups, /could not reach its builders, \[builder 5\]\(E\) and \[builder 6\]\(F\)\.$/);
-    // A lone builder keeps its words and takes no number, so the next group's count starts after the last numbered one.
-    const lone = unblockedNotice(fire, { asked: ['A'], archived: ['B', 'C'], unreached: ['D', 'E'], what: 'what merged' }, 'The step');
-    assert.match(lone, /\[Its builder\]\(A\) was asked[\s\S]*Its builders, \[builder 1\]\(B\) and \[builder 2\]\(C\), are archived\.[\s\S]*\[builder 3\]\(D\) and \[builder 4\]\(E\)\.$/);
+  });
+
+  test('a spec owner\'s notice numbers a lone builder where another group holds several', () => {
+    const lone = unblockedNotice(fire, { asked: ['A'], archived: ['B', 'C'], unreached: [], what: 'what merged' }, 'The step');
+    assert.match(lone, /One builder, \[builder 1\]\(A\), was asked to check its work against what merged\. Its builders, \[builder 2\]\(B\) and \[builder 3\]\(C\), are archived\.$/);
+    assert.doesNotMatch(lone, /Its builder\]/);
+    const unreached = unblockedNotice(fire, { asked: ['A', 'B'], archived: [], unreached: ['C'], what: 'what merged' }, 'The step');
+    assert.match(unreached, /Its builders, \[builder 1\]\(A\) and \[builder 2\]\(B\), were asked[\s\S]*Governor could not reach one builder, \[builder 3\]\(C\)\.$/);
+    const all = unblockedNotice(fire, { asked: [], archived: ['A', 'B'], unreached: ['C'], what: 'this close' }, 'The step');
+    assert.match(all, /Its builders, \[builder 1\]\(A\) and \[builder 2\]\(B\), are archived\. Governor could not reach one builder, \[builder 3\]\(C\), so nobody was asked\.$/);
+  });
+
+  test('a spec owner\'s notice with at most one builder in each group numbers none', () => {
+    const each = unblockedNotice(fire, { asked: ['A'], archived: ['B'], unreached: ['C'], what: 'what merged' }, 'The step');
+    assert.match(each, /\[Its builder\]\(A\) was asked to check its work against what merged\. \[Its builder\]\(B\) is archived\. Governor could not reach \[its builder\]\(C\)\.$/);
+    assert.doesNotMatch(each, /builder \d/);
   });
 
   test('a not-planned close leaves a comment naming the blocker', () => {
