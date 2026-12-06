@@ -59,6 +59,19 @@ export const TAKE_FIRES_FOR_MS = 30 * 60 * 1000;
  * }} Deps
  */
 
+// A lone surrogate: a high half with no low half after it, or a low half
+// with no high half before it.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * The text with each lone surrogate replaced by U+FFFD, as
+ * String.prototype.toWellFormed does; the type-check's ES2022 library does
+ * not know that method.
+ *
+ * @param {string} text
+ */
+const wellFormed = (text) => text.replace(LONE_SURROGATE, '\uFFFD');
+
 /** @param {unknown} error */
 const messageOf = (error) => String(/** @type {any} */ (error)?.message ?? error);
 
@@ -168,13 +181,15 @@ export const sqsLane = (client, { lane, dead }) => ({
   },
   // The body as it came, so a redrive returns it to the lane unchanged; the
   // reason rides beside it. The message id deduplicates a retried move.
+  // SQS can refuse an attribute with a lone surrogate, and a parse error can
+  // quote one, so the reason is made well formed before it is cut.
   deadLetter: async (body, reason, messageId) => {
     await client.send(new SendMessageCommand({
       QueueUrl: dead,
       MessageBody: body,
       MessageGroupId: LANE,
       MessageDeduplicationId: messageId,
-      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(reason, 1000) } },
+      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(wellFormed(reason), 1000) } },
     }));
   },
 });
