@@ -42,7 +42,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isCliEntry } from './lib/cli-entry.mjs';
-import { LANE, containerOverride, parseFire } from '../dispatch/webhook/fire.mjs';
+import { LANE, containerOverride, laneBody, parseFire } from '../dispatch/webhook/fire.mjs';
 
 /** The stack outputs this script reads; test/dispatch-stack.test.ts holds the template to them. */
 export const OUTPUT_KEYS = Object.freeze({
@@ -341,7 +341,7 @@ const queueFire = async ({ aws, log, event, output, args, nonce, sleep, now }) =
     'sqs', 'send-message',
     '--queue-url', output(OUTPUT_KEYS.firesQueueUrl),
     '--message-group-id', LANE,
-    '--message-body', JSON.stringify({ fire: event, reason }),
+    '--message-body', laneBody({ fire: event, reason }),
     '--output', 'json',
   ]));
   const messageId = String(sent.MessageId);

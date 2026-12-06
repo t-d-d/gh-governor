@@ -164,6 +164,18 @@ describe('runTask', () => {
     assert.ok(lines.some((l) => /"event":"dispatch-result"/.test(l)), lines.join('\n'));
   });
 
+  test('escapes U+FFFE and U+FFFF in the body it queues, so SQS takes it, and the fire parses back the same', async () => {
+    const { aws, calls } = fakeAws(happy());
+    const { log } = collect();
+    const prompt = 'odd \uFFFF prompt, a \uFFFE, then \u{1F600}';
+    assert.equal(await runTask({ args: parseArgs(['--kind', 'dispatch', '--repo', 'acme/factory', '--prompt', prompt, '--no-wait']), aws, log, ...laneIo() }), 0);
+    const send = calls.find((c) => c[0] === 'sqs' && c[1] === 'send-message')!;
+    const body = send[send.indexOf('--message-body') + 1]!;
+    // A character SQS refuses in a message body: anything outside XML's set.
+    assert.doesNotMatch(body, /[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u);
+    assert.deepEqual(JSON.parse(body), { fire: { kind: 'dispatch', prompt, repo: 'acme/factory' }, reason: `by hand ${NONCE}` });
+  });
+
   test('a task that exited non-zero is that code, with its log still shown', async () => {
     const { aws } = fakeAws(happy(1));
     const { lines, log } = collect();
