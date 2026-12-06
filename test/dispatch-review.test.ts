@@ -651,6 +651,20 @@ describe('run — what reaches the owner session', () => {
     assert.match(fire.text, new RegExp(`… \\[${40000 - kept} more characters in the comment on the PR\\]`));
   });
 
+  test('a comment cut to fit counts the whitespace it trims from the kept part in its note', () => {
+    const pull = { number: 767, title: 'Run the PR review from the dispatcher', html_url: `https://github.com/${REPO}/pull/767` };
+    // Every cut lands beside a run of spaces, which the kept part drops.
+    const text = `${'界     '.repeat(30000)}`;
+    const fire = ownerMessage({ pull, text, acts: true });
+    assert.ok(fireWeight(fire) <= FIRE_BUDGET, `${fireWeight(fire)} bytes`);
+    const start = fire.text.indexOf('界');
+    const end = fire.text.indexOf('… [', start);
+    const shown = fire.text.slice(start, end);
+    assert.ok(shown.length > 0 && !/\s$/.test(shown), 'the kept part is trimmed');
+    const counted = Number(fire.text.slice(end).match(/\[(\d+) more characters/)?.[1]);
+    assert.equal([...shown].length + counted, [...text].length, 'kept plus counted is the whole comment');
+  });
+
   test('the dedup id is the comment\'s and its turn\'s: another comment, or the same one posted later, queues again', async () => {
     const a = harness({ answers: [COSTS] });
     await review({ kind: 'review', pr: 767 }, a);
@@ -2276,6 +2290,17 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
       assert.deepEqual(h.comments, [], 'no marker, so the next fire reads it again');
     }
     assert.deepEqual(refused.writes, ['check success', 'merge', 'check failure'], 'the refused merge\'s success is overwritten');
+  });
+
+  test('a long error is quoted cut on a character: an emoji at the cut is dropped whole, not split', async () => {
+    // 298 units then emoji puts the cut at 299 between the two halves of a pair.
+    const message = `${'x'.repeat(298)}${'😀'.repeat(20)}`;
+    const h = harness({ merge: async () => { throw Object.assign(new Error(message), { status: 405 }); } });
+    assert.deepEqual((await review({ kind: 'review', pr: 767 }, h)).reviews.map((r) => r.outcome), ['failed']);
+    const last = h.checkRuns.at(-1)!;
+    assert.equal(last.state, 'failure');
+    assert.match(last.summary, /x…/);
+    assert.doesNotMatch(last.summary, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
   });
 
   test('every other skip posts nothing: a closed PR, a draft, another base, a head and body reviewed already, a moved head, a Dependabot conflict', async () => {

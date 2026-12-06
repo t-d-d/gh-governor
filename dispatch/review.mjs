@@ -214,8 +214,8 @@ export const ownerMessage = ({ pull, text, acts }) => {
   let message = fire(text);
   for (let limit = text.length; fireWeight(message) > FIRE_BUDGET && limit > 1;) {
     limit = Math.floor(limit / 2);
-    const kept = upTo(text, limit);
-    message = fire(`${kept.trimEnd()}… [${chars(text.slice(kept.length))} more characters in the comment on the PR]`);
+    const kept = upTo(text, limit).trimEnd();
+    message = fire(`${kept}… [${chars(text.slice(kept.length))} more characters in the comment on the PR]`);
   }
   return message;
 };
@@ -707,7 +707,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     if (reviewed.headSha !== null && reviewed.headSha !== '' && !merged && !said) {
       // A gate fails out loud, and the owner can bypass it. A check write
       // that fails here too leaves the review's own error as the one told.
-      const quoted = message.length <= ERROR_CHARS ? message : `${message.slice(0, ERROR_CHARS - 1).trimEnd()}…`;
+      const quoted = message.length <= ERROR_CHARS ? message : `${upTo(message, ERROR_CHARS - 1).trimEnd()}…`;
       const why = limited ? `The claude.ai login's usage limit stopped it: ${quoted}` : `It failed: ${quoted}`;
       await check('failure', DID_NOT_RUN, `${sentence(why)} ${RUNS_AGAIN}`).catch(() => {});
     }
