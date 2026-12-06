@@ -255,7 +255,8 @@ describe('sqsLane', () => {
     assert.equal(sent[0]!.input.MessageBody, body);
     const reason = sent[0]!.input.MessageAttributes.reason.StringValue;
     assert.match(reason, /the task refuses it/);
-    assert.doesNotMatch(reason, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'the reason holds a lone surrogate');
+    // UTF-8 has no form for a lone surrogate, so a round trip changes only a text that holds one.
+    assert.equal(Buffer.from(reason, 'utf8').toString('utf8'), reason, 'the reason holds a lone surrogate');
     assert.match(reason, /\uFFFD/);
     assert.ok(calls.includes('remove rh-m1'));
   });
