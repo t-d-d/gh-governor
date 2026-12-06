@@ -604,10 +604,22 @@ const editAboutOf = (payload) => ({ what: 'edit', ref: refOf(payload?.issue), ..
  *
  * @param {any} payload
  */
-export const bodyEdited = (payload) => {
-  if (payload?.action !== 'edited' || payload?.sender?.type === 'Bot') return false;
+export const bodyEdited = (payload) => payload?.sender?.type !== 'Bot' && bodyChanged(payload, payload?.issue?.body);
+
+/**
+ * Whether an `edited` delivery changed a body, whoever made the edit: the
+ * old body (`changes.body.from`) is a string that differs from the new
+ * one. A `changes.body` with no string `from` is no body edit, since
+ * governor cannot read that old body. {@link bodyEdited} and the PR
+ * review's fire (dispatch/webhook/route.mjs) read a body edit through this.
+ *
+ * @param {any} payload
+ * @param {unknown} body the new body, the issue's or the PR's
+ */
+export const bodyChanged = (payload, body) => {
+  if (payload?.action !== 'edited') return false;
   const from = payload?.changes?.body?.from;
-  return typeof from === 'string' && from !== String(payload?.issue?.body ?? '');
+  return typeof from === 'string' && from !== String(body ?? '');
 };
 
 /** How many unchanged words before a body edit's first changed word its words start with. */
