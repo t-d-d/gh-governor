@@ -16,7 +16,7 @@
  * (dispatch/dispatch-fire.mjs) call it.
  */
 
-import { askedOf, rolesText, titleLink } from './webhook/roles-text.mjs';
+import { askedOf, linkWords, rolesText } from './webhook/roles-text.mjs';
 import { quoted } from './webhook/fire.mjs';
 import { EDIT_BUILDER, HANDOFF, UNATTENDED, UNSIGNED, editClosedBuilder } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
@@ -56,11 +56,76 @@ const heading = (what) => `A ${what} on your pull request.`;
 
 /**
  * An issue or a PR as a message names it: a Markdown link on its number,
- * then its title.
+ * then its title. Each is left out where the fire lacks it, or has it
+ * empty: with no page the number and title are plain text, and with no
+ * number the title names it alone.
  *
  * @param {Ref} ref
  */
-const refLine = (ref) => titleLink(`#${ref.number}`, ref.title, String(ref.url));
+const refLine = (ref) => {
+  const label = ref.number === undefined ? '' : `#${ref.number}`;
+  const words = [label, linkWords(String(ref.title ?? '').replace(/`/g, ''))].filter((w) => w !== '').join(' ') || 'an issue or pull request';
+  return ref.url ? `[${words}](${ref.url})` : words;
+};
+
+/**
+ * The issue or PR as a summons's instructions name it: `issue #7`, or
+ * `the issue` where the fire lacks its number.
+ *
+ * @param {string} kind such as `issue` or `PR`
+ * @param {Ref} ref
+ */
+const numbered = (kind, ref) => (ref.number === undefined ? `the ${kind}` : `${kind} #${ref.number}`);
+
+/**
+ * A post as a message names it: a link on what it is where the fire has
+ * its page, else the plain word. An empty fact here and below reads as a
+ * missing one.
+ *
+ * @param {string} what such as `Comment`
+ * @param {string | undefined} url
+ */
+const postLink = (what, url) => (url ? `[${what}](${url})` : what);
+
+/**
+ * Who acted, as a clause: ` by alice`, or nothing where the fire has no
+ * login.
+ *
+ * @param {string | undefined} login
+ */
+const byClause = (login) => (login ? ` by ${login}` : '');
+
+/**
+ * A PR's head branch, as the clause after its link: nothing where the fire
+ * lacks it.
+ *
+ * @param {string | undefined} head
+ */
+const headClause = (head) => (head ? `, head branch "${head}"` : '');
+
+/**
+ * A review's state, as the clause after who wrote it: nothing where the
+ * fire lacks it.
+ *
+ * @param {string | undefined} state
+ */
+const stateClause = (state) => (state ? `, state ${state}` : '');
+
+/**
+ * Where a summons says to work: the named head branch, or its head branch
+ * where the fire lacks the name.
+ *
+ * @param {string | undefined} head
+ */
+const checkOut = (head) => (head ? `Check out branch "${head}"` : 'Check out its head branch');
+
+/**
+ * A label as an issue's event names it: quoted, or `a label` where the
+ * fire lacks it.
+ *
+ * @param {string | undefined} label
+ */
+const labelWords = (label) => (label ? `"${label}"` : 'a label');
 
 /**
  * Who wrote a post, as the line above its quote names them.
@@ -108,7 +173,7 @@ const issueLine = (about) => `${refLine(about.ref)} ${issueEvent(about)}.`;
  *
  * @param {Extract<About, { what: 'edit' }>} about
  */
-const editLine = (about) => `The body of ${refLine(about.ref)} was edited by ${about.by}.`;
+const editLine = (about) => `The body of ${refLine(about.ref)} was edited${byClause(about.by)}.`;
 
 /**
  * What a message about an issue's event says happened.
@@ -116,14 +181,14 @@ const editLine = (about) => `The body of ${refLine(about.ref)} was edited by ${a
  * @param {Extract<About, { what: 'issue' }>} about
  */
 const issueEvent = ({ action, label, target, reason, by }) => {
-  if (target !== undefined) return `reached ${target}, labelled "${label}" by ${by}`;
+  if (target !== undefined) return `reached ${target}${label ? `, labelled "${label}"` : ''}${byClause(by)}`;
   const what = {
-    labeled: `was labelled "${label}"`,
-    unlabeled: `lost the label "${label}"`,
+    labeled: `was labelled ${labelWords(label)}`,
+    unlabeled: `lost ${label ? `the label "${label}"` : 'a label'}`,
     closed: `was closed${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}`,
     reopened: 'was reopened',
   }[action];
-  return `${what} by ${by}`;
+  return `${what}${byClause(by)}`;
 };
 
 /**
@@ -131,7 +196,7 @@ const issueEvent = ({ action, label, target, reason, by }) => {
  *
  * @param {Extract<About, { what: 'comment' }>} about
  */
-const issueComment = (about) => ['A comment on an issue.', '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt)].join('\n');
+const issueComment = (about) => ['A comment on an issue.', '', refLine(about.ref), `${postLink('Comment', about.url)} by ${byLine(about.author)}:`, relayed(about.excerpt)].join('\n');
 
 /**
  * The message, before what a session's unsigned post adds.
@@ -144,14 +209,14 @@ const said = (about, { deploys, edited = null, asks = true }) => {
   switch (about.what) {
     case 'comment':
       return about.pr
-        ? [heading('comment'), '', refLine(about.ref), `[Comment](${about.url}) by ${byLine(about.author)}:`, relayed(about.excerpt), '', OWN_PR].join('\n')
+        ? [heading('comment'), '', refLine(about.ref), `${postLink('Comment', about.url)} by ${byLine(about.author)}:`, relayed(about.excerpt), '', OWN_PR].join('\n')
         : `${issueComment(about)}\n\n${specOwnerLines(askedOf('comment', about.open))}`;
     case 'review comment':
       return [
         heading('review comment'),
         '',
-        `${refLine(about.ref)}, head branch "${about.head}"`,
-        `[Review comment](${about.url}) by ${byLine(about.author)} on ${oneLine(about.path)} line ${about.line ?? '?'}:`,
+        `${refLine(about.ref)}${headClause(about.head)}`,
+        `${postLink('Review comment', about.url)} by ${byLine(about.author)} on ${oneLine(about.path)} line ${about.line ?? '?'}:`,
         relayed(about.excerpt),
         '',
         OWN_PR,
@@ -160,8 +225,8 @@ const said = (about, { deploys, edited = null, asks = true }) => {
       return [
         heading('review'),
         '',
-        `${refLine(about.ref)}, head branch "${about.head}"`,
-        `[Review](${about.url}) by ${byLine(about.author)}, state ${about.state}:`,
+        `${refLine(about.ref)}${headClause(about.head)}`,
+        `${postLink('Review', about.url)} by ${byLine(about.author)}${stateClause(about.state)}:`,
         relayed(about.excerpt),
         '',
         OWN_PR,
@@ -170,8 +235,8 @@ const said = (about, { deploys, edited = null, asks = true }) => {
       return [
         'A push to your pull request.',
         '',
-        `${refLine(about.ref)}, head branch "${about.head}"`,
-        `Pushed by ${about.by}: ${about.compare}`,
+        `${refLine(about.ref)}${headClause(about.head)}`,
+        `Pushed${byClause(about.by)}: ${about.compare}`,
         '',
         'Someone else pushed to your branch: pull it before you push again, and decide whether it needs anything from you.',
       ].join('\n');
@@ -179,7 +244,7 @@ const said = (about, { deploys, edited = null, asks = true }) => {
       return [
         `Your pull request was ${about.merged ? 'merged' : 'closed without merging'}.`,
         '',
-        `${refLine(about.ref)}, ${about.merged ? 'merged' : 'closed'} by ${about.by}`,
+        `${refLine(about.ref)}, ${about.merged ? 'merged' : 'closed'}${byClause(about.by)}`,
         '',
         about.merged ? afterMerge(deploys) : 'Nothing on it is left to do unless its thread says so.',
       ].join('\n');
@@ -238,39 +303,39 @@ export const summonsText = (summons) => {
           `A comment on a pull request mentioned ${MENTION}.`,
           '',
           refLine(ref),
-          `[Comment](${summons.url}) by ${byLine(summons.author)}:`,
+          `${postLink('Comment', summons.url)} by ${byLine(summons.author)}:`,
           relayed(summons.excerpt),
           '',
-          `${ON_PR} Check out its head branch and work on it directly. If the comment asks for code changes, implement them, commit, and push to that branch; do not open a new branch or PR. If it is a question, answer it as a comment on PR #${ref.number}.`,
+          `${ON_PR} Check out its head branch and work on it directly. If the comment asks for code changes, implement them, commit, and push to that branch; do not open a new branch or PR. If it is a question, answer it as a comment on ${numbered('PR', ref)}.`,
         ].join('\n')
         : [
           `An issue comment mentioned ${MENTION}.`,
           '',
           refLine(ref),
-          `[Comment](${summons.url}) by ${byLine(summons.author)}:`,
+          `${postLink('Comment', summons.url)} by ${byLine(summons.author)}:`,
           relayed(summons.excerpt),
           '',
-          `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking issue #${ref.number}. If it is a question, answer it as a comment on issue #${ref.number}.`,
+          `Do what the comment asks. If it needs code changes, create a branch, implement them, and open a PR linking ${numbered('issue', ref)}. If it is a question, answer it as a comment on ${numbered('issue', ref)}.`,
         ].join('\n');
     case 'review comment':
       return [
         `A PR review comment mentioned ${MENTION}.`,
         '',
-        `${refLine(ref)}, head branch "${summons.head}"`,
-        `[Review comment](${summons.url}) by ${byLine(summons.author)} on ${oneLine(summons.path)} line ${summons.line ?? '?'}:`,
+        `${refLine(ref)}${headClause(summons.head)}`,
+        `${postLink('Review comment', summons.url)} by ${byLine(summons.author)} on ${oneLine(summons.path)} line ${summons.line ?? '?'}:`,
         relayed(summons.excerpt),
         '',
-        `${ON_PR} Check out branch "${summons.head}" and work on it directly: address the feedback, commit, and push to that branch; do not open a new branch or PR. Reply on the review thread when done.`,
+        `${ON_PR} ${checkOut(summons.head)} and work on it directly: address the feedback, commit, and push to that branch; do not open a new branch or PR. Reply on the review thread when done.`,
       ].join('\n');
     case 'review':
       return [
         `A PR review mentioned ${MENTION}.`,
         '',
-        `${refLine(ref)}, head branch "${summons.head}"`,
-        `[Review](${summons.url}) by ${byLine(summons.author)}, state ${summons.state}:`,
+        `${refLine(ref)}${headClause(summons.head)}`,
+        `${postLink('Review', summons.url)} by ${byLine(summons.author)}${stateClause(summons.state)}:`,
         relayed(summons.excerpt),
         '',
-        `${ON_PR} Check out branch "${summons.head}" and work on it directly: address the review, commit, and push to that branch; do not open a new branch or PR. Reply on the review when done.`,
+        `${ON_PR} ${checkOut(summons.head)} and work on it directly: address the review, commit, and push to that branch; do not open a new branch or PR. Reply on the review when done.`,
       ].join('\n');
     case 'body':
       return [
@@ -281,7 +346,7 @@ export const summonsText = (summons) => {
         `Body, by ${byLine(summons.author)}:`,
         relayed(summons.excerpt),
         '',
-        `Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking issue #${ref.number}. Otherwise comment on the issue with your analysis.`,
+        `Analyse the issue. If you can address it, create a branch, implement the fix or feature, and open a PR linking ${numbered('issue', ref)}. Otherwise comment on the issue with your analysis.`,
       ].join('\n');
     default:
       throw new Error(`no summons for ${JSON.stringify(/** @type {{ what?: unknown }} */ (summons).what)}`);
