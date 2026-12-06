@@ -150,7 +150,7 @@ const tell = async ({ pr, text, fallback, run, record, deliver }) => {
   // Held at the ceiling: no fault, and nothing started beside a live session. Its own line has paged.
   if (sent.capped === true) return { ...checked, outcome: 'skipped', reason: sent.error };
   if (sent.refused && sent.fallback !== null && sent.fallback.outcome !== 'failed') return { ...checked, outcome: 'fallback', reason: `the owner was ${refusedAs(sent)}: ${sent.fallback.outcome}` };
-  return { ...checked, outcome: 'failed', error: sent.error ?? `the owner was archived, and its fallback ${sent.fallback?.outcome ?? 'never ran'}` };
+  return { ...checked, outcome: 'failed', error: sent.error ?? `the owner was ${refusedAs(sent)}, and its fallback ${sent.fallback?.outcome ?? 'never ran'}` };
 };
 
 /**
