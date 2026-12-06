@@ -12,10 +12,11 @@
  * - The checklist concludes `success`, `failure` or `neutral`. A success
  *   (a pass, below) merges with a merge commit, pinned to the head the review read,
  *   once GitHub has computed the PR's mergeable state, then says so in a
- *   comment. A merge GitHub refuses because the pass's own `governor`
+ *   comment. A merge GitHub refuses only because the pass's own `governor`
  *   check still reads pending is tried again, as the mergeable read is.
- *   Any other refusal leaves no marker, so the next fire reads the PR
- *   again, and a check saying the merge failed. A conflict is a comment
+ *   A merge refused for any other reason, or on every try, leaves a check
+ *   saying the merge failed and no marker, so the next fire reads the PR
+ *   again. A conflict is a comment
  *   telling the author session the base merge is its to push. In a repo
  *   whose `review.merge` is false, a pass is the comment alone, and
  *   nothing merges: the owner does. Nothing approves.
@@ -279,7 +280,20 @@ const MERGEABLE_WAIT_MS = 3000;
  * pending: the pass's own check, written just before the merge, not yet
  * seen by the ruleset.
  */
-const OWN_CHECK_PENDING = new RegExp(`Required status check "${CHECK}" is (?:in progress|expected)`);
+const OWN_CHECK_PENDING = new RegExp(`Required status check "${CHECK}" is (?:in progress|expected)\\.?`, 'g');
+
+/**
+ * Whether a merge refusal's `message` names the pending `governor` check
+ * and no other rule: a refusal for another rule beside it fails on every
+ * try.
+ *
+ * @param {string} message
+ */
+const onlyOwnCheckPending = (message) => {
+  const detail = message.replace(/^[\s\S]*?failed: 405 [^:]*:/, '');
+  if (detail.match(OWN_CHECK_PENDING) === null) return false;
+  return detail.replace(OWN_CHECK_PENDING, '').replace(/Repository rule violations found\.?/, '').trim() === '';
+};
 
 /**
  * `attempt`'s first answer other than undefined, trying it up to
@@ -690,17 +704,20 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     await check(answer.conclusion === 'success' && !conflict ? 'success' : acts ? 'failure' : 'neutral', firstSentence(text), text);
     if (outcome === 'merged') {
       merging = true;
-      // A refusal on the pass's own check still pending is tried again: the
-      // ruleset reads the success just written a moment late.
-      const done = /** @type {{ merged: boolean, sha: string }} */ (await tryAgain(sleep, async (last) => {
+      // A refusal on the pass's own check still pending, and on no other
+      // rule, is tried again: the ruleset reads the success just written a
+      // moment late. A check the installation could not write never turns
+      // up, so its refusal is not tried again.
+      const wrote = reviewed.check === 'success';
+      const done = await tryAgain(sleep, async (final) => {
         try {
           return await reader.merge(number, { sha: pull.headSha });
         } catch (error) {
-          if (last || /** @type {{ status?: number }} */ (error)?.status !== 405 || !OWN_CHECK_PENDING.test(messageOf(error))) throw error;
+          if (final || !wrote || /** @type {{ status?: number }} */ (error)?.status !== 405 || !onlyOwnCheckPending(messageOf(error))) throw error;
           return undefined;
         }
-      }));
-      if (!done.merged) throw new Error(`GitHub did not merge #${number}`);
+      });
+      if (done?.merged !== true) throw new Error(`GitHub did not merge #${number}`);
       merged = true;
     }
 

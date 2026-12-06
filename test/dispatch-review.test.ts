@@ -1780,6 +1780,23 @@ describe('run — the merge', () => {
     assert.equal(h.merges.length, 1);
   });
 
+  test('a merge refused for a pending governor check beside another rule is not tried again', async () => {
+    const h = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Repository rule violations found\n\nRequired status check "gate" is failing.\nRequired status check "governor" is in progress.'), { status: 405 }); } });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.equal(h.merges.length, 1);
+  });
+
+  test('a merge refused for a governor check the installation could not write is not tried again', async () => {
+    const h = harness({
+      checkRun: async () => { throw Object.assign(new Error('POST /check-runs failed: 403 Resource not accessible by integration'), { status: 403 }); },
+      merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "governor" is expected.'), { status: 405 }); },
+    });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
+    assert.equal(h.merges.length, 1);
+  });
+
   test('a merge still refused for a pending governor check after every try says the merge failed, not that the review did not run', async () => {
     const h = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "governor" is in progress.'), { status: 405 }); } });
     const result = await review({ kind: 'review', pr: 767 }, h);
