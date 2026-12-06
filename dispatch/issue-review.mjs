@@ -493,7 +493,7 @@ export const parseConclusion = (output) => {
  * @param {string} name
  * @param {string} conclusion
  */
-const labelDescription = (name, conclusion) => `Added by governor's ${name} issue review on a ${conclusion}`.slice(0, 100);
+const labelDescription = (name, conclusion) => upTo(`Added by governor's ${name} issue review on a ${conclusion}`, 100);
 
 /**
  * Apply a conclusion's labels to the ticket: remove each label the other

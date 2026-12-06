@@ -1060,6 +1060,19 @@ describe('fitness: issue-reviews.md, a conclusion applies the labels the repo na
     assert.ok(descriptions[0]!.length <= 100, `${descriptions[0]!.length} characters`);
   });
 
+  test('a label\'s description is cut on a character: an emoji at the cut is dropped whole, not split', async () => {
+    // A name is ASCII in a valid config; this one is not, so the cut at 100 lands between the two halves of a pair.
+    const descriptions: string[] = [];
+    const name = `a${'😀'.repeat(50)}`;
+    const h = harness({ reviews: [{ name, when: {}, conclusions: TRIAGE }], repoLabels: ['type: bug'] });
+    const ensure = h.reader.ensureLabel;
+    h.reader.ensureLabel = async (label: string, description?: string) => { descriptions.push(String(description)); await ensure(label); };
+    await h.review();
+    assert.equal(descriptions.length, 1);
+    assert.ok(descriptions[0]!.length <= 100, `${descriptions[0]!.length} units`);
+    assert.doesNotMatch(descriptions[0]!, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
+  });
+
   test('a review that names no labels writes none', async () => {
     const h = harness({ reviews: [{ name: 'triage', when: {} }], answers: [GAPS] });
     await h.review();

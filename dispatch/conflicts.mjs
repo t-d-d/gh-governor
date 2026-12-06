@@ -28,6 +28,7 @@
 import { HANDOFF, UNATTENDED } from './session-lines.mjs';
 import { AUTO, authorKind, lets } from './trust.mjs';
 import { oneLine } from './webhook/wording.mjs';
+import { upTo } from './webhook/fire.mjs';
 import { titleLink } from './roles.mjs';
 import { instruction } from './prompts.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -71,7 +72,7 @@ export const conflictMessage = ({ pr, base, head, merged }, prompts = {}) => {
     text: `${facts}\n\n${ask}`,
     fallback: {
       prompt: [facts, '', HANDOFF, ask, UNATTENDED].join('\n'),
-      sessionName: oneLine(`Conflicts #${pr.number} ${pr.title}`).slice(0, 100),
+      sessionName: upTo(oneLine(`Conflicts #${pr.number} ${pr.title}`), 100),
       issue: pr.number,
     },
   };
