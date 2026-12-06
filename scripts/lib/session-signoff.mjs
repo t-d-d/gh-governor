@@ -45,7 +45,7 @@ import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs'
 export const TRUSTED_DEVICE_REFUSAL = 'elevated session requires a trusted device';
 
 /** Whether an answer or an error is the trusted-device refusal. */
-export const TRUSTED_DEVICE = /\belevated session requires a trusted device\b/;
+export const TRUSTED_DEVICE = new RegExp(`\\b${TRUSTED_DEVICE_REFUSAL}\\b`);
 
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';
