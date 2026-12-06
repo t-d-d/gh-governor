@@ -1,10 +1,11 @@
 /**
  * A queued fire's body. SQS refuses a message body holding a character
  * outside XML's set, and JSON.stringify writes U+FFFE and U+FFFF as they
- * are, so a fire whose text holds one would never be queued. Both paths
- * that queue a fire send `laneBody`: the receiver (dispatch/webhook/handler.mjs,
- * which no test imports, since it builds its AWS clients on load) and a
- * turn's `sqsEnqueue` (dispatch/real-deps.mjs).
+ * are, so a fire whose text holds one would never be queued. Every path
+ * that queues a fire sends `laneBody`: the receiver (dispatch/webhook/handler.mjs,
+ * which no test imports, since it builds its AWS clients on load), a turn's
+ * `sqsEnqueue` (dispatch/real-deps.mjs), and a fire queued by hand
+ * (scripts/run-turn.mjs, tested in test/scripts/run-turn.test.ts).
  */
 
 import { test, describe } from 'node:test';
