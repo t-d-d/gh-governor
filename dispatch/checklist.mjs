@@ -50,10 +50,10 @@ import { cliResult, usageLimit } from './cli-answer.mjs';
  * @typedef {import('../scripts/lib/github-app.mjs').TicketRow} TicketRow
  * @typedef {{ conclusion: 'success', reason: string, reused?: string }
  *   | { conclusion: 'failure', test: number, reason: string, claim?: true, push?: true, person?: { test: number, reason: string } }
- *   | { conclusion: 'neutral', test?: number, reason: string }} Answer
+ *   | { conclusion: 'neutral', test?: number, reason: string, person?: { test: number, reason: string } }} Answer
  * `success`: the PR meets the checklist. `reused`: the head an earlier review's model gave this success at, reused at a new head with nothing it reads changed.
  * `failure`: the author session meets `test` by an edit to the description, or by a claim with `claim`, or by a push with `push`. `person`: a later test no edit meets, beside it, so a person still merges the PR once the session has done its part.
- * `neutral`: a person merges the PR. `test`: the first failed test, where one failed; a doubt the model names need not be one.
+ * `neutral`: a person merges the PR. `test`: the first failed test, where one failed; a doubt the model names need not be one. `person`: a later test no edit meets, where the model names one too, so its reason reaches the comment.
  * @typedef {import('./repo-config.mjs').HumanOnly} HumanOnly
  * @typedef {import('./repo-config.mjs').TicketRule} TicketRule
  * @typedef {import('./repo-config.mjs').RequiredCheck} RequiredCheck
@@ -72,7 +72,8 @@ import { cliResult, usageLimit } from './cli-answer.mjs';
  * `failure` naming a test from 2 to `last`. Test 1 (the ticket) and test 7
  * (the human-only list) are decided in code first (`decideInCode`), but for
  * the constraint files it leaves to the model (`constraintsLeft`). `person`
- * is a later test no edit meets, beside a first one an edit meets.
+ * is a later test no edit meets, beside a first one an edit meets, or beside
+ * a neutral's failed test or doubt.
  *
  * @param {number} last
  */
@@ -752,16 +753,22 @@ export const parseReview = (output, schema = ANSWER_SCHEMA) => {
   if (a.conclusion !== 'failure' && a.conclusion !== 'neutral') throw refuse('conclusion is not success, failure or neutral');
   const { minimum, maximum } = schema.properties.test;
   const testOk = Number.isInteger(a.test) && a.test >= minimum && a.test <= maximum;
+  const { person } = a;
   if (a.conclusion === 'neutral') {
     // A neutral names a doubt, and a failed test only where one failed.
-    if (a.test === undefined) return { sessionId, ...reported, answer: { conclusion: 'neutral', reason } };
+    // It waits for a person whatever else the model says, so the test it
+    // names in `person` keeps its reason wherever that test is one of the
+    // schema's, and one that is not is dropped rather than failing the review.
+    const kept = person && typeof person === 'object' && Number.isInteger(person.test) && person.test > minimum && person.test <= maximum && person.test !== a.test
+      && typeof person.reason === 'string' && person.reason.trim() !== '';
+    const also = kept ? { person: { test: person.test, reason: person.reason.trim() } } : {};
+    if (a.test === undefined) return { sessionId, ...reported, answer: { conclusion: 'neutral', reason, ...also } };
     if (!testOk) throw refuse(`test is not one of ${minimum} to ${maximum}`);
-    return { sessionId, ...reported, answer: { conclusion: 'neutral', test: a.test, reason } };
+    return { sessionId, ...reported, answer: { conclusion: 'neutral', test: a.test, reason, ...also } };
   }
   if (!testOk) throw refuse(`test is not one of ${minimum} to ${maximum}`);
   const failure = /** @type {const} */ ({ conclusion: 'failure', test: a.test, reason });
-  if (a.person === undefined) return { sessionId, ...reported, answer: failure };
-  const { person } = a;
+  if (person === undefined) return { sessionId, ...reported, answer: failure };
   if (!person || typeof person !== 'object') throw refuse('person is not an object');
   if (!Number.isInteger(person.test) || person.test <= a.test || person.test > maximum) throw refuse(`person's test is not one of ${a.test + 1} to ${maximum}`);
   if (typeof person.reason !== 'string' || person.reason.trim() === '') throw refuse('person has no reason');

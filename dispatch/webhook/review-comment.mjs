@@ -122,7 +122,7 @@ export const saysPushFail = (text, answer) => {
  * (`merge` false), a success that conflicts, a failure an edit meets, a
  * ticket the author session claims, a red required check its push meets,
  * and a neutral, which waits for a person and names its failed test only
- * where it has one. A failure with `person` says the session's part (the
+ * where it has one, and a later test the model names beside it. A failure with `person` says the session's part (the
  * edit, the claim or the push) first, then the later test that waits for a person.
  *
  * @param {import('../checklist.mjs').Answer} answer
@@ -136,9 +136,13 @@ export const commentText = (answer, { conflict, merge = true }) => {
   }
   const reason = answer.reason.trim().replace(/[.!?]$/, '');
   if (answer.conclusion === 'neutral') {
-    return answer.test === undefined
-      ? `${NEUTRAL}${reason}. ${A_PERSON}`
-      : `${NEUTRAL}${reason} (test ${answer.test}). No edit to the description makes it pass. ${A_PERSON}`;
+    const { person } = answer;
+    if (answer.test === undefined) {
+      const also = person ? ` Test ${person.test} fails whatever the description says: ${sentence(person.reason)}` : '';
+      return `${NEUTRAL}${reason}.${also} ${A_PERSON}`;
+    }
+    const also = person ? ` Test ${person.test} fails whatever the description says too: ${sentence(person.reason)}` : '';
+    return `${NEUTRAL}${reason} (test ${answer.test}). No edit to the description makes it pass.${also} ${A_PERSON}`;
   }
   const { person } = answer;
   const then = person ? ` Test ${person.test} fails whatever the description says: ${sentence(person.reason)} A person merges it.` : '';
