@@ -125,6 +125,22 @@ describe('scanText', () => {
     assert.deepEqual(kinds(`/issues/${'12'}${'34'}`), ['issue-number']);
   });
 
+  test('passes a full link to this repo\'s own issue or pull request of four or more digits', () => {
+    const own = 'https://github.com/t-d-d/gh-governor';
+    assert.deepEqual(kinds(`History: agreed in ${own}/issues/${'10'}${'17'}.`), []);
+    assert.deepEqual(kinds(`see ${own}/pull/${'10'}${'16'}`), []);
+    assert.deepEqual(kinds(`(${own}/issues/${'12'}${'345'}#issuecomment-1)`), []);
+  });
+
+  test('still refuses a bare four-digit reference, and a four-digit link to any other repo or to no repo', () => {
+    assert.deepEqual(kinds(`Closes #${'10'}${'17'}`), ['issue-number']);
+    assert.deepEqual(kinds(`https://github.com/acme/factory/issues/${'10'}${'17'}`), ['issue-number']);
+    assert.deepEqual(kinds(`https://github.com/t-d-d/gh-governor-fork/pull/${'10'}${'17'}`), ['issue-number']);
+    assert.deepEqual(kinds(`https://github.com/x/t-d-d/gh-governor/issues/${'10'}${'17'}`), ['issue-number']);
+    assert.deepEqual(kinds(`https://api.github.com/repos/t-d-d/gh-governor/issues/${'10'}${'17'}`), ['issue-number']);
+    assert.deepEqual(kinds(`/issues/${'10'}${'17'}`), ['issue-number']);
+  });
+
   test('reports each finding with its line', () => {
     assert.deepEqual(scanText('a.md', `one\ntwo #${'12'}${'34'}\n`), [{ path: 'a.md', line: 2, kind: 'issue-number', text: `#${'12'}${'34'}` }]);
   });

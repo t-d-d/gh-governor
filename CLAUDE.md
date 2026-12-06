@@ -64,7 +64,7 @@ Rules for every session in this repo:
 ## The repo is public
 
 - No file names the private repo governor was extracted from, and none holds an account, environment, session or installation id ([public-repo.md](docs/constraints/public-repo.md)). Tests use fakes.
-- No issue reference has four or more digits. A comment that needs a reason writes the reason, not an issue number.
+- No issue reference has four or more digits, except a full link to this repo's own issue or pull request (`https://github.com/t-d-d/gh-governor/issues/` or `/pull/` and the number). A comment that needs a reason writes the reason, not an issue number.
 
 ## Writing
 
