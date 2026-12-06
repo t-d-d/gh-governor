@@ -72,7 +72,8 @@ import { cliResult, usageLimit } from './cli-answer.mjs';
  * `failure` naming a test from 2 to `last`. Test 1 (the ticket) and test 7
  * (the human-only list) are decided in code first (`decideInCode`), but for
  * the constraint files it leaves to the model (`constraintsLeft`). `person`
- * is a later test no edit meets, beside a first one an edit meets.
+ * is a later test no edit meets, beside a first one an edit meets, or beside
+ * a neutral's failed test or doubt.
  *
  * @param {number} last
  */
@@ -752,26 +753,27 @@ export const parseReview = (output, schema = ANSWER_SCHEMA) => {
   if (a.conclusion !== 'failure' && a.conclusion !== 'neutral') throw refuse('conclusion is not success, failure or neutral');
   const { minimum, maximum } = schema.properties.test;
   const testOk = Number.isInteger(a.test) && a.test >= minimum && a.test <= maximum;
-  // A later test no edit meets, beside the first (or beside a doubt).
-  const later = () => {
-    if (a.person === undefined) return {};
-    const { person } = a;
-    if (!person || typeof person !== 'object') throw refuse('person is not an object');
-    const after = a.test ?? minimum;
-    if (!Number.isInteger(person.test) || person.test <= after || person.test > maximum) throw refuse(`person's test is not one of ${after + 1} to ${maximum}`);
-    if (typeof person.reason !== 'string' || person.reason.trim() === '') throw refuse('person has no reason');
-    return { person: { test: person.test, reason: person.reason.trim() } };
-  };
+  const { person } = a;
   if (a.conclusion === 'neutral') {
     // A neutral names a doubt, and a failed test only where one failed.
-    // A later test the model names beside it keeps its reason too.
-    if (a.test === undefined) return { sessionId, ...reported, answer: { conclusion: 'neutral', reason, ...later() } };
+    // It waits for a person whatever else the model says, so the test it
+    // names in `person` keeps its reason wherever that test is one of the
+    // schema's, and one that is not is dropped rather than failing the review.
+    const kept = person && typeof person === 'object' && Number.isInteger(person.test) && person.test > minimum && person.test <= maximum && person.test !== a.test
+      && typeof person.reason === 'string' && person.reason.trim() !== '';
+    const also = kept ? { person: { test: person.test, reason: person.reason.trim() } } : {};
+    if (a.test === undefined) return { sessionId, ...reported, answer: { conclusion: 'neutral', reason, ...also } };
     if (!testOk) throw refuse(`test is not one of ${minimum} to ${maximum}`);
-    return { sessionId, ...reported, answer: { conclusion: 'neutral', test: a.test, reason, ...later() } };
+    return { sessionId, ...reported, answer: { conclusion: 'neutral', test: a.test, reason, ...also } };
   }
   if (!testOk) throw refuse(`test is not one of ${minimum} to ${maximum}`);
-  // The first test is the session's to meet; with `person` the PR still waits for a person.
-  return { sessionId, ...reported, answer: { conclusion: 'failure', test: a.test, reason, ...later() } };
+  const failure = /** @type {const} */ ({ conclusion: 'failure', test: a.test, reason });
+  if (person === undefined) return { sessionId, ...reported, answer: failure };
+  if (!person || typeof person !== 'object') throw refuse('person is not an object');
+  if (!Number.isInteger(person.test) || person.test <= a.test || person.test > maximum) throw refuse(`person's test is not one of ${a.test + 1} to ${maximum}`);
+  if (typeof person.reason !== 'string' || person.reason.trim() === '') throw refuse('person has no reason');
+  // The first test is the session's to meet; the PR still waits for a person.
+  return { sessionId, ...reported, answer: { ...failure, person: { test: person.test, reason: person.reason.trim() } } };
 };
 
 export { usageLimit };

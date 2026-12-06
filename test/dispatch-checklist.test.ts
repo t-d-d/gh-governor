@@ -1071,10 +1071,12 @@ describe('the checklist\'s parts', () => {
     const doubtText = commentText(parseReview(cliOutput(doubt)).answer, { conflict: false });
     assert.equal(doubtText, 'Waits for a person: it changes behaviour. Test 3 fails whatever the description says: the change adds an IAM grant. A person merges it.');
     assert.equal(commentKey(doubtText), 'a person');
+    // A neutral waits for a person either way: an earlier test keeps its reason, and one off the schema is dropped, never failing the review.
+    assert.deepEqual(parseReview(cliOutput({ ...neutral, test: 4 })).answer, { ...neutral, test: 4 });
     for (const person of [{ test: 2, reason: 'x' }, { test: 7, reason: 'x' }, { test: 3, reason: ' ' }, 'test 3']) {
-      assert.throws(() => parseReview(cliOutput({ ...neutral, person } as never)), /person/, JSON.stringify(person));
+      assert.deepEqual(parseReview(cliOutput({ ...neutral, person } as never)).answer, { conclusion: 'neutral', test: 2, reason: neutral.reason }, JSON.stringify(person));
     }
-    assert.throws(() => parseReview(cliOutput({ ...doubt, person: { test: 2, reason: 'x' } })), /person/, 'with no first test, person is still one of the schema\'s');
+    assert.deepEqual(parseReview(cliOutput({ ...doubt, person: { test: 2, reason: 'x' } })).answer, { conclusion: 'neutral', reason: doubt.reason }, 'with no first test, person is still one of the schema\'s');
   });
 
   test('parseReview takes a later test only a person meets beside the first, later than it and on the schema\'s list, and refuses anything else', () => {
