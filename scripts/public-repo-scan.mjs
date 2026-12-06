@@ -21,7 +21,10 @@
  *                    digits (`#` or `/issues/` or `/pull/` and the number), which
  *                    would point at another repo's numbers. A `#` and
  *                    digits followed by a letter, such as a hex colour,
- *                    is not a reference.
+ *                    is not a reference. A full link to this repo's own
+ *                    issue or pull request (`https://github.com/`, this
+ *                    repo's `owner/name`, then `/issues/` or `/pull/`)
+ *                    passes, since it names its repo.
  *
  * No file is exempt, this one included, so the old name is built from parts
  * below. `npm run scan` prints each finding and exits 1 on any.
@@ -60,6 +63,13 @@ const NOT_BARE = new RegExp(
   'gi',
 );
 
+/**
+ * This repo's own issues and pull requests, as a full link. Its numbers
+ * passed 1000, so a four-digit link to it is allowed; the lookbehind keeps
+ * a longer host or path before it from passing as this repo.
+ */
+const OWN_LINK = '(?<![A-Za-z0-9_./:-])https://github\\.com/t-d-d/gh-governor';
+
 /** @type {Array<{ kind: string, pattern: RegExp, allow?: (match: string) => boolean, inDoc?: RegExp }>} */
 const RULES = [
   { kind: 'name', pattern: new RegExp(OLD_HOME.source, 'gi'), inDoc: NOT_BARE },
@@ -67,7 +77,7 @@ const RULES = [
   { kind: 'account', pattern: /(?<![0-9])[0-9]{12}(?![0-9])/g, allow: (match) => match === '123456789012' },
   { kind: 'claude-id', pattern: /\b(?:env|session|cse)_[A-Za-z0-9]{20,}/g },
   { kind: 'installation', pattern: /installations?\b[^\n]{0,40}?(?<![0-9])[0-9]{7,}(?![0-9])/gi },
-  { kind: 'issue-number', pattern: /#[0-9]{4,}(?![0-9A-Za-z])|\/(?:issues|pull)\/[0-9]{4,}(?![0-9])/g },
+  { kind: 'issue-number', pattern: new RegExp(`#[0-9]{4,}(?![0-9A-Za-z])|(?<!${OWN_LINK})\\/(?:issues|pull)\\/[0-9]{4,}(?![0-9])`, 'g') },
 ];
 
 /** The rules for a doc: each rule's `inDoc` pattern in place of its own. */
