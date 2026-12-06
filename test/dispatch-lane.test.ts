@@ -255,7 +255,8 @@ describe('sqsLane', () => {
     assert.equal(sent[0]!.input.MessageBody, body);
     const reason = sent[0]!.input.MessageAttributes.reason.StringValue;
     assert.match(reason, /the task refuses it/);
-    assert.ok(reason.isWellFormed(), `the reason holds a lone surrogate: ${JSON.stringify(reason)}`);
+    assert.doesNotMatch(reason, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'the reason holds a lone surrogate');
+    assert.match(reason, /\uFFFD/);
     assert.ok(calls.includes('remove rh-m1'));
   });
 });
