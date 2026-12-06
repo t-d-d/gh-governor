@@ -260,4 +260,18 @@ describe('sqsLane', () => {
     assert.match(reason, /\uFFFD/);
     assert.ok(calls.includes('remove rh-m1'));
   });
+
+  // SQS takes only tab, LF, CR, U+0020 to U+D7FF, U+E000 to U+FFFD and
+  // U+10000 up. JSON.stringify, which quotes a refused value, writes U+FFFE
+  // and U+FFFF as they are, and JSON.parse's error can quote half a pair.
+  test('replaces every character SQS refuses in the dead-letter reason', async () => {
+    const sent: { input: { MessageAttributes: { reason: { StringValue: string } } } }[] = [];
+    const lane = sqsLane({ send: async (c: never) => { sent.push(c); return {}; } } as never, { lane: 'lane-url', dead: 'dead-url' });
+    const refused = JSON.stringify('a\uFFFFb');
+    assert.ok(refused.includes('\uFFFF'), 'JSON.stringify leaves U+FFFF raw');
+    await lane.deadLetter('{}', `the task refuses it: ${refused} \uFFFE \uD83D \u0000\u0008\u000B\u001F\t\n\r \u{1F600} \uFFFD`, 'm-1');
+    const sentReason = sent[0]!.input.MessageAttributes.reason.StringValue;
+    assert.equal(sentReason, 'the task refuses it: "a\uFFFDb" \uFFFD \uFFFD \uFFFD\uFFFD\uFFFD\uFFFD\t\n\r \u{1F600} \uFFFD');
+    assert.match(sentReason, /^[\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]*$/u);
+  });
 });
