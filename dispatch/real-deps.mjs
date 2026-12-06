@@ -21,7 +21,7 @@ import { appInstallations, githubReader, installationGrant, turnResends } from '
 import { taskMemory } from './task-memory.mjs';
 import { environmentList } from './environment-list.mjs';
 import { parameterStore } from './parameter-store.mjs';
-import { ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, TRUSTED_DEVICE, TRUSTED_DEVICE_REFUSAL } from '../scripts/lib/session-signoff.mjs';
 import { LANE, LANE_COUNTS, laneBody, laneCount, ownersOf } from './webhook/fire.mjs';
 import { outputTail } from './deliveries.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
@@ -427,6 +427,7 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
         // `next_cursor` is `cursor`, as the CLI pages them: the endpoint
         // ignores `before_id`. A refusal names its status alone: the
         // body may quote the session, and the sweep logs what this throws.
+        // The one exception is the trusted-device refusal, below.
         events: async (id, token, cursor) => {
           if (!/^cse_[A-Za-z0-9]+$/.test(id)) throw new Error(`not a session id: ${id}`);
           const page = cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`;
@@ -435,6 +436,9 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
             signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
           });
           const text = await response.text();
+          // The trusted-device refusal is named in governor's own words, so the
+          // sweep can tell it from any other, and the body is still not quoted.
+          if (response.status === 403 && TRUSTED_DEVICE.test(text)) throw new Error(`GET /v1/code/sessions/${id}/events: 403, ${TRUSTED_DEVICE_REFUSAL}`);
           if (!response.ok) throw new Error(`GET /v1/code/sessions/${id}/events: ${response.status}`);
           try {
             return JSON.parse(text);

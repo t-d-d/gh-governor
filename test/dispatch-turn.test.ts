@@ -3209,6 +3209,26 @@ describe('run — an unblocked fire', () => {
     assert.equal(exitCodeFor(result as never), 0);
   });
 
+  // The backend keeps a session elevated to the owner's trusted devices
+  // from governor for good: its refusal reads as the session archived.
+  const TRUSTED_DEVICE = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'elevated session requires a trusted device (HTTP 403)' }) });
+
+  test('not ready, its owner kept for trusted devices: handled as an archived owner, and the turn exits 0', async () => {
+    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: TRUSTED_DEVICE } } });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
+    assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('not ready, its owner\'s send refused for any other reason: nothing starts, and the turn faults', async () => {
+    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'permission denied (HTTP 403)' }) }) } } });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.deepEqual(h.launches, []);
+    assert.deepEqual(h.issueEdits, []);
+    assert.equal(exitCodeFor(result as never), 1);
+  });
+
   test('not ready, its owner archived and the body write refused: the spec session still starts, and the write is logged at error', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, bodyFails: true, over: { cli: { message: ARCHIVED } } });
     await run(fire(), h.deps as never);
