@@ -50,7 +50,7 @@
  *   rebase's push is reviewed.
  * - A failure is a comment naming the test and what would meet it. A
  *   neutral says that a person merges it and why, naming its test only
- *   where it has one. A first test the author session meets (an edit, a
+ *   where it has one, and a later test the model names beside it. A first test the author session meets (an edit, a
  *   claim) beside a later one no edit meets says both: the session's part
  *   first, then the person's.
  * - A comment saying the same as the last review's, less the reason, or a
