@@ -259,6 +259,28 @@ describe('readConfig', () => {
     assert.match(fault({ label: 'y' }) ?? '', /wait label cannot be a ready label or the claim label/);
     assert.equal(fault({ label: 'waiting' }), undefined);
   });
+
+  test('refuses a wait label another governor feature writes, an issue review\'s conclusion label or a deployed label, in any case, naming both', () => {
+    // The hourly fire takes the wait label off a ticket with no line where
+    // governor's App added it last, and cannot tell its own add from
+    // another feature's add of the same label.
+    const reviews = { triage: { conclusions: { success: ['triage: passed'], neutral: ['triage: hold'] }, byLabel: [{ labels: ['type: bug'], conclusions: { failure: ['triage: needs bug detail'] } }] } };
+    const fault = (label: string) => (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['afk'], claim: 'y' }, issueReviews: { reviews }, waits: { label } })) as { fault?: string }).fault;
+    assert.match(fault('Triage: Hold') ?? '', /waits\.label.*"Triage: Hold".*triage review.*neutral/);
+    assert.match(fault('triage: needs bug detail') ?? '', /waits\.label.*triage review.*failure/);
+    assert.match(fault('Deployed: prod') ?? '', /waits\.label.*"Deployed: prod".*deployed: /);
+    assert.equal(fault('waiting'), undefined);
+    // A review set off still names its labels: turning it back on would
+    // bring the clash back, so the file is refused either way.
+    const off = (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['afk'], claim: 'y' }, issueReviews: { enabled: false, reviews }, waits: { label: 'triage: passed' } })) as { fault?: string }).fault;
+    assert.match(off ?? '', /waits\.label.*triage review.*success/);
+  });
+
+  test('reports a wait label a review names in several places once', () => {
+    const reviews = { triage: { conclusions: { neutral: ['triage: hold'] }, byLabel: [{ labels: ['type: bug'], conclusions: { neutral: ['triage: hold'] } }] } };
+    const got = (readConfig(JSON.stringify({ runsOn: { environment: 'env_1' }, pickup: { ready: ['afk'], claim: 'y' }, issueReviews: { reviews }, waits: { label: 'triage: hold' } })) as { fault?: string }).fault ?? '';
+    assert.equal(got.match(/waits\.label "triage: hold" is the label/g)?.length, 1, got);
+  });
 });
 
 /**
