@@ -1,5 +1,5 @@
 {
-  "environment": "infra",
+  "runsOn": { "environment": "infra" },
   "pickup": { "ready": ["mode: afk"], "claim": "claimed", "claimRemoves": [], "exclude": ["type: prd", "mode: human"] },
   "summons": {},
   "prMessages": {},

@@ -49,7 +49,7 @@ describe('a `Blocked until:` line keeps no state of governor\'s', () => {
 });
 
 describe('the waits section', () => {
-  const base = { environment: 'env_x', pickup: { enabled: false, ready: ['ready'], claim: 'claimed' } };
+  const base = { runsOn: { environment: 'env_x' }, pickup: { enabled: false, ready: ['ready'], claim: 'claimed' } };
 
   test('is a generic switch, off unless the file has its section', () => {
     assert.ok(GENERIC_SWITCHES.includes('waits'));
@@ -59,7 +59,7 @@ describe('the waits section', () => {
   });
 
   test('needs no pickup labels: it reads none', () => {
-    assert.equal(configSchema.safeParse({ environment: 'env_x', waits: {} }).success, true);
+    assert.equal(configSchema.safeParse({ runsOn: { environment: 'env_x' }, waits: {} }).success, true);
   });
 
   test('`label` is optional, and is a label', () => {

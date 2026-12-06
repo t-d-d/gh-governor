@@ -67,7 +67,7 @@ describe('a config file that repeats a named entry', () => {
   });
 
   test('a key repeated anywhere else is left to JSON.parse, as before', () => {
-    const text = factoryFile(CONFIG_PATH).replace('"environment": "env_fakefactory",', '"environment": "env_other", "environment": "env_fakefactory",');
+    const text = factoryFile(CONFIG_PATH).replace('"environment": "env_fakefactory"', '"environment": "env_other", "environment": "env_fakefactory"');
     assert.ok(text.includes('env_other'));
     assert.ok(readConfig(text).ok);
   });

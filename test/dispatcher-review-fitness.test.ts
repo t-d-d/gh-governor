@@ -258,7 +258,7 @@ describe('fitness: a review runs no served repo\'s code (pr-review.md)', () => {
   });
 
   test('the file schema takes no script, hook or command for the review: a check settings cannot express is the repo\'s CI', () => {
-    const file = (prReview: Record<string, unknown>) => JSON.stringify({ environment: 'env_01X', pickup: { enabled: false, ready: ['r'], claim: 'c' }, prReview: { prompt: 'c', ...prReview } });
+    const file = (prReview: Record<string, unknown>) => JSON.stringify({ runsOn: { environment: 'env_01X' }, pickup: { enabled: false, ready: ['r'], claim: 'c' }, prReview: { prompt: 'c', ...prReview } });
     assert.ok(readConfig(file({})).ok, 'the file is valid without the key');
     for (const key of ['script', 'hook', 'command', 'run']) {
       const refused = readConfig(file({ [key]: 'check.sh' }));

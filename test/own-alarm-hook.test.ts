@@ -30,7 +30,7 @@ const TOPIC = 'arn:aws:sns:us-east-1:123456789012:governor-alerts';
 const REPO = 'acme/factory';
 
 const withOperator = (keyVersion: number) => JSON.stringify({
-  environment: 'env_01FACTORY',
+  runsOn: { environment: 'env_01FACTORY' },
   hooks: { sessions: { operator: { prompt: 'An alarm fired.', keyVersion, perHour: 4 } } },
 });
 
@@ -115,9 +115,9 @@ describe('scripts/own-alarm-hook.mjs', () => {
 
   test('with a file that lists no operator hook, calls nothing and exits 0', () => {
     for (const config of [
-      JSON.stringify({ environment: 'env_01FACTORY' }),
-      JSON.stringify({ environment: 'env_01FACTORY', hooks: { sessions: { other: { prompt: 'x', keyVersion: 1 } } } }),
-      JSON.stringify({ environment: 'env_01FACTORY', hooks: { enabled: false, sessions: { operator: { prompt: 'x', keyVersion: 1 } } } }),
+      JSON.stringify({ runsOn: { environment: 'env_01FACTORY' } }),
+      JSON.stringify({ runsOn: { environment: 'env_01FACTORY' }, hooks: { sessions: { other: { prompt: 'x', keyVersion: 1 } } } }),
+      JSON.stringify({ runsOn: { environment: 'env_01FACTORY' }, hooks: { enabled: false, sessions: { operator: { prompt: 'x', keyVersion: 1 } } } }),
     ]) {
       const ran = run(SCRIPT, { config });
       assert.equal(ran.status, 0, ran.stderr);

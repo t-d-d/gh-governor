@@ -16,7 +16,7 @@ import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/hea
 import * as checker from '../checker/heartbeat-check.mjs';
 
 const REPO = 'acme/factory';
-const BASE = { environment: 'env_01ASK' };
+const BASE = { runsOn: { environment: 'env_01ASK' } };
 const file = (when: Record<string, unknown>) => JSON.stringify({ ...BASE, periodics: { sessions: { Costs: { prompt: 'Review the bill.', when } } } });
 const log = () => {};
 const finished = async () => false;

@@ -133,7 +133,7 @@ describe('a merges limit with paths', () => {
 });
 
 describe('the config file\'s paths', () => {
-  const file = (when: unknown) => JSON.stringify({ environment: 'env_01ASK', periodics: { sessions: { 'Infra change': { prompt: 'p', when } } } });
+  const file = (when: unknown) => JSON.stringify({ runsOn: { environment: 'env_01ASK' }, periodics: { sessions: { 'Infra change': { prompt: 'p', when } } } });
 
   test('the object form of merges takes paths, read into the periodic\'s filters', () => {
     const read = readConfig(file({ merges: { count: 10, paths: ['dispatch/turn.mjs', 'dispatch/webhook/**'] } }));

@@ -13,7 +13,7 @@ import { DAY_MS, HOUR_MS, LISTED_MAX, SWEEP_GRACE_MS, duePeriodics, logNotStarte
 import { factoryFile } from './helpers/factory.ts';
 import { githubReader } from '../scripts/lib/github-app.mjs';
 
-const BASE = { environment: 'env_01ASK' };
+const BASE = { runsOn: { environment: 'env_01ASK' } };
 const RETRO = { name: 'Weekly retro', prompt: 'Run a retro over the week.', days: 7 };
 /**
  * Periodics as the file holds them: each keyed by its name, which the entry
@@ -140,11 +140,11 @@ describe('the config file\'s periodics', () => {
   });
 
   test('a periodic may name the claude.ai connectors its session needs: one or more distinct names', () => {
-    const read = readConfig(file({ periodics: [{ ...RETRO, connectors: ['feed_prod', 'gmail-2'] }] }));
+    const read = readConfig(file({ periodics: [{ ...RETRO, runsOn: { connectors: ['feed_prod', 'gmail-2'] } }] }));
     assert.ok(read.ok, JSON.stringify(read));
     assert.deepEqual(read.config.periodics, [{ ...RETRO, connectors: ['feed_prod', 'gmail-2'] }]);
     for (const connectors of [[], ['feed_prod', 'feed_prod'], ['feed prod'], ['feed.prod'], [''], 'feed_prod', [7], {}]) {
-      const bad = readConfig(file({ periodics: [{ ...RETRO, connectors }] }));
+      const bad = readConfig(file({ periodics: [{ ...RETRO, runsOn: { connectors } }] }));
       assert.ok(!bad.ok, JSON.stringify(connectors));
       assert.match(bad.fault, /connectors/, JSON.stringify(connectors));
     }

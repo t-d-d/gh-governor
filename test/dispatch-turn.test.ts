@@ -93,14 +93,14 @@ const RULES_OFF_FILE = (() => {
 /** A launch's prompt as the launcher gets it: with the factory's `sessionRules` on, the three rules, then, with its `waits` on, the line on waiting, end every one. */
 const signed = (prompt: string) => `${prompt}\n\n${SESSION_RULES}\n\n${waitPrompt(WAIT_LABEL)}`;
 /**
- * The factory's file with a model and an effort for the whole file,
- * `file-model` at `medium`, and `over` laid on its sections, so a test can
- * tell whose a launch or a review's run took.
+ * The factory's file with a model and an effort in the file's `runsOn`,
+ * `file-model` at `medium`, and `over` laid on each named section's own
+ * `runsOn`, so a test can tell whose a launch or a review's run took.
  */
 const tunedFile = (over: Record<string, Record<string, unknown>> = {}) => {
   const file = JSON.parse(FACTORY_FILE);
-  for (const [section, keys] of Object.entries(over)) file[section] = { ...file[section], ...keys };
-  return JSON.stringify({ ...file, model: 'file-model', effort: 'medium' });
+  for (const [section, keys] of Object.entries(over)) file[section] = { ...file[section], runsOn: { ...file[section]?.runsOn, ...keys } };
+  return JSON.stringify({ ...file, runsOn: { ...file.runsOn, model: 'file-model', effort: 'medium' } });
 };
 /** What a launch ran on: its model, and its effort where it named one. */
 const ranOn = (launch: Launch | undefined) => ({ model: launch?.model, effort: launch?.effort });
@@ -648,7 +648,7 @@ describe('run — one dispatch', () => {
     const { deps, calls, launches, comments } = harness();
     const result = turn(await run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, deps as never));
     assert.deepEqual(calls.slice(0, 5), ['githubToken', 'workspace.prepare', 'secret.get', 'workspace.writeLogin', 'workspace.useAccount'], 'the repo\'s config is read first');
-    assert.deepEqual(launches, [{ prompt: signed('hello'), sessionName: 'TEST', model: 'claude-opus-5-5', repo: REPO, environment: JSON.parse(FACTORY_FILE).environment }]);
+    assert.deepEqual(launches, [{ prompt: signed('hello'), sessionName: 'TEST', model: 'claude-opus-5-5', repo: REPO, environment: JSON.parse(FACTORY_FILE).runsOn.environment }]);
     assert.deepEqual(comments, []);
     assert.ok(!calls.includes('heartbeat'));
     assert.deepEqual(result.dispatched, [{ repo: REPO, issue: null, outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01ABC' }]);
@@ -3711,7 +3711,7 @@ describe('run — periodics', () => {
   /** The factory's file with no periodic naming connectors: every periodic starts through the launcher. */
   const LAUNCHER_ONLY = (() => {
     const file = JSON.parse(FACTORY_FILE);
-    for (const p of Object.values(file.periodics.sessions) as Array<Record<string, unknown>>) delete p.connectors;
+    for (const p of Object.values(file.periodics.sessions) as Array<{ runsOn?: Record<string, unknown> }>) delete p.runsOn?.connectors;
     return JSON.stringify(file);
   })();
   const launcherOnly = (over: Over = {}) => harness({ github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? LAUNCHER_ONLY : null) }) } }, over);
@@ -3751,7 +3751,7 @@ describe('run — periodics', () => {
     assert.match(created.body.name, new RegExp(REVIEW.name));
     assert.deepEqual(created.body.mcp_connections, [{ connector_uuid: '0f0e0d0c-0b0a-0908-a706-abcdef0f1e2d', name: 'feed_prod', url: 'https://feed.example/mcp' }]);
     assert.equal(created.body.job_config.ccr.events[0].data.message.content, signed(`${REVIEW.prompt}\n\nThis periodic last fired at ${ago(3)}.`));
-    assert.equal(created.body.job_config.ccr.environment_id, JSON.parse(FACTORY_FILE).environment);
+    assert.equal(created.body.job_config.ccr.environment_id, JSON.parse(FACTORY_FILE).runsOn.environment);
     assert.deepEqual(created.body.job_config.ccr.session_context.sources, [{ git_repository: { url: `https://github.com/${REPO}` } }]);
     assert.ok(h.routineCalls.every((c) => c.token === 'sk-ant-oat01-a' && c.organization === ACCOUNT.organizationUuid), 'under the login\'s token and organization');
     assert.deepEqual(h.routineCalls.filter((c) => c.call === 'run').map((c) => c.id), ['trig_01']);
@@ -3777,7 +3777,7 @@ describe('run — periodics', () => {
 
   test('a periodic naming a connector the account has not connected starts nothing, logs an alarmed error naming the repo, the periodic and the connector, and writes no record', async () => {
     const file = JSON.parse(FACTORY_FILE);
-    file.periodics.sessions[REVIEW.name].connectors = ['feed_prod', 'mail_prod'];
+    file.periodics.sessions[REVIEW.name].runsOn = { connectors: ['feed_prod', 'mail_prod'] };
     const h = harness({ github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? JSON.stringify(file) : null) }) } });
     h.periodics.set(key(RETRO.name), fired(1));
     h.periodics.set(key(REVIEW.name), fired(3));
@@ -4248,7 +4248,7 @@ describe('run — periodics an event brings due', () => {
 
   test('a periodic an event brings due runs on its own model and effort, then the file\'s', async () => {
     const file = JSON.parse(tunedFile());
-    file.periodics.sessions[CODE.name] = { ...file.periodics.sessions[CODE.name], model: 'code-model' };
+    file.periodics.sessions[CODE.name] = { ...file.periodics.sessions[CODE.name], runsOn: { model: 'code-model' } };
     const h = counting({ merges: merged(20) }, { github: { repo: (repo: string) => ({ configFile: factoryFiles(JSON.stringify(file))(repo) }) } });
     h.periodics.set(key(CODE.name), fired(DAY));
     await run(MERGE, h.deps as never);
@@ -4385,7 +4385,7 @@ describe('run — periodics an event brings due', () => {
   });
 
   test('an event\'s periodic that names connectors starts as a routine run, and one naming a connector the account lacks starts nothing and writes no record', async () => {
-    const triage = { name: 'Ticket triage', prompt: 'Triage the new issues.', days: 7, counts: { issuesOpened: 2 }, connectors: ['feed_prod'] };
+    const triage = { name: 'Ticket triage', prompt: 'Triage the new issues.', days: 7, counts: { issuesOpened: 2 }, runsOn: { connectors: ['feed_prod'] } };
     const opened = { issuesOpened: [{ number: 30, title: 'New one', at: ago(HOUR) }, { number: 31, title: 'Newer', at: ago(1) }] };
     const h = counting(opened, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? fileWith({}, { periodics: byName([triage]) }) : null) }) } });
     h.periodics.set(key(triage.name), fired(DAY));
@@ -4395,7 +4395,7 @@ describe('run — periodics an event brings due', () => {
     assert.equal(h.periodics.get(key(triage.name))?.session, 'https://claude.ai/code/session_01RUN10');
     assert.equal(exitCodeFor(result as never), 0);
 
-    const lacking = { ...triage, connectors: ['mail_prod'] };
+    const lacking = { ...triage, runsOn: { connectors: ['mail_prod'] } };
     const h2 = counting(opened, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? fileWith({}, { periodics: byName([lacking]) }) : null) }) } });
     h2.periodics.set(key(triage.name), fired(DAY));
     await run({ kind: 'periodics', counted: 'issuesOpened' }, h2.deps as never);
@@ -4405,7 +4405,7 @@ describe('run — periodics an event brings due', () => {
   });
 
   test('an event\'s periodic whose routine the routines API refuses starts nothing and writes no record, and the repo\'s next periodic still goes', async () => {
-    const triage = { name: 'Ticket triage', prompt: 'Triage the new issues.', days: 7, counts: { issuesOpened: 2 }, connectors: ['feed_prod'] };
+    const triage = { name: 'Ticket triage', prompt: 'Triage the new issues.', days: 7, counts: { issuesOpened: 2 }, runsOn: { connectors: ['feed_prod'] } };
     const tally = { name: 'Issue tally', prompt: 'Count the new issues.', days: 7, counts: { issuesOpened: 2 } };
     const opened = { issuesOpened: [{ number: 30, title: 'New one', at: ago(HOUR) }, { number: 31, title: 'Newer', at: ago(1) }] };
     const h = counting(opened, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? fileWith({}, { periodics: byName([triage, tally]) }) : null) }) } });
@@ -6720,7 +6720,7 @@ describe('run — sessions that signed off', () => {
   // repos whose open PRs hold it decide whether it waits for a deploy.
   test('a session held only by PRs in a repo with deploy messages off is told it stays open until its PR merges or closes, whatever another repo it names turns on', async () => {
     const OTHER = 't-d-d/askme-mcp';
-    const otherFile = JSON.stringify({ environment: 'env_01ASK', signOff: { heldMessage: true } });
+    const otherFile = JSON.stringify({ runsOn: { environment: 'env_01ASK' }, signOff: { heldMessage: true } });
     const base = harness();
     const h = harness({
       github: {
@@ -8230,8 +8230,8 @@ describe('run — the tickets a green run shipped', () => {
  */
 describe('run — every served repo', () => {
   const ASKME = 't-d-d/askme-mcp';
-  const ASKME_FILE = JSON.stringify({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed' }, signOff: {} });
-  const FACTORY_ENV = JSON.parse(FACTORY_FILE).environment;
+  const ASKME_FILE = JSON.stringify({ runsOn: { environment: 'env_01ASK' }, pickup: { ready: ['mode: afk'], claim: 'claimed' }, signOff: {} });
+  const FACTORY_ENV = JSON.parse(FACTORY_FILE).runsOn.environment;
 
   /** A harness serving the factory and askme-mcp, each repo with its own reader over its own tickets. */
   const twoRepos = (given: { askmeFile?: string | null | Error; askmeIssues?: unknown[]; factoryIssues?: unknown[]; over?: Over | Over[] } = {}) => {
@@ -8388,12 +8388,12 @@ describe('run — every served repo', () => {
   });
 
   /** A file naming its environment by name, not ID. */
-  const named = (environment: string) => JSON.stringify({ environment, pickup: { ready: ['mode: afk'], claim: 'claimed' } });
+  const named = (environment: string) => JSON.stringify({ runsOn: { environment }, pickup: { ready: ['mode: afk'], claim: 'claimed' } });
   const ENVIRONMENTS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
 
   test('a file naming its environment launches the repo\'s sessions in the environment of that name, the list read once under the login', async () => {
     const asked: unknown[] = [];
-    const factoryNamed = JSON.stringify({ ...JSON.parse(FACTORY_FILE), environment: 'acme' });
+    const factoryNamed = JSON.stringify({ ...JSON.parse(FACTORY_FILE), runsOn: { environment: 'acme' } });
     const h = twoRepos({ over: {
       github: {
         repo: (repo: string) => ({
@@ -8703,7 +8703,7 @@ describe('run — every served repo', () => {
   });
 
   /** askme-mcp's file with `features` on, and nothing else: its pickup labels kept, pickup off unless named. */
-  const askmeWith = (features: Record<string, boolean>) => JSON.stringify(switched({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed', enabled: false } }, features));
+  const askmeWith = (features: Record<string, boolean>) => JSON.stringify(switched({ runsOn: { environment: 'env_01ASK' }, pickup: { ready: ['mode: afk'], claim: 'claimed', enabled: false } }, features));
   const owners = { kind: 'message', authors: [], repo: ASKME, session: 'session_01ABC', text: 'A comment on your pull request.', on: 12, event: 'comments' };
   const subscriber = { ...owners, session: 'session_01SUB', subscribed: true };
   const summons = { kind: 'dispatch', repo: ASKME, summons: { what: 'comment', ref: { number: 3, title: 'A question', url: 'https://github.com/t-d-d/askme-mcp/issues/3' }, pr: false, open: true, url: 'https://github.com/t-d-d/askme-mcp/issues/3#issuecomment-1', author: { login: 't-d-d', kind: 'OWNER' }, excerpt: '@gov look' }, sessionName: '@gov #3 A question', writer: 'OWNER' };
@@ -9168,7 +9168,7 @@ describe('run — every served repo', () => {
 describe('fitness: the heartbeat writes only the issue the repo names, on the schedule fire (heartbeat.md)', () => {
   const ASKME = 't-d-d/askme-mcp';
   const ASKME_BEAT = { issue: 12 };
-  const ASKME_FILE = JSON.stringify({ environment: 'env_01ASK', pickup: { ready: ['mode: afk'], claim: 'claimed' }, heartbeat: ASKME_BEAT });
+  const ASKME_FILE = JSON.stringify({ runsOn: { environment: 'env_01ASK' }, pickup: { ready: ['mode: afk'], claim: 'claimed' }, heartbeat: ASKME_BEAT });
   const AT = new Date(NOW).toISOString();
 
   /** The factory and askme-mcp, each with its own heartbeat issue; the writes by repo. */
@@ -9879,7 +9879,7 @@ describe('fitness: a served repo\'s red CI reaches its merges\' sessions (dispat
   const OWNER = 'https://claude.ai/code/session_01GATEPR';
   const GATE = '.github/workflows/gate.yml';
   const fileWith = (workflows?: Record<string, unknown>) => JSON.stringify({
-    environment: 'env_01ASK', ciMessages: {}, deployMessages: {}, prMessages: {}, ...(workflows === undefined ? {} : { workflows }),
+    runsOn: { environment: 'env_01ASK' }, ciMessages: {}, deployMessages: {}, prMessages: {}, ...(workflows === undefined ? {} : { workflows }),
   });
   const payload = {
     action: 'completed',
@@ -9953,7 +9953,7 @@ describe('fitness: a merge into a served repo\'s default branch reaches its conf
   const TRUNK = 'e'.repeat(40);
   const OWNER = 'session_01CONFLICTED';
   const BODY = `The change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nhttps://claude.ai/code/${OWNER}`;
-  const FILE = JSON.stringify({ environment: 'env_01ASK', conflicts: {}, prMessages: {} });
+  const FILE = JSON.stringify({ runsOn: { environment: 'env_01ASK' }, conflicts: {}, prMessages: {} });
 
   test('a PR merged into trunk queues the check, which reads trunk and tells the conflicted PR\'s session', async () => {
     const decision = routeEvent({
@@ -9999,7 +9999,7 @@ describe('run — hooks', () => {
     const h = harness();
     const result = turn(await run(hookFire(), h.deps as never));
     assert.deepEqual(h.launches.map((l) => l.sessionName), [FACTORY_HOOK.name]);
-    assert.deepEqual((h.launches[0] as Launch & { environment?: string }).environment, JSON.parse(FACTORY_FILE).environment);
+    assert.deepEqual((h.launches[0] as Launch & { environment?: string }).environment, JSON.parse(FACTORY_FILE).runsOn.environment);
     assert.equal(h.launches[0]!.prompt, signed(hookPrompt(FACTORY_HOOK.prompt, parseFire(hookFire()) as never)));
     assert.ok(h.launches[0]!.prompt.startsWith(`${FACTORY_HOOK.prompt}\n\n`));
     assert.match(h.launches[0]!.prompt, new RegExp(`Hook ${FACTORY_HOOK.name} fired at ${AT}\\.`));
@@ -10419,7 +10419,7 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
   const FILE = (() => {
     const file = JSON.parse(FACTORY_FILE);
     file.heartbeat = { issue: BEAT.issue };
-    for (const p of Object.values(file.periodics.sessions) as Array<Record<string, unknown>>) delete p.connectors;
+    for (const p of Object.values(file.periodics.sessions) as Array<{ runsOn?: Record<string, unknown> }>) delete p.runsOn?.connectors;
     return JSON.stringify(file);
   })();
   const PERIODICS = Object.keys(JSON.parse(FILE).periodics.sessions);

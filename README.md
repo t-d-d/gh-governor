@@ -170,7 +170,7 @@ Each deployment is one person's factory: it serves the GitHub accounts on its ow
 
    ```json
    {
-     "environment": "my-env",
+     "runsOn": { "environment": "my-env" },
      "pickup": { "ready": ["mode: afk"], "claim": "claimed" },
      "summons": {},
      "prMessages": {},

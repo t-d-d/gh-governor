@@ -73,7 +73,7 @@ describe('the CLAUDE.md block', () => {
 });
 
 describe('the sessionRules section', () => {
-  const parse = (sessionRules: unknown) => readConfig(JSON.stringify({ environment: 'my-env', sessionRules }));
+  const parse = (sessionRules: unknown) => readConfig(JSON.stringify({ runsOn: { environment: 'my-env' }, sessionRules }));
 
   test('is a generic switch, on with {} and with a file, off with enabled false or no section', () => {
     assert.ok(GENERIC_SWITCHES.includes('sessionRules'));
@@ -85,7 +85,7 @@ describe('the sessionRules section', () => {
     const off = parse({ enabled: false });
     assert.ok(off.ok);
     assert.equal(turnsOn(off.config, 'sessionRules'), false);
-    const none = readConfig(JSON.stringify({ environment: 'my-env' }));
+    const none = readConfig(JSON.stringify({ runsOn: { environment: 'my-env' } }));
     assert.ok(none.ok);
     assert.equal(turnsOn(none.config, 'sessionRules'), false);
   });
@@ -104,7 +104,7 @@ describe('the sessionRules section', () => {
 });
 
 describe('the file the block is looked for in', () => {
-  const base = { environment: 'my-env' };
+  const base = { runsOn: { environment: 'my-env' } };
   const config = (file: Record<string, unknown>) => {
     const got = readConfig(JSON.stringify({ ...base, ...file }));
     assert.ok(got.ok, JSON.stringify(got));

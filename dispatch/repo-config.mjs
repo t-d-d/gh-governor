@@ -2,13 +2,14 @@
  * A served repo's dispatcher config file: what the dispatcher does in a
  * repo, written and reviewed in that repo.
  *
- * The file is `.github/governor.json` on the repo's default branch. Five
- * keys are settings several features share: `environment`, the repo's cloud
- * environment by ID or by name; `trust`, whose GitHub text governor acts on
- * (dispatch/trust.mjs); `workflows`, which names the repo's CI
- * workflow; and `model` and `effort`, what every session governor starts
- * and every review's model run uses unless its own section or entry sets
- * its own ({@link runOf}). Every other top-level key is one feature's section, holding
+ * The file is `.github/governor.json` on the repo's default branch. Three
+ * keys are settings several features share: `runsOn`, what the repo's
+ * sessions and review runs run on, its cloud environment by ID or by name,
+ * and the `model` and `effort` every session governor starts and every
+ * review's model run uses unless its own section or entry holds a `runsOn`
+ * of its own ({@link runOf}); `trust`, whose GitHub text governor acts on
+ * (dispatch/trust.mjs); and `workflows`, which names the repo's CI
+ * workflow. Every other top-level key is one feature's section, holding
  * every setting and prompt that feature reads: pickup's labels and sweep
  * interval (`pickup`, dispatch/pickup.mjs), the deploy messages' triage
  * targets and tags (`deployMessages`), the PR review's prompt and lists
@@ -86,8 +87,7 @@ export const SWITCHES = Object.freeze([...GENERIC_SWITCHES, ...SECTION_SWITCHES]
 /**
  * The feature sections of the file, one per feature: every switch but
  * `deployedLabels`, which is a key of `deployMessages`. Every other
- * top-level key is a shared setting: `environment`, `trust`, `workflows`,
- * `model` and `effort`.
+ * top-level key is a shared setting: `runsOn`, `trust` and `workflows`.
  */
 export const SECTIONS = Object.freeze(SWITCHES.filter((name) => name !== 'deployedLabels'));
 
@@ -103,9 +103,9 @@ export const EFFORTS = Object.freeze(/** @type {const} */ (['low', 'medium', 'hi
 
 /**
  * What each section that starts a session or runs the model starts, as its
- * `model` and `effort` keys' descriptions say it. A section not here starts
- * nothing of its own and takes neither key. The periodics, the hooks and
- * the issue reviews take theirs on each entry instead.
+ * `runsOn` keys' descriptions say it. A section not here starts nothing of
+ * its own and takes no `runsOn`. The periodics, the hooks and the issue
+ * reviews take theirs on each entry instead.
  *
  * @type {Readonly<Record<string, string>>}
  */
@@ -121,7 +121,7 @@ const RUN_STARTS = Object.freeze({
   prReview: 'the review\'s model run',
 });
 
-/** The sections that take their own `model` and `effort` ({@link runOf}). */
+/** The sections that take their own `runsOn` ({@link runOf}). */
 export const RUN_SECTIONS = Object.freeze(Object.keys(RUN_STARTS));
 
 /**
@@ -131,17 +131,73 @@ export const RUN_SECTIONS = Object.freeze(Object.keys(RUN_STARTS));
  */
 const modelName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'a model is one word of letters, digits, dots, hyphens, underscores and square brackets, starting with a letter or digit, of at most 100 characters');
 
+/** A claude.ai connector's name as a routine's `mcp_connections` takes it. */
+export const CONNECTOR_NAME = /^[A-Za-z0-9_-]+$/;
+
 /**
- * A place's own `model` and `effort` keys, each winning over the file's.
+ * The `model` and `effort` and, for a periodic, the `connectors` a `runsOn`
+ * sets, each only where it sets one, as the features read them beside the
+ * place's other settings.
+ *
+ * @param {{ model?: string | undefined, effort?: string | undefined, connectors?: unknown }} held
+ * @returns {RunSetting & { connectors?: string[] }}
+ */
+const runSetting = ({ model, effort, connectors }) => ({ ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(connectors === undefined ? {} : { connectors: /** @type {string[]} */ (connectors) }) });
+
+/**
+ * `runsOn`, what a place's sessions or model run runs on, defined here once
+ * and reused by each place that takes it. The file's own, required, takes
+ * `environment`, `model` and `effort`, and is every place's default. A
+ * section that starts a session or runs the model, and each periodic, hook
+ * and issue review, may hold its own, whose `model` and `effort` each win
+ * over the file's one key at a time ({@link runOf}). A periodic's also
+ * takes `connectors`, and then no `effort`: a routine run takes a model and
+ * no effort, so the key would do nothing there, a fault rather than a
+ * setting quietly dropped. Only the file's takes `environment`.
+ *
+ * @param {{ starts?: string, connectors?: boolean, modelNote?: string }} [place]
+ *   What the place starts, none for the file's own; whether it takes
+ *   `connectors`; and what else wins over its `model`, where something does.
+ */
+const runsOnSchema = ({ starts, connectors = false, modelNote = '' } = {}) => {
+  const shape = starts === undefined
+    ? {
+        environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').meta({ description: 'Required. The claude.ai cloud environment the repo\'s sessions start in: its name as `/remote-env` lists it, or its ID. A public repo should use the name.' }),
+        model: modelName.optional().meta({ description: `The model every session governor starts in the repo runs on, and each review's model run: a model's name as the CLI's \`--model\` takes it, such as \`claude-sonnet-5-5\`. Governor passes the name on as written, and does not check it against the models the login can use. A section, a periodic, a hook or an issue review whose own \`runsOn\` sets \`model\` uses that instead. Default \`${DEFAULT_MODEL}\`.` }),
+        effort: z.enum(EFFORTS).optional().meta({ description: `The effort every session governor starts in the repo runs at, and each review's model run: ${EFFORTS.map((e) => `\`${e}\``).join(', ')}, as the CLI's \`--effort\` takes it. A section, a periodic, a hook or an issue review whose own \`runsOn\` sets \`effort\` uses that instead. It does not reach a periodic that names \`connectors\`, since a routine run takes no effort. Default none: each run takes its model's own default.` }),
+      }
+    : {
+        model: modelName.optional().meta({ description: `The model for ${starts}, in place of the file's \`runsOn.model\`.${modelNote}` }),
+        effort: z.enum(EFFORTS).optional().meta({ description: `The effort for ${starts}, in place of the file's \`runsOn.effort\`.${connectors ? ' A periodic that names `connectors` cannot set it: a routine run takes a model and no effort.' : ''}` }),
+        ...(connectors
+          ? {
+              connectors: z.array(z.string().regex(CONNECTOR_NAME, 'a connector name is letters, digits, hyphens and underscores'))
+                .min(1, 'connectors names at least one connector, or is left out')
+                .refine((names) => new Set(names).size === names.length, 'connectors names each connector once')
+                .optional()
+                .meta({ description: 'The claude.ai connectors the periodic\'s session needs, each named once by its name in the account\'s connector list. A periodic naming any starts as a run of a routine governor keeps for it, with those connectors attached and no others.' }),
+            }
+          : {}),
+      };
+  const description = starts === undefined
+    ? 'Required. What every session governor starts in the repo runs on, and each review\'s model run: `environment`, which is required, `model` and `effort`. A place whose own `runsOn` sets `model` or `effort` uses that key instead.'
+    : `What ${starts} runs on, each key in place of the file's \`runsOn\`: \`model\` and \`effort\`${connectors ? ', and `connectors`' : ''}. Default the file's.`;
+  return z.strictObject(shape)
+    .superRefine((run, ctx) => {
+      const held = /** @type {Record<string, unknown>} */ (run);
+      if (held.effort !== undefined && held.connectors !== undefined) ctx.addIssue({ code: 'custom', path: ['effort'], message: 'a periodic that names connectors starts as a routine run, which takes a model and no effort: leave effort out, or leave connectors out' });
+    })
+    .meta({ description });
+};
+
+/**
+ * A place's own `runsOn`, which a section that starts a session or runs the
+ * model, or a periodic, hook or issue review, may hold.
  *
  * @param {string} starts What the place starts.
- * @param {string} [noEffort] What its `effort` cannot do, where there is something.
- * @param {string} [modelNote] What else wins over its `model`, where something does.
+ * @param {{ connectors?: boolean, modelNote?: string }} [more]
  */
-const runFields = (starts, noEffort = '', modelNote = '') => ({
-  model: modelName.optional().meta({ description: `The model for ${starts}, in place of the file's \`model\`.${modelNote}` }),
-  effort: z.enum(EFFORTS).optional().meta({ description: `The effort for ${starts}, in place of the file's \`effort\`.${noEffort}` }),
-});
+const runsOnField = (starts, more = {}) => ({ runsOn: runsOnSchema({ starts, ...more }).optional() });
 
 /**
  * Where each message kind's prompt sits in the file (`PROMPTS`,
@@ -319,7 +375,7 @@ const ticketRule = z.strictObject({
  */
 const prReviewSchema = z.strictObject({
   enabled,
-  ...runFields(/** @type {string} */ (RUN_STARTS.prReview)),
+  ...runsOnField(/** @type {string} */ (RUN_STARTS.prReview)),
   prompt: z.union([z.string().trim().min(1), promptFile]).optional().meta({ description: 'Required when on. The review model\'s system prompt, after governor\'s fixed frame and before a suffix naming what the code decided: the text, or { "file": "<path>" }. The frame defines the three conclusions, and the prompt says which fits a PR. A prompt still written for a pass or a fail gets what it got before: every test met is `success`, a first failed test an edit can meet is `failure`, and one no edit can meet is `neutral`.' }),
   humanOnly: z.array(z.strictObject({
     glob: glob.meta({ description: 'The paths a PR may not change without a person, as a glob.' }),
@@ -363,7 +419,7 @@ const workflowsSchema = z.strictObject({
  */
 const deployMessagesSchema = z.strictObject({
   enabled,
-  ...runFields(/** @type {string} */ (RUN_STARTS.deployMessages)),
+  ...runsOnField(/** @type {string} */ (RUN_STARTS.deployMessages)),
   triage: z.array(target).default([]).meta({ description: 'The deploy targets whose failure starts one fresh session, rather than messages to the sessions of the merges it shipped. Default none.' }),
   tags: z.record(target, z.string().trim().min(1).regex(/^[\w./-]+$/, 'a tag name')).default({}).meta({ description: 'The tag each deploy target\'s deploy moves, keyed by target, which deploy messages name. Default none.' }),
   deployedLabels: z.boolean().optional().meta({ description: /** @type {string} */ (SWITCH_DESCRIPTIONS.deployedLabels) }),
@@ -411,7 +467,7 @@ const waitsSchema = z.strictObject({
  */
 const pickupSchema = z.strictObject({
   enabled,
-  ...runFields(/** @type {string} */ (RUN_STARTS.pickup)),
+  ...runsOnField(/** @type {string} */ (RUN_STARTS.pickup)),
   ready: z.array(label).min(1).optional().meta({ description: 'Required when pickup, `unblocked`, `prReview` or `issueReviews` is on. Every label a ready ticket carries.' }),
   claim: label.optional().meta({ description: 'Required when pickup, `unblocked`, `prReview` or `issueReviews` is on. The label governor claims a ticket with before its session starts. It is created in a repo that lacks it. A ticket carrying it is never picked up.' }),
   claimRemoves: z.array(label).default([]).meta({ description: 'The ready labels the claim takes off, and a failed launch puts back. Default none.' }),
@@ -465,14 +521,11 @@ const trustSchema = z.strictObject({
  * it names brings it due sooner, once that many have happened since its
  * last fire. A limit is a number, or `{ count }`.
  * `gapHours`: the fewest whole hours between two of its runs.
- * `connectors`: the claude.ai connectors its session needs, each by its
- * name in the account's connector list (`feed_prod`). A periodic that
- * names any starts as a routine run with those attached, and no others
- * (dispatch/routines.mjs).
+ * `runsOn`: its own model and effort, and `connectors`, the claude.ai
+ * connectors its session needs, each by its name in the account's
+ * connector list (`feed_prod`). A periodic that names any starts as a
+ * routine run with those attached, and no others (dispatch/routines.mjs).
  */
-/** A claude.ai connector's name as a routine's `mcp_connections` takes it. */
-export const CONNECTOR_NAME = /^[A-Za-z0-9_-]+$/;
-
 /** What each of a periodic's limits counts. @type {Readonly<Record<string, string>>} */
 const LIMIT_DESCRIPTIONS = Object.freeze({
   days: 'The day limit: whole days since the last fire. The periodic is due on the sweep nearest that many days after its last fire, whatever its counts counted.',
@@ -549,18 +602,8 @@ const periodicSchema = z.strictObject({
   prompt: z.union([z.string().trim().min(1), promptFile]).meta({ description: 'What the periodic\'s session runs: the text, or { "file": "<path>" }. Governor adds a line under it giving the last fire\'s time, and lists what each count in `when` counted since then.' }),
   when: whenSchema,
   gapHours: z.number().int().min(1).optional().meta({ description: 'The fewest whole hours between two of the periodic\'s runs, at least one. A limit reached inside the gap fires on the first event or sweep after it.' }),
-  connectors: z.array(z.string().regex(CONNECTOR_NAME, 'a connector name is letters, digits, hyphens and underscores'))
-    .min(1, 'connectors names at least one connector, or is left out')
-    .refine((names) => new Set(names).size === names.length, 'connectors names each connector once')
-    .optional()
-    .meta({ description: 'The claude.ai connectors the periodic\'s session needs, each named once by its name in the account\'s connector list. A periodic naming any starts as a run of a routine governor keeps for it, with those connectors attached and no others.' }),
-  ...runFields('the periodic\'s session', ' A periodic that names `connectors` cannot set it: a routine run takes a model and no effort.'),
-})
-  // A routine takes a model and has no effort to set, so the key would do
-  // nothing there: a fault, not a setting that is quietly dropped.
-  .superRefine((periodic, ctx) => {
-    if (periodic.effort !== undefined && periodic.connectors !== undefined) ctx.addIssue({ code: 'custom', path: ['effort'], message: 'a periodic that names connectors starts as a routine run, which takes a model and no effort: leave effort out, or leave connectors out' });
-  });
+  ...runsOnField('the periodic\'s session', { connectors: true }),
+});
 
 /**
  * A hook an outside system fires (dispatch/hooks.mjs), held under its name
@@ -580,7 +623,7 @@ const hookSchema = z.strictObject({
   // An hour's count item holds each signature it counted: a larger cap
   // could outgrow the item.
   perHour: z.number().int().positive().max(HOOK_PER_HOUR_MAX).optional().meta({ description: `The most fires governor queues for the hook in one clock hour, a positive whole number up to ${HOOK_PER_HOUR_MAX}. A fire past it gets 429. Default ${HOOK_PER_HOUR}.` }),
-  ...runFields('the hook\'s session'),
+  ...runsOnField('the hook\'s session'),
 });
 
 /**
@@ -630,7 +673,7 @@ const issueReviewSchema = z.strictObject({
   }).default({ success: [], failure: [], neutral: [] }).meta({ description: 'The labels each conclusion adds: `success`, `failure` and `neutral`, each a list, each none when unset. Each run adds its conclusion\'s labels and removes the ones the other two name, and touches no other label. Each label starts with the review\'s name, a colon and a space, such as `triage: build` for a review named `triage`, in any case, so a review never adds or removes a label a person uses. A label appears under one conclusion of one review. A review whose `by`, within `trust.review`, reaches beyond `trust.auto` names no ready label. No conclusion names a label a `byLabel` entry matches on, a label the review\'s own `when.labels` or `when.exclude` names, or `pickup.claim`.' }),
   prompt: z.union([z.string().trim().min(1), promptFile]).optional().meta({ description: 'The review\'s own prompt, after governor\'s fixed frame: the text, or { "file": "<path>" }. Default governor\'s own checklist.' }),
   byLabel: z.array(byLabelSchema).min(1).optional().meta({ description: 'Checks and labels per label, each entry matched by label. A ticket gets the review\'s prompt and then each matching entry\'s, in list order; one matching none gets the review\'s alone. For each conclusion, the labels come from the first matching entry that names it, and otherwise from `conclusions`.' }),
-  ...runFields('the review\'s model run'),
+  ...runsOnField('the review\'s model run'),
 });
 
 /**
@@ -647,14 +690,14 @@ const issueReviewsSchema = z.strictObject({
     .meta({ description: 'The issue reviews, each keyed by its name: lower-case letters, digits and hyphens. The name goes into every comment and marker the review writes, so renaming a review starts its rounds afresh. Reviews run in the order of their keys. At least one when on.' }),
 }).transform(({ enabled, reviews }) => ({
   ...(enabled === undefined ? {} : { enabled }),
-  reviews: Object.entries(reviews ?? {}).map(([name, review]) => ({ name, ...review })),
+  reviews: Object.entries(reviews ?? {}).map(([name, { runsOn, ...review }]) => ({ name, ...review, ...runSetting(runsOn ?? {}) })),
 }));
 
 /** A section whose feature has no settings but its prompts. */
 const plainSection = (/** @type {string} */ name) => z.strictObject({
   enabled,
   // A dispatch by hand may name its own model (scripts/run-turn.mjs), which the summons section's does not replace.
-  ...(RUN_STARTS[name] === undefined ? {} : runFields(RUN_STARTS[name], '', name === 'summons' ? ' A dispatch by hand that names its own model keeps it.' : '')),
+  ...(RUN_STARTS[name] === undefined ? {} : runsOnField(RUN_STARTS[name], name === 'summons' ? { modelNote: ' A dispatch by hand that names its own model keeps it.' } : {})),
   ...promptFields(name),
 });
 
@@ -725,18 +768,16 @@ const sectionSchemas = {
 /**
  * The file as written, before it is read into the shape governor's code
  * takes ({@link toConfig}). Every top-level key but `$schema` and the
- * shared settings, `environment`, `trust` and `workflows`, is one feature's
+ * shared settings, `runsOn`, `trust` and `workflows`, is one feature's
  * section. A section turns its feature on unless it sets `"enabled":
  * false`, and a feature with no section is off. A section that is off
  * needs none of its required settings.
  */
 const fileSchema = z.strictObject({
   $schema: z.string().optional().meta({ description: 'The URL of this file\'s JSON Schema, for an editor to describe and check each key. Governor ignores it. Use the schema at the commit the config check is pinned to, and bump both together.' }),
-  environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').meta({ description: 'The claude.ai cloud environment the repo\'s sessions start in: its name as `/remote-env` lists it, or its ID. A public repo should use the name.' }),
+  runsOn: runsOnSchema(),
   trust: trustSchema.optional().meta({ description: '`{ "start": [ … ], "auto": [ … ], "task": [ … ], "relay": [ … ], "review": [ … ] }`: whose GitHub text governor acts on, by `author_association`. `start` is who may set work going, by readying a ticket or writing a summons, default `OWNER`, `MEMBER` and `COLLABORATOR`, which a repo may narrow and never widen. `auto` is whose issues and PRs governor sets going by itself, default `OWNER`, `MEMBER` and `COLLABORATOR`. `task` is whose issue or PR may become work when a person readies it or summons a session on it, default the same three. `relay` is whose text may reach a running session, default those three and `BOT`. `review` is whose pull requests the PR review reads, default the three.' }),
   workflows: workflowsSchema.optional().meta({ description: 'What the repo\'s workflows are to governor: `ci`.' }),
-  model: modelName.optional().meta({ description: `The model every session governor starts in the repo runs on, and each review's model run: a model's name as the CLI's \`--model\` takes it, such as \`claude-sonnet-5-5\`. Governor passes the name on as written, and does not check it against the models the login can use. A section, a periodic, a hook or an issue review that sets its own \`model\` uses that instead. Default \`${DEFAULT_MODEL}\`.` }),
-  effort: z.enum(EFFORTS).optional().meta({ description: `The effort every session governor starts in the repo runs at, and each review's model run: ${EFFORTS.map((e) => `\`${e}\``).join(', ')}, as the CLI's \`--effort\` takes it. A section, a periodic, a hook or an issue review that sets its own \`effort\` uses that instead. It does not reach a periodic that names \`connectors\`, since a routine run takes no effort. Default none: each run takes its model's own default.` }),
   ...Object.fromEntries(Object.entries(sectionSchemas).map(([name, schema]) => [name, schema.optional().meta({ description: /** @type {string} */ (SWITCH_DESCRIPTIONS[name]) })])),
   issueReviews: issueReviewsSchema.optional()
     .meta({ description: 'The issue reviews: `reviews`, each keyed by its name, with its selector `when`, the labels each of its `conclusions` adds, and optionally its own `prompt` and checks and labels per label (`byLabel`), and `enabled`. Each comments on a ticket it selects whether it passes, waits for an edit, or waits for a person, and applies that conclusion\'s labels. Governor runs them where the file has this section, unless `enabled` is `false`. Pickup meets a review only through its labels: list a review\'s `success` label in `pickup.ready` where a ticket should wait for the review to pass it, its `neutral` labels in `pickup.exclude`, and the claim label in its `when.exclude`.' }),
@@ -779,14 +820,6 @@ const fileSchema = z.strictObject({
   });
 
 /**
- * The `model` and `effort` an object sets, each only where it sets one.
- *
- * @param {{ model?: string, effort?: string }} held
- * @returns {RunSetting}
- */
-const runSetting = ({ model, effort }) => ({ ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) });
-
-/**
  * A limit's number, from either form.
  *
  * @param {number | { count: number }} limit
@@ -802,7 +835,7 @@ const countOf = (limit) => (typeof limit === 'number' ? limit : limit.count);
  * @param {string} name
  * @param {Record<string, any>} entry
  */
-const periodicOf = (name, { when, ...rest }) => {
+const periodicOf = (name, { when, runsOn, ...rest }) => {
   /** @type {Partial<Record<import('./webhook/fire.mjs').Count, number>>} */
   const counts = {};
   /** @type {Partial<Record<import('./webhook/fire.mjs').Count, Record<string, string[]>>>} */
@@ -814,7 +847,7 @@ const periodicOf = (name, { when, ...rest }) => {
     const set = typeof limit === 'number' ? [] : filtersOf(kind).flatMap(([key]) => (limit[key] === undefined ? [] : [[key, limit[key]]]));
     if (set.length > 0) filters[kind] = Object.fromEntries(set);
   }
-  const periodic = /** @type {Omit<Periodic, 'prompt'> & { prompt: string | PromptFile }} */ ({ name, ...rest });
+  const periodic = /** @type {Omit<Periodic, 'prompt'> & { prompt: string | PromptFile }} */ ({ name, ...rest, ...runSetting(runsOn ?? {}) });
   for (const key of TIME_LIMITS) if (when[key] !== undefined) periodic[key] = countOf(when[key]);
   for (const key of /** @type {Array<keyof typeof CALENDAR_LIMITS>} */ (Object.keys(CALENDAR_LIMITS))) if (when[key] !== undefined) periodic[key] = when[key];
   if (Object.keys(counts).length > 0) periodic.counts = counts;
@@ -827,8 +860,10 @@ const periodicOf = (name, { when, ...rest }) => {
  * switch in `features`, pickup's labels in `labels`, every prompt in
  * `prompts` keyed by its message kind, the deploy targets and tags in
  * `workflows`, the PR review's prompt as `review.checklist`, the
- * periodics and hooks as lists, each entry with its name, and the file's
- * `model` and `effort` with each section's own in `runs`.
+ * periodics and hooks as lists, each entry with its name and its own
+ * `runsOn` keys beside its other settings, the file's `runsOn.environment`
+ * as `environment`, and the file's `runsOn` model and effort with each
+ * section's own in `runs`.
  *
  * @param {Record<string, any>} file The file as {@link fileSchema} reads it.
  * @returns {FileConfig}
@@ -856,16 +891,16 @@ const toConfig = (file) => {
     : { ready: [], claim: '', claimRemoves: [], exclude: ['type: prd'] };
   /** @type {FileConfig} */
   const config = {
-    environment: file.environment,
+    environment: file.runsOn.environment,
     labels,
     features,
     prompts,
     workflows: { ...(file.workflows?.ci === undefined ? {} : { ci: file.workflows.ci }), triage: deployMessages?.triage ?? [], tags: deployMessages?.tags ?? {} },
     periodics: Object.entries(periodics?.sessions ?? {}).map(([name, p]) => periodicOf(name, p)),
-    hooks: Object.entries(hooks?.sessions ?? {}).map(([name, h]) => ({ name, ...h })),
+    hooks: Object.entries(hooks?.sessions ?? {}).map(([name, { runsOn, ...h }]) => ({ name, ...h, ...runSetting(runsOn ?? {}) })),
   };
   if (prReview?.prompt !== undefined) {
-    const { enabled: _on, prompt: checklist, model: _model, effort: _effort, ...lists } = prReview;
+    const { enabled: _on, prompt: checklist, runsOn: _runsOn, ...lists } = prReview;
     config.review = { ...lists, checklist };
   }
   if (heartbeat?.issue !== undefined) config.heartbeat = { issue: heartbeat.issue };
@@ -875,15 +910,15 @@ const toConfig = (file) => {
   if (sessionRules?.file !== undefined) config.sessionRules = { file: sessionRules.file };
   if (file.trust !== undefined) config.trust = file.trust;
   if (issueReviews !== undefined) config.issueReviews = issueReviews;
-  // The file's own model and effort, and each section's, whether or not
-  // the section is on: a setting, not the switch.
+  // The file's own `runsOn` model and effort, and each section's, whether
+  // or not the section is on: a setting, not the switch.
   /** @type {Record<string, RunSetting>} */
   const sections = {};
   for (const name of RUN_SECTIONS) {
-    const own = runSetting(file[name] ?? {});
+    const own = runSetting(file[name]?.runsOn ?? {});
     if (Object.keys(own).length > 0) sections[name] = own;
   }
-  const whole = runSetting(file);
+  const whole = runSetting(file.runsOn);
   if (Object.keys(whole).length > 0 || Object.keys(sections).length > 0) config.runs = { ...whole, sections };
   // `$schema` is for the editor: governor drops it unread.
   return config;

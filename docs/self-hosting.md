@@ -59,7 +59,7 @@ Under your account's or organisation's **Settings → Developer settings → Git
 
    ```json
    {
-     "environment": "my-env",
+     "runsOn": { "environment": "my-env" },
      "pickup": { "ready": ["mode: afk"], "claim": "claimed", "claimRemoves": [] },
      "summons": {},
      "prMessages": {},
