@@ -6,7 +6,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE_GRACE_MS, RECEIVE_WAIT_SECONDS, TAKE_FIRES_FOR_MS, work } from '../dispatch/lane.mjs';
+import { IDLE_GRACE_MS, RECEIVE_WAIT_SECONDS, TAKE_FIRES_FOR_MS, sqsLane, work } from '../dispatch/lane.mjs';
 
 type Logged = { event: string; [key: string]: unknown };
 type Message = { messageId: string; receiptHandle: string; body: string };
@@ -227,5 +227,19 @@ describe('clearTurnState', () => {
     assert.equal(existsSync(work), false);
     assert.equal(existsSync(join(root, 'work', 'repos')), false);
     clearTurnState({ HOME: home, DISPATCH_WORKDIR: work });
+  });
+});
+
+describe('sqsLane', () => {
+  // SQS can refuse an attribute with an invalid character, so a reason cut
+  // inside a surrogate pair would make the move throw and strand the fire.
+  test('cuts the dead-letter reason on a whole character, never inside a surrogate pair', async () => {
+    const sent: { input: { MessageAttributes: { reason: { StringValue: string } } } }[] = [];
+    const lane = sqsLane({ send: async (c: never) => { sent.push(c); return {}; } } as never, { lane: 'lane-url', dead: 'dead-url' });
+    const reason = `${'x'.repeat(999)}\u{1F600} and more`;
+    await lane.deadLetter('{}', reason, 'm-1');
+    const cut = sent[0]!.input.MessageAttributes.reason.StringValue;
+    assert.equal(cut, 'x'.repeat(999));
+    assert.ok(cut.length <= 1000);
   });
 });

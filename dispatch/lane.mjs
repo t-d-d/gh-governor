@@ -26,7 +26,7 @@
  */
 
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { LANE, parseFire } from './webhook/fire.mjs';
+import { LANE, parseFire, upTo } from './webhook/fire.mjs';
 
 /**
  * How long the lane may stay empty after a turn before the task exits. A
@@ -174,7 +174,7 @@ export const sqsLane = (client, { lane, dead }) => ({
       MessageBody: body,
       MessageGroupId: LANE,
       MessageDeduplicationId: messageId,
-      MessageAttributes: { reason: { DataType: 'String', StringValue: reason.slice(0, 1000) } },
+      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(reason, 1000) } },
     }));
   },
 });
