@@ -9,7 +9,8 @@
  * it, no owner reads your comments, and if your comment changes what it
  * asks, take it by editing its body so your link ends it.
  *
- * - An owner that refuses as archived is learnt by sending it the comment:
+ * - An owner that refuses, archived or kept for its owner's trusted
+ *   devices, is learnt by sending it the comment:
  *   the spec owner's message on an unclaimed issue (dispatch/turn.mjs),
  *   whose fire names the commenter as `offer`, and the ticket fire on a
  *   claimed one (dispatch/ticket-fire.mjs), which names it as `poster`.

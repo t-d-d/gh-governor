@@ -173,12 +173,11 @@ export const planTicket = async (invocation, ctx) => {
   const after = moved === null ? [] : sends.filter((s) => s.role === 'builder');
   for (const one of first) await send(one, owner);
   // The spec owner refused, archived or kept for trusted devices: nobody
-  // owns the ticket, so the
-  // session that signed the comment is offered it (dispatch/offer.mjs).
-  // The offer names the ticket by its title, which the fire does not
-  // carry. The roles have heard the comment by now, so a read that fails
-  // leaves the link the number alone, and does not fail the turn and
-  // send them the comment again.
+  // owns the ticket, so the session that signed the comment is offered it
+  // (dispatch/offer.mjs). The offer names the ticket by its title, which
+  // the fire does not carry. The roles have heard the comment by now, so a
+  // read that fails leaves the link the number alone, and does not fail
+  // the turn and send them the comment again.
   if (ownerGone !== null && event === 'comments' && poster !== undefined && asks) {
     const title = await ctx.readerFor(repo).then((reader) => reader.ticket(issue)).then((row) => row.title, (error) => {
       ctx.log('dispatch-offer', { repo, issue, session: sessionId(poster), level: 'warn', outcome: 'its title could not be read, so the offer links the number alone', error: messageOf(error) });

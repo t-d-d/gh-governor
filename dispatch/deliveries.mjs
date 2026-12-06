@@ -225,9 +225,10 @@ const refusedBy = (sent) => !sent.ok && sent.answered && (ARCHIVED.test(sent.err
 const keptBy = (sent) => refusedBy(sent) && TRUSTED_DEVICE.test(sent.error ?? '');
 
 /**
- * A refused delivery's state in words, for a log line: `archived`, or
- * `kept for trusted devices` where the backend keeps the session for its
- * owner's trusted devices. Both are handled alike; only the words differ.
+ * A refused delivery's state in words, for a log line or a message to a
+ * session: `archived`, or `kept for trusted devices` where the backend
+ * keeps the session for its owner's trusted devices. Both are handled
+ * alike; only the words differ.
  *
  * @param {{ refused: boolean, kept?: boolean }} delivery
  */
@@ -547,7 +548,8 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   What came of it. `ok`: the session took it. `answered`: the CLI
  *   answered at all, null when nothing was sent. `refused`: it answered the
  *   session archived, or kept for its owner's trusted devices. `kept`: it
- *   was the latter, which only the log's words tell apart. `fallback`: what a refusal with one did: forwarded to
+ *   was the latter, which only the words of a log line or of a message
+ *   about the refusal tell apart. `fallback`: what a refusal with one did: forwarded to
  *   the session a takeover's PR body names now, skipped for a takeover of
  *   a PR that has closed or that an unconfirmed takeover holds, or
  *   launched (dispatched,
