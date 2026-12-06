@@ -48,6 +48,9 @@ describe('a message written from missing facts leaves them out', () => {
       assert.doesNotMatch(messageText(about), /undefined/, JSON.stringify(about.ref));
     }
     for (const summons of summonses) assert.doesNotMatch(summonsText(summons), /undefined/, summons.what);
+    for (const summons of summonses.flatMap((s) => [{ title: 'No number' }, {}].map((ref) => ({ ...s, ref }) as Summons))) {
+      assert.doesNotMatch(summonsText(summons), /undefined|#(?!\d)/, `${summons.what}: ${JSON.stringify(summons.ref)}`);
+    }
     for (const about of abouts.filter((a): a is TicketAbout => a.what === 'edit' || a.what === 'issue' || (a.what === 'comment' && !a.pr))) {
       assert.doesNotMatch(ticketText(about, reader), /undefined/, about.what);
     }
@@ -63,5 +66,16 @@ describe('a message written from missing facts leaves them out', () => {
     assert.match(messageText({ what: 'close', ref, merged: true }), /\[#12 A ticket\]\(https:\/\/github\.com\/acme\/factory\/pull\/12\), merged\n/);
     assert.ok(messageText({ what: 'edit', ref }).startsWith(`The body of [#12 A ticket](${ref.url}) was edited.\n`));
     assert.match(messageText({ what: 'issue', ref, action: 'reopened', open: true }), /\) was reopened\.\n/);
+  });
+
+  test('an empty fact reads as a missing one', () => {
+    const text = messageText({ what: 'review', ref: { ...bare, url: '' }, head: '', url: '', author: nameless, state: '', excerpt: 'Nits.' });
+    assert.doesNotMatch(text, /\]\(\)|""|, state :/, text);
+    assert.ok(messageText({ what: 'edit', ref: bare, by: '' }).startsWith('The body of #12 A ticket was edited.\n'));
+  });
+
+  test('a deploy label with no name says only where the ticket reached', () => {
+    const text = messageText({ what: 'issue', ref: bare, action: 'labeled', target: 'prod', by: 'bob', open: true });
+    assert.ok(text.startsWith('#12 A ticket reached prod by bob.\n'), text);
   });
 });

@@ -16,7 +16,7 @@
  * (dispatch/dispatch-fire.mjs) call it.
  */
 
-import { askedOf, linkWords, rolesText, titleLink } from './webhook/roles-text.mjs';
+import { askedOf, linkWords, rolesText } from './webhook/roles-text.mjs';
 import { quoted } from './webhook/fire.mjs';
 import { EDIT_BUILDER, HANDOFF, UNATTENDED, UNSIGNED, editClosedBuilder } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
@@ -56,17 +56,16 @@ const heading = (what) => `A ${what} on your pull request.`;
 
 /**
  * An issue or a PR as a message names it: a Markdown link on its number,
- * then its title. Each is left out where the fire lacks it: with no page
- * the number and title are plain text, and with no number the title names
- * it alone.
+ * then its title. Each is left out where the fire lacks it, or has it
+ * empty: with no page the number and title are plain text, and with no
+ * number the title names it alone.
  *
  * @param {Ref} ref
  */
 const refLine = (ref) => {
   const label = ref.number === undefined ? '' : `#${ref.number}`;
   const words = [label, linkWords(String(ref.title ?? '').replace(/`/g, ''))].filter((w) => w !== '').join(' ') || 'an issue or pull request';
-  if (ref.url === undefined) return words;
-  return ref.number === undefined ? `[${words}](${ref.url})` : titleLink(label, ref.title, ref.url);
+  return ref.url ? `[${words}](${ref.url})` : words;
 };
 
 /**
@@ -80,12 +79,13 @@ const numbered = (kind, ref) => (ref.number === undefined ? `the ${kind}` : `${k
 
 /**
  * A post as a message names it: a link on what it is where the fire has
- * its page, else the plain word.
+ * its page, else the plain word. An empty fact here and below reads as a
+ * missing one.
  *
  * @param {string} what such as `Comment`
  * @param {string | undefined} url
  */
-const postLink = (what, url) => (url === undefined ? what : `[${what}](${url})`);
+const postLink = (what, url) => (url ? `[${what}](${url})` : what);
 
 /**
  * Who acted, as a clause: ` by alice`, or nothing where the fire has no
@@ -93,7 +93,7 @@ const postLink = (what, url) => (url === undefined ? what : `[${what}](${url})`)
  *
  * @param {string | undefined} login
  */
-const byClause = (login) => (login === undefined ? '' : ` by ${login}`);
+const byClause = (login) => (login ? ` by ${login}` : '');
 
 /**
  * A PR's head branch, as the clause after its link: nothing where the fire
@@ -101,7 +101,7 @@ const byClause = (login) => (login === undefined ? '' : ` by ${login}`);
  *
  * @param {string | undefined} head
  */
-const headClause = (head) => (head === undefined ? '' : `, head branch "${head}"`);
+const headClause = (head) => (head ? `, head branch "${head}"` : '');
 
 /**
  * A review's state, as the clause after who wrote it: nothing where the
@@ -109,7 +109,7 @@ const headClause = (head) => (head === undefined ? '' : `, head branch "${head}"
  *
  * @param {string | undefined} state
  */
-const stateClause = (state) => (state === undefined ? '' : `, state ${state}`);
+const stateClause = (state) => (state ? `, state ${state}` : '');
 
 /**
  * Where a summons says to work: the named head branch, or its head branch
@@ -117,7 +117,7 @@ const stateClause = (state) => (state === undefined ? '' : `, state ${state}`);
  *
  * @param {string | undefined} head
  */
-const checkOut = (head) => (head === undefined ? 'Check out its head branch' : `Check out branch "${head}"`);
+const checkOut = (head) => (head ? `Check out branch "${head}"` : 'Check out its head branch');
 
 /**
  * A label as an issue's event names it: quoted, or `a label` where the
@@ -125,7 +125,7 @@ const checkOut = (head) => (head === undefined ? 'Check out its head branch' : `
  *
  * @param {string | undefined} label
  */
-const labelWords = (label) => (label === undefined ? 'a label' : `"${label}"`);
+const labelWords = (label) => (label ? `"${label}"` : 'a label');
 
 /**
  * Who wrote a post, as the line above its quote names them.
@@ -181,10 +181,10 @@ const editLine = (about) => `The body of ${refLine(about.ref)} was edited${byCla
  * @param {Extract<About, { what: 'issue' }>} about
  */
 const issueEvent = ({ action, label, target, reason, by }) => {
-  if (target !== undefined) return `reached ${target}, labelled ${labelWords(label)}${byClause(by)}`;
+  if (target !== undefined) return `reached ${target}${label ? `, labelled "${label}"` : ''}${byClause(by)}`;
   const what = {
     labeled: `was labelled ${labelWords(label)}`,
-    unlabeled: `lost ${label === undefined ? 'a label' : `the label "${label}"`}`,
+    unlabeled: `lost ${label ? `the label "${label}"` : 'a label'}`,
     closed: `was closed${reason ? ` (${reason.replace(/_/g, ' ')})` : ''}`,
     reopened: 'was reopened',
   }[action];
