@@ -1,0 +1,116 @@
+/**
+ * The loops a repo copies (examples/loops/): one folder per loop, each with a
+ * README an agent reads and an `entry.json` holding the loop's part of
+ * `.github/governor.json`, in the file's own shape. Laid over the starter
+ * kit's config file, each entry is still a valid file. The three review loops'
+ * entries are the starter kit's periodics of the same names, which the kit
+ * keeps inline so copying `.github/` still works alone. The ticket workflow's
+ * README names the role each label plays.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
+
+const LOOPS = 'examples/loops/';
+const root = new URL('../', import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+const isDir = (path: string) => statSync(new URL(path, root)).isDirectory();
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** `over` laid on `base`: objects merge key by key, and any other value replaces. */
+const layOver = (base: Json, over: Json): Json => {
+  const out: Json = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    out[key] = isObject(value) && isObject(out[key]) ? layOver(out[key], value) : value;
+  }
+  return out;
+};
+
+const starterText = read(`examples/starter/${CONFIG_PATH}`);
+const starter = JSON.parse(starterText) as Json;
+const starterSessions = (starter.periodics as { sessions: Record<string, unknown> }).sessions;
+const folders = readdirSync(new URL(LOOPS, root)).filter((name) => isDir(`${LOOPS}${name}`)).sort();
+const entryOf = (folder: string) => JSON.parse(read(`${LOOPS}${folder}/entry.json`)) as Json;
+
+/** The review loops, by folder, each the starter kit's periodic of that name. */
+const REVIEW_LOOPS: Record<string, string> = {
+  'code-review': 'Code review',
+  'backlog-review': 'Backlog review',
+  'weekly-review': 'Weekly review',
+};
+
+describe('examples/loops/', () => {
+  test('holds the three review loops and the ticket workflow', () => {
+    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), 'ticket-workflow'].sort());
+  });
+
+  test('every folder holds README.md and entry.json, and nothing else', () => {
+    for (const folder of folders) {
+      assert.deepEqual(readdirSync(new URL(`${LOOPS}${folder}`, root)).sort(), ['README.md', 'entry.json'], folder);
+    }
+  });
+
+  test('every README is under one screen', () => {
+    for (const folder of folders) {
+      const lines = read(`${LOOPS}${folder}/README.md`).trimEnd().split('\n').length;
+      assert.ok(lines <= 60, `${folder}/README.md has ${lines} lines`);
+    }
+  });
+
+  test('every entry, laid over the starter kit\'s config file, is valid against the config schema', () => {
+    assert.ok(readConfig(starterText).ok, 'the starter kit\'s own file is valid');
+    for (const folder of folders) {
+      const laid = layOver(starter, entryOf(folder));
+      const got = readConfig(JSON.stringify(laid));
+      assert.ok(got.ok, `${folder}: ${JSON.stringify(got)}`);
+    }
+  });
+
+  test('the review loops\' entries equal the starter kit\'s periodics of the same names', () => {
+    for (const [folder, name] of Object.entries(REVIEW_LOOPS)) {
+      assert.deepEqual(entryOf(folder), { periodics: { sessions: { [name]: starterSessions[name] } } }, folder);
+    }
+    assert.deepEqual(Object.keys(starterSessions).sort(), Object.values(REVIEW_LOOPS).sort(), 'each periodic in the kit has a loop folder');
+  });
+
+  test('the ticket workflow\'s entry holds the pickup and waits keys, with the kit\'s labels', () => {
+    const entry = entryOf('ticket-workflow') as { pickup: Json; waits: Json };
+    assert.deepEqual(Object.keys(entry).sort(), ['pickup', 'waits']);
+    const kit = starter.pickup as Json;
+    assert.deepEqual(entry.pickup.ready, kit.ready);
+    assert.equal(entry.pickup.claim, kit.claim);
+    assert.deepEqual(entry.pickup.claimRemoves, kit.claimRemoves);
+    assert.equal(entry.pickup.sweepHours, kit.sweepHours);
+    assert.deepEqual(entry.pickup.exclude, ['type: prd', 'mode: human']);
+    const laid = layOver(starter, entry) as { waits: Json };
+    assert.notEqual(laid.waits.enabled, false, 'laid over the kit, whose waits is off, the entry turns waits on');
+  });
+
+  test('the ticket workflow\'s README names each role, who sets it and the key that reads it', () => {
+    const text = read(`${LOOPS}ticket-workflow/README.md`);
+    const roles = [
+      ['Kind of ticket', 'the filer', 'byLabel', 'pickup.exclude'],
+      ['Ready', 'a person, or an issue review', 'pickup.ready'],
+      ['Claimed', 'governor', 'pickup.claim'],
+      ['Held for a person', 'a person, or an issue review', 'pickup.exclude'],
+      ['Waiting for a date', '`Blocked until:`', 'waits.label'],
+      ['Order between tickets', 'the filer', 'blocked-by'],
+    ];
+    for (const [role, ...parts] of roles) {
+      const row = text.split('\n').find((line) => line.startsWith(`| ${role}`));
+      assert.ok(row, `a table row for ${role}`);
+      for (const part of parts) assert.ok(row.includes(part), `${role}: ${part}`);
+    }
+    assert.match(text, /Projects/, 'says governor reads no Projects field');
+  });
+
+  test('no prompt calls a skill', () => {
+    for (const folder of Object.keys(REVIEW_LOOPS)) {
+      assert.doesNotMatch(read(`${LOOPS}${folder}/entry.json`), /skill|CLAUDE\.md/i, folder);
+    }
+  });
+});
