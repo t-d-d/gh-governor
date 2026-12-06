@@ -9,7 +9,7 @@
  * this from its entry in `FIRE_KINDS`.
  */
 
-import { GITHUB_SOURCE } from './deliveries.mjs';
+import { GITHUB_SOURCE, refusedAs } from './deliveries.mjs';
 import { tellEditor } from './editor.mjs';
 import { messageText, takeoverPrompt } from './message-text.mjs';
 import { offerAfterRefusal } from './offer.mjs';
@@ -136,7 +136,7 @@ export const handleMessage = async (invocation, ctx) => {
  * dispatcher reached the session, so the alarm hears nothing
  * (dispatch/cli.mjs).
  *
- * @param {import('./faults.mjs').Sends & { relinked?: boolean | null, archived?: boolean, event?: string, skipped?: string | null, capped?: boolean, offered?: import('./faults.mjs').Send | null, took?: import('./faults.mjs').Send | null, nudged?: import('./faults.mjs').Send[] }} result
+ * @param {import('./faults.mjs').Sends & { relinked?: boolean | null, archived?: boolean, kept?: boolean, event?: string, skipped?: string | null, capped?: boolean, offered?: import('./faults.mjs').Send | null, took?: import('./faults.mjs').Send | null, nudged?: import('./faults.mjs').Send[] }} result
  * @returns {import('./faults.mjs').Fault[]}
  */
 export const messageFaults = (result) => {
@@ -147,6 +147,6 @@ export const messageFaults = (result) => {
     ...(result.offered != null && faultedSend(result.offered) ? [{ reason: 'the offer that followed the owner\'s refusal faulted' }] : []),
     ...(result.took != null && faultedSend(result.took) ? [{ reason: 'the take\'s confirmation or correction faulted' }] : []),
     ...(result.nudged ?? []).filter(faultedSend).map(() => ({ reason: 'a nudge to a body edit\'s editor or candidate faulted' })),
-    ...(landed ? [] : [{ reason: result.archived === true ? 'the session is archived, and nothing else was tried' : 'the message did not land, and no fallback started', ...(result.archived === true ? { quiet: /** @type {const} */ (true) } : {}) }]),
+    ...(landed ? [] : [{ reason: result.archived === true ? `the session is ${refusedAs({ refused: true, kept: result.kept === true })}, and nothing else was tried` : 'the message did not land, and no fallback started', ...(result.archived === true ? { quiet: /** @type {const} */ (true) } : {}) }]),
   ];
 };

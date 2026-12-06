@@ -41,7 +41,7 @@ const fire = (over: Record<string, unknown> = {}) => withAbout({ kind: 'ticket',
  * `closing` the open PRs that close it, `merged` the PR whose merge closed
  * it, `owners` each PR's owner.
  */
-const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, closing = [] as number[], merged = null as number | null, owners = {} as Record<number, string>, archived = [] as string[], fails = null as string | null } = {}) => {
+const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, closing = [] as number[], merged = null as number | null, owners = {} as Record<number, string>, archived = [] as string[], kept = [] as string[], fails = null as string | null } = {}) => {
   const sent: Sent[] = [];
   const reads: string[] = [];
   const logged: Array<Record<string, unknown>> = [];
@@ -61,6 +61,7 @@ const context = ({ comments = [{ body: MARKER }] as Array<{ body: string }>, clo
       ownerOf: async (pr: number) => ({ session: owners[pr] ?? null }),
       deliver: async ({ session }: { session: string }, text: string, opts: Record<string, unknown>) => {
         sent.push({ session, text, opts });
+        if (kept.includes(session)) return { ok: false, answered: true, refused: true, kept: true, sessionUrl: session, error: 'elevated session requires a trusted device (HTTP 403)', fallback: null, dropped: null, skipped: null, relinked: null };
         const gone = archived.includes(session);
         return { ok: !gone, answered: true, refused: gone, sessionUrl: session, error: gone ? `cloud session ${session} is archived and cannot accept new messages` : null, fallback: null, dropped: null, skipped: null, relinked: null };
       },
@@ -198,6 +199,15 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
       await assert.rejects(planTicket(fire(), ctx), /HTTP 502/, fails);
       assert.deepEqual(to(sent), [], fails);
     }
+  });
+
+  test('a builder refused as archived logs that its session is archived, and one kept for trusted devices logs that', async () => {
+    const archivedRun = context({ archived: [BUILDER] });
+    await planTicket(fire(), archivedRun.ctx);
+    assert.equal(archivedRun.logged.find((l) => l.event === 'dispatch-ticket' && l.session === BUILDER)?.outcome, 'its session is archived', JSON.stringify(archivedRun.logged));
+    const keptRun = context({ kept: [BUILDER] });
+    await planTicket(fire(), keptRun.ctx);
+    assert.equal(keptRun.logged.find((l) => l.event === 'dispatch-ticket' && l.session === BUILDER)?.outcome, 'its session is kept for trusted devices', JSON.stringify(keptRun.logged));
   });
 
   test('an archived builder leaves the spec owner\'s message standing, and the turn answers with what was sent', async () => {

@@ -42,7 +42,7 @@
  */
 
 import { z } from 'zod';
-import { GITHUB_SOURCE } from './deliveries.mjs';
+import { GITHUB_SOURCE, refusedAs } from './deliveries.mjs';
 import { brokenRule } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { archived, reposOf } from '../scripts/lib/session-branch.mjs';
@@ -467,7 +467,7 @@ export const tellFound = async ({ event, at, found, nudge, maybe, asks = true, t
     }
     const told = await deliveries.deliver({ session }, text, { source: GITHUB_SOURCE, kind: 'correction', on: [on] });
     sent.push(told);
-    if (told.capped !== true) log(event, { ...about, outcome: told.ok ? 'told' : told.refused ? 'its session is archived' : 'not told', ...(told.ok || told.refused ? {} : { level: 'error', error: told.error }) });
+    if (told.capped !== true) log(event, { ...about, outcome: told.ok ? 'told' : told.refused ? `its session is ${refusedAs(told)}` : 'not told', ...(told.ok || told.refused ? {} : { level: 'error', error: told.error }) });
   }
   return sent;
 };
