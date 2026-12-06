@@ -24,7 +24,10 @@
  */
 
 import { HOUR_MS } from './periodics.mjs';
-import { taskOf } from './trust.mjs';
+import { startOf, taskOf } from './trust.mjs';
+import { countedLabels } from './start.mjs';
+import { routedRunOf } from './repo-config.mjs';
+import { carriedName } from './webhook/label-names.mjs';
 
 /**
  * The interval, in whole hours, for a file that sets none: the clock's own
@@ -52,6 +55,14 @@ export const SWEEP_SLACK_MS = 30 * 60 * 1000;
  * way. Past the hour the ticket is picked up as before.
  */
 export const PICKUP_FAILED_HOLD_MS = HOUR_MS;
+
+/**
+ * The log event for a `byLabel` entry's label on a ready ticket that does
+ * not count, since nobody in `trust.start` added it last: it matches no
+ * entry. Logged at warn, never error, so a stranger cannot page the
+ * operator (trust.md).
+ */
+export const PICKUP_ROUTE_UNCOUNTED = 'dispatch-pickup-route-uncounted';
 
 /** The log event for a failed-launch record that could not be put. */
 export const PICKUP_FAILED_UNRECORDED = 'dispatch-pickup-failed-unrecorded';
@@ -121,3 +132,42 @@ export const byOf = (config) => taskOf(config);
  * @param {number} now
  */
 export const sweepDue = (last, hours, now) => last === null || hours <= SWEEP_HOURS || now - Date.parse(last) >= hours * HOUR_MS - SWEEP_SLACK_MS;
+
+/**
+ * What a ready ticket's session runs on, from pickup's `byLabel` entries
+ * (`routedRunOf`, dispatch/repo-config.mjs), read at the claim, which every
+ * path that picks a ticket up passes. Only the entries' labels the ticket
+ * carries are judged, by who added each last (`countedLabels`,
+ * dispatch/start.mjs): one that does not count matches no entry, and is
+ * logged at warn. A ticket carrying no entry's label reads nothing, and
+ * gets null: its plan's run stands. Where who added a label could not be
+ * read or looked up, `unread` says why, and nothing starts for the ticket
+ * that turn.
+ *
+ * @param {{
+ *   config: import('./repo-config.mjs').RepoConfig,
+ *   reader: Parameters<typeof countedLabels>[0]['reader'],
+ *   repo: string,
+ *   ticket: { number: number, labels?: readonly string[] | undefined, author?: string, association?: string },
+ *   log: (event: string, context?: Record<string, unknown>) => void,
+ * }} args
+ * @returns {Promise<{ run: ReturnType<typeof routedRunOf> | null } | { unread: string }>}
+ */
+export const pickupRun = async ({ config, reader, repo, ticket, log }) => {
+  const entries = config.pickup?.byLabel ?? [];
+  // Each entry's label as the ticket carries it, once.
+  const carried = [...new Set(entries.flatMap((e) => e.labels.flatMap((l) => carriedName(ticket.labels ?? [], l) ?? [])))];
+  if (carried.length === 0) return { run: null };
+  /** @type {Awaited<ReturnType<typeof countedLabels>>} */
+  let judged;
+  try {
+    judged = await countedLabels({ reader, repo, ticket, labels: carried, start: startOf(config) });
+  } catch (error) {
+    return { unread: `who added ${carried.join(', ')} could not be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if ('unread' in judged) return { unread: `who added ${judged.unread} could not be looked up` };
+  if (judged.uncounted.length > 0) {
+    log(PICKUP_ROUTE_UNCOUNTED, { level: 'warn', repo, issue: ticket.number, labels: judged.uncounted.map((u) => u.label), addedBy: judged.uncounted.map((u) => u.actor), reason: 'nobody in trust.start, nor governor\'s App, added these labels last, so they match no byLabel entry and the ticket starts on pickup\'s own settings' });
+  }
+  return { run: judged.counted.length === 0 ? null : routedRunOf(config, judged.counted) };
+};

@@ -153,7 +153,8 @@ const runSetting = ({ model, effort, connectors }) => ({ ...(model === undefined
  * over the file's one key at a time ({@link runOf}). A periodic's also
  * takes `connectors`, and then no `effort`: a routine run takes a model and
  * no effort, so the key would do nothing there, a fault rather than a
- * setting quietly dropped. Only the file's takes `environment`.
+ * setting quietly dropped. Only the file's, and a pickup
+ * `byLabel` entry's ({@link routedRunOf}), take `environment`.
  *
  * @param {{ starts?: string, connectors?: boolean, modelNote?: string }} [place]
  *   What the place starts, none for the file's own; whether it takes
@@ -458,6 +459,25 @@ const waitsSchema = z.strictObject({
 });
 
 /**
+ * One `byLabel` entry of pickup: the labels that match a ready ticket
+ * carrying any of them, in any case, and what its session runs on. Its
+ * `runsOn` is the one place beside the file's own that takes
+ * `environment`, and it names at least one key. An entry never makes a
+ * ticket ready, and its label counts only where someone in `trust.start`,
+ * or governor's App, added it last (`countedLabels`, dispatch/start.mjs).
+ */
+const pickupByLabelSchema = z.strictObject({
+  labels: z.array(label).min(1).meta({ description: 'The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor\'s own App, as a ready label does: one that does not count matches no entry, and governor logs that at warn.' }),
+  runsOn: z.strictObject({
+    environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').optional().meta({ description: 'The claude.ai cloud environment a matching ticket\'s session starts in, in place of the file\'s `runsOn.environment`: its name as `/remote-env` lists it, or its ID.' }),
+    model: modelName.optional().meta({ description: 'The model a matching ticket\'s session runs on, in place of pickup\'s `runsOn.model` and the file\'s.' }),
+    effort: z.enum(EFFORTS).optional().meta({ description: 'The effort a matching ticket\'s session runs at, in place of pickup\'s `runsOn.effort` and the file\'s.' }),
+  })
+    .refine((run) => Object.keys(run).length > 0, 'names at least one of model, effort and environment')
+    .meta({ minProperties: 1, description: 'Required. What a matching ticket\'s session runs on: any of `model`, `effort` and `environment`, at least one. Each key comes from the first matching entry that names it. Where none does, `model` and `effort` come from pickup\'s `runsOn`, then from the file\'s, and `environment` from the file\'s.' }),
+});
+
+/**
  * Pickup's section (dispatch/pickup.mjs): the labels governor reads and
  * writes on tickets, which the features in {@link LABEL_READERS} read too,
  * so `ready` and `claim` are required where pickup or one of them is on;
@@ -473,6 +493,7 @@ const pickupSchema = z.strictObject({
   claimRemoves: z.array(label).default([]).meta({ description: 'The ready labels the claim takes off, and a failed launch puts back. Default none.' }),
   exclude: z.array(label).default(['type: prd']).meta({ description: 'Labels that keep a ticket out: a ticket carrying any of them is never picked up, and a blocker\'s close starts no session for it. It cannot name a ready label. Default `["type: prd"]`. A hold label, one that marks a ticket as needing a person or staying not ready (`mode: human`, say), belongs here, or a blocker\'s close starts a session to rewrite that ticket\'s spec.' }),
   sweepHours: z.number().int().min(1).optional().meta({ description: 'How many whole hours the hourly fire leaves between two sweeps of the repo\'s ready tickets, at least one. Default one, which sweeps at every fire.' }),
+  byLabel: z.array(pickupByLabelSchema).min(1).optional().meta({ description: 'What a ready ticket\'s session runs on, per label, each entry matched by label. An entry never makes a ticket ready: `ready`, `claim` and `exclude` decide that. Each of `model` and `effort` comes from the first matching entry whose `runsOn` names it, then from pickup\'s `runsOn`, then from the file\'s, and `environment` from the first matching entry that names it, then from the file\'s, whichever way pickup reaches the ticket: its ready label, a blocker\'s close or the sweep. A ticket matching no entry starts as it would with no `byLabel`. Default none.' }),
   ...promptFields('pickup'),
 });
 
@@ -805,6 +826,13 @@ const fileSchema = z.strictObject({
     // A ready ticket carries every ready label, so excluding one would
     // keep every ticket out.
     if (pickup !== undefined && (pickup.exclude ?? []).some(isReady)) ctx.addIssue({ code: 'custom', path: ['pickup'], message: 'exclude cannot name a ready label' });
+    // An entry chooses only the session: its label never readies, claims
+    // or excludes a ticket.
+    const kept = new Set([...(pickup?.ready ?? []), pickup?.claim ?? '', ...(pickup?.exclude ?? ['type: prd'])].map((/** @type {string} */ l) => l.toLowerCase()));
+    for (const [i, entry] of (pickup?.byLabel ?? []).entries()) {
+      const named = entry.labels.filter((/** @type {string} */ l) => kept.has(l.toLowerCase()));
+      if (named.length > 0) ctx.addIssue({ code: 'custom', path: ['pickup', 'byLabel', i, 'labels'], message: `names ${named.map((/** @type {string} */ l) => `"${l}"`).join(', ')}, a ready, claim or excluded label: an entry only chooses what a ready ticket's session runs on. Give it a label pickup does not read` });
+    }
     // The hourly fire takes the wait label off at the date: a ready label
     // there would unready the ticket, and the claim label would free a
     // ticket a session is building.
@@ -905,7 +933,12 @@ const toConfig = (file) => {
   }
   if (heartbeat?.issue !== undefined) config.heartbeat = { issue: heartbeat.issue };
   if (waits?.label !== undefined) config.waits = { label: waits.label };
-  if (pickup?.sweepHours !== undefined) config.pickup = { sweepHours: pickup.sweepHours };
+  if (pickup?.sweepHours !== undefined || pickup?.byLabel !== undefined) {
+    config.pickup = {
+      ...(pickup.sweepHours === undefined ? {} : { sweepHours: pickup.sweepHours }),
+      ...(pickup.byLabel === undefined ? {} : { byLabel: pickup.byLabel.map((/** @type {{ labels: string[], runsOn: Record<string, string | undefined> }} */ { labels: on, runsOn }) => ({ labels: on, ...runSetting(runsOn), ...(runsOn.environment === undefined ? {} : { environment: runsOn.environment }) })) }),
+    };
+  }
   if (signOff?.heldMessage === true) config.signOff = { heldMessage: true };
   if (sessionRules?.file !== undefined) config.sessionRules = { file: sessionRules.file };
   if (file.trust !== undefined) config.trust = file.trust;
@@ -1053,7 +1086,8 @@ export const configSchema = fileSchema.transform(toConfig)
  * }} Review The PR review's settings, its checklist read.
  * @typedef {{ file: string }} PromptFile
  * @typedef {{ issue: number }} Heartbeat
- * @typedef {{ sweepHours?: number }} Pickup
+ * @typedef {{ labels: string[], environment?: string } & RunSetting} PickupRoute One `byLabel` entry of pickup: its labels, and the keys its `runsOn` names.
+ * @typedef {{ sweepHours?: number, byLabel?: PickupRoute[] }} Pickup
  * @typedef {{ start?: string[], auto?: string[], task?: string[], relay?: string[], review?: string[] }} Trust
  * @typedef {{ model?: string, effort?: string }} RunSetting The model and effort one place sets, each only where it sets one.
  * @typedef {{ model: string, effort?: string }} Run The model a session or a review's run uses, and its effort where one is set.
@@ -1416,4 +1450,27 @@ export const runOf = (config, section, entry = {}) => {
   const own = config.runs?.sections[section] ?? {};
   const effort = entry.effort ?? own.effort ?? config.runs?.effort;
   return { model: entry.model ?? own.model ?? config.runs?.model ?? BUILT_IN_RUN.model, ...(effort === undefined ? {} : { effort }) };
+};
+
+/**
+ * What a ready ticket's session runs on, from the labels on it that count
+ * (`countedLabels`, dispatch/start.mjs): each of `model`, `effort` and
+ * `environment` from the first of pickup's `byLabel` entries that matches
+ * a label, in any case, and names it, then as {@link runOf} gives it for
+ * pickup. `environment` is left out where no matching entry names one, so
+ * the launcher starts the session in the repo's own.
+ *
+ * @param {{ runs?: Runs | undefined, pickup?: Pickup | undefined }} config
+ * @param {readonly string[]} labels
+ * @returns {Run & { environment?: string }}
+ */
+export const routedRunOf = (config, labels) => {
+  const on = new Set(labels.map((l) => l.toLowerCase()));
+  const matching = (config.pickup?.byLabel ?? []).filter((entry) => entry.labels.some((l) => on.has(l.toLowerCase())));
+  /** @param {'model' | 'effort' | 'environment'} key */
+  const first = (key) => matching.find((entry) => entry[key] !== undefined)?.[key];
+  const model = first('model');
+  const effort = first('effort');
+  const environment = first('environment');
+  return { ...runOf(config, 'pickup', { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }), ...(environment === undefined ? {} : { environment }) };
 };

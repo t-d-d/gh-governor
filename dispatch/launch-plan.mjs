@@ -10,7 +10,7 @@
 
 import { carriedName } from './webhook/label-names.mjs';
 import { rulesOf, sayVerdict, saysOwn, ticketVerdict } from './ticket-verdict.mjs';
-import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from './pickup.mjs';
+import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED, pickupRun } from './pickup.mjs';
 import { relayOf } from './trust.mjs';
 import { tellBuilderChange, tellerFor } from './told.mjs';
 import { rolesOf } from './roles.mjs';
@@ -146,6 +146,8 @@ export const launchPlan = async (plan, ctx, clock) => {
   const labelled = new Set();
   /** Each claimed ticket's row as its claim read it, for its spec owner. @type {Map<string, import('../scripts/lib/github-app.mjs').TicketRow>} */
   const ticketRows = new Map();
+  /** The run each claimed ticket's `byLabel` entries chose, where one matched (`pickupRun`, dispatch/pickup.mjs). @type {Map<string, Record<string, string>>} */
+  const routes = new Map();
 
   /**
    * Put the ticket's failed-launch record, which holds it from pickup for
@@ -285,6 +287,16 @@ export const launchPlan = async (plan, ctx, clock) => {
         }
         return 'taken';
       }
+      // What the session runs on, where a `byLabel` entry matches a label
+      // someone in trust.start added (dispatch/pickup.mjs). A ticket whose
+      // labels' adders could not be read starts nothing this turn, and a
+      // later fire reads again.
+      const routed = await pickupRun({ config, reader: github, repo, ticket: { ...read, number: issue }, log });
+      if ('unread' in routed) {
+        log('dispatch-claim', { level: 'warn', repo, issue, outcome: 'not claimed', error: routed.unread, reason: 'what its byLabel entries choose is unknown, so nothing starts for it this turn; a later fire reads again' });
+        return 'failed';
+      }
+      if (routed.run !== null) routes.set(keyOf(ticket), routed.run);
     } catch (error) {
       log('dispatch-claim', { repo, issue, outcome: 'not claimed', error: `the ticket, its blockers or its label events could not be read: ${messageOf(error)}` });
       return 'failed';
@@ -334,7 +346,7 @@ export const launchPlan = async (plan, ctx, clock) => {
         continue;
       }
       const firedAt = new Date(now()).toISOString();
-      const launched = await start({ ...entry.asked, repo: entry.repo });
+      const launched = await start({ ...entry.asked, ...(ticket === null || !entry.claim ? {} : routes.get(keyOf(ticket))), repo: entry.repo });
       if (routineFault(ctx, entry.repo, entry.asked.sessionName, launched)) continue;
       const { outcome, sessionUrl, status } = launched;
       const periodic = entry.periodic === undefined ? {} : { periodic: entry.periodic };

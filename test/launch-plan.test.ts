@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { CAP_ZERO_REASON, CLAIM_STRANDED, REPO_SKIPPED, ROUTINE_REFUSED, launchPlan } from '../dispatch/launch-plan.mjs';
 import { LAUNCH_TIMEOUT_MS, latestStart, turnClock } from '../dispatch/clock.mjs';
 import { readConfig } from '../dispatch/repo-config.mjs';
-import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED } from '../dispatch/pickup.mjs';
+import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED, PICKUP_ROUTE_UNCOUNTED } from '../dispatch/pickup.mjs';
 import { LAUNCH_FAILED_EVENT, LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { SPEC_OWNER } from '../dispatch/deliveries.mjs';
 import { relinkSession } from '../dispatch/webhook/subscribe.mjs';
@@ -55,6 +55,8 @@ const context = (over: {
   failRecord?: boolean,
   comments?: (issue: number) => Array<{ id: number, body: string, created_at: string, ours: boolean }>,
   stopped?: (session: string) => Promise<{ archived: boolean, branches: string[] } | null>,
+  config?: typeof CONFIG,
+  reader?: Record<string, unknown>,
 } = {}) => {
   const logged: Logged[] = [];
   /** The failed-launch records put, each with what the ticket's labels had been written by then. */
@@ -78,8 +80,9 @@ const context = (over: {
       allComments: async (issue: number) => over.comments?.(issue) ?? [],
       issue: async (issue: number) => ({ number: issue, body: 'The spec.', pull: false }),
       updateIssue: (issue: number, { body }: { body: string }) => write({ repo, op: 'body', issue, text: body }),
+      ...over.reader,
     }),
-    configOf: () => CONFIG,
+    configOf: () => over.config ?? CONFIG,
     start: async (a: Record<string, unknown>) => {
       asked.push(a);
       return over.launched?.(a) ?? { outcome: 'dispatched', sessionUrl: URL_OF(Number(a.issue ?? 0)), status: 0, output: '' };
@@ -588,4 +591,80 @@ describe('the reason a cap of 0 gives', () => {
     assert.deepEqual(holding, [join('dispatch', 'launch-plan.mjs')]);
     assert.match(CAP_ZERO_REASON, /^DispatchCap is 0/);
   });
+});
+
+describe('the claim gives a ready ticket the run its byLabel entries choose', () => {
+  /** The factory's file with pickup's byLabel and, where given, a narrowed trust.start. */
+  const routed = (start?: string[]) => {
+    const file = JSON.parse(factoryFile('.github/governor.json'));
+    file.pickup.byLabel = [
+      { labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', effort: 'high' } },
+      { labels: ['needs: mac'], runsOn: { environment: 'env_01MAC' } },
+    ];
+    if (start !== undefined) file.trust = { ...file.trust, start };
+    const read = readConfig(JSON.stringify(file));
+    assert.ok(read.ok, JSON.stringify(read));
+    return read.config;
+  };
+  const ROUTE_LABELS = ['size: hard', 'needs: mac'];
+  const addsBy = (actor: string) => [...READY, ...ROUTE_LABELS].map((label) => ({ label, actor, bot: false, ours: false }));
+
+  test('a ticket carrying an entry\'s label starts on that entry\'s model, effort and environment', async () => {
+    const { ctx, asked } = context({ config: routed(), labels: () => [...READY, ...ROUTE_LABELS] });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.model, 'claude-fable-5-2');
+    assert.equal(asked[0]!.effort, 'high');
+    assert.equal(asked[0]!.environment, 'env_01MAC');
+  });
+
+  test('a ticket carrying no entry\'s label starts on what its plan asked', async () => {
+    const { ctx, asked } = context({ config: routed() });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }]);
+  });
+
+  test('an entry\'s label last added by someone outside trust.start matches no entry: the default run, and one warn line', async () => {
+    const { ctx, asked, logged } = context({
+      config: routed(['OWNER']),
+      labels: () => [...READY, 'size: hard'],
+      reader: { labelAdds: async () => [...READY.map((label) => ({ label, actor: 'acme', bot: false, ours: false })), { label: 'size: hard', actor: 'pat', bot: false, ours: false }], repoOwnerType: async () => 'User', outsideCollaborators: async () => [] },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }]);
+    const warned = logged.filter((l) => l.level === 'warn');
+    assert.equal(warned.length, 1, JSON.stringify(logged));
+    assert.equal(warned[0]!.event, PICKUP_ROUTE_UNCOUNTED);
+    assert.deepEqual(warned[0]!.labels, ['size: hard']);
+  });
+
+  test('a failed lookup of who added an entry\'s label leaves the ticket unclaimed, and nothing starts', async () => {
+    for (const reader of [
+      { labelAdds: async () => { throw new Error('HTTP 502'); } },
+      { labelAdds: async () => addsBy('pat'), repoOwnerType: async () => { throw new Error('HTTP 502'); }, outsideCollaborators: async () => [] },
+    ]) {
+      const { ctx, asked, writes, held } = context({ config: routed(['OWNER', 'COLLABORATOR']), labels: () => [...READY, 'size: hard'], reader });
+      await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+      assert.deepEqual(asked, []);
+      assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
+      assert.deepEqual(held, [], 'no failed-launch record: the next fire tries again');
+    }
+  });
+
+  // On a ticket whose author has a say, a label no labeled event names yet
+  // is most likely one whose event lags the label, as judgeReady reads a
+  // ready label. Starting on pickup's own settings would send the session
+  // to the wrong environment for good, since the claim holds the ticket.
+  test('an entry\'s label no labeled event names yet leaves the ticket unclaimed, and nothing starts', async () => {
+    const { ctx, asked, writes, held } = context({
+      config: routed(['OWNER', 'MEMBER']),
+      labels: () => [...READY, 'needs: mac'],
+      reader: { labelAdds: async () => READY.map((label) => ({ label, actor: 'acme', bot: false, ours: false })), repoOwnerType: async () => 'User', outsideCollaborators: async () => [] },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, []);
+    assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
+    assert.deepEqual(held, [], 'no failed-launch record: the next fire reads again');
+  });
+
 });

@@ -89,21 +89,37 @@ const judge = async ({ token: mint, config, environments, log }, repo) => {
     log(CONFIG_INVALID, { level: 'error', repo, fault: read.fault });
     return { notServed: true };
   }
-  const { environment } = read.config;
-  if (!namesEnvironment(environment)) return { served: { repo, token, config: read.config } };
-  /** @type {ReturnType<typeof environmentFrom>} */
-  let resolved;
+  // The file's environment and each pickup `byLabel` entry's, each a name
+  // or an ID. The login's list is read once, and only where one is a name.
+  const routes = read.config.pickup?.byLabel ?? [];
+  const named = [{ path: 'environment', environment: read.config.environment }, ...routes.flatMap((r, i) => (r.environment === undefined ? [] : [{ path: `pickup.byLabel.${i}.runsOn.environment`, environment: r.environment }]))];
+  if (!named.some(({ environment }) => namesEnvironment(environment))) return { served: { repo, token, config: read.config } };
+  /** @type {unknown} */
+  let listed;
+  /** @type {string[]} */
+  const ids = [];
   try {
-    resolved = environmentFrom(environment, await environments());
+    listed = await environments();
+    for (const { path, environment } of named) {
+      const resolved = environmentFrom(environment, listed);
+      if ('fault' in resolved) {
+        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${resolved.fault}` });
+        return { notServed: true };
+      }
+      ids.push(resolved.id);
+    }
   } catch (error) {
     log('dispatch-environments-unread', { level: 'error', repo, error: messageOf(error) });
     return { unread: messageOf(error), what: `the login's cloud environment list for ${repo}` };
   }
-  if ('fault' in resolved) {
-    log(CONFIG_INVALID, { level: 'error', repo, fault: `environment: ${resolved.fault}` });
-    return { notServed: true };
+  const [environment = read.config.environment, ...routed] = ids;
+  /** @type {import('./repo-config.mjs').RepoConfig} */
+  const resolvedConfig = { ...read.config, environment };
+  if (read.config.pickup?.byLabel !== undefined) {
+    let at = 0;
+    resolvedConfig.pickup = { ...read.config.pickup, byLabel: read.config.pickup.byLabel.map((r) => (r.environment === undefined ? r : { ...r, environment: routed[at++] ?? r.environment })) };
   }
-  return { served: { repo, token, config: { ...read.config, environment: resolved.id } } };
+  return { served: { repo, token, config: resolvedConfig } };
 };
 
 /**

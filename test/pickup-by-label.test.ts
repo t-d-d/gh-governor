@@ -1,0 +1,125 @@
+/**
+ * Pickup's `byLabel`: entries matched by label give a ready ticket its own
+ * `model`, `effort` and `environment` (dispatch/repo-config.mjs). These
+ * tests hold the file's shape and which setting a ticket's labels choose.
+ * The claim that reads who added an entry's label is in
+ * test/launch-plan.test.ts, and the three paths that pick a ticket up are
+ * in test/dispatch-turn.test.ts.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readConfig, routedRunOf } from '../dispatch/repo-config.mjs';
+import { repoServed } from '../dispatch/repos.mjs';
+import { CONFIG_PATH } from '../dispatch/repo-config.mjs';
+
+const LABELS = { ready: ['mode: afk'], claim: 'claimed', exclude: ['mode: human'] };
+const HARD = { labels: ['size: hard'], runsOn: { model: 'claude-fable-5-2', effort: 'high' } };
+const MAC = { labels: ['needs: mac'], runsOn: { environment: 'env_01MAC' } };
+
+/** A file whose pickup holds the labels, `pickup` laid over them, and the rest of `over` at the top. */
+const file = ({ pickup = {}, runsOn = {}, ...over }: Record<string, unknown> = {}) => JSON.stringify({
+  runsOn: { environment: 'env_01ASK', ...(runsOn as object) },
+  pickup: { ...LABELS, ...(pickup as object) },
+  ...over,
+});
+
+const configOf = (text: string) => {
+  const read = readConfig(text);
+  assert.ok(read.ok, JSON.stringify(read));
+  return read.config;
+};
+
+describe('pickup\'s byLabel in the config file', () => {
+  test('a file may list entries, each with labels and a runsOn of model, effort and environment', () => {
+    const config = configOf(file({ pickup: { byLabel: [HARD, MAC] } }));
+    assert.deepEqual(config.pickup?.byLabel, [
+      { labels: ['size: hard'], model: 'claude-fable-5-2', effort: 'high' },
+      { labels: ['needs: mac'], environment: 'env_01MAC' },
+    ]);
+  });
+
+  test('an entry naming a ready label, the claim label or an excluded label, in any case, makes the file invalid', () => {
+    for (const named of ['mode: afk', 'MODE: AFK', 'claimed', 'Mode: Human']) {
+      const read = readConfig(file({ pickup: { byLabel: [{ labels: [named], runsOn: { model: 'm' } }] } }));
+      assert.ok(!read.ok, named);
+      assert.match(read.fault, /pickup\.byLabel\.0\.labels/, named);
+    }
+  });
+
+  test('an entry with no runsOn, or an empty one, makes the file invalid', () => {
+    for (const entry of [{ labels: ['size: hard'] }, { labels: ['size: hard'], runsOn: {} }]) {
+      const read = readConfig(file({ pickup: { byLabel: [entry] } }));
+      assert.ok(!read.ok, JSON.stringify(entry));
+      assert.match(read.fault, /pickup\.byLabel\.0/, JSON.stringify(entry));
+    }
+  });
+
+  test('an entry takes no key beyond labels and runsOn, and its runsOn none beyond model, effort and environment', () => {
+    assert.ok(!readConfig(file({ pickup: { byLabel: [{ ...HARD, prompt: 'x' }] } })).ok);
+    assert.ok(!readConfig(file({ pickup: { byLabel: [{ labels: ['size: hard'], runsOn: { connectors: ['feed'] } }] } })).ok);
+  });
+
+  test('a file with no byLabel has none in its config', () => {
+    assert.equal(configOf(file()).pickup?.byLabel, undefined);
+  });
+});
+
+describe('routedRunOf: the run a ready ticket\'s labels choose', () => {
+  const tuned = configOf(file({
+    runsOn: { model: 'file-model', effort: 'medium' },
+    pickup: { runsOn: { model: 'pickup-model' }, byLabel: [HARD, MAC] },
+  }));
+
+  test('a ticket matching an entry takes its model, its effort and its environment', () => {
+    assert.equal(routedRunOf(tuned, ['size: hard']).model, 'claude-fable-5-2');
+    assert.equal(routedRunOf(tuned, ['size: hard']).effort, 'high');
+    assert.equal(routedRunOf(tuned, ['needs: mac']).environment, 'env_01MAC');
+  });
+
+  test('a key no matching entry names falls back to pickup\'s runsOn, then to the file\'s', () => {
+    assert.deepEqual(routedRunOf(tuned, ['needs: mac']), { model: 'pickup-model', effort: 'medium', environment: 'env_01MAC' });
+  });
+
+  test('a ticket matching two entries takes each setting from the first that names it', () => {
+    assert.deepEqual(routedRunOf(tuned, ['needs: mac', 'size: hard']), { model: 'claude-fable-5-2', effort: 'high', environment: 'env_01MAC' });
+    const both = configOf(file({ pickup: { byLabel: [{ labels: ['a'], runsOn: { model: 'first' } }, { labels: ['b'], runsOn: { model: 'second', effort: 'low' } }] } }));
+    assert.deepEqual(routedRunOf(both, ['b', 'a']), { model: 'first', effort: 'low' });
+  });
+
+  test('an entry\'s label matches in any case', () => {
+    assert.equal(routedRunOf(tuned, ['SIZE: Hard']).model, 'claude-fable-5-2');
+  });
+
+  test('a ticket matching no entry, and a file with no byLabel, run on pickup\'s and the file\'s settings with no environment of their own', () => {
+    assert.deepEqual(routedRunOf(tuned, ['enhancement']), { model: 'pickup-model', effort: 'medium' });
+    assert.deepEqual(routedRunOf(configOf(file()), ['size: hard']), { model: 'claude-opus-5-5' });
+  });
+});
+
+describe('an entry naming its environment', () => {
+  const ENVIRONMENTS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
+  const reads = (text: string, logged: Array<Record<string, unknown>> = []) => ({
+    owners: ['t-d-d'],
+    repo: 't-d-d/a',
+    log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
+    token: async () => 'ghs_x',
+    config: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? text : null),
+    environments: async () => ENVIRONMENTS,
+  });
+
+  test('is served with the ID of the environment of that name', async () => {
+    const served = await repoServed(reads(file({ pickup: { byLabel: [{ labels: ['needs: mac'], runsOn: { environment: 'acme' } }] } })));
+    assert.equal(served?.config.pickup?.byLabel?.[0]?.environment, 'env_01FACTORY');
+    assert.equal(served?.config.environment, 'env_01ASK');
+  });
+
+  test('a name matching nothing makes the file invalid, naming the entry', async () => {
+    const logged: Array<Record<string, unknown>> = [];
+    const served = await repoServed(reads(file({ pickup: { byLabel: [{ labels: ['needs: mac'], runsOn: { environment: 'nowhere' } }] } }), logged));
+    assert.equal(served, null);
+    const invalid = logged.find((l) => l.event === 'dispatch-config-invalid');
+    assert.match(String(invalid?.fault), /^pickup\.byLabel\.0\.runsOn\.environment: no cloud environment is named "nowhere"/);
+  });
+});

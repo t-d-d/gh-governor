@@ -21,8 +21,11 @@ what a message holds.
   governor starts runs on, and each review's model run. A section that
   starts one, and each periodic, hook and issue review, may hold its own
   `runsOn` with `model` and `effort`, which wins one key at a time; a
-  periodic's may also name `connectors`. Only the file's takes
-  `environment`. Every start reads them through one function (`runOf`). A
+  periodic's may also name `connectors`. Only the file's, and a pickup
+  `byLabel` entry's, take `environment`: an entry's `runsOn` gives a ready
+  ticket carrying its label its own `model`, `effort` and `environment`,
+  each key from the first matching entry that names it, then as `runOf`
+  gives it (`routedRunOf`). Every start reads them through one function (`runOf`). A
   section that starts nothing takes no `runsOn`.
 - Every feature is a switch, off unless the file turns it on, and a turn
   refuses a fire kind its repo's file does not turn on. A section turns its
@@ -72,4 +75,4 @@ what a message holds.
 - Do not name a model or an effort at a start site: a start that skips
   `runOf` runs on something the repo's file does not say.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says since #186. The config file is `.github/governor.json` since #525, one section per feature: a section turns its feature on unless it sets `"enabled": false`, and each setting and prompt sits in the section of the feature it serves. The file takes `model` and `effort` as shared settings, which each place that starts a session or runs the model may set again, since #762. Those keys, `environment` and a periodic's `connectors` sit in one `runsOn` object, at the top and in each place that sets them again, since #975.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ticket's own `Blocked until:` line holds it whatever the file says since #186. The config file is `.github/governor.json` since #525, one section per feature: a section turns its feature on unless it sets `"enabled": false`, and each setting and prompt sits in the section of the feature it serves. The file takes `model` and `effort` as shared settings, which each place that starts a session or runs the model may set again, since #762. Those keys, `environment` and a periodic's `connectors` sit in one `runsOn` object, at the top and in each place that sets them again, since #975. A pickup `byLabel` entry's `runsOn` chooses a ready ticket's `model`, `effort` and `environment` by its labels since #972.
