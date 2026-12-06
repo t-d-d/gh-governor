@@ -168,13 +168,15 @@ export const sqsLane = (client, { lane, dead }) => ({
   },
   // The body as it came, so a redrive returns it to the lane unchanged; the
   // reason rides beside it. The message id deduplicates a retried move.
+  // SQS can refuse an attribute with a lone surrogate, and a parse error can
+  // quote one, so the reason is made well formed before it is cut.
   deadLetter: async (body, reason, messageId) => {
     await client.send(new SendMessageCommand({
       QueueUrl: dead,
       MessageBody: body,
       MessageGroupId: LANE,
       MessageDeduplicationId: messageId,
-      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(reason, 1000) } },
+      MessageAttributes: { reason: { DataType: 'String', StringValue: upTo(reason.toWellFormed(), 1000) } },
     }));
   },
 });

@@ -242,4 +242,20 @@ describe('sqsLane', () => {
     assert.equal(cut, 'x'.repeat(999));
     assert.ok(cut.length <= 1000);
   });
+
+  // JSON.parse quotes the offending UTF-16 unit in its error, so a body that
+  // starts with an emoji gives a reason holding half a pair well before the cut.
+  test('a lane body whose parse error quotes half a pair reaches the dead-letter queue with a well-formed reason', async () => {
+    const sent: { input: { MessageBody: string, MessageAttributes: { reason: { StringValue: string } } } }[] = [];
+    const lane = sqsLane({ send: async (c: never) => { sent.push(c); return {}; } } as never, { lane: 'lane-url', dead: 'dead-url' });
+    const body = '\u{1F600} not json';
+    const { deps, calls } = harness([{ messageId: 'm1', receiptHandle: 'rh-m1', body }], { deadLetter: lane.deadLetter });
+    await work(deps as never);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.input.MessageBody, body);
+    const reason = sent[0]!.input.MessageAttributes.reason.StringValue;
+    assert.match(reason, /the task refuses it/);
+    assert.ok(reason.isWellFormed(), `the reason holds a lone surrogate: ${JSON.stringify(reason)}`);
+    assert.ok(calls.includes('remove rh-m1'));
+  });
 });
