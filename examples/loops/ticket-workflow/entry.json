@@ -1,0 +1,15 @@
+{
+  "pickup": {
+    "ready": [
+      "mode: afk"
+    ],
+    "claim": "claimed",
+    "claimRemoves": [],
+    "exclude": [
+      "type: prd",
+      "mode: human"
+    ],
+    "sweepHours": 1
+  },
+  "waits": {}
+}

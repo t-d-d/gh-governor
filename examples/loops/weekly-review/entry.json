@@ -1,0 +1,12 @@
+{
+  "periodics": {
+    "sessions": {
+      "Weekly review": {
+        "prompt": "Look back over the repo since the last fire time governor gives below, or over the past week if this is the first run: the pull requests merged, the issues opened and closed, and the default branch's workflow runs that failed. Raise one issue for each lesson worth acting on, such as a failure that keeps coming back, a slow or flaky check, or work that had to be redone. Search the open issues first so you raise none twice. Change no code yourself. When you are done, make `Signing off.` the last line of your reply.",
+        "when": {
+          "days": 7
+        }
+      }
+    }
+  }
+}
