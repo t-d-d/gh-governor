@@ -343,7 +343,10 @@ export const unblockedNotice = (fire, ask, title) => {
     who = `Governor started ${ask.started === null ? 'a builder' : `[a builder](${ask.started})`} for the ticket and asked it to check the spec against ${fire.pr === undefined ? 'this close' : 'what merged'} before it builds.`;
   } else {
     // One builder as a link with `single` for its words, several numbered.
-    const linked = (/** @type {readonly string[]} */ s, /** @type {string} */ single) => (s.length === 1 ? sessionLink(single, String(s[0])) : joined(s.map((b, i) => sessionLink(`builder ${i + 1}`, b))));
+    // The count runs across the whole notice, so each number names one
+    // session; a lone builder takes no number.
+    let numbered = 0;
+    const linked = (/** @type {readonly string[]} */ s, /** @type {string} */ single) => (s.length === 1 ? sessionLink(single, String(s[0])) : joined(s.map((b) => sessionLink(`builder ${++numbered}`, b))));
     const one = (/** @type {readonly string[]} */ s) => (s.length === 1 ? linked(s, 'Its builder') : `Its builders, ${linked(s, '')},`);
     const asked = ask.asked.length === 0 ? '' : `${one(ask.asked)} ${ask.asked.length === 1 ? 'was' : 'were'} asked to check its work against ${ask.what}.`;
     const kept = ask.kept ?? [];
