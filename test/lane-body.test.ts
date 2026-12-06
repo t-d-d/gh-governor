@@ -47,7 +47,7 @@ describe('a queued fire\'s body', () => {
         return { MessageId: 'm-1' };
       },
     };
-    assert.equal(await sqsEnqueue(client as never, 'https://sqs/q.fifo')(FIRE, 'dedup-1'), 'm-1');
+    assert.equal(await sqsEnqueue(client as never, 'https://sqs/q.fifo')(FIRE as never, 'dedup-1'), 'm-1');
     const body = String(sent[0]?.MessageBody);
     assert.doesNotMatch(body, REFUSED);
     assert.deepEqual(JSON.parse(body), FIRE);
