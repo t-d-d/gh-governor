@@ -1190,6 +1190,41 @@ describe('githubReader', () => {
     assert.deepEqual(await githubReader({ token: 't', repo: 'acme/factory', fetch }).workflowRuns('77', {}), []);
     assert.equal(calls.length, 1);
   });
+
+  // A body write sets the body it carries, but its caller built that body
+  // from an earlier read. Resent after a write GitHub saved and answered 502,
+  // it would undo an edit made in the pause, such as a session taking the
+  // issue. So only a caller that marks it, the heartbeat, has it resent.
+  const bodyWrites = (first: number | 'drop') => {
+    const sent: Array<{ method: string, url: string, body: unknown }> = [];
+    const waits: number[] = [];
+    const fetch = (async (url: string, init?: RequestInit) => {
+      sent.push({ method: init?.method ?? 'GET', url, body: JSON.parse(String(init?.body)) });
+      if (sent.length > 1) return new Response('{}', { status: 200 });
+      if (first === 'drop') throw new TypeError('fetch failed');
+      return new Response('{"message":"boom"}', { status: first, statusText: 'Bad Gateway' });
+    }) as unknown as typeof globalThis.fetch;
+    return { sent, waits, reader: githubReader({ token: 't', repo: 'acme/factory', fetch, sleep: async (ms: number) => { waits.push(ms); } }) };
+  };
+  const patch = (path: string) => ({ method: 'PATCH', url: `https://api.github.com/repos/acme/factory/${path}`, body: { body: 'new body' } });
+
+  test('updateIssue marked to resend, answered with a 502 or a dropped connection and then a 200, succeeds after two sends of the same body', async () => {
+    for (const first of [502, 'drop'] as const) {
+      const { sent, waits, reader } = bodyWrites(first);
+      await reader.updateIssue(7, { body: 'new body' }, { resend: true });
+      assert.deepEqual(sent, [patch('issues/7'), patch('issues/7')], String(first));
+      assert.deepEqual(waits, [1_000], 'it pauses before its resend as a read does');
+    }
+  });
+
+  test('updateIssue not marked, and updatePull, answered with a 502 are sent once and fail', async () => {
+    const issue = bodyWrites(502);
+    await assert.rejects(issue.reader.updateIssue(7, { body: 'new body' }), /502/);
+    assert.deepEqual(issue.sent, [patch('issues/7')]);
+    const pull = bodyWrites(502);
+    await assert.rejects(pull.reader.updatePull(7, { body: 'new body' }), /502/);
+    assert.deepEqual(pull.sent, [patch('pulls/7')]);
+  });
 });
 
 describe('githubApi', () => {

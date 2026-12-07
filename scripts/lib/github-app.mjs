@@ -829,9 +829,18 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       return { number: row.number, body: row.body ?? '', pull: Boolean(row.pull_request) };
     },
 
-    /** Rewrite an issue's or a PR's body. @param {number} number @param {{ body: string }} change */
-    updateIssue: async (number, { body }) => {
-      await call('PATCH', `/repos/${repo}/issues/${number}`, { body });
+    /**
+     * Rewrite an issue's or a PR's body, sent once unless `resend` marks it
+     * safe to repeat. The body comes from an earlier read, so a resend after
+     * a write GitHub saved but answered 502 undoes any edit made in the
+     * pause. Only the heartbeat, a body people rarely edit, marks it.
+     *
+     * @param {number} number
+     * @param {{ body: string }} change
+     * @param {{ resend?: boolean }} [options]
+     */
+    updateIssue: async (number, { body }, { resend = false } = {}) => {
+      await request(io, auth, 'PATCH', `/repos/${repo}/issues/${number}`, { body }, resend);
     },
 
     /** A commit's message and its parents' ids. @param {string} sha @returns {Promise<{ sha: string, message: string, parents: string[] }>} */
