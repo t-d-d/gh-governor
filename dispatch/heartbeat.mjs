@@ -37,7 +37,7 @@ export const HEARTBEAT_UNWRITTEN = 'dispatch-heartbeat-unwritten';
 /**
  * @typedef {{
  *   issue: (n: number) => Promise<{ body: string }>,
- *   updateIssue: (n: number, fields: { body: string }) => Promise<unknown>,
+ *   updateIssue: (n: number, fields: { body: string }, options?: { resend?: boolean }) => Promise<unknown>,
  * }} IssueWriter
  *   The part of a repo's reader a heartbeat write uses.
  */
@@ -47,7 +47,8 @@ export const HEARTBEAT_UNWRITTEN = 'dispatch-heartbeat-unwritten';
  * and write what `stamp` makes of it. A body without the marker is refused under
  * {@link HEARTBEAT_REFUSED} with `refusal` as the reason and never written,
  * so a wrong issue number never overwrites a ticket. A stamp that returns
- * undefined changes nothing and writes nothing. A reader, read or write that
+ * undefined changes nothing and writes nothing. The write is resent after
+ * a server error or a dropped connection, like a read. A reader, read or write that
  * fails is logged under {@link HEARTBEAT_UNWRITTEN} and comes back as the
  * line the caller fails its turn with, once every other repo has gone.
  * `level` sets both logs' level, `error` unless the caller says otherwise:
@@ -74,7 +75,9 @@ export const writeHeartbeatIssue = async ({ reader, repo, issue, refusal, stamp,
     }
     const next = stamp(body);
     if (next === undefined) return 'unchanged';
-    await github.updateIssue(issue, { body: next });
+    // Resent after a server error: governor writes only its own block
+    // here, so a resend cannot undo someone else's edit.
+    await github.updateIssue(issue, { body: next }, { resend: true });
     return 'written';
   } catch (error) {
     log(HEARTBEAT_UNWRITTEN, { level, repo, issue, error: messageOf(error) });

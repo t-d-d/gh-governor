@@ -596,8 +596,6 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
   const auth = authOf(token, renew);
   /** @type {(method: string, path: string, body?: unknown) => Promise<any>} */
   const call = (method, path, body) => request(io, auth, method, path, body);
-  /** A write that sets what it carries, so a second send leaves what one would: resent like a read. @type {(method: string, path: string, body?: unknown) => Promise<any>} */
-  const repeatableCall = (method, path, body) => request(io, auth, method, path, body, true);
   /** Every open issue and PR, its body, labels and author, read once for `openNaming`. @type {Promise<Array<OpenRow & { body: unknown, labels: string[] } & import('../../dispatch/webhook/fire.mjs').Author>> | null} */
   let openRows = null;
   /** Every open issue and PR, read once a reader, and again after a read that failed. */
@@ -822,7 +820,7 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
 
     /** Rewrite a pull request's body. @param {number} number @param {{ body: string }} change */
     updatePull: async (number, { body }) => {
-      await repeatableCall('PATCH', `/repos/${repo}/pulls/${number}`, { body });
+      await call('PATCH', `/repos/${repo}/pulls/${number}`, { body });
     },
 
     /** An issue's or a PR's body, a null one as '', and whether it is a PR. @param {number} number @returns {Promise<{ number: number, body: string, pull: boolean }>} */
@@ -831,9 +829,18 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       return { number: row.number, body: row.body ?? '', pull: Boolean(row.pull_request) };
     },
 
-    /** Rewrite an issue's or a PR's body. @param {number} number @param {{ body: string }} change */
-    updateIssue: async (number, { body }) => {
-      await repeatableCall('PATCH', `/repos/${repo}/issues/${number}`, { body });
+    /**
+     * Rewrite an issue's or a PR's body, sent once unless `resend` marks it
+     * safe to repeat. The body comes from an earlier read, so a resend after
+     * a write GitHub saved but answered 502 undoes any edit made in the
+     * pause. Only a body nobody else edits, the heartbeat's, is marked.
+     *
+     * @param {number} number
+     * @param {{ body: string }} change
+     * @param {{ resend?: boolean }} [options]
+     */
+    updateIssue: async (number, { body }, { resend = false } = {}) => {
+      await request(io, auth, 'PATCH', `/repos/${repo}/issues/${number}`, { body }, resend);
     },
 
     /** A commit's message and its parents' ids. @param {string} sha @returns {Promise<{ sha: string, message: string, parents: string[] }>} */

@@ -9,6 +9,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { HEARTBEAT_END, HEARTBEAT_MARKER, HEARTBEAT_REFUSED, HEARTBEAT_UNWRITTEN, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } from '../dispatch/heartbeat.mjs';
 import * as heartbeat from '../dispatch/heartbeat.mjs';
+import { githubReader } from '../scripts/lib/github-app.mjs';
 
 const AT = '2026-10-29T20:00:00.000Z';
 const EARLIER = '2026-10-28T08:00:00.000Z';
@@ -254,6 +255,28 @@ describe('writing a heartbeat issue: one helper reads it, checks governor\'s mar
       const error = fail === 'reader' ? 'no token' : `${fail} refused`;
       assert.deepEqual(outcome, { unwritten: `acme/factory#7: ${error}` });
       assert.deepEqual(lines, [[HEARTBEAT_UNWRITTEN, { level: 'error', repo: 'acme/factory', issue: 7, error }]]);
+    });
+  }
+
+  // Governor writes only its own block on the heartbeat issue, and people
+  // rarely edit it, so a resend cannot undo someone's edit there. Before
+  // this, one 502 on a heartbeat's write failed a turn that had otherwise run.
+  for (const blip of ['a 502', 'a dropped connection'] as const) {
+    test(`the write answered by ${blip} and then a 200 is sent again with the same body, and is written`, async () => {
+      const writes: unknown[] = [];
+      const fetch = (async (_url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET') return new Response(JSON.stringify({ number: 7, body: `${MARKER}\n` }), { status: 200 });
+        writes.push(JSON.parse(String(init?.body)));
+        if (writes.length > 1) return new Response('{}', { status: 200 });
+        if (blip === 'a 502') return new Response('{"message":"boom"}', { status: 502, statusText: 'Bad Gateway' });
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof globalThis.fetch;
+      const github = githubReader({ token: 't', repo: 'acme/factory', fetch, sleep: async () => {} });
+      const { lines, log } = logs();
+      const outcome = await writeHeartbeatIssue({ reader: async () => github, repo: 'acme/factory', issue: 7, refusal: 'no marker', stamp, log });
+      assert.equal(outcome, 'written');
+      assert.deepEqual(writes, [{ body: stamp(`${MARKER}\n`) }, { body: stamp(`${MARKER}\n`) }]);
+      assert.deepEqual(lines, []);
     });
   }
 
