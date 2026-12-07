@@ -2,7 +2,7 @@
 
 Directions for an agent working in the repo being set up. Each path below that starts `examples/` or `docs/` is in https://github.com/t-d-d/gh-governor: read it there. Where this file and [docs/config-reference.md](../docs/config-reference.md) differ, the reference wins.
 
-There are two jobs. Do the one the person asked for.
+There are three jobs. Do the one the person asked for.
 
 ## Set a repo up
 
@@ -48,3 +48,12 @@ A loop that works only beside another names it in "What it needs" as one bullet.
 4. **Turn on what it needs.** Add each section "What it needs" names that the file leaves out. Step 1 covers its `Loop:` bullets. The backlog review needs `heartbeat`, whose `issue` is an issue whose body carries `<!-- governor:heartbeat -->`. Ask the person which issue, or open one and say so in the pull request.
 5. **Fit it to the repo.** Use the repo's own labels where the entry names one, as in step 2 of the setup above, and its own paths where the entry counts paths. Set the schedule to the repo's pace.
 6. **Open a pull request** that names the loop, links its README, and lists each value you changed from the example and why. List too each step only the owner can do, such as minting a hook's key or creating a label, so they know what is left before the loop runs.
+
+## Add one skill
+
+Each folder under `examples/skills/` is one skill a session runs inside a loop, which governor never starts and which has no entry: [fetch-ticket](skills/fetch-ticket/README.md). Read the skill's README first.
+
+1. **Copy its skill** to `.claude/skills/<skill>/SKILL.md` in the repo.
+2. **Fit it to the repo.** Rewrite the skill's closing section, "Running it here", with what its README's "Fitting it to a repo" lists.
+3. **Add its line** to the repo's `CLAUDE.md`. Its README gives the line, which tells every session when to run the skill.
+4. **Open a pull request** that names the skill, links its README, and lists each value you changed from the example.
