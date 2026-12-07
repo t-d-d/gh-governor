@@ -33,8 +33,9 @@ before the model reads anything, and the model answers tests 2 to 6.
    for, with no reason given, fails.
 
 5. **It answers every acceptance criterion of every ticket it closes.**
-   Each criterion is met by a named test or check. A criterion only the
-   owner can check after the merge may say so.
+   Each criterion is met by a named test or check, or left with the reason
+   test 4 asks for. A criterion only the owner can check after the merge
+   may say so.
 
 6. **It leaves no loose end.** Anything it found and did not do is an
    issue it names, or it says there is none.

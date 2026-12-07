@@ -4,7 +4,7 @@
     "prompt": { "file": ".claude/skills/pr-review/SKILL.md" },
     "humanOnly": [
       { "glob": "CLAUDE.md", "reason": "the instructions every session follows, at the root or in any folder" },
-      { "glob": ".claude/**", "reason": "the skills, hooks and settings every session runs, this review's checklist among them" },
+      { "glob": "**/.claude/**", "reason": "the skills, hooks and settings every session runs, at the root or in any folder, this review's checklist among them" },
       { "glob": ".github/governor.json", "reason": "what governor may do here, this review's own lists among them" },
       { "glob": ".github/workflows/**", "reason": "the workflows: CI, which this review reads as a required check, and every deploy" },
       { "glob": ".github/actions/**", "reason": "the actions the workflows call" }

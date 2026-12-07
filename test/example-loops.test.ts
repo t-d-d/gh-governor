@@ -211,7 +211,7 @@ describe('examples/loops/', () => {
     const laid = layOver(starter, entry) as { prReview: Json };
     assert.notEqual(laid.prReview.enabled, false, 'laid over the kit, the entry turns the PR review on');
     const held = (path: string) => entry.prReview.humanOnly.some((e) => globMatches(e.glob, path));
-    for (const path of ['CLAUDE.md', 'app/CLAUDE.md', '.claude/settings.json', '.claude/skills/pr-review/SKILL.md', '.github/governor.json', '.github/workflows/ci.yml']) {
+    for (const path of ['CLAUDE.md', 'app/CLAUDE.md', '.claude/settings.json', 'app/.claude/skills/deploy/SKILL.md', '.claude/skills/pr-review/SKILL.md', '.github/governor.json', '.github/workflows/ci.yml']) {
       assert.ok(held(path), `holds ${path} for a person`);
     }
     assert.ok(!held('src/index.ts'), 'leaves the code to the review');
