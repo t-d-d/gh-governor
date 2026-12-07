@@ -12,12 +12,15 @@
  * `prompt.file` names, the path its README gives. A loop that works only
  * beside another names it in its README's "What it needs" as one `Loop:`
  * bullet, which links that loop's README, and names it nowhere else there.
+ * The PR review loop carries the checklist as a skill, which its entry's
+ * `prReview.prompt.file` reads from `.claude/skills/pr-review/SKILL.md`.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
+import { globMatches } from '../dispatch/checklist.mjs';
 
 const LOOPS = 'examples/loops/';
 const root = new URL('../', import.meta.url);
@@ -56,6 +59,12 @@ const SKILL_LOOPS: Record<string, string> = {
   retro: 'Retro',
 };
 
+/** The loops whose skill is read by a section other than `periodics`. */
+const OTHER_SKILL_LOOPS = ['pr-review'];
+
+/** Every loop that carries a skill. */
+const SKILLED = [...Object.keys(SKILL_LOOPS), ...OTHER_SKILL_LOOPS];
+
 /** The loops that carry a prompt file, by folder, each with the path a repo copies `prompt.md` to. */
 const PROMPT_LOOPS: Record<string, string> = {
   'first-line-operator': '.github/hooks/operator.md',
@@ -89,14 +98,14 @@ const dependsOn = (folder: string): string[] =>
   });
 
 describe('examples/loops/', () => {
-  test('holds nine loops: three reviews, three with a skill, two with a prompt file, and the ticket workflow', () => {
-    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 9);
+  test('holds ten loops: three reviews, four with a skill, two with a prompt file, and the ticket workflow', () => {
+    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
+    assert.equal(folders.length, 10);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
     for (const folder of folders) {
-      const want = folder in SKILL_LOOPS ? ['README.md', 'SKILL.md', 'entry.json']
+      const want = SKILLED.includes(folder) ? ['README.md', 'SKILL.md', 'entry.json']
         : folder in PROMPT_LOOPS ? ['README.md', 'entry.json', 'prompt.md']
         : ['README.md', 'entry.json'];
       assert.deepEqual(readdirSync(new URL(`${LOOPS}${folder}`, root)).sort(), want, folder);
@@ -176,7 +185,7 @@ describe('examples/loops/', () => {
   });
 
   test('each skill carries its folder\'s name, says in one section what a repo supplies, and cites no issue', () => {
-    for (const folder of Object.keys(SKILL_LOOPS)) {
+    for (const folder of SKILLED) {
       const text = read(`${LOOPS}${folder}/SKILL.md`);
       const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1];
       assert.ok(front, `${folder}: opens with front matter`);
@@ -188,9 +197,32 @@ describe('examples/loops/', () => {
   });
 
   test('a loop with a skill says in its README where the skill goes', () => {
-    for (const folder of Object.keys(SKILL_LOOPS)) {
+    for (const folder of SKILLED) {
       assert.ok(read(`${LOOPS}${folder}/README.md`).includes(`.claude/skills/${folder}/`), folder);
     }
+  });
+
+  test('the PR review\'s entry is the prReview section, reading the skill, with merge off and the rule paths held for a person', () => {
+    const entry = entryOf('pr-review') as { prReview: { enabled?: unknown, prompt: unknown, merge?: unknown, humanOnly: Array<{ glob: string }> } };
+    assert.deepEqual(Object.keys(entry), ['prReview']);
+    assert.deepEqual(entry.prReview.prompt, { file: '.claude/skills/pr-review/SKILL.md' });
+    assert.equal(entry.prReview.merge, false, 'merge is off, since it defaults on');
+    assert.deepEqual(starter.prReview, { enabled: false }, 'the kit keeps the PR review off');
+    const laid = layOver(starter, entry) as { prReview: Json };
+    assert.notEqual(laid.prReview.enabled, false, 'laid over the kit, the entry turns the PR review on');
+    const held = (path: string) => entry.prReview.humanOnly.some((e) => globMatches(e.glob, path));
+    for (const path of ['CLAUDE.md', 'app/CLAUDE.md', '.claude/settings.json', 'app/.claude/skills/deploy/SKILL.md', '.claude/skills/pr-review/SKILL.md', '.github/governor.json', '.github/workflows/ci.yml']) {
+      assert.ok(held(path), `holds ${path} for a person`);
+    }
+    assert.ok(!held('src/index.ts'), 'leaves the code to the review');
+  });
+
+  test('the PR review\'s skill names none of governor\'s own paths, labels or docs outside "Running it here"', () => {
+    const text = read(`${LOOPS}pr-review/SKILL.md`).split(/^## Running it here$/m)[0] as string;
+    for (const own of [/type: prd/, /mode: /, /`claimed`/, /docs\/constraints/, /infra\//, /pull_request_template/, /gh-governor/, /self-hosting/]) {
+      assert.doesNotMatch(text, own);
+    }
+    assert.match(read(`${LOOPS}pr-review/README.md`), /^- Loop: \[ticket-workflow\]/m, 'depends on the ticket workflow');
   });
 
   test('the first-line operator\'s entry is one hook, which turns hooks on over the kit\'s file', () => {
