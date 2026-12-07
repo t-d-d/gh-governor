@@ -58,6 +58,7 @@ const SKILL_LOOPS: Record<string, string> = {
   'constraint-review': 'Constraint review',
   retro: 'Retro',
   'cost-review': 'Cost review',
+  'ticket-verify': 'Ticket verify',
 };
 
 /** The loops whose skill is read by a section other than `periodics`. */
@@ -104,9 +105,9 @@ const dependsOn = (folder: string): string[] =>
   });
 
 describe('examples/loops/', () => {
-  test('holds twelve loops: three reviews, six with a skill, two with a prompt file, and the ticket workflow', () => {
+  test('holds thirteen loops: three reviews, seven with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 12);
+    assert.equal(folders.length, 13);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -208,6 +209,17 @@ describe('examples/loops/', () => {
     const skill = read(`${LOOPS}cost-review/SKILL.md`);
     assert.match(skill, /It changes nothing/);
     assert.doesNotMatch(skill, /\b[0-9]{12}\b|snap-|ami-|arn:/, 'no account id, resource id or ARN');
+  });
+
+  test('the ticket verify loop runs on issues closed or a day limit, files what is unanswered and starts nothing', () => {
+    const entry = entryOf('ticket-verify') as { periodics: { sessions: Record<string, { when: Json }> } };
+    assert.deepEqual(entry.periodics.sessions['Ticket verify']?.when, { issuesClosed: 5, days: 7 });
+    const skill = read(`${LOOPS}ticket-verify/SKILL.md`);
+    for (const step of ['## 1. Select', '## 2. Resolve', '## 3. File, do not start', '## 4. Report']) {
+      assert.ok(skill.includes(`\n${step}\n`), step);
+    }
+    assert.match(skill, /Never stamp to clear a backlog/);
+    assert.match(skill, /<!-- ticket-verify -->/, 'one comment per ticket, found by its marker');
   });
 
   test('a loop with a skill says in its README where the skill goes', () => {

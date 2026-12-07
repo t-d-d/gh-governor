@@ -1,0 +1,13 @@
+{
+  "periodics": {
+    "sessions": {
+      "Ticket verify": {
+        "prompt": "This session is unattended. Read `.claude/skills/ticket-verify/SKILL.md` and follow it. You are done when each ticket in the queue is marked verified or left queued with its verification comment, each unanswered criterion has a ticket of its own, and the run's report is on the tracking issue. A run that finds nothing to do is a valid run: say so in the report. Tickets you file are hand-offs and do not keep this session open. Start no session and write no check yourself. When you are done, make `Signing off.` the last line of your reply.",
+        "when": {
+          "issuesClosed": 5,
+          "days": 7
+        }
+      }
+    }
+  }
+}
