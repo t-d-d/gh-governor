@@ -52,6 +52,7 @@ const SKILL_LOOPS: Record<string, string> = {
   'module-review': 'Module review',
   'constraint-review': 'Constraint review',
   retro: 'Retro',
+  'cost-review': 'Cost review',
 };
 
 /** The loops that carry a prompt file, by folder, each with the path a repo copies `prompt.md` to. */
@@ -71,9 +72,9 @@ const promptFileOf = (folder: string): unknown => {
 };
 
 describe('examples/loops/', () => {
-  test('holds nine loops: three reviews, three with a skill, two with a prompt file, and the ticket workflow', () => {
+  test('holds ten loops: three reviews, four with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 9);
+    assert.equal(folders.length, 10);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -167,6 +168,14 @@ describe('examples/loops/', () => {
       assert.equal(text.match(/^## Running it here$/gm)?.length, 1, `${folder}: one "Running it here" section`);
       assert.doesNotMatch(text, /#[0-9]/, `${folder}: an issue number here would be another repo's`);
     }
+  });
+
+  test('the cost review runs on a day of the month, reads the bill and changes nothing', () => {
+    const entry = entryOf('cost-review') as { periodics: { sessions: Record<string, { when: Json }> } };
+    assert.deepEqual(entry.periodics.sessions['Cost review']?.when, { monthDay: 5 });
+    const skill = read(`${LOOPS}cost-review/SKILL.md`);
+    assert.match(skill, /It changes nothing/);
+    assert.doesNotMatch(skill, /\b[0-9]{12}\b|snap-|ami-|arn:/, 'no account id, resource id or ARN');
   });
 
   test('a loop with a skill says in its README where the skill goes', () => {
