@@ -61,7 +61,7 @@ const SKILL_LOOPS: Record<string, string> = {
 };
 
 /** The loops whose skill is read by a section other than `periodics`. */
-const OTHER_SKILL_LOOPS = ['pr-review'];
+const OTHER_SKILL_LOOPS = ['pr-review', 'adr-review'];
 
 /** Every loop that carries a skill. */
 const SKILLED = [...Object.keys(SKILL_LOOPS), ...OTHER_SKILL_LOOPS];
@@ -70,6 +70,11 @@ const SKILLED = [...Object.keys(SKILL_LOOPS), ...OTHER_SKILL_LOOPS];
 const PROMPT_LOOPS: Record<string, string> = {
   'first-line-operator': '.github/hooks/operator.md',
   'ticket-ready-review': '.github/issue-review/mode.md',
+};
+
+/** The loops whose skill is an issue review's checklist, by folder, each with its review's name. */
+const REVIEW_SKILL_LOOPS: Record<string, string> = {
+  'adr-review': 'adr',
 };
 
 /** Where each prompt loop's entry keeps its `prompt.file`. */
@@ -99,9 +104,9 @@ const dependsOn = (folder: string): string[] =>
   });
 
 describe('examples/loops/', () => {
-  test('holds eleven loops: three reviews, five with a skill, two with a prompt file, and the ticket workflow', () => {
+  test('holds twelve loops: three reviews, six with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 11);
+    assert.equal(folders.length, 12);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -258,6 +263,31 @@ describe('examples/loops/', () => {
     assert.deepEqual((mode.conclusions as { success: string[] }).success, ready, 'a success adds the kit\'s ready label');
     const laid = layOver(starter, entry) as { issueReviews: Json };
     assert.notEqual(laid.issueReviews.enabled, false, 'laid over the kit, the entry turns issue reviews on');
+  });
+
+  test('the ADR review\'s entry is one issue review, chosen by label, whose checklist is the skill and whose labels carry its name', () => {
+    for (const [folder, name] of Object.entries(REVIEW_SKILL_LOOPS)) {
+      const entry = entryOf(folder) as { issueReviews: { reviews: Record<string, { when: { labels?: string[] }; prompt: Json; conclusions: Record<string, string[]> }> } };
+      assert.deepEqual(Object.keys(entry), ['issueReviews'], folder);
+      assert.deepEqual(Object.keys(entry.issueReviews.reviews), [name], folder);
+      const review = entry.issueReviews.reviews[name];
+      assert.ok(review, folder);
+      assert.equal(review.when.labels?.length, 1, `${folder}: reads only the tickets one label marks`);
+      assert.deepEqual(review.prompt, { file: `.claude/skills/${folder}/SKILL.md` }, folder);
+      assert.deepEqual(Object.keys(review.conclusions).sort(), ['failure', 'neutral', 'success'], folder);
+      for (const label of Object.values(review.conclusions).flat()) {
+        assert.ok(label.startsWith(`${name}: `), `${folder}: ${label} starts with the review's name`);
+      }
+      const laid = layOver(starter, entry) as { issueReviews: Json };
+      assert.notEqual(laid.issueReviews.enabled, false, 'laid over the kit, the entry turns issue reviews on');
+    }
+  });
+
+  test('the ADR review\'s skill keeps the three answers and the list of what a person decides', () => {
+    const text = read(`${LOOPS}adr-review/SKILL.md`);
+    for (const answer of ['success', 'failure', 'neutral']) assert.match(text, new RegExp(`\\*\\*${answer}:\\*\\*`), answer);
+    assert.match(text, /^## A person decides$/m);
+    assert.match(text, /You see the issue's text and nothing else/);
   });
 
   test('each prompt file\'s path is the one its README tells a repo to copy prompt.md to', () => {

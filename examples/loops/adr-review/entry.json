@@ -1,0 +1,16 @@
+{
+  "issueReviews": {
+    "enabled": true,
+    "reviews": {
+      "adr": {
+        "when": { "labels": ["type: adr"], "exclude": ["claimed"] },
+        "prompt": { "file": ".claude/skills/adr-review/SKILL.md" },
+        "conclusions": {
+          "success": ["adr: accepted"],
+          "failure": ["adr: needs edit"],
+          "neutral": ["adr: needs a person"]
+        }
+      }
+    }
+  }
+}
