@@ -70,6 +70,22 @@ const promptFileOf = (folder: string): unknown => {
   return one?.prompt.file;
 };
 
+/** A README's "What it needs" section, or '' where it has none. */
+const needsOf = (folder: string): string =>
+  /^## What it needs\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(read(`${LOOPS}${folder}/README.md`))?.[1] ?? '';
+
+/** A `Loop:` bullet: it links the other folder's README by relative path, then says what this loop uses from it. */
+const LOOP_BULLET = /^- Loop: \[([\w-]+)\]\(\.\.\/([\w-]+)\/README\.md\), \S/;
+
+/** The loops each loop's `Loop:` bullets name, by folder. */
+const dependsOn = (folder: string): string[] =>
+  needsOf(folder).split('\n').filter((line) => line.startsWith('- Loop:')).map((line) => {
+    const got = LOOP_BULLET.exec(line);
+    assert.ok(got, `${folder}: a Loop: bullet in the set form: ${line}`);
+    assert.equal(got[1], got[2], `${folder}: the link text names the folder it links: ${line}`);
+    return got[2] as string;
+  });
+
 describe('examples/loops/', () => {
   test('holds nine loops: three reviews, three with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
@@ -233,5 +249,47 @@ describe('examples/loops/', () => {
     const definition = /A loop is (.*?)\.(?=\s)/.exec(read('docs/serving-a-repo.md'))?.[1];
     assert.ok(definition, 'serving-a-repo.md defines a loop');
     assert.doesNotMatch(definition, /periodics|hooks|issueReviews/);
+  });
+  test('a Loop: bullet links a loop folder that exists, not its own, and following them never comes back', () => {
+    for (const folder of folders) {
+      for (const other of dependsOn(folder)) {
+        assert.ok(folders.includes(other), `${folder}: ${other} is a folder under ${LOOPS}`);
+        assert.notEqual(other, folder, `${folder}: names itself`);
+      }
+    }
+    for (const start of folders) {
+      const seen = new Set<string>();
+      const walk = [...dependsOn(start)];
+      while (walk.length > 0) {
+        const next = walk.pop() as string;
+        assert.notEqual(next, start, `${start}: following its Loop: bullets comes back to it`);
+        if (seen.has(next)) continue;
+        seen.add(next);
+        walk.push(...dependsOn(next));
+      }
+    }
+  });
+
+  test('"What it needs" points at another loop folder only in a Loop: bullet', () => {
+    for (const folder of folders) {
+      for (const line of needsOf(folder).split('\n')) {
+        if (line.startsWith('- Loop:')) continue;
+        const named = [...line.matchAll(/(?<![./\w-])(?:\.\.\/|loops\/)([\w-]+)/g)].map((m) => m[1]);
+        for (const other of named) {
+          assert.ok(!folders.includes(other as string), `${folder}: names ${other} outside a Loop: bullet: ${line}`);
+        }
+      }
+    }
+  });
+
+  test('the backlog review and the ticket ready review each depend on the ticket workflow alone', () => {
+    assert.deepEqual(dependsOn('backlog-review'), ['ticket-workflow']);
+    assert.deepEqual(dependsOn('ticket-ready-review'), ['ticket-workflow']);
+  });
+
+  test('setup.md gives the Loop: format and the step that reads each loop it names', () => {
+    const setup = read('examples/setup.md');
+    assert.match(setup, /bullet starts `Loop:`, links that loop's README by relative path/, 'gives the bullet\'s form');
+    assert.match(setup, /\*\*Read the loops it depends on\.\*\*/, 'has the step');
   });
 });
