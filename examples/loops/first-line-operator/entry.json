@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "enabled": true,
+    "sessions": {
+      "operator": { "prompt": { "file": ".github/hooks/operator.md" }, "keyVersion": 1, "perHour": 4 }
+    }
+  }
+}
