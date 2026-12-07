@@ -1,14 +1,14 @@
 ---
-name: decision-review
-description: "Decide an ADR issue: accept it, send it back for an edit, or leave it for a person. Run by governor's `decision` issue review on each ADR as it opens and on each edit to its body."
+name: adr-review
+description: "Decide an ADR issue: accept it, send it back for an edit, or leave it for a person. Run by governor's `adr` issue review on each ADR as it opens and on each edit to its body."
 disable-model-invocation: true
 ---
 
-# Decision review
+# ADR review
 
 Read § Running it here first: it names, for this repo, what the sections below describe by purpose.
 
-An ADR issue proposes a change to the repo's written rules, which every later edit must keep. A pass decides it: the issue is labelled accepted, a session lands its change, and that pull request can merge with no person reading the rule. Pass only what you would merge yourself.
+An ADR, an architecture decision record, is an issue that proposes a change to the repo's written rules, which every later edit must keep. A pass decides it: the issue is labelled accepted, a session lands its change, and that pull request can merge with no person reading the rule. Pass only what you would merge yourself.
 
 You see the issue's text and nothing else: not the rule file, not the code. Judge from the text. Where something it does not show matters, a person decides.
 
@@ -47,4 +47,4 @@ Replace each line with this repo's own.
 - **An ADR issue:** the label `type: adr`, and the six sections above under the repo's own headings. Name the issue template that holds them.
 - **How a change lands:** the repo's steps for the pull request that closes an ADR, and what its review needs from it.
 - **A person decides, here:** what this repo adds to the list above, such as a promise it makes its users or a budget it holds.
-- **What a pass does:** adds `decision: accepted`. Say how an accepted ADR becomes ready to build.
+- **What a pass does:** adds `adr: accepted`. Say how an accepted ADR becomes ready to build.

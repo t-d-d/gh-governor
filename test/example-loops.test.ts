@@ -62,7 +62,7 @@ const PROMPT_LOOPS: Record<string, string> = {
 
 /** The loops whose skill is an issue review's checklist, by folder, each with its review's name. */
 const REVIEW_SKILL_LOOPS: Record<string, string> = {
-  'decision-review': 'decision',
+  'adr-review': 'adr',
 };
 
 /** Where each prompt loop's entry keeps its `prompt.file`. */
@@ -206,7 +206,7 @@ describe('examples/loops/', () => {
     assert.notEqual(laid.issueReviews.enabled, false, 'laid over the kit, the entry turns issue reviews on');
   });
 
-  test('the decision review\'s entry is one issue review, chosen by label, whose checklist is the skill and whose labels carry its name', () => {
+  test('the ADR review\'s entry is one issue review, chosen by label, whose checklist is the skill and whose labels carry its name', () => {
     for (const [folder, name] of Object.entries(REVIEW_SKILL_LOOPS)) {
       const entry = entryOf(folder) as { issueReviews: { reviews: Record<string, { when: { labels?: string[] }; prompt: Json; conclusions: Record<string, string[]> }> } };
       assert.deepEqual(Object.keys(entry), ['issueReviews'], folder);
@@ -224,8 +224,8 @@ describe('examples/loops/', () => {
     }
   });
 
-  test('the decision review\'s skill keeps the three answers and the list of what a person decides', () => {
-    const text = read(`${LOOPS}decision-review/SKILL.md`);
+  test('the ADR review\'s skill keeps the three answers and the list of what a person decides', () => {
+    const text = read(`${LOOPS}adr-review/SKILL.md`);
     for (const answer of ['success', 'failure', 'neutral']) assert.match(text, new RegExp(`\\*\\*${answer}:\\*\\*`), answer);
     assert.match(text, /^## A person decides$/m);
     assert.match(text, /You see the issue's text and nothing else/);
