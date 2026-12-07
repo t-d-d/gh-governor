@@ -5,9 +5,9 @@ The alarm's text is quoted below as the caller's data. It names the alarm, why i
 1. Read the alarm's description, the repo's runbook for its alarms, the code the alarm points at, and the repo's open issues and pull requests, in case someone has already filed or fixed it.
 2. Where you can read the account, read it and change nothing in it: the logs, the alarms and their history, and the stacks' events, as "Running it here" says.
 3. Where a call is refused, or you cannot read the account at all, work from the alarm's text and the code, say in the issue what you could not read, and do not guess what it holds.
-4. Where the fault needs the owner, such as a secret, a login or a cloud setting, file an issue that says what broke, what you read and what the owner must do.
-5. Where it needs a fix in this repo, file an issue for it and raise a pull request that closes it.
-6. Before you file, look for an open issue on the same fault and comment on it instead.
+4. Before you file, look for an open issue on the same fault and comment on it instead.
+5. Where the fault needs the owner, such as a secret, a login or a cloud setting, file an issue that says what broke, what you read and what the owner must do.
+6. Where it needs a fix in this repo, file an issue for it and raise a pull request that closes it.
 
 In anything you write, put no account id, no ARN and no secret.
 

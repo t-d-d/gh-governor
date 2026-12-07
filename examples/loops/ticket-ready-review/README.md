@@ -14,7 +14,7 @@ A `success` readies a ticket that nobody has read. So a repo starts with a stric
 
 ## When it runs
 
-When a ticket is opened or reopened, and again each time a person edits its body, so an edit that answers a `failure` starts the review over. A ticket carrying a label in `when.exclude` is not reviewed.
+When a ticket is opened or reopened, and again each time a person edits its body, so an edit that answers a `failure` starts the review over. A ticket carrying a label in `when.exclude` is not reviewed. Once that label comes off, the review reads it, unless it already read the ticket's body as it stands.
 
 ## What it needs
 

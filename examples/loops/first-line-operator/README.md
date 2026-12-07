@@ -26,7 +26,7 @@ On each alarm, up to 4 an hour. `perHour` in `entry.json` sets the cap.
       label: prod
   ```
 
-- The hook's key, which only the owner can mint. After the pull request that adds the entry merges, the owner runs `scripts/hook-key.mjs` for the repo and the `operator` hook. Until then the step applies nothing and passes.
+- The hook's key, which only the owner can mint. After the pull request that adds the entry merges, the owner runs `scripts/hook-key.mjs` for the repo and the `operator` hook, with `--url-secret`, so the URL is saved as the secret the step reads and not as a variable. Until then the step applies nothing and passes.
 
 ## Fitting it to a repo
 

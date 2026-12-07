@@ -230,7 +230,7 @@ describe('examples/loops/', () => {
   test('setup.md names every loop folder, and serving-a-repo.md defines a loop with no config section in the definition', () => {
     const setup = read('examples/setup.md');
     for (const folder of folders) assert.ok(setup.includes(`(loops/${folder}/README.md)`), `setup.md links ${folder}`);
-    const definition = /A loop is ([^.]*)\./.exec(read('docs/serving-a-repo.md'))?.[1];
+    const definition = /A loop is (.*?)\.(?=\s)/.exec(read('docs/serving-a-repo.md'))?.[1];
     assert.ok(definition, 'serving-a-repo.md defines a loop');
     assert.doesNotMatch(definition, /periodics|hooks|issueReviews/);
   });
