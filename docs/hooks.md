@@ -132,7 +132,15 @@ The function signs the request once and sends the same bytes on each try, so gov
 - **Email and hook for every alarm.** The repo's email stays subscribed to its alerts topic, and the function is subscribed beside it. No alarm can be lost, and the fallback topic is not needed.
 - **Email only when the hook fails.** The alerts topic has only the function. The repo passes an address as `FallbackEmail`, and the stack makes the second topic and its subscription. A public repo passes the address from a secret. A repo that already has such a topic passes it as `FallbackTopicArn` instead.
 
-**Applying it from a deploy.** The action [`.github/actions/alarm-hook`](../.github/actions/alarm-hook/action.yml) applies the template as a stack of its own. Add its step to the deploy job, after the step that sets AWS credentials and a region, and pin it to a commit of this repo with the tag beside it:
+**Applying it from a deploy.** The action [`.github/actions/alarm-hook`](../.github/actions/alarm-hook/action.yml) applies the template as a stack of its own. Add its step to the deploy job, after the step that sets AWS credentials and a region, and pin it to a commit of this repo with the tag beside it.
+
+The step below reads the URL from `secrets.GOVERNOR_HOOK_URL`, so mint the key with `--url-secret`, which saves the URL as that secret:
+
+```sh
+node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --env prod --url-secret
+```
+
+Without `--url-secret`, the script saves the URL as a variable. The step then reads an empty `hook-url`, applies nothing and passes, and no alarm reaches governor. A public repo needs the URL as a secret anyway, since its run logs show a variable's value.
 
 ```yaml
 - uses: t-d-d/gh-governor/.github/actions/alarm-hook@<commit> # v<version>
