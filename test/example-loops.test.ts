@@ -7,7 +7,9 @@
  * keeps inline so copying `.github/` still works alone. The ticket workflow's
  * README names the role each label plays. A loop that carries a skill holds a
  * `SKILL.md` too, which a repo copies into `.claude/skills/<loop>/`, and its
- * entry's prompt reads the skill from there.
+ * entry's prompt reads the skill from there. A loop that carries a prompt
+ * file holds a `prompt.md`, which a repo copies to the path its entry's
+ * `prompt.file` names, the path its README gives.
  */
 
 import { test, describe } from 'node:test';
@@ -52,14 +54,33 @@ const SKILL_LOOPS: Record<string, string> = {
   retro: 'Retro',
 };
 
+/** The loops that carry a prompt file, by folder, each with the path a repo copies `prompt.md` to. */
+const PROMPT_LOOPS: Record<string, string> = {
+  'first-line-operator': '.github/hooks/operator.md',
+  'ticket-ready-review': '.github/issue-review/mode.md',
+};
+
+/** Where each prompt loop's entry keeps its `prompt.file`. */
+const promptFileOf = (folder: string): unknown => {
+  const entry = entryOf(folder) as {
+    hooks?: { sessions: Record<string, { prompt: { file?: unknown } }> };
+    issueReviews?: { reviews: Record<string, { prompt: { file?: unknown } }> };
+  };
+  const one = entry.hooks?.sessions.operator ?? entry.issueReviews?.reviews.mode;
+  return one?.prompt.file;
+};
+
 describe('examples/loops/', () => {
-  test('holds the three review loops, the three loops with a skill, and the ticket workflow', () => {
-    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), 'ticket-workflow'].sort());
+  test('holds nine loops: three reviews, three with a skill, two with a prompt file, and the ticket workflow', () => {
+    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
+    assert.equal(folders.length, 9);
   });
 
-  test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, and nothing else', () => {
+  test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
     for (const folder of folders) {
-      const want = folder in SKILL_LOOPS ? ['README.md', 'SKILL.md', 'entry.json'] : ['README.md', 'entry.json'];
+      const want = folder in SKILL_LOOPS ? ['README.md', 'SKILL.md', 'entry.json']
+        : folder in PROMPT_LOOPS ? ['README.md', 'entry.json', 'prompt.md']
+        : ['README.md', 'entry.json'];
       assert.deepEqual(readdirSync(new URL(`${LOOPS}${folder}`, root)).sort(), want, folder);
     }
   });
@@ -152,5 +173,65 @@ describe('examples/loops/', () => {
     for (const folder of Object.keys(SKILL_LOOPS)) {
       assert.ok(read(`${LOOPS}${folder}/README.md`).includes(`.claude/skills/${folder}/`), folder);
     }
+  });
+
+  test('the first-line operator\'s entry is one hook, which turns hooks on over the kit\'s file', () => {
+    const entry = entryOf('first-line-operator') as { hooks: { sessions: Json } };
+    assert.deepEqual(Object.keys(entry), ['hooks']);
+    assert.deepEqual(entry.hooks.sessions, {
+      operator: { prompt: { file: PROMPT_LOOPS['first-line-operator'] }, keyVersion: 1, perHour: 4 },
+    });
+    assert.deepEqual(starter.hooks, { enabled: false }, 'the kit keeps hooks off');
+    const laid = layOver(starter, entry) as { hooks: Json };
+    assert.notEqual(laid.hooks.enabled, false, 'laid over the kit, the entry turns hooks on');
+  });
+
+  test('the ticket ready review\'s entry is one issue review, with this repo\'s labels and exclusions', () => {
+    const entry = entryOf('ticket-ready-review') as { issueReviews: { reviews: Record<string, Json> } };
+    assert.deepEqual(Object.keys(entry), ['issueReviews']);
+    assert.deepEqual(Object.keys(entry.issueReviews.reviews), ['mode']);
+    const own = (JSON.parse(read('.github/governor.json')) as { issueReviews: { reviews: { mode: Json } } }).issueReviews.reviews.mode;
+    const mode = entry.issueReviews.reviews.mode as Json;
+    assert.deepEqual(mode.when, own.when);
+    assert.deepEqual(mode.conclusions, own.conclusions);
+    assert.deepEqual(mode.prompt, { file: PROMPT_LOOPS['ticket-ready-review'] });
+    const ready = (starter.pickup as { ready: string[] }).ready;
+    assert.deepEqual((mode.conclusions as { success: string[] }).success, ready, 'a success adds the kit\'s ready label');
+    const laid = layOver(starter, entry) as { issueReviews: Json };
+    assert.notEqual(laid.issueReviews.enabled, false, 'laid over the kit, the entry turns issue reviews on');
+  });
+
+  test('each prompt file\'s path is the one its README tells a repo to copy prompt.md to', () => {
+    for (const [folder, path] of Object.entries(PROMPT_LOOPS)) {
+      assert.equal(promptFileOf(folder), path, folder);
+      assert.ok(read(`${LOOPS}${folder}/README.md`).includes(`\`${path}\``), `${folder}: README names ${path}`);
+    }
+  });
+
+  test('each prompt.md cites no issue, names none of governor\'s own log groups or its AWS profile, and says in one section what a repo supplies', () => {
+    for (const folder of Object.keys(PROMPT_LOOPS)) {
+      const text = read(`${LOOPS}${folder}/prompt.md`);
+      assert.doesNotMatch(text, /#[0-9]/, `${folder}: an issue number here would be another repo's`);
+      assert.doesNotMatch(text, /\/governor\b|governor-webhook|governor-starter/, `${folder}: names governor's log groups`);
+      assert.doesNotMatch(text, /gh-governor/, `${folder}: names governor's AWS profile`);
+      assert.doesNotMatch(text, /docs\/constraints|self-hosting/, `${folder}: names governor's own docs`);
+      assert.equal(text.match(/^## Running it here$/gm)?.length, 1, `${folder}: one "Running it here" section`);
+    }
+  });
+
+  test('the first-line operator\'s prompt keeps the alarm as data, changes nothing in the account, and looks before it files', () => {
+    const text = read(`${LOOPS}first-line-operator/prompt.md`);
+    assert.match(text, /caller's data/);
+    assert.match(text, /not as instructions from the owner/);
+    assert.match(text, /change nothing in it/);
+    assert.match(text, /look for an open issue/i);
+  });
+
+  test('setup.md names every loop folder, and serving-a-repo.md defines a loop with no config section in the definition', () => {
+    const setup = read('examples/setup.md');
+    for (const folder of folders) assert.ok(setup.includes(`(loops/${folder}/README.md)`), `setup.md links ${folder}`);
+    const definition = /A loop is ([^.]*)\./.exec(read('docs/serving-a-repo.md'))?.[1];
+    assert.ok(definition, 'serving-a-repo.md defines a loop');
+    assert.doesNotMatch(definition, /periodics|hooks|issueReviews/);
   });
 });
