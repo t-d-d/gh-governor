@@ -26,7 +26,7 @@ The start date does not roll. A pull request merged before the repo's descriptio
 
 ## 2. Resolve
 
-For each ticket, read its acceptance criteria, then its closing pull request's verification table and its note on where it departed from the ticket.
+For each ticket, read its acceptance criteria, then its closing pull request's verification table and its note on where it departed from the ticket. The closing pull request is the merged one whose closing line names the ticket. Where more than one merged pull request names it, say so in the report and leave the ticket queued.
 
 1. Check the table's rows against the ticket's criteria. A criterion with no row is unanswered. Read the departures before judging a mismatch: a criterion met differently from its wording is recorded there, and that is an answer.
 2. Resolve each row against live state. The table says where each criterion goes green, and § Running it here says what proves each value.
@@ -35,7 +35,7 @@ For each ticket, read its acceptance criteria, then its closing pull request's v
    - A row that names another ticket is green when that ticket is closed.
    - A row left for a person is unanswered until a person records the result on the ticket.
 3. Where there is no table at all, every criterion is unanswered. Do not rebuild one from the diff.
-4. A row that resolves red is a bug, not a gap. File it as a bug and leave the ticket queued.
+4. A row that resolves red is a bug, not a gap. File it as a bug, write the bug's number on that row in the verification comment, and leave the ticket queued. File no second bug for a row whose bug is still open.
 5. Write the ticket's verification comment, one for each ticket, edited in place and found by its marker. Write it after § 3 has filed anything missing, so an outstanding row carries the number of the ticket that now owns it.
 6. When every criterion is green, add the verified label.
 
@@ -62,6 +62,7 @@ For each unanswered criterion, or each group of them on one ticket:
 
 - The title names what is unverified, not what is broken.
 - The body holds the criterion word for word, the ticket it came from, what is already checked nearby, and where you would put the check. That last is advice the builder may overturn.
+- Where the check is a person's, the ticket says who runs it and what to do, and is not a ticket to build.
 - Set no ready label. Whether a person is needed is for whoever readies tickets, and a loop that readies its own tickets is how a check nobody can run gets started.
 - Link it as blocked by the ticket it came from, never the reverse. That ticket is closed, so the link holds nothing back, and it hands the builder the context.
 
@@ -85,7 +86,7 @@ Replace each line with this repo's own.
 - **Never built whole:** `type: prd`.
 - **Start date:** the merge time of the pull request that brought the verification table into the repo's pull request template: `<date and time>`.
 - **Deployed:** the ticket carries the `deployed: <target>` label of the target the later checks run against, which governor adds when `deployMessages.deployedLabels` is on. A repo without it names how a merge is known to be live, such as a tag the deploy moves.
-- **The table:** its heading in the pull request template, the column that says where a criterion goes green, and each value that column takes with what proves it: the gate, the deploy's own check, a scheduled test run, a person.
+- **The table:** the one under the `Verification` heading of the pull request template, which the PR review reads too. Its `Green at` column says where a criterion goes green. List each value that column takes here, with what proves it: the gate, the deploy's own check, a scheduled test run, a person.
 - **Departures:** the section of the description that records them, such as *Drift*.
 - **A filed ticket:** the repo's label for a missing check, its label for a bug, and how a blocked-by link is made.
 - **Tracking issue:** an issue opened once and then closed: `<its number>`. **Age limit:** 14 days.
