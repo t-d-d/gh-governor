@@ -16,7 +16,8 @@ Every 7 days, or sooner once 5 issues have opened. `when` in `entry.json` sets t
 
 - `periodics` on, holding this entry under `periodics.sessions`.
 - `heartbeat` on, since the list of stuck tickets goes on the heartbeat issue.
-- The labels in the `pickup` section, which the session reads to tell a claimed ticket. See `../ticket-workflow/`.
+- The labels in the `pickup` section, which the session reads to tell a claimed ticket.
+- Loop: [ticket-workflow](../ticket-workflow/README.md), for the label that marks a claimed ticket.
 
 ## Fitting it to a repo
 
