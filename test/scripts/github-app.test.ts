@@ -1415,6 +1415,25 @@ describe('githubApi', () => {
     assert.equal(limited.calls.length, 1);
   });
 
+  // A body write sets the body to the value it carries, so a second send
+  // leaves what one would. Before this, one 502 on a heartbeat's body failed
+  // a turn that had otherwise run.
+  test('updateIssue and updatePull answered with a 502 and then a 200 succeed after two sends of the same body', async () => {
+    for (const [write, path] of [['updateIssue', '/repos/acme/factory/issues/7'], ['updatePull', '/repos/acme/factory/pulls/7']] as const) {
+      const sent: Array<{ method: string, url: string, body: unknown }> = [];
+      const fetch = (async (url: string, init?: RequestInit) => {
+        sent.push({ method: init?.method ?? 'GET', url, body: JSON.parse(String(init?.body)) });
+        return sent.length === 1 ? new Response('{"message":"boom"}', { status: 502, statusText: 'Bad Gateway' }) : new Response('{}', { status: 200 });
+      }) as unknown as typeof globalThis.fetch;
+      const reader = githubReader({ token: 't', repo: 'acme/factory', fetch, sleep: async () => {} });
+      await reader[write](7, { body: 'new body' });
+      assert.deepEqual(sent, [
+        { method: 'PATCH', url: `https://api.github.com${path}`, body: { body: 'new body' } },
+        { method: 'PATCH', url: `https://api.github.com${path}`, body: { body: 'new body' } },
+      ], write);
+    }
+  });
+
   test('any other answer is sent once: a 404, a 422, and a 403 for a missing permission', async () => {
     const permission = new Response('{"message":"Resource not accessible by integration"}', { status: 403, statusText: 'Forbidden' });
     for (const answer of [404, 422, permission]) {
