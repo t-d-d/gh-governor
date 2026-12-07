@@ -51,9 +51,9 @@ A loop that works only beside another names it in "What it needs" as one bullet.
 
 ## Add one skill
 
-Each folder under `examples/skills/` is one skill a session runs inside a loop, which governor never starts and which has no entry: [fetch-ticket](skills/fetch-ticket/README.md). Read the skill's README first.
+Each folder under `examples/skills/` is one skill a session runs, whether or not a loop started the session. Governor never starts a skill, and a skill has no entry: [fetch-ticket](skills/fetch-ticket/README.md). Read the skill's README first.
 
 1. **Copy its skill** to `.claude/skills/<skill>/SKILL.md` in the repo.
-2. **Fit it to the repo.** Rewrite the skill's closing section, "Running it here", with what its README's "Fitting it to a repo" lists.
+2. **Fit it to the repo.** Make each change its README's "Fitting it to a repo" lists, starting with the skill's closing section, "Running it here".
 3. **Add its line** to the repo's `CLAUDE.md`. Its README gives the line, which tells every session when to run the skill.
 4. **Open a pull request** that names the skill, links its README, and lists each value you changed from the example.

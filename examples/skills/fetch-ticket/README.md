@@ -13,7 +13,7 @@ First, whenever a session is given an issue number. The session the [ticket work
 ## What it needs
 
 - The `gh` CLI, or another way for a session to read issues, their comments and their blocked-by links.
-- A label that holds a ticket for a person, the one `pickup.exclude` lists.
+- A label that holds a ticket for a person. It is one of the labels `pickup.exclude` lists, which may list others, such as the parent's label.
 - A line in a ticket's body that names its parent, where the repo files tickets under a parent.
 - Written rules, and a way to list the ones that match a change. A repo with none drops step 6.
 
@@ -21,6 +21,7 @@ First, whenever a session is given an issue number. The session the [ticket work
 
 - Copy `SKILL.md` to `.claude/skills/fetch-ticket/SKILL.md`.
 - Rewrite its last section, "Running it here": how a session reaches GitHub, the hold label, the parent line and its label, and where the written rules live.
+- In a repo with no written rules, take out step 6, the rules line under "Then state" and the "Written rules" line.
 - Add this line to the repo's `CLAUDE.md`, so every session runs it:
 
   ```

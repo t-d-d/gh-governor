@@ -90,9 +90,10 @@ describe('this repo\'s fetch-ticket runs the example', () => {
     const commands = commandsOf(text);
     assert.equal(commands.length, 1, 'one command');
     assert.ok(commands[0]?.includes(EXAMPLE), `the command reads ${EXAMPLE}`);
-    const tool = commands[0]?.split(' ')[0] ?? '';
+    // Only the exact command: a rule such as `Bash(awk *)` would let any awk
+    // run unprompted while the skill is loaded, and awk can start a shell.
     const allowed = /^allowed-tools: (.+)$/m.exec(frontOf(text) ?? '')?.[1] ?? '';
-    assert.ok(allowed.includes(`Bash(${tool} *)`), `allows ${tool}: ${allowed}`);
+    assert.equal(allowed, `Bash(${commands[0]})`, 'allows the exact command and nothing else');
     assert.match(text, /the command did not run/);
     assert.match(text, /\$ARGUMENTS/, 'the wrapper takes the argument');
     assert.equal(text.match(/^## Running it here$/gm)?.length, 1, 'gives this repo\'s own "Running it here"');

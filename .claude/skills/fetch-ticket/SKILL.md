@@ -2,17 +2,17 @@
 name: fetch-ticket
 description: "Gather everything needed to work on a GitHub issue: its body, labels, blockers, the PRD issue and the issues it points to, and the constraint files that bind it. Run first whenever given an issue number."
 argument-hint: "<issue-number>"
-allowed-tools: Bash(awk *), Bash(echo *)
+allowed-tools: Bash(awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } front { next } /^## Running it here$/ { exit } { print }' examples/skills/fetch-ticket/SKILL.md)
 ---
 
 The issue to fetch is $ARGUMENTS.
 
-!`awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } front { next } /^## Running it here$/ { exit } { print }' examples/skills/fetch-ticket/SKILL.md || echo "(examples/skills/fetch-ticket/SKILL.md unreadable: run from the repo root)"`
+!`awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } front { next } /^## Running it here$/ { exit } { print }' examples/skills/fetch-ticket/SKILL.md`
 
 The block above is the skill, from `examples/skills/fetch-ticket/SKILL.md`.
-If it shows no numbered steps, the command did not run. Run it yourself
-from the repo root, or read that file, skipping its front matter and its
-"Running it here", and follow its steps.
+If it shows no numbered steps, the command did not run, or the file is
+missing. Run it yourself from the repo root, or read that file, skipping
+its front matter and its "Running it here", and follow its steps.
 
 ## Running it here
 

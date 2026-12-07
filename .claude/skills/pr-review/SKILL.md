@@ -52,8 +52,8 @@ its sections.
    `prReview.humanOnly` in `.github/governor.json`: the paths a merge nobody
    saw must not change, which are `CLAUDE.md`, `.claude/`,
    `.github/governor.json`, the workflows and actions under `.github/`,
-   `infra/` and `docs/constraints/`. Governor checks this in code, and a pull
-   request changing one waits for the owner.
+   `infra/`, `examples/skills/` and `docs/constraints/`. Governor checks
+   this in code, and a pull request changing one waits for the owner.
 
 8. **No required status check is red on its head.** Governor checks this in
    code, and a push that turns the check green meets it.
