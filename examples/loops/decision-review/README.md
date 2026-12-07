@@ -20,7 +20,7 @@ When an ADR is opened or reopened, and again each time a person edits its body. 
 
 - `issueReviews` on in `.github/governor.json`, which holds this entry. The entry sets `"enabled": true`, since the starter kit's files keep issue reviews off.
 - Written rules in files, one rule to a file, and a label that marks an ADR. The entry uses `type: adr`.
-- Loop: [constraint-review](../constraint-review/README.md), for the rule files' format. It also files the decisions this review reads.
+- Loop: [constraint-review](../constraint-review/README.md), for the rule files' format. Where two rules disagree it files a question for a person, and the answer to one is an ADR.
 - Loop: [pr-review](../pr-review/README.md), which holds the pull request that lands a decision.
 - Loop: [ticket-workflow](../ticket-workflow/README.md), for the ready and claim labels.
 
@@ -30,6 +30,7 @@ When an ADR is opened or reopened, and again each time a person edits its body. 
 - Rewrite the skill's last section, "Running it here": where the rules are, what marks an ADR, how its change lands, and what a person decides in this repo.
 - **Make an accepted ADR ready.** Every label a conclusion adds starts with the review's name and a colon. A repo with no other issue review names this one after its ready label's prefix, so a `success` adds the ready label itself. A repo that also runs the ticket ready review keeps the name `decision`, adds `type: adr` to that review's `when.exclude`, and has a person ready each accepted ADR.
 - **Let the pull request change the rule.** In `prReview`, `quote` names the rule files and `decides` holds `type: adr`. The pull request that closes an accepted ADR gives the ADR's body a first line, `Constraint now lives at <path>`, and the review then lets that file's change pass. A rule file the pull request adds, removes or renames still waits for a person. Add `{ "labels": ["type: adr"], "unless": ["decision: accepted"] }` to `prReview.tickets.forbid`, so no pull request closes an ADR nobody accepted.
+- Point whoever writes an ADR at the skill's sections, from the issue template or `CLAUDE.md`. The review judges the ticket's text alone.
 - Put the claim label in `when.exclude`, as the entry does, so an ADR a session is landing is left alone.
 
 `docs/config-reference.md` lists every key an issue review and the PR review take.
