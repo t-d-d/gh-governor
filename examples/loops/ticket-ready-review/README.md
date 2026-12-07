@@ -19,7 +19,8 @@ When a ticket is opened or reopened, and again each time a person edits its body
 ## What it needs
 
 - `issueReviews` on in `.github/governor.json`, which holds this entry. The entry sets `"enabled": true`, since the starter kit's files keep issue reviews off.
-- `pickup` on, with `mode: afk` as `pickup.ready`, so a `success` starts a build. The [ticket workflow](../ticket-workflow/README.md) names the roles.
+- `pickup` on, with `mode: afk` as `pickup.ready`, so a `success` starts a build.
+- Loop: [ticket-workflow](../ticket-workflow/README.md), for the roles its labels play.
 
 ## Fitting it to a repo
 
