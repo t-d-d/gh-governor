@@ -16,6 +16,8 @@ The ticket ready review asks whether an agent can build a ticket alone. This one
 
 When an ADR is opened or reopened, and again each time a person edits its body. An edit after a pass starts the review over, and any answer but a pass takes the accepted label off.
 
+A person accepts an ADR the review left for them by adding the accepted label by hand.
+
 ## What it needs
 
 - `issueReviews` on in `.github/governor.json`, which holds this entry. The entry sets `"enabled": true`, since the starter kit's files keep issue reviews off.
@@ -29,7 +31,7 @@ When an ADR is opened or reopened, and again each time a person edits its body. 
 - Copy `SKILL.md` to `.claude/skills/adr-review/SKILL.md`, the path the entry's `prompt.file` reads. Keep that path on the PR review's `humanOnly` list, so no unread pull request loosens the checklist.
 - Rewrite the skill's last section, "Running it here": where the rules are, what marks an ADR, how its change lands, and what a person decides in this repo.
 - **Make an accepted ADR ready.** Every label a conclusion adds starts with the review's name and a colon. A repo with no other issue review names this one after its ready label's prefix, so a `success` adds the ready label itself. A repo that also runs the ticket ready review keeps the name `adr`, adds `type: adr` to that review's `when.exclude`, and has a person ready each accepted ADR.
-- **Let the pull request change the rule.** In `prReview`, `quote` names the rule files and `decides` holds `type: adr`. The pull request that closes an accepted ADR gives the ADR's body a first line, `Constraint now lives at <path>`, and the review then lets that file's change pass. A rule file the pull request adds, removes or renames still waits for a person. Add `{ "labels": ["type: adr"], "unless": ["adr: accepted"] }` to `prReview.tickets.forbid`, so no pull request closes an ADR nobody accepted.
+- **Let the pull request change the rule.** In `prReview`, `quote` names the rule files and `decides` holds `type: adr`. The pull request that closes an accepted ADR gives the ADR's body a first line, `Constraint now lives at <path>`, and the review then lets that file's change pass. A rule file the pull request adds, removes or renames still waits for a person. Add `{ "labels": ["type: adr"], "unless": ["adr: accepted"] }` to `prReview.tickets.forbid`, so no pull request closes an ADR nobody accepted. The `unless` holds whichever label a pass adds here, and the claim label too where `pickup.claimRemoves` takes that label off.
 - Point whoever writes an ADR at the skill's sections, from the issue template or `CLAUDE.md`. The review judges the ticket's text alone.
 - Put the claim label in `when.exclude`, as the entry does, so an ADR a session is landing is left alone.
 

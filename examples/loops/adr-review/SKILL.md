@@ -1,6 +1,6 @@
 ---
 name: adr-review
-description: "Decide an ADR issue: accept it, send it back for an edit, or leave it for a person. Run by governor's `adr` issue review on each ADR as it opens and on each edit to its body."
+description: "Decide an ADR issue: accept it, send it back for an edit, or leave it for a person. Run by governor's issue review for ADRs, on each one as it opens and on each edit to its body."
 disable-model-invocation: true
 ---
 
