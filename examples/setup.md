@@ -36,7 +36,7 @@ There are two jobs. Do the one the person asked for.
 
 ## Add one loop
 
-Each folder under `examples/loops/` is one loop: [code-review](loops/code-review/README.md), [backlog-review](loops/backlog-review/README.md), [weekly-review](loops/weekly-review/README.md), [module-review](loops/module-review/README.md), [constraint-review](loops/constraint-review/README.md), [retro](loops/retro/README.md), [first-line-operator](loops/first-line-operator/README.md), [ticket-ready-review](loops/ticket-ready-review/README.md) and [ticket-workflow](loops/ticket-workflow/README.md). Read the loop's README first. Its "What it needs" section names the other sections the loop needs on, and its "Fitting it to a repo" section says what to change.
+Each folder under `examples/loops/` is one loop: [code-review](loops/code-review/README.md), [backlog-review](loops/backlog-review/README.md), [weekly-review](loops/weekly-review/README.md), [module-review](loops/module-review/README.md), [constraint-review](loops/constraint-review/README.md), [retro](loops/retro/README.md), [ticket-verify](loops/ticket-verify/README.md), [first-line-operator](loops/first-line-operator/README.md), [ticket-ready-review](loops/ticket-ready-review/README.md) and [ticket-workflow](loops/ticket-workflow/README.md). Read the loop's README first. Its "What it needs" section names the other sections the loop needs on, and its "Fitting it to a repo" section says what to change.
 
 1. **Copy its skill**, if the folder has one, to `.claude/skills/<loop>/SKILL.md` in the repo, the path its prompt reads. Fit the skill's closing section, where it has one, to the repo. A loop with no skill calls none: where the repo has its own skill for the job, name it in the prompt.
 

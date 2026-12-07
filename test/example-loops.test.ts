@@ -52,6 +52,7 @@ const SKILL_LOOPS: Record<string, string> = {
   'module-review': 'Module review',
   'constraint-review': 'Constraint review',
   retro: 'Retro',
+  'ticket-verify': 'Ticket verify',
 };
 
 /** The loops that carry a prompt file, by folder, each with the path a repo copies `prompt.md` to. */
@@ -71,9 +72,9 @@ const promptFileOf = (folder: string): unknown => {
 };
 
 describe('examples/loops/', () => {
-  test('holds nine loops: three reviews, three with a skill, two with a prompt file, and the ticket workflow', () => {
+  test('holds ten loops: three reviews, four with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...Object.keys(SKILL_LOOPS), ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 9);
+    assert.equal(folders.length, 10);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -167,6 +168,17 @@ describe('examples/loops/', () => {
       assert.equal(text.match(/^## Running it here$/gm)?.length, 1, `${folder}: one "Running it here" section`);
       assert.doesNotMatch(text, /#[0-9]/, `${folder}: an issue number here would be another repo's`);
     }
+  });
+
+  test('the ticket verify loop runs on issues closed or a day limit, files what is unanswered and starts nothing', () => {
+    const entry = entryOf('ticket-verify') as { periodics: { sessions: Record<string, { when: Json }> } };
+    assert.deepEqual(entry.periodics.sessions['Ticket verify']?.when, { issuesClosed: 5, days: 7 });
+    const skill = read(`${LOOPS}ticket-verify/SKILL.md`);
+    for (const step of ['## 1. Select', '## 2. Resolve', '## 3. File, do not start', '## 4. Report']) {
+      assert.ok(skill.includes(`\n${step}\n`), step);
+    }
+    assert.match(skill, /Never stamp to clear a backlog/);
+    assert.match(skill, /<!-- ticket-verify -->/, 'one comment per ticket, found by its marker');
   });
 
   test('a loop with a skill says in its README where the skill goes', () => {
