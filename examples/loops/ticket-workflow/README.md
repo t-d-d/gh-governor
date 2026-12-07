@@ -24,6 +24,8 @@ A ticket is picked up when it carries every `pickup.ready` label, does not carry
 
 `entry.json` holds the `pickup` and `waits` keys, with the starter kit's labels as the worked case. Governor claims a ready ticket and starts a session on it, and the session builds it through to a pull request. `exclude` keeps a PRD, which is never built whole, and a ticket held for a person out of pickup. `waits` tells every session how to make a ticket wait for a date.
 
+The session a ready ticket starts should gather the ticket's context first. The [fetch-ticket skill](../../skills/fetch-ticket/README.md) does that.
+
 ## Fitting it to a repo
 
 - Map each role to the label the repo already uses, and write it into the key that reads it. A repo with no label for a role leaves the key out, except the two pickup needs: `ready` and `claim`.
