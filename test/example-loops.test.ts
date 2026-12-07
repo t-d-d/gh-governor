@@ -9,7 +9,9 @@
  * `SKILL.md` too, which a repo copies into `.claude/skills/<loop>/`, and its
  * entry's prompt reads the skill from there. A loop that carries a prompt
  * file holds a `prompt.md`, which a repo copies to the path its entry's
- * `prompt.file` names, the path its README gives.
+ * `prompt.file` names, the path its README gives. A loop that works only
+ * beside another names it in its README's "What it needs" as one `Loop:`
+ * bullet, which links that loop's README, and names it nowhere else there.
  */
 
 import { test, describe } from 'node:test';
@@ -274,7 +276,7 @@ describe('examples/loops/', () => {
     for (const folder of folders) {
       for (const line of needsOf(folder).split('\n')) {
         if (line.startsWith('- Loop:')) continue;
-        const named = [...line.matchAll(/(?<![./\w-])(?:\.\.\/|loops\/)([\w-]+)/g)].map((m) => m[1]);
+        const named = [...line.matchAll(/(?<![.\w-])(?:\.\.\/|loops\/)([\w-]+)/g)].map((m) => m[1]);
         for (const other of named) {
           assert.ok(!folders.includes(other as string), `${folder}: names ${other} outside a Loop: bullet: ${line}`);
         }
