@@ -22,10 +22,10 @@ On the 5th of each month, once the last month's bill has settled. `when.monthDay
 ## Fitting it to a repo
 
 - Copy `SKILL.md` to `.claude/skills/cost-review/SKILL.md`. The entry's prompt reads it from there.
-- Rewrite the skill's last section, "Running it here": how the bill is read, the access the session has, the threshold, how the stages are told apart, the resources that are expected, the labels for a ticket, and the record issue's number.
+- Rewrite the skill's last section, "Running it here": how the bill is read, the access the session has, the threshold and the floor, how the stages are told apart, the resources that are expected, the labels for a ticket, and the record issue's number.
 - The skill is written for AWS. On another cloud, the bill's request in "Running it here" changes, and so do the names under "Where to look". The steps stay.
 - The example's threshold is $5 a month. Set your own: a saving smaller than it is a line on the record, not a ticket.
-- Where the repo is public, keep the skill's rule that no account id, resource id or ARN goes in an issue.
+- Where the repo is public, keep the skill's rule that no account id, resource id or ARN goes in an issue. The record is public too, with the month's total and each service's cost on it. To keep the figures private, point the record at an issue in a private repo.
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there.
 - Keep the prompt's last sentence. The run raises no pull request, so it signs off when the record is posted.
 

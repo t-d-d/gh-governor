@@ -10,7 +10,7 @@ Read § Running it here first: it names, for this repo, what the steps below des
 
 Most of a small service's bill is fixed: things billed whether or not anyone uses them. This review reads one whole month, finds what moved and what is paying for nothing, and hands a person the decisions.
 
-It changes nothing itself. No pull request, no write to the cloud account, no delete.
+It changes nothing itself. It opens no pull request, writes nothing to the cloud account and deletes nothing.
 
 ## 1. What you can read
 
@@ -21,10 +21,10 @@ It changes nothing itself. No pull request, no write to the cloud account, no de
 
 ## 2. The month's figures
 
-Review each whole calendar month that is not yet on the record, oldest first, each against the month before it. That is normally one month: the last. A run someone asks for, or one after a missed month, can find two months, or none. With none, say so in your reply and stop. Where the last month's bill may not be final yet, review it and say so on the record.
+Review each whole calendar month that is not yet on the record, oldest first, each against the month before it. That is normally one month: the last. A run someone asks for, or one after a missed month, can find two months, or none. With none, say so in your reply and stop. A run with no record yet reviews the last month only. Where the last month's bill may not be final yet, review it and say so on the record.
 
-1. One request for both months, by service.
-2. For each service over the threshold, or that moved by more than a fifth, the same request by usage type. The usage type says what was billed: alarm-months, GB stored, GB sent out, compute seconds.
+1. One request for both months, by service. The period runs from the first day of the earlier month to the first day of this month.
+2. For each service over the threshold, or over the floor and moved by more than a fifth, the same request by usage type. The usage type says what was billed: alarm-months, GB stored, GB sent out, compute seconds.
 
 Report before tax. Tax is its own line and is not a saving.
 
@@ -32,7 +32,7 @@ Where two stages share an account and the bill cannot split them, count the stag
 
 ## 3. Where to look
 
-Pointers, not a checklist. Follow the money you find.
+These are pointers, not a checklist. Follow the money you find.
 
 - **What bills for each month it exists.** Alarms, custom metrics, firewall rules, keys, secrets, DNS zones, stored images, volumes, snapshots, log storage. For each: is every one still used?
 - **The test stage.** It has no users. What it needs is what the tests use. Spend beyond that is the usual saving.
@@ -61,14 +61,14 @@ Otherwise file it not ready, and say in the body what a person has to decide, th
 
 Do not file an issue for a saving you would not recommend. Give it a line on the record under looked at and left.
 
-Something only a person can remove, such as an orphan no stack owns, gets the exact commands in the issue and a plain statement of what is gone for good. Never run one yourself.
+Something only a person can remove, such as an orphan no stack owns, gets the exact commands in the issue and a plain statement of what is gone for good. Where the repo is public, the issue says how to find the resource and leaves its id for the person to fill in. Never run a command yourself.
 
 ## 5. The record
 
 Add one record for each month reviewed, headed `Cost review: <YYYY-MM>`. It is what the next review reads. The savings have issues of their own.
 
 - The month's total before tax and with it, the month before, and the change.
-- A table of every service over a small floor: this month, last month, change. One line for the rest.
+- A table of every service over the floor: this month, last month, change. One line for the rest.
 - One line for each other account or bill, or that it was not read.
 - What moved, and why, one line each. Say when a cause is a guess.
 - Raised: each issue filed, its size, and whether it is ready or waits for a person.
@@ -80,7 +80,7 @@ No account id, resource id or ARN goes on the record or in an issue where the re
 
 ## Rules
 
-- Read only. The role may be able to write in places. This review never does.
+- The review only reads. The role may be able to write in places, and this review never does.
 - A month's cost, before tax. Say when a figure is an estimate, and from what.
 - A cause you did not trace to a usage type and a resource is a guess. Call it one.
 - If the bill cannot be read, say so on the record and stop.
@@ -89,9 +89,10 @@ No account id, resource id or ARN goes on the record or in an issue where the re
 
 Replace each line with this repo's own.
 
-- **The bill:** AWS Cost Explorer, `aws ce get-cost-and-usage`, with `--granularity MONTHLY --metrics UnblendedCost` and `--group-by Type=DIMENSION,Key=SERVICE`, then `Key=USAGE_TYPE` under a `SERVICE` filter. Each request costs $0.01. On another cloud, name its billing export or cost API here, and what a request costs.
+- **The bill:** AWS Cost Explorer, `aws ce get-cost-and-usage`, with `--granularity MONTHLY --metrics UnblendedCost` and `--group-by Type=DIMENSION,Key=SERVICE`, then `Key=USAGE_TYPE` under a `SERVICE` filter. Give `--time-period Start=<first day of the earlier month>,End=<first day of this month>`: the end date is not counted. Each request costs $0.01. On another cloud, name its billing export or cost API here, and what a request costs.
 - **Access:** the profile or role the session reads the bill with, and the other accounts it can read. A bill no session can read, such as the code host's, is named here so the record says it was not read.
 - **Threshold:** $5 a month is worth an issue. Set it to what a saving has to be before you would spend a pull request on it.
+- **Floor:** $1 a month. A service under it is one line with the rest on the record, and gets no request of its own.
 - **Stages:** how the test stage's resources are told from the live stage's, such as a name prefix.
 - **Expected, and not an orphan:** each resource a procedure uses by hand, with the doc that names it.
 - **Cost issues:** the title prefix that marks one, such as `cost: `, the repo's labels for a new ticket, its ready label, and how a declined one is closed.
