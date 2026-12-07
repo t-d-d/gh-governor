@@ -1,0 +1,12 @@
+{
+  "periodics": {
+    "sessions": {
+      "Cost review": {
+        "prompt": "This session is unattended. Read `.claude/skills/cost-review/SKILL.md` and follow it. Read the bill and change nothing: no pull request, and no write to the cloud account. You are done when the month's figures are on the record as the skill says, and each saving worth making has an issue of its own. A month with nothing to raise is a valid review: say so on the record. Issues you file are hand-offs and do not keep this session open. When you are done, make `Signing off.` the last line of your reply.",
+        "when": {
+          "monthDay": 5
+        }
+      }
+    }
+  }
+}
