@@ -833,7 +833,7 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
      * Rewrite an issue's or a PR's body, sent once unless `resend` marks it
      * safe to repeat. The body comes from an earlier read, so a resend after
      * a write GitHub saved but answered 502 undoes any edit made in the
-     * pause. Only a body nobody else edits, the heartbeat's, is marked.
+     * pause. Only the heartbeat, a body people rarely edit, marks it.
      *
      * @param {number} number
      * @param {{ body: string }} change

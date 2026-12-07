@@ -75,8 +75,9 @@ export const writeHeartbeatIssue = async ({ reader, repo, issue, refusal, stamp,
     }
     const next = stamp(body);
     if (next === undefined) return 'unchanged';
-    // Resent after a server error: governor writes only its own block
-    // here, so a resend cannot undo someone else's edit.
+    // Resent after a server error. The body was read before the first send,
+    // so a resend after a write GitHub saved would undo an edit made in the
+    // pause. People rarely edit this issue, so that risk is taken here.
     await github.updateIssue(issue, { body: next }, { resend: true });
     return 'written';
   } catch (error) {
