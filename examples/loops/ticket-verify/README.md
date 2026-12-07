@@ -19,7 +19,7 @@ When 5 issues have closed, or 7 days have passed, whichever comes first. `when` 
 - A way to tell what has deployed. `deployMessages.deployedLabels` adds a `deployed: <target>` label to each ticket a deploy shipped.
 - Checks that run after a deploy. A repo with none still gets a ticket for each criterion its pull request left unanswered.
 - One label that marks a ticket verified, and one issue to track the runs on.
-- Loop: [pr-review](../pr-review/README.md), which holds each description to its table.
+- Loop: [pr-review](../pr-review/README.md), which holds each description to an answer for every acceptance criterion.
 - Loop: [ticket-workflow](../ticket-workflow/README.md), for the claim label, which stays on a closed ticket and marks the queue.
 
 ## Fitting it to a repo

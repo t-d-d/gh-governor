@@ -18,7 +18,7 @@ Read the tracking issue first. Its last comment dates the previous run and gives
 
 1. Take the closed tickets in the queue: built, and not yet marked verified.
 2. Drop a kind that is never built whole, such as a PRD. Its children are verified, not it.
-3. Drop any whose closing pull request merged before the start date. Compare the pull request's merge time, not the ticket's close time.
+3. Drop any closed with no merged pull request: nothing was built. Drop any whose closing pull request merged before the start date. Compare the pull request's merge time, not the ticket's close time.
 4. Drop any whose merge has not deployed yet. A failed or pending deploy leaves the ticket queued.
 5. Work oldest first.
 
@@ -36,7 +36,7 @@ For each ticket, read its acceptance criteria, then its closing pull request's v
    - A row left for a person is unanswered until a person records the result on the ticket.
 3. Where there is no table at all, every criterion is unanswered. Do not rebuild one from the diff.
 4. A row that resolves red is a bug, not a gap. File it as a bug and leave the ticket queued.
-5. Write the ticket's verification comment, one for each ticket, edited in place and found by its marker. Write it after step 3 has filed anything missing, so an outstanding row carries the number of the ticket that now owns it.
+5. Write the ticket's verification comment, one for each ticket, edited in place and found by its marker. Write it after § 3 has filed anything missing, so an outstanding row carries the number of the ticket that now owns it.
 6. When every criterion is green, add the verified label.
 
 The pull request's table stays the authority on what the criteria are. The comment holds only where each one stands, so a lost comment costs a second check and never a wrong label.
@@ -84,7 +84,7 @@ Replace each line with this repo's own.
 - **The queue:** closed tickets that carry the claim label, `claimed`, and not the verified label. **Verified label:** `verified`.
 - **Never built whole:** `type: prd`.
 - **Start date:** the merge time of the pull request that brought the verification table into the repo's pull request template: `<date and time>`.
-- **Deployed:** the ticket carries a `deployed: <target>` label, which governor adds when `deployMessages.deployedLabels` is on. A repo without it names how a merge is known to be live, such as a tag the deploy moves.
+- **Deployed:** the ticket carries the `deployed: <target>` label of the target the later checks run against, which governor adds when `deployMessages.deployedLabels` is on. A repo without it names how a merge is known to be live, such as a tag the deploy moves.
 - **The table:** its heading in the pull request template, the column that says where a criterion goes green, and each value that column takes with what proves it: the gate, the deploy's own check, a scheduled test run, a person.
 - **Departures:** the section of the description that records them, such as *Drift*.
 - **A filed ticket:** the repo's label for a missing check, its label for a bug, and how a blocked-by link is made.
