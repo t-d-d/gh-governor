@@ -134,13 +134,13 @@ The function signs the request once and sends the same bytes on each try, so gov
 
 **Applying it from a deploy.** The action [`.github/actions/alarm-hook`](../.github/actions/alarm-hook/action.yml) applies the template as a stack of its own. Add its step to the deploy job, after the step that sets AWS credentials and a region, and pin it to a commit of this repo with the tag beside it.
 
-The step below reads the URL from `secrets.GOVERNOR_HOOK_URL`, so mint the key with `--url-secret`, which saves the URL as that secret:
+The step below reads the URL from `secrets.GOVERNOR_HOOK_URL`, so mint the key with `--url-secret`, which saves the URL as that secret. Pass `--env` the environment the deploy job names, or `--repository` where the job names none:
 
-```sh
+```bash
 node scripts/hook-key.mjs --repo acme/factory --hook operator-prod --env prod --url-secret
 ```
 
-Without `--url-secret`, the script saves the URL as a variable. The step then reads an empty `hook-url`, applies nothing and passes, and no alarm reaches governor. A public repo needs the URL as a secret anyway, since its run logs show a variable's value.
+Without `--url-secret`, the script saves the URL as a variable. The step then reads an empty `hook-url`, applies nothing and passes, and no alarm reaches governor. The same happens when the secrets are saved in an environment the deploy job does not name. A public repo should not keep the key or the URL in GitHub at all: it uses the two parameters shown after the step.
 
 ```yaml
 - uses: t-d-d/gh-governor/.github/actions/alarm-hook@<commit> # v<version>
