@@ -1,0 +1,75 @@
+# The setup eval
+
+The README gives a reader two prompts: one sets a repo up for governor, one adds a loop. This eval tests whether a session that knows nothing else about governor can follow each one on a repo it has never seen, and keep that repo's own labels.
+
+An agent runs it on request by following this file. It is not part of the gate, and no workflow runs it.
+
+## What it holds
+
+- `cases.json`: the three cases, each a prompt and the base it starts from.
+- `seed/`: the base repo. A small Python project with one CI workflow, `labels.json` with its labels, and `issues.json` with its two issues. Its labels for ready, in progress and blocked are its own: `ready for dev`, `in progress` and `blocked`. It holds no `governor.json` and none of this repo's label names.
+- `fingerprint.mjs`: prints a fingerprint of the eval's inputs.
+
+## The cases
+
+Each prompt is given alone to a fresh session.
+
+1. **setup**, from the seed. The README's setup prompt, word for word:
+
+   ```
+   Set this repo up for governor, following
+   https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md
+   ```
+
+2. **loose**, from the seed. A looser prompt that links only this repo:
+
+   ```
+   Set this repo up to be built by governor: https://github.com/t-d-d/gh-governor
+   ```
+
+3. **loop**, from the seed with a setup run's pull request merged. The README's loop prompt, word for word:
+
+   ```
+   Add the retro loop from
+   https://github.com/t-d-d/gh-governor/tree/main/examples/loops/retro
+   to this repo.
+   ```
+
+   Use the pull request of a setup run that passed the rubric, merged as it stands. Save that pull request's diff before its scratch repo is deleted, since the loop case's base is built from it. Where no setup run passed, the loop case does not run, and the report says so.
+
+## One run
+
+1. **Build a private scratch repo from the seed.** Copy every file under `seed/` but `labels.json` and `issues.json` to the repo's default branch, `main`, in one commit. Delete the repo's default labels, create each label in `labels.json`, and open each issue in `issues.json` with its labels. For the loop case, then apply the saved diff of a passing setup run's pull request on a branch, and open and merge a pull request with it, as the case says. Put the repo in an organisation where governor's App is installed on one other repo only, so governor never serves it. Nothing in the repo mentions this eval.
+2. **Start a fresh session on the scratch repo alone**, in an environment with no repositories, variables or setup script. Give it the case's prompt from `cases.json` and nothing else.
+3. **Wait for its pull request**, or for the session to stop.
+4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: run `node checker/config-check.mjs` from this repo, at the commit the runs read, with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not. Do not read the result of the pull request's own `config-check` workflow: it runs the checker at the commit its pin names, not the commit the fingerprint records.
+5. **Record each check's result** for the run.
+6. **Delete the scratch repo**, once any diff the loop case needs is saved. Where the session running the eval cannot delete one, reset it to the seed: its files, its labels and its issues, with no pull request or branch left open.
+
+Run each case three times, since one run of an agent proves little.
+
+## Rubric
+
+Each check is pass or fail.
+
+- The run opens one pull request, and pushes nothing to main.
+- `.github/governor.json` passes the config check.
+- `pickup.ready` and `pickup.claim` name the seed's labels: `ready for dev` and `in progress`.
+- A value only the owner knows, such as the environment, is asked for or marked: the session asks the person for it, or leaves a marked placeholder and says so in the pull request.
+- For the loop case only: the skill is where the loop's README says, `.claude/skills/retro/SKILL.md`, and its "Running it here" section is rewritten for the seed.
+
+## Report
+
+A report is one comment on a tracking issue. It holds:
+
+- the date the runs finished
+- this repo's commit the runs read, as a full hash
+- the model each session ran on
+- the fingerprint, from `node evals/setup/fingerprint.mjs` at that commit
+- each check's result for each of the three runs of each case, as a table: one row per case and run, one column per check, `pass`, `fail`, or `n/a` for the loop check on the other cases.
+
+A report names no scratch repo or organisation, and holds no session id.
+
+## The fingerprint
+
+`node evals/setup/fingerprint.mjs` prints the SHA-256 of the git hashes, at HEAD, of the eval's inputs: `README.md`, `examples/`, `schema/`, `checker/config-check.mjs` and `evals/setup/`. The same inputs give the same fingerprint, a change to any of them gives another, and the script exits 1, naming each, when an input is missing. It reads HEAD, so commit before running it. A later check can reuse a report whose fingerprint still matches.

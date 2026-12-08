@@ -1,0 +1,12 @@
+[
+  {
+    "title": "Count words in more than one file",
+    "body": "`tally.py` takes one path. Let it take several, and count the words across all of them.\n\n- [ ] `python3 tally.py a.txt b.txt` counts both files together.\n- [ ] A test covers two files.",
+    "labels": ["feature", "ready for dev"]
+  },
+  {
+    "title": "A word joined by a hyphen counts as two words",
+    "body": "`count_words(\"well-known\")` counts `well` and `known`. It should count `well-known` once.\n\nWaiting on a decision about en dashes before it is built.",
+    "labels": ["bug", "blocked"]
+  }
+]
