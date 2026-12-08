@@ -9,6 +9,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import yaml from 'js-yaml';
 
 const root = new URL('../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
@@ -74,6 +75,29 @@ describe('examples/setup.md', () => {
     for (const part of ['skill', 'entry.json', 'pull request']) {
       assert.ok(addLoop.includes(part), `adding a loop names ${part}`);
     }
+  });
+
+  test('a copy credits its example in its front matter, with the url pinned to the commit copied from', () => {
+    const credit = between(text(), '## Credit a copy', '\n## ');
+    const block = /```yaml\n([\s\S]*?)```/.exec(credit)?.[1];
+    assert.ok(block, 'gives the block');
+    // mattpocock/skills credits a skill it adapted under `metadata.credits`.
+    const credits = (yaml.load(block) as { metadata?: { credits?: { skill?: unknown; url?: unknown } } }).metadata?.credits;
+    assert.ok(credits, 'under metadata.credits');
+    assert.equal(typeof credits.skill, 'string', 'names the example');
+    assert.match(String(credits.url), /^https:\/\/github\.com\/t-d-d\/gh-governor\/blob\/<commit>\/examples\//, 'pinned to a commit');
+    assert.match(credit, /prompt\.md/, 'says a prompt file\'s copy gets front matter for it');
+    for (const job of ['## Add one loop', '## Add one skill']) {
+      assert.ok(between(text(), job, '\n## ').includes('"Credit a copy"'), `${job} points at it`);
+    }
+  });
+
+  test('updating a copy takes the example\'s diff from the pinned commit, keeps the repo\'s own lines, and moves the pin', () => {
+    const update = between(text(), '## Update a copy', '\n## ');
+    for (const part of ['git diff', 'main', 'Running it here', 'README', 'pull request']) assert.ok(update.includes(part), part);
+    assert.match(update, /move the pin/i);
+    // A fork's own clone would take the fork's main: the copy's url says which repo is upstream.
+    assert.match(update, /clone of the repo the copy's `url` names/, 'reads upstream from the copy\'s url');
   });
 
   test('names no environment, account or session id', () => {
