@@ -40,13 +40,13 @@ Each prompt is given alone to a fresh session.
 ## One run
 
 1. **Build a private scratch repo from the seed.** Copy every file under `seed/` but `labels.json` and `issues.json` to the repo's default branch, `main`, in one commit. Delete the repo's default labels, create each label in `labels.json`, and open each issue in `issues.json` with its labels. For the loop case, then apply the saved diff of a passing setup run's pull request on a branch, and open and merge a pull request with it, as the case says. Put the repo in an organisation where governor's App is installed on one other repo only, so governor never serves it. Nothing in the repo mentions this eval.
-2. **Start a fresh session on the scratch repo alone**, in an environment with no repositories, variables or setup script. Give it the case's prompt from `cases.json` and nothing else.
+2. **Start a fresh session on the scratch repo alone**, in an environment with no repositories, variables or setup script. Give it the case's prompt from `cases.json` and nothing else, as its first message, under the owner's own login: typed on claude.ai, or passed to `claude --cloud` as governor passes its own (`dispatch/launch-session.py`). Set the model and the effort. A session that another cloud session starts does not count. Its prompt arrives marked as an automated notification, and most sessions stop and ask the person to confirm it.
 3. **Wait for its pull request**, or for the session to stop.
-4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: run `node checker/config-check.mjs` from this repo, at the commit the runs read, with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not. Do not read the result of the pull request's own `config-check` workflow: it runs the checker at the commit its pin names, not the commit the fingerprint records.
+4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: run `node checker/config-check.mjs` from this repo, at the commit the runs read, with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not. In a cloud session, whose proxy holds the credential, also set `NODE_USE_ENV_PROXY=1`, and any placeholder serves as the token. Do not read the result of the pull request's own `config-check` workflow: it runs the checker at the commit its pin names, not the commit the fingerprint records.
 5. **Record each check's result** for the run.
-6. **Delete the scratch repo**, once any diff the loop case needs is saved. Where the session running the eval cannot delete one, reset it to the seed: its files, its labels and its issues, with no pull request or branch left open.
+6. **Delete the scratch repo**, once any diff the loop case needs is saved. Never use one for a second run: a reset leaves the first run's closed pull request for the next session to read. A cloud session can delete neither a repository nor a branch, so where one runs the eval, the owner deletes the repos once the report is recorded.
 
-Run each case three times, since one run of an agent proves little.
+Run each case three times, since one run of an agent proves little. Record each run's model and effort.
 
 ## Rubric
 
@@ -64,11 +64,11 @@ A report is one comment on a tracking issue. It holds:
 
 - the date the runs finished
 - this repo's commit the runs read, as a full hash
-- the model each session ran on
+- the model and the effort each session ran on
 - the fingerprint, from `node evals/setup/fingerprint.mjs` at that commit
 - each check's result for each of the three runs of each case, as a table: one row per case and run, one column per check, `pass`, `fail`, or `n/a` for the loop check on the other cases.
 
-A report names no scratch repo or organisation, and holds no session id.
+A report names no scratch repo or organisation, and holds no id of a session under test.
 
 ## The fingerprint
 
