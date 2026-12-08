@@ -317,10 +317,15 @@ export const taskGithub = ({ memory, appKey, log, resends, fetch = globalThis.fe
  * @returns {(repo: string) => import('./turn.mjs').RepoGithub}
  */
 export const repoGithubs = ({ app, github }) => {
-  /** The App's id, as its secret holds it. */
+  /**
+   * The App's id, as its secret holds it: a positive integer, or a string of
+   * digits alone. `Number` also reads `true`, `'0x10'` and `' 42 '` as ids,
+   * so anything else is refused before it gives the reader a wrong id.
+   */
   const appId = async () => {
-    const id = Number((await app()).appId);
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String((await app()).appId)}`);
+    const held = (await app()).appId;
+    const id = typeof held === 'number' || (typeof held === 'string' && /^[0-9]+$/.test(held)) ? Number(held) : NaN;
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`the GitHub App secret's appId is not an App ID: ${String(held)}`);
     return id;
   };
   return (repo) => {

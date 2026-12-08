@@ -394,4 +394,20 @@ describe('repoGithubs', () => {
     const repo = repoGithubs({ app: async () => ({ appId: 'nope' }), github: github as never });
     await assert.rejects(repo('acme/factory').reader(), /not an App ID/);
   });
+
+  test('refuses an appId that only Number() reads as an id, and builds no reader', async () => {
+    for (const appId of [true, '0x10', ' 42 ', '', '1e3', '42.0', 4.2, -4, '-4', '0']) {
+      const { built, github } = fakeGithub();
+      const repo = repoGithubs({ app: async () => ({ appId }), github: github as never });
+      await assert.rejects(repo('acme/factory').reader(), /not an App ID/, `appId ${JSON.stringify(appId)}`);
+      assert.deepEqual(built, [], `no reader is built for appId ${JSON.stringify(appId)}`);
+    }
+  });
+
+  test('takes an App id held as a number', async () => {
+    const { built, github } = fakeGithub();
+    const repo = repoGithubs({ app: async () => ({ appId: 4242 }), github: github as never });
+    await repo('acme/factory').reader();
+    assert.equal(built[0]?.appId, 4242);
+  });
 });
