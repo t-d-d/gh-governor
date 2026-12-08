@@ -96,6 +96,8 @@ describe('examples/setup.md', () => {
     const update = between(text(), '## Update a copy', '\n## ');
     for (const part of ['git diff', 'main', 'Running it here', 'README', 'pull request']) assert.ok(update.includes(part), part);
     assert.match(update, /move the pin/i);
+    // A fork's own clone would take the fork's main: the copy's url says which repo is upstream.
+    assert.match(update, /clone of the repo the copy's `url` names/, 'reads upstream from the copy\'s url');
   });
 
   test('names no environment, account or session id', () => {
