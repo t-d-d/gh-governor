@@ -72,8 +72,8 @@ metadata:
 ## Update a copy
 
 1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy.
-2. **Read what changed upstream.** In a clone of governor with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy.
+2. **Read what changed upstream.** In a clone of governor with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved.
 3. **Apply them to the copy.** Keep its "Running it here" and every other line the repo changed. A diff of the example at `<commit>` against the copy shows those lines. Where both changed the same lines, merge them and say how in the pull request.
 4. **Read the example's README** again. A new line under "What it needs" or "Fitting it to a repo" may need another change, such as a key in `.github/governor.json`.
-5. **Move the pin** in `url` to the commit you updated to.
+5. **Move the pin.** Put the full id of the commit you updated to, which `git rev-parse main` prints, in `url`.
 6. **Open a pull request** that lists each copy, the upstream changes it took, and any it left out and why.
