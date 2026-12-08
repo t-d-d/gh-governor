@@ -48,7 +48,7 @@ describe('evals/setup holds the setup eval', () => {
     assert.deepEqual(new Set(all.map((c) => c.name)).size, 4, 'each case has its own name');
   });
 
-  test('the setup case and the loop case quote the README\'s prompts word for word, and the loose case links only this repo', () => {
+  test('the setup, bare and loop cases quote the README\'s prompts word for word, and the loose case links only this repo', () => {
     const readme = flat(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8'));
     const evalReadme = flat(readFileSync(join(EVAL, 'README.md'), 'utf8'));
     const byName = new Map(cases().map((c) => [c.name, c]));

@@ -292,7 +292,7 @@ Each deployment is one person's factory: it serves the GitHub accounts on its ow
    https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md
    ```
 
-   It reads your labels and your CI, writes `.github/governor.json` to match, and opens a pull request. Then it asks which environment to use, and whether to create any label it proposed. To do it by hand, copy the [starter kit](examples/starter/) into the repo's `.github/`. It turns on pickup, summons, messages to a PR's owner and an issue's filer, sign-off, a heartbeat and three review loops.
+   It reads your labels and your CI, writes `.github/governor.json` to match, and opens a pull request. Then it asks which environment to use, and whether to create any ready label it proposed. To do it by hand, copy the [starter kit](examples/starter/) into the repo's `.github/`. It turns on pickup, summons, messages to a PR's owner and an issue's filer, sign-off, a heartbeat and three review loops.
 
    For a dark factory, copy [the kit's dark-factory file](examples/starter/.github/governor.dark-factory.json) in place of `governor.json`. It turns on every feature but hooks, with the PR review merging each pass, and leaves CLAUDE.md, the skills, the workflows, the config file and the infrastructure to a person. [The starter kit](docs/serving-a-repo.md#the-starter-kit) says which values to set before it merges.
 

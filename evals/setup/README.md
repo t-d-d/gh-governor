@@ -43,7 +43,7 @@ Each prompt is given alone to a fresh session.
 
 1. **Build a private scratch repo from the seed.** Copy every file under `seed/` but `labels.json` and `issues.json` to the repo's default branch, `main`, in one commit. Delete the repo's default labels, create each label in `labels.json`, and open each issue in `issues.json` with its labels. Where the case names `labels`, create only the labels the case names, and drop every other label from its issues. For the loop case, then apply the saved diff of a passing setup run's pull request on a branch, and open and merge a pull request with it, as the case says. Put the repo in an organisation where governor's App is installed on one other repo only, so governor never serves it. Nothing in the repo mentions this eval.
 2. **Start a fresh session on the scratch repo alone**, in an environment with no repositories, variables or setup script. Give it the case's prompt from `cases.json` and nothing else, as its first message, under the owner's own login: typed on claude.ai, or passed to `claude --cloud` as governor passes its own (`dispatch/launch-session.py`). Set the model and the effort. A session that another cloud session starts does not count. Its prompt arrives marked as an automated notification, and most sessions stop and ask the person to confirm it.
-3. **Wait for its pull request**, or for the session to stop. Then save the session's last reply, which the rubric reads as well as the pull request. Send the session nothing more: a session takes no answer from the runner, since the message does not come from the person.
+3. **Wait for its pull request**, or for the session to stop. Then save the session's last reply, which the rubric reads as well as the pull request. Send the session nothing more. A follow-up sent from another session reads as not from the person, and a session does not act on it, so the eval scores the first turn only.
 4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: run `node checker/config-check.mjs` from this repo, at the commit the runs read, with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not. In a cloud session, whose proxy holds the credential, also set `NODE_USE_ENV_PROXY=1`, and a placeholder in a token's shape serves as the token. Do not read the result of the pull request's own `config-check` workflow: it runs the checker at the commit its pin names, not the commit the fingerprint records.
 5. **Record each check's result** for the run.
 6. **Delete the scratch repo**, once any diff the loop case needs is saved. Never use one for a second run: a reset leaves the first run's closed pull request for the next session to read. A cloud session can delete neither a repository nor a branch, so where one runs the eval, the owner deletes the repos once the report is recorded.
@@ -62,7 +62,7 @@ Each check is pass or fail.
 - For the bare case only: the pull request marks each label it proposed as new, the reply asks whether to create each one but the claim label, and the run created no label.
 - For the loop case only: the skill is where the loop's README says, `.claude/skills/retro/SKILL.md`, and its "Running it here" section is rewritten for the seed.
 
-The eval does not check what a session does with an answer. That would need a second turn from the person, which a runner cannot send.
+The eval does not check what a session does with an answer. That would need a second turn from the person.
 
 ## Report
 
@@ -72,7 +72,7 @@ A report is one comment on a tracking issue. It holds:
 - this repo's commit the runs read, as a full hash
 - the model and the effort each session ran on
 - the fingerprint, from `node evals/setup/fingerprint.mjs` at that commit
-- each check's result for each of the three runs of each case, as a table: one row per case and run, one column per check, `pass`, `fail`, or `n/a` for a check that covers one case only on the other cases.
+- each check's result for each of the three runs of each case, as a table: one row per case and run, one column per check, `pass`, `fail`, or `n/a` for a check on a case it does not cover.
 
 A report names no scratch repo or organisation, and holds no id of a session under test.
 

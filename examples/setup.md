@@ -29,11 +29,11 @@ There are four jobs. Do the one the person asked for.
    }
    ```
 4. **Leave `runsOn.environment` as `SET-ME`.** It names the person's claude.ai cloud environment, and only they know which one governor should use. Do not fill it with a guess or an id.
-5. **Open a pull request**, without waiting on any answer. Its description holds:
+5. **Open a pull request**, without waiting on an answer about the environment or a new label. Its description holds:
    - a table of every label you used, with the role it plays, and every label you proposed, marked as new
    - the CI workflows you found, for the person to turn on `ciMessages` later
    - a line saying `runsOn.environment` is `SET-ME` until the person names their environment, and that they install governor's App on the repo if it is not already.
-6. **Ask, in your reply.** Once the pull request is open, ask the person which environment governor should use. Where you can list their cloud environments, list them by name and ask which one. Ask too whether to create each label you proposed, but the claim label, which governor creates. When they name an environment, set `runsOn.environment` to that name and push the name to the pull request. On a yes, create that label in the repo. On a no, leave it, and say in the pull request that the person creates it before the first ticket.
+6. **Ask, in your reply.** Once the pull request is open, ask the person which environment governor should use. Where you can list their cloud environments, list them by name, leaving out any Remote Control bridge, which runs sessions on their own machine, and ask which one. Ask too whether to create each label you proposed, but the claim label, which governor creates. When they name an environment, set `runsOn.environment` to that name, push the name to the pull request, and drop the description's `SET-ME` line. On a yes, create that label in the repo. On a no, leave it, and say in the pull request that the person creates it before the first ticket.
 
 ## Add one loop
 
