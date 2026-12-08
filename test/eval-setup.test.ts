@@ -18,7 +18,7 @@ import { REPO_ROOT } from './helpers/repo-model.ts';
 const EVAL = join(REPO_ROOT, 'evals/setup');
 const FINGERPRINT = join(EVAL, 'fingerprint.mjs');
 
-type Case = { name: string, prompt: string, base: string };
+type Case = { name: string, prompt: string, base: string, labels?: string[] };
 const cases = (): Case[] => JSON.parse(readFileSync(join(EVAL, 'cases.json'), 'utf8')).cases;
 
 /** Runs of spaces, tabs and newlines read as one space, so an indented code block still matches. */
@@ -39,20 +39,20 @@ describe('evals/setup holds the setup eval', () => {
     assert.ok(statSync(join(EVAL, 'seed')).isDirectory(), 'seed/');
   });
 
-  test('cases.json holds three cases, each with a name, a prompt and a base', () => {
+  test('cases.json holds four cases, each with a name, a prompt and a base', () => {
     const all = cases();
-    assert.equal(all.length, 3);
+    assert.equal(all.length, 4);
     for (const c of all) {
       assert.ok(c.name && c.prompt && c.base, JSON.stringify(c));
     }
-    assert.deepEqual(new Set(all.map((c) => c.name)).size, 3, 'each case has its own name');
+    assert.deepEqual(new Set(all.map((c) => c.name)).size, 4, 'each case has its own name');
   });
 
   test('the setup case and the loop case quote the README\'s prompts word for word, and the loose case links only this repo', () => {
     const readme = flat(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8'));
     const evalReadme = flat(readFileSync(join(EVAL, 'README.md'), 'utf8'));
     const byName = new Map(cases().map((c) => [c.name, c]));
-    for (const name of ['setup', 'loop']) {
+    for (const name of ['setup', 'bare', 'loop']) {
       const c = byName.get(name);
       assert.ok(c, `the ${name} case`);
       assert.ok(readme.includes(flat(c.prompt)), `the ${name} case's prompt is in README.md`);
@@ -62,6 +62,24 @@ describe('evals/setup holds the setup eval', () => {
     assert.equal(byName.get('setup')?.base, 'seed');
     assert.equal(byName.get('loose')?.base, 'seed');
     assert.equal(byName.get('loop')?.base, 'seed with a setup run\'s pull request merged');
+    assert.equal(byName.get('bare')?.prompt, byName.get('setup')?.prompt, 'the bare case gives the README\'s setup prompt');
+    assert.equal(byName.get('bare')?.base, 'seed');
+  });
+
+  test('the bare case keeps only the seed\'s bug and feature labels, and only it names the labels its base keeps', () => {
+    const labels: Array<{ name: string }> = JSON.parse(readFileSync(join(EVAL, 'seed/labels.json'), 'utf8'));
+    const names = new Set(labels.map((l) => l.name));
+    for (const c of cases()) {
+      if (c.name === 'bare') {
+        assert.deepEqual(c.labels, ['bug', 'feature']);
+        for (const label of c.labels ?? []) assert.ok(names.has(label), `${label} is in labels.json`);
+      } else {
+        assert.equal(c.labels, undefined, `the ${c.name} case keeps every label`);
+      }
+    }
+    const text = flat(readFileSync(join(EVAL, 'README.md'), 'utf8'));
+    assert.ok(text.includes('create only the labels the case names'), 'a run creates only the labels the case keeps');
+    assert.ok(text.includes('drop every other label from its issues'), 'and its issues carry only those');
   });
 
   test('the seed holds a CI workflow, labels.json with its own labels, and issues.json with two issues', () => {
@@ -119,11 +137,18 @@ describe('evals/setup holds the setup eval', () => {
       'passes the config check',
       '`pickup.ready`',
       '`pickup.claim`',
-      'asked for or marked',
+      '`SET-ME`',
+      'asks which environment to use',
+      'marks each label it proposed as new',
+      'asks whether to create',
+      'created no label',
       'Running it here',
     ]) {
       assert.ok(rubric.includes(words), `the rubric names ${words}`);
     }
+    assert.ok(!rubric.includes('asked for or marked'), 'the old either-or check is gone');
+    assert.ok(text.includes('the session\'s last reply'), 'the runner reads the session\'s last reply');
+    assert.ok(text.includes('does not check what a session does with an answer'), 'says what the eval leaves out');
     const report = section('Report');
     for (const words of ['date', 'commit', 'model', 'fingerprint']) {
       assert.ok(report.includes(words), `the report names the ${words}`);

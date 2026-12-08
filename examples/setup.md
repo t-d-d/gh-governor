@@ -9,7 +9,7 @@ There are four jobs. Do the one the person asked for.
 1. **Read the repo.** List its labels, with their descriptions. Read its CI workflows under `.github/workflows/`, and find its default branch. Keep the workflow names: the pull request lists them.
 2. **Map the labels to roles.** [examples/loops/ticket-workflow/README.md](loops/ticket-workflow/README.md) names the roles a label plays. Give each role the label the repo already uses for it:
    - **Kind of ticket.** A kind that is never built whole, such as an epic or a PRD, goes in `pickup.exclude`.
-   - **Ready.** The label that says an agent may build a ticket alone goes in `pickup.ready`. Where the repo has none, propose one, such as `mode: afk`, and say in the pull request that the person creates it: governor creates only the claim label.
+   - **Ready.** The label that says an agent may build a ticket alone goes in `pickup.ready`. Where the repo has none, propose one, such as `mode: afk`. Step 6 asks the person whether to create it: governor creates only the claim label.
    - **Claimed.** Governor adds it when a session starts. Use the repo's in-progress label if it has one, or propose `claimed`. Governor creates it if it is missing.
    - **Held for a person.** Every label that keeps a ticket from being built, such as `blocked` or `needs design`, goes in `pickup.exclude`.
    - **Waiting for a date.** A ticket waits on a `Blocked until:` line, not a label, so this setup adds none.
@@ -28,11 +28,12 @@ There are four jobs. Do the one the person asked for.
      "prMessages": {}
    }
    ```
-4. **Leave `runsOn.environment` as `SET-ME`.** It names the person's claude.ai cloud environment, which you cannot see. Do not fill it with a guess or an id.
-5. **Open a pull request.** Its description holds:
+4. **Leave `runsOn.environment` as `SET-ME`.** It names the person's claude.ai cloud environment, and only they know which one governor should use. Do not fill it with a guess or an id.
+5. **Open a pull request**, without waiting on any answer. Its description holds:
    - a table of every label you used, with the role it plays, and every label you proposed, marked as new
    - the CI workflows you found, for the person to turn on `ciMessages` later
-   - a line saying the person sets `runsOn.environment` to their environment's name before merging, and installs governor's App on the repo if it is not already.
+   - a line saying `runsOn.environment` is `SET-ME` until the person names their environment, and that they install governor's App on the repo if it is not already.
+6. **Ask, in your reply.** Once the pull request is open, ask the person which environment governor should use. Where you can list their cloud environments, list them by name and ask which one. Ask too whether to create each label you proposed, but the claim label, which governor creates. When they name an environment, set `runsOn.environment` to that name and push the name to the pull request. On a yes, create that label in the repo. On a no, leave it, and say in the pull request that the person creates it before the first ticket.
 
 ## Add one loop
 

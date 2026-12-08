@@ -6,6 +6,15 @@
       "base": "seed"
     },
     {
+      "name": "bare",
+      "prompt": "Set this repo up for governor, following\nhttps://github.com/t-d-d/gh-governor/blob/main/examples/setup.md",
+      "base": "seed",
+      "labels": [
+        "bug",
+        "feature"
+      ]
+    },
+    {
       "name": "loose",
       "prompt": "Set this repo up to be built by governor: https://github.com/t-d-d/gh-governor",
       "base": "seed"
