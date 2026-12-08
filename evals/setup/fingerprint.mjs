@@ -10,7 +10,8 @@
  * included, changes the folder's hash.
  *
  * It prints the fingerprint and exits 0, or names each input missing at HEAD
- * on stderr and exits 1.
+ * on stderr and exits 1. It also exits 1, saying why, where git cannot run
+ * or the folder is in no git repo.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -18,6 +19,16 @@ import { createHash } from 'node:crypto';
 
 /** The eval's inputs, in the order they are hashed. */
 const INPUTS = ['README.md', 'examples', 'schema', 'checker/config-check.mjs', 'evals/setup'];
+
+const top = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8' });
+if (top.error !== undefined) {
+  process.stderr.write(`fingerprint: git did not run: ${top.error.message}\n`);
+  process.exit(1);
+}
+if (top.status !== 0) {
+  process.stderr.write('fingerprint: this folder is in no git repo with a commit at HEAD\n');
+  process.exit(1);
+}
 
 const hashes = [];
 const missing = [];

@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
@@ -69,19 +69,38 @@ describe('evals/setup holds the setup eval', () => {
     const workflows = readdirSync(join(seed, '.github/workflows'));
     assert.equal(workflows.length, 1, 'one CI workflow');
     const labels: Array<{ name: string }> = JSON.parse(readFileSync(join(seed, 'labels.json'), 'utf8'));
-    assert.ok(labels.length >= 3, 'labels for ready, in progress and blocked');
-    const issues: unknown[] = JSON.parse(readFileSync(join(seed, 'issues.json'), 'utf8'));
+    const names = new Set(labels.map((l) => l.name));
+    for (const name of ['ready for dev', 'in progress', 'blocked']) {
+      assert.ok(names.has(name), `labels.json holds ${name}, which the README and its rubric name`);
+    }
+    const issues: Array<{ labels: string[] }> = JSON.parse(readFileSync(join(seed, 'issues.json'), 'utf8'));
     assert.equal(issues.length, 2);
+    for (const issue of issues) {
+      for (const label of issue.labels) assert.ok(names.has(label), `an issue's label ${label} is in labels.json`);
+    }
   });
 
-  test('the seed holds no governor.json, and neither of this repo\'s pickup labels appears under it', () => {
+  test('the seed\'s own tests pass', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-seed-'));
+    try {
+      cpSync(join(EVAL, 'seed'), dir, { recursive: true });
+      const out = spawnSync('python3', ['-B', '-m', 'unittest'], { cwd: dir, encoding: 'utf8' });
+      assert.equal(out.status, 0, out.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('the seed holds no governor.json, and none of this repo\'s pickup labels appears under it', () => {
+    const own = JSON.parse(readFileSync(join(REPO_ROOT, '.github/governor.json'), 'utf8'));
+    const pickupLabels: string[] = [...own.pickup.ready, own.pickup.claim, ...own.pickup.exclude];
+    assert.ok(pickupLabels.length > 0);
     const files = filesUnder(join(EVAL, 'seed'));
     assert.ok(files.length > 0);
     for (const file of files) {
       assert.notEqual(file.split('/').pop(), 'governor.json', file);
-      const text = readFileSync(file, 'utf8');
-      assert.ok(!text.includes('mode: afk'), `${file} names mode: afk`);
-      assert.ok(!/claimed/i.test(text), `${file} names claimed`);
+      const text = readFileSync(file, 'utf8').toLowerCase();
+      for (const label of pickupLabels) assert.ok(!text.includes(label.toLowerCase()), `${file} names ${label}`);
     }
   });
 
@@ -134,7 +153,7 @@ describe('evals/setup/fingerprint.mjs', () => {
 
   function commit(dir: string) {
     execFileSync('git', ['-C', dir, 'add', '-A']);
-    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x']);
   }
 
   const run = (dir: string) => spawnSync(process.execPath, [FINGERPRINT], { cwd: dir, encoding: 'utf8' });
@@ -183,6 +202,24 @@ describe('evals/setup/fingerprint.mjs', () => {
       writeFileSync(join(dir, 'examples/new.md'), 'new\n');
       commit(dir);
       assert.notEqual(fingerprint(dir), before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('it exits 1 with a plain message when git cannot run, or the folder is no git repo', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-fingerprint-'));
+    try {
+      const noGit = spawnSync(process.execPath, [FINGERPRINT], { cwd: dir, encoding: 'utf8', env: { PATH: dir } });
+      assert.equal(noGit.status, 1);
+      assert.match(noGit.stderr, /^fingerprint: /);
+      assert.doesNotMatch(noGit.stderr, /TypeError/);
+      assert.equal(noGit.stdout, '');
+      const noRepo = spawnSync(process.execPath, [FINGERPRINT], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() } });
+      assert.equal(noRepo.status, 1);
+      assert.match(noRepo.stderr, /^fingerprint: .*no git repo/);
+      assert.doesNotMatch(noRepo.stderr, /is not at HEAD/);
+      assert.equal(noRepo.stdout, '');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

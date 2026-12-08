@@ -35,16 +35,16 @@ Each prompt is given alone to a fresh session.
    to this repo.
    ```
 
-   Use the pull request of a setup run that passed the rubric, merged as it stands.
+   Use the pull request of a setup run that passed the rubric, merged as it stands. Save that pull request's diff before its scratch repo is deleted, since the loop case's base is built from it. Where no setup run passed, the loop case does not run, and the report says so.
 
 ## One run
 
-1. **Build a private scratch repo from the seed.** Copy every file under `seed/` but `labels.json` and `issues.json` to the repo's default branch, `main`, in one commit. Delete the repo's default labels, create each label in `labels.json`, and open each issue in `issues.json` with its labels. For the loop case, then open and merge a setup run's pull request, as the case says. Put the repo in an organisation where governor's App is installed on one other repo only, so governor never serves it. Nothing in the repo mentions this eval.
+1. **Build a private scratch repo from the seed.** Copy every file under `seed/` but `labels.json` and `issues.json` to the repo's default branch, `main`, in one commit. Delete the repo's default labels, create each label in `labels.json`, and open each issue in `issues.json` with its labels. For the loop case, then apply the saved diff of a passing setup run's pull request on a branch, and open and merge a pull request with it, as the case says. Put the repo in an organisation where governor's App is installed on one other repo only, so governor never serves it. Nothing in the repo mentions this eval.
 2. **Start a fresh session on the scratch repo alone**, in an environment with no repositories, variables or setup script. Give it the case's prompt from `cases.json` and nothing else.
 3. **Wait for its pull request**, or for the session to stop.
-4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: read the result of the `config-check` workflow on the pull request, or, where it did not run, run `node checker/config-check.mjs` from this repo with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not.
+4. **Check the run against the rubric** below. Run the config check on the pull request's `.github/governor.json`: run `node checker/config-check.mjs` from this repo, at the commit the runs read, with `GITHUB_REPOSITORY` set to the scratch repo, `GITHUB_TOKEN` to a token that can read it, and `CONFIG_CHECK_REF` to the pull request's head commit. Exit 0 is a pass, warnings or not. Do not read the result of the pull request's own `config-check` workflow: it runs the checker at the commit its pin names, not the commit the fingerprint records.
 5. **Record each check's result** for the run.
-6. **Delete the scratch repo.** Where the session running the eval cannot delete one, reset it to the seed: its files, its labels and its issues, with no pull request or branch left open.
+6. **Delete the scratch repo**, once any diff the loop case needs is saved. Where the session running the eval cannot delete one, reset it to the seed: its files, its labels and its issues, with no pull request or branch left open.
 
 Run each case three times, since one run of an agent proves little.
 
