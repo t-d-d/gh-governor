@@ -77,6 +77,25 @@ describe('examples/setup.md', () => {
     }
   });
 
+  test('setting a repo up opens the pull request with SET-ME, then asks for the environment and each new label, and acts on the answers', () => {
+    const setUp = between(text(), '## Set a repo up', '## Add one loop');
+    assert.ok(setUp.includes('`SET-ME`'), 'opens the pull request with SET-ME');
+    const ask = between(setUp, '**Ask, in your reply.**');
+    assert.match(ask, /which environment/, 'asks which environment to use');
+    assert.match(ask, /lists? them by name/, 'lists the environments by name where it can');
+    assert.match(ask, /whether to create each label/, 'asks whether to create each proposed label');
+    assert.match(ask, /push(es)? the name to the pull request/i, 'says it pushes the name it is given');
+    assert.match(ask, /On a yes, create/, 'says it creates a label on a yes');
+    assert.match(ask, /governor creates/, 'leaves the claim label to governor');
+    assert.doesNotMatch(text(), /cannot see/, 'no longer says the session cannot see the environments');
+  });
+
+  test('the README says, under the setup prompt, that the session asks which environment to use', () => {
+    const readme = read('README.md');
+    const after = between(readme, 'blob/main/examples/setup.md\n   ```').trimStart().split('\n\n')[0] ?? '';
+    assert.match(after, /asks which environment to use/);
+  });
+
   test('a copy credits its example in its front matter, with the url pinned to the commit copied from', () => {
     const credit = between(text(), '## Credit a copy', '\n## ');
     const block = /```yaml\n([\s\S]*?)```/.exec(credit)?.[1];
