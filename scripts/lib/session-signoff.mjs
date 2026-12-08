@@ -44,8 +44,14 @@ import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs'
  */
 export const TRUSTED_DEVICE_REFUSAL = 'elevated session requires a trusted device';
 
-/** Whether an answer or an error is the trusted-device refusal. */
-export const TRUSTED_DEVICE = new RegExp(`\\b${TRUSTED_DEVICE_REFUSAL}\\b`);
+/**
+ * The words a message send into such a session is refused with. The events
+ * read says TRUSTED_DEVICE_REFUSAL; the send says this.
+ */
+const DEVICE_BOUND_REFUSAL = 'device-bound sessions require a trusted-device token';
+
+/** Whether an answer or an error is the trusted-device refusal, in either wording. */
+export const TRUSTED_DEVICE = new RegExp(`\\b(?:${TRUSTED_DEVICE_REFUSAL}|${DEVICE_BOUND_REFUSAL})\\b`);
 
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';

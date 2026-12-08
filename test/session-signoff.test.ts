@@ -244,6 +244,8 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
 
   test('the trusted-device refusal is matched on the backend\'s words, and nothing else', () => {
     assert.match('elevated session requires a trusted device (HTTP 403)', TRUSTED_DEVICE);
+    // A message send into such a session is refused in other words.
+    assert.match('device-bound sessions require a trusted-device token or device attestation for this operation (HTTP 403)', TRUSTED_DEVICE);
     assert.doesNotMatch('GET /v1/code/sessions/cse_01X/events: 403', TRUSTED_DEVICE);
     assert.doesNotMatch('cloud session session_01OLD is archived and cannot accept new messages', TRUSTED_DEVICE);
   });

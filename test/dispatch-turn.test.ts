@@ -3238,6 +3238,17 @@ describe('run — an unblocked fire', () => {
     assert.equal(exitCodeFor(result as never), 0);
   });
 
+  // A send into such a session is refused in other words than its events read.
+  const DEVICE_BOUND = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'device-bound sessions require a trusted-device token or device attestation for this operation (HTTP 403)' }) });
+
+  test('not ready, its owner\'s send refused as device-bound: handled as an owner kept for trusted devices, and the turn exits 0', async () => {
+    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: DEVICE_BOUND } } });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
+    assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
   test('not ready, its owner\'s send refused for any other reason: nothing starts, and the turn faults', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'permission denied (HTTP 403)' }) }) } } });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
