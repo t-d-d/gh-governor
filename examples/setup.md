@@ -2,7 +2,7 @@
 
 Directions for an agent working in the repo being set up. Each path below that starts `examples/` or `docs/` is in https://github.com/t-d-d/gh-governor: read it there. Where this file and [docs/config-reference.md](../docs/config-reference.md) differ, the reference wins.
 
-There are three jobs. Do the one the person asked for.
+There are four jobs. Do the one the person asked for.
 
 ## Set a repo up
 
@@ -43,7 +43,7 @@ A loop that works only beside another names it in "What it needs" as one bullet.
 1. **Read the loops it depends on.** Read each loop a `Loop:` bullet names before fitting this one. Where the repo runs neither that loop nor its own way of doing the job, add it in the same pull request, or say in the pull request that it is missing.
 2. **Copy its skill**, if the folder has one, to `.claude/skills/<loop>/SKILL.md` in the repo, the path its prompt reads. Fit the skill's closing section, where it has one, to the repo. A loop with no skill calls none: where the repo has its own skill for the job, name it in the prompt.
 
-   **Copy its prompt file**, if the folder has a `prompt.md`, to the path its entry's `prompt.file` names, which its README gives. Fit the prompt's closing section, "Running it here", to the repo.
+   **Copy its prompt file**, if the folder has a `prompt.md`, to the path its entry's `prompt.file` names, which its README gives. Fit the prompt's closing section, "Running it here", to the repo. Credit each copy, skill or prompt, as "Credit a copy" below says.
 3. **Add its entry.** Lay the loop's `entry.json` over `.github/governor.json`: add its keys beside the ones already there. Where the file already sets a key, as it sets `pickup` after the setup above, keep the repo's value. A periodic goes under `periodics.sessions`, a hook under `hooks.sessions` and an issue review under `issueReviews.reviews`, beside any the file already holds. Where the file turns the section off with `"enabled": false`, the entry's `"enabled": true` turns it on.
 4. **Turn on what it needs.** Add each section "What it needs" names that the file leaves out. Step 1 covers its `Loop:` bullets. The backlog review needs `heartbeat`, whose `issue` is an issue whose body carries `<!-- governor:heartbeat -->`. Ask the person which issue, or open one and say so in the pull request.
 5. **Fit it to the repo.** Use the repo's own labels where the entry names one, as in step 2 of the setup above, and its own paths where the entry counts paths. Set the schedule to the repo's pace.
@@ -53,7 +53,27 @@ A loop that works only beside another names it in "What it needs" as one bullet.
 
 Each folder under `examples/skills/` is one skill a session runs, whether or not a loop started the session. Governor never starts a skill, and a skill has no entry: [fetch-ticket](skills/fetch-ticket/README.md). Read the skill's README first.
 
-1. **Copy its skill** to `.claude/skills/<skill>/SKILL.md` in the repo.
+1. **Copy its skill** to `.claude/skills/<skill>/SKILL.md` in the repo, and credit it as "Credit a copy" below says.
 2. **Fit it to the repo.** Make each change its README's "Fitting it to a repo" lists, starting with the skill's closing section, "Running it here".
 3. **Add its line** to the repo's `CLAUDE.md`. Its README gives the line, which tells every session when to run the skill.
 4. **Open a pull request** that names the skill, links its README, and lists each value you changed from the example.
+
+## Credit a copy
+
+Each file copied from `examples/` names its example, pinned to the commit it was copied from, so a later session can update it. Add this block to the copy's front matter. A copy of a `prompt.md` has none, so open it with the block between two `---` lines. `git ls-remote https://github.com/t-d-d/gh-governor main` prints the commit. Governor drops a prompt file's front matter and Claude Code drops a skill's, so the block costs nothing at run time.
+
+```yaml
+metadata:
+  credits:
+    skill: <the example's folder>
+    url: "https://github.com/t-d-d/gh-governor/blob/<commit>/examples/<path to the file>"
+```
+
+## Update a copy
+
+1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy.
+2. **Read what changed upstream.** In a clone of governor with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy.
+3. **Apply them to the copy.** Keep its "Running it here" and every other line the repo changed. A diff of the example at `<commit>` against the copy shows those lines. Where both changed the same lines, merge them and say how in the pull request.
+4. **Read the example's README** again. A new line under "What it needs" or "Fitting it to a repo" may need another change, such as a key in `.github/governor.json`.
+5. **Move the pin** in `url` to the commit you updated to.
+6. **Open a pull request** that lists each copy, the upstream changes it took, and any it left out and why.
