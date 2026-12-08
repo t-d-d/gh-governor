@@ -26,7 +26,8 @@
     "dispatch",
     "checker",
     "scripts",
-    "eslint-rules"
+    "eslint-rules",
+    "evals/setup/fingerprint.mjs"
   ],
   "exclude": [
     "node_modules",
