@@ -3244,6 +3244,7 @@ describe('run — an unblocked fire', () => {
   test('not ready, its owner\'s send refused as device-bound: handled as an owner kept for trusted devices, and the turn exits 0', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: DEVICE_BOUND } } });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.equal((result.messaged as { kept?: boolean }).kept, true, 'read as kept for trusted devices, not archived');
     assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
     assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
     assert.equal(exitCodeFor(result as never), 0);

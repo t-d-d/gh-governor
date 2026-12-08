@@ -39,7 +39,8 @@ import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs'
  * The backend's words for a session elevated to its owner's trusted
  * devices: one allowed the owner's computer or other sessions. It is kept
  * from every other device for good, governor included, so a send to it and
- * a read of its events are refused. Governor reads that as the session
+ * a read of its events are refused. These are the events read's words; a
+ * send's are DEVICE_BOUND_REFUSAL. Governor reads either as the session
  * archived: it can never reach it again.
  */
 export const TRUSTED_DEVICE_REFUSAL = 'elevated session requires a trusted device';
@@ -50,8 +51,11 @@ export const TRUSTED_DEVICE_REFUSAL = 'elevated session requires a trusted devic
  */
 const DEVICE_BOUND_REFUSAL = 'device-bound sessions require a trusted-device token';
 
+/** Words as a pattern that matches them literally. @param {string} words */
+const literal = (words) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** Whether an answer or an error is the trusted-device refusal, in either wording. */
-export const TRUSTED_DEVICE = new RegExp(`\\b(?:${TRUSTED_DEVICE_REFUSAL}|${DEVICE_BOUND_REFUSAL})\\b`);
+export const TRUSTED_DEVICE = new RegExp(`\\b(?:${literal(TRUSTED_DEVICE_REFUSAL)}|${literal(DEVICE_BOUND_REFUSAL)})\\b`);
 
 /** The last line of a reply that signs the session off. */
 export const SIGN_OFF = 'Signing off.';
