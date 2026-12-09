@@ -234,7 +234,7 @@ const toRoles = async ({ repo, on, writer, assigner, ticket, summoned }, ctx) =>
   const asked = askedOf(assigner !== undefined ? 'own' : remark === null ? 'notice' : 'quoted', ticket.state === 'open');
   for (const holder of sends) {
     const { session, role, owns } = holder;
-    let told = await ctx.delivery().deliver({ session }, `${roleNotice({ issue: on, assigner, remark })}\n\n${rolesText(roles, holder, asked)}`, { source: GITHUB_SOURCE, kind: 'summons-notice', on: [on], owns, strict: true });
+    let told = await ctx.delivery().deliver({ session }, `${roleNotice({ issue: on, assigner, remark })}\n\n${rolesText(roles, holder, asked)}`, { source: GITHUB_SOURCE, kind: 'summons-notice', on: [on], owns, strict: true, ...(role === 'builder' ? {} : { specOwnerOf: on }) });
     // A refusal is no fault: what failed is handing the notice on.
     if (told.refused && faults(told)) told = { ...told, error: `${session} is ${refusedAs(told)}, and the live session on the head branch of PR ${owns.map((n) => `#${n}`).join(', ')} could not be found or did not take the notice` };
     sent.push(told);

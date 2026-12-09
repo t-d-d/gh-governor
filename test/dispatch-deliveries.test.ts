@@ -25,6 +25,7 @@ import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { instruction } from '../dispatch/prompts.mjs';
 import { factoryFile } from './helpers/factory.ts';
+import { keptMarker } from '../dispatch/kept.mjs';
 
 /** The factory's own file's prompts, whose sign-off ask names its lessons. */
 const FACTORY_PROMPTS = (() => {
@@ -87,6 +88,7 @@ const fakes = (over: {
   claim?: string;
   holding?: readonly string[];
   count?: (m: Counted) => Promise<Count>;
+  readerFails?: string;
 } = {}) => {
   const sent: Message[] = [];
   const counted: Counted[] = [];
@@ -115,7 +117,7 @@ const fakes = (over: {
   const delivery = deliveries({
     prompts: FACTORY_PROMPTS,
     signOff: over.signOff ?? true,
-    reader: async () => { readers += 1; return reader as never; },
+    reader: async () => { readers += 1; if (over.readerFails !== undefined) throw new Error(over.readerFails); return reader as never; },
     repo: over.repo ?? REPO,
     relay: over.relay ?? RELAY,
     ...(over.claim === undefined ? {} : { claim: over.claim }),
@@ -1379,5 +1381,84 @@ describe('deliver: the ceiling on one session\'s messages about one subject in a
     await f.deliver({ session: 'session_01OLD' }, 'a remark', { on: [12], takeover: true, fallback: { issue: 12, prompt: 'take PR #12 over' } });
     assert.equal(f.launches.length, 1);
     assert.equal(f.counted.length, 1, 'only the send into the archived session counted');
+  });
+});
+
+// A spec owner kept for its owner's trusted devices is still running and
+// still owns its ticket, but no send from governor reaches it. The ticket
+// says so once, so the session reads the ticket itself, or someone takes it.
+describe('a ticket\'s spec owner kept for trusted devices', () => {
+  const OWNER = 'https://claude.ai/code/session_01KEPT';
+  const ours = (body: string) => ({ id: 1, body, created_at: '2026-12-01T00:00:00Z', ours: true });
+  const thread = (rows: Array<{ id: number, body: string, created_at: string, ours: boolean }>) => ({ allComments: async () => rows });
+  const notes = (f: { comments: Array<{ issue: number, body: string }> }) => f.comments.filter((c) => c.body.includes('<!-- governor:kept '));
+
+  test('the first refused message leaves one comment: the owner is running but cannot be messaged, and how to take the ticket', async () => {
+    const f = fakes({ send: trustedDevice, reader: thread([]) });
+    const told = await f.deliver({ session: OWNER }, 'Governor commented on #7.', { on: [7], specOwnerOf: 7 });
+    assert.equal(told.kept, true);
+    const [note, ...more] = notes(f);
+    assert.equal(more.length, 0);
+    assert.equal(note?.issue, 7, JSON.stringify(f.comments));
+    assert.match(note!.body, /still running/);
+    assert.match(note!.body, /cannot message it/);
+    assert.match(note!.body, /trusted devices/);
+    assert.match(note!.body, /read this ticket itself/);
+    assert.match(note!.body, /editing its body/);
+    assert.ok(note!.body.includes(OWNER));
+    assert.ok(note!.body.endsWith(keptMarker(OWNER)));
+    assert.ok(f.logged.some((l) => l.event === 'dispatch-kept' && l.outcome === 'commented' && l.issue === 7));
+  });
+
+  test('a second refused message, in the same turn or a later one, to the same owner, adds no second comment', async () => {
+    const f = fakes({ send: trustedDevice, reader: thread([]) });
+    await f.deliver({ session: OWNER }, 'One.', { on: [7], specOwnerOf: 7 });
+    await f.deliver({ session: OWNER }, 'Two.', { on: [7], specOwnerOf: 7 });
+    assert.equal(notes(f).length, 1);
+    const later = fakes({ send: trustedDevice, reader: thread([ours(`Earlier.\n\n${keptMarker(OWNER)}`)]) });
+    await later.deliver({ session: OWNER }, 'Three.', { on: [7], specOwnerOf: 7 });
+    assert.equal(notes(later).length, 0);
+  });
+
+  test('only governor\'s App\'s comment counts, and only for the owner it names', async () => {
+    const copied = fakes({ send: trustedDevice, reader: thread([{ ...ours(`Quoted.\n\n${keptMarker(OWNER)}`), ours: false }]) });
+    await copied.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+    assert.equal(notes(copied).length, 1, 'a marker in anyone else\'s comment is text');
+    const other = fakes({ send: trustedDevice, reader: thread([ours(`Earlier.\n\n${keptMarker('https://claude.ai/code/session_01FORMER')}`)]) });
+    await other.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+    assert.equal(notes(other).length, 1, 'a new owner is told about anew');
+  });
+
+  test('a send an archived session refuses, or one that fails any other way, adds no comment', async () => {
+    for (const send of [archived, orgLookup]) {
+      const f = fakes({ send, reader: thread([]) });
+      await f.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+      assert.deepEqual(notes(f), [], send.name);
+    }
+  });
+
+  test('a session kept for trusted devices that is not the ticket\'s spec owner gets no comment', async () => {
+    const f = fakes({ send: trustedDevice, reader: thread([]) });
+    await f.deliver({ session: OWNER }, 'x', { on: [7] });
+    assert.deepEqual(notes(f), []);
+  });
+
+  test('a thread that cannot be read, or a comment GitHub refuses, is logged at error, and the delivery stands', async () => {
+    const unread = fakes({ send: trustedDevice, reader: { allComments: async () => { throw new Error('HTTP 502'); } } });
+    const told = await unread.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+    assert.equal(told.kept, true);
+    assert.deepEqual(notes(unread), []);
+    assert.ok(unread.logged.some((l) => l.event === 'dispatch-kept' && l.level === 'error' && /502/.test(String(l.error))));
+    const refused = fakes({ send: trustedDevice, reader: { ...thread([]), comment: async () => { throw new Error('HTTP 403'); } } });
+    assert.equal((await refused.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 })).kept, true);
+    assert.ok(refused.logged.some((l) => l.event === 'dispatch-kept' && l.level === 'error' && /403/.test(String(l.error))));
+  });
+
+  test('a reader that cannot be built, its token not minted, is logged at error, and the delivery stands', async () => {
+    const f = fakes({ send: trustedDevice, readerFails: 'the installation token could not be minted' });
+    const told = await f.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+    assert.equal(told.kept, true);
+    assert.deepEqual(notes(f), []);
+    assert.ok(f.logged.some((l) => l.event === 'dispatch-kept' && l.level === 'error' && /minted/.test(String(l.error))), JSON.stringify(f.logged));
   });
 });

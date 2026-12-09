@@ -47,6 +47,7 @@ import { closedBy } from './pr-body.mjs';
 import { dispatchMarker } from './webhook/fire.mjs';
 import { tellBuilderChange } from './told.mjs';
 import { rolesOf } from './roles.mjs';
+import { noteKept } from './kept.mjs';
 
 /**
  * The event a spec session logs when its link could not be written into its
@@ -426,6 +427,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  * @typedef {{
  *   comments: import('../scripts/lib/dispatch-router.mjs').Reader['comments'],
  *   comment: (n: number, body: string) => Promise<void>,
+ *   allComments: (n: number) => Promise<ReadonlyArray<{ body: string, ours: boolean }>>,
  *   pull: (n: number) => Promise<{ number: number, body: string, head: string, defaultBranch: string, open: boolean } & import('./webhook/fire.mjs').Author>,
  *   updatePull: (n: number, change: { body: string }) => Promise<void>,
  *   issue: (n: number) => Promise<{ number: number, body: string, pull: boolean }>,
@@ -503,6 +505,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   commit?: string | undefined,
  *   owns?: number[],
  *   strict?: boolean,
+ *   specOwnerOf?: number,
  * }} DeliverOptions
  *   `source`: where the text comes from, which names the line it opens
  *   with; a fallback's prompt opens with the same line. `kind`: what sort
@@ -528,7 +531,10 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   PRs the session is told of as their owner. Should it answer archived,
  *   the live session on each one's head branch is sent the message instead
  *   and named in its body, before any fallback starts; a takeover's PR and
- *   a recipient's PR count without being named here. `strict`: with no
+ *   a recipient's PR count without being named here. `specOwnerOf`: the
+ *   issue whose spec owner the session is. Should it refuse as kept for
+ *   trusted devices, the issue is told so once (`noteKept`,
+ *   dispatch/kept.mjs). `strict`: with no
  *   fallback, a lookup of that branch session that fails fails the
  *   delivery rather than reaching nobody, for a caller that would start a
  *   session of its own where nobody took the message.
@@ -599,6 +605,8 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  * @returns {Deliveries}
  */
 export const deliveries = (deps) => {
+  /** Each issue and spec owner this turn's tickets carry the kept note for, as `<issue> <session id>`. @type {Set<string>} */
+  const noted = new Set();
   /** Each session's open PRs and issues, read once a turn. @type {Map<string, Promise<OpenRow[]>>} */
   const standings = new Map();
   /** The sessions this turn found by a PR's head branch, whose PRs may name no session. @type {Set<string>} */
@@ -1110,7 +1118,7 @@ export const deliveries = (deps) => {
   };
 
   /** @type {Deliveries['deliver']} */
-  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, spec = false, on = [], closing = false, standing = closing, commit, owns = [], strict = false }) => {
+  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, spec = false, on = [], closing = false, standing = closing, commit, owns = [], strict = false, specOwnerOf }) => {
     // Before anything is read or sent: a message with no source is refused.
     relayLabel(source);
     /** @type {Delivery} */
@@ -1156,6 +1164,11 @@ export const deliveries = (deps) => {
     const subjects = [...on, ...owning];
     const told = await toSession(session, text, fallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns: owning, strict, commit });
     if (told.ok && toName !== null) await nameOwner(toName, session);
+    // A spec owner kept for trusted devices is running, owns the ticket,
+    // and hears nothing more from governor: the ticket says so, once.
+    if (told.kept === true && specOwnerOf !== undefined && !noted.has(`${specOwnerOf} ${sessionId(session)}`)) {
+      if (await noteKept({ reader: deps.reader, repo: deps.repo, issue: specOwnerOf, owner: session, log: deps.log })) noted.add(`${specOwnerOf} ${sessionId(session)}`);
+    }
     return { ...told, skipped: null };
   };
 

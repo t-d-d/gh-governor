@@ -403,3 +403,13 @@ describe('a summons on an issue that reaches no session', () => {
     assert.equal(plan.launches[0].issue, null);
   });
 });
+
+// A spec owner kept for trusted devices is told about on the ticket once
+// (dispatch/kept.mjs): each notice to the spec owner names the ticket it owns.
+describe('a summons notice names the ticket to its spec owner\'s send, and not to a builder\'s', () => {
+  test('claimed, the spec owner\'s notice carries specOwnerOf and the builder\'s does not', async () => {
+    const { ctx, sent } = context();
+    await planDispatch(commented({ labels: [CLAIM] }) as never, ctx);
+    assert.deepEqual(sent.map((s) => [s.session, s.opts.specOwnerOf]), [[SPEC, 7], [BUILDER, undefined]]);
+  });
+});

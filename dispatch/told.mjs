@@ -57,10 +57,12 @@ export const specOwnerNote = (issue, comment) => [
 ].join('\n');
 
 /**
- * @typedef {{ on: number[], closing: boolean }} SendOptions
+ * @typedef {{ on: number[], closing: boolean, specOwnerOf?: number }} SendOptions
  * @typedef {(session: string, text: string, options: SendOptions) => Promise<import('./deliveries.mjs').Delivery>} Deliver
  *   A send to one session about the ticket (`on`), with its standing line
  *   asking it to sign off where `closing` and nothing else of its is open.
+ *   `specOwnerOf`: the ticket, where the session is its spec owner, so a
+ *   refusal as kept for trusted devices is noted there (dispatch/kept.mjs).
  * @typedef {(event: string, context?: Record<string, unknown>) => void} Log
  */
 
@@ -79,7 +81,7 @@ export const sendAll = async ({ deliver, log, issue, about, sends }) => {
   const sent = [];
   for (const { session, text, role, closing = false } of sends) {
     try {
-      const told = await deliver(session, text, { on: [issue], closing });
+      const told = await deliver(session, text, { on: [issue], closing, ...(role === 'builder' ? {} : { specOwnerOf: issue }) });
       sent.push(told);
       log(TOLD, { ...about, session, role, ...(told.ok || told.refused ? {} : { level: told.capped ? 'info' : 'error' }), outcome: outcomeOf(told), ...(told.error === null || told.error === undefined ? {} : { error: told.error }) });
     } catch (error) {
