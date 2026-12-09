@@ -11,6 +11,7 @@
     "prompt": { "file": ".claude/skills/pr-review/SKILL.md" },
     "humanOnly": [
       { "glob": "/CLAUDE.md", "reason": "the instructions every session in this repo follows" },
+      { "glob": "/README.md", "reason": "the page that says what governor is, in the owner's words" },
       { "glob": ".claude/**", "reason": "the skills, rules and settings every session runs, this review's checklist among them" },
       { "glob": ".github/governor.json", "reason": "governor's settings for this repo, this review's own among them" },
       { "glob": ".github/workflows/**", "reason": "the gate and the deploy from main" },

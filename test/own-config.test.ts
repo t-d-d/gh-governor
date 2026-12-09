@@ -71,10 +71,10 @@ test('this repo\'s review merges only what governor\'s checklist concludes succe
   assert.ok(review !== undefined);
   assert.equal(review.merge, true);
   // A merge nobody saw must not change these: each path waits for the owner.
-  for (const path of ['CLAUDE.md', '.claude/skills/pr-review/SKILL.md', '.claude/settings.json', '.github/governor.json', '.github/workflows/gate.yml', '.github/actions/alarm-hook/action.yml', 'infra/governor.cfn.yml', 'docs/constraints/pr-review.md']) {
+  for (const path of ['CLAUDE.md', 'README.md', '.claude/skills/pr-review/SKILL.md', '.claude/settings.json', '.github/governor.json', '.github/workflows/gate.yml', '.github/actions/alarm-hook/action.yml', 'infra/governor.cfn.yml', 'docs/constraints/pr-review.md']) {
     assert.ok(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly).length === 1, `${path} is on the human-only list`);
   }
-  for (const path of ['dispatch/review.mjs', 'docs/serving-a-repo.md', 'test/CLAUDE.md']) {
+  for (const path of ['dispatch/review.mjs', 'docs/serving-a-repo.md', 'test/CLAUDE.md', 'examples/loops/retro/README.md']) {
     assert.deepEqual(humanOnlyHits([{ filename: path, status: 'modified' }], review.humanOnly), [], `${path} is not`);
   }
   assert.ok(review.humanOnly.every((e) => e.unless.length === 0), 'no label waives a path');

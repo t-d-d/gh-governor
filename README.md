@@ -1,6 +1,6 @@
 # governor
 
-**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Agents take tickets from the backlog and carry each to a merged, deployed change. Recurring reviews file new tickets that are then picked up. You choose which decisions stay with you. The factory proposes changes to its own rules, you approve them, and over time you hand over more.
+**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Agents take tickets from the backlog and carry each to a merged, deployed change. Define recurring reviews that raise improvement tickets. You choose which decisions stay with you.
 
 [![Deploy](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
