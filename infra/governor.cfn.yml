@@ -417,6 +417,12 @@ Resources:
   # (a level is the code's choice; an event is a fact). A served repo's
   # watchdog would notice the missing heartbeat within a day; this says so
   # within fifteen minutes.
+  #
+  # No filter sets a DefaultValue. AWS bills a custom metric for each hour
+  # it holds data, and a default is written for every line that does not
+  # match, so every metric was billed every hour. Without one, a metric
+  # holds data only in an hour its event happened, and each alarm on it
+  # reads the missing data as not breaching.
   DispatchFailuresFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -426,7 +432,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: Failures
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -461,7 +466,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: StaleRuns
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchStaleRunsAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -485,7 +489,8 @@ Resources:
   # logs `dispatch-login-expiring` (dispatch/turn-login.mjs). A day's period, not
   # fifteen minutes: turns run every hour or less, so each day of the
   # window holds a line and the alarm stays in ALARM, one page, until a
-  # re-mint; the next day's turns publish 0 (DefaultValue) and clear it.
+  # re-mint. The next day holds no line, so the filter writes nothing, and
+  # the alarm reads the missing data as not breaching and clears.
   DispatchLoginExpiringFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -495,7 +500,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: LoginExpiring
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchLoginExpiringAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -527,7 +531,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: ClaimsStranded
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchClaimStrandedAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -561,7 +564,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: SessionLoops
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchSessionLoopAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -594,7 +596,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: SessionsUnrecorded
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchSessionUnrecordedAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -625,7 +626,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: ConfigInvalid
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchConfigInvalidAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -655,7 +655,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: HookKeysStale
           MetricValue: '1'
-          DefaultValue: 0
 
   # The receiver refuses a key version older than the hook table's
   # (dispatch/webhook/route.mjs) and logs the same event, which pages the
@@ -672,7 +671,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: HookKeysStale
           MetricValue: '1'
-          DefaultValue: 0
 
   HookKeyStaleAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -703,7 +701,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: ReposSkipped
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchRepoSkippedAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -734,7 +731,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: ConnectorsMissing
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchConnectorMissingAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -765,7 +761,6 @@ Resources:
         - MetricNamespace: governor
           MetricName: RoutinesRefused
           MetricValue: '1'
-          DefaultValue: 0
 
   DispatchRoutineRefusedAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -890,12 +885,16 @@ Resources:
         }
 
   # Counted on the rule's own matches, not off the log it writes: a write the
-  # group's policy refused would leave this tripwire deaf (it is a
-  # FailedInvocation, which DispatchNotRunUndeliveredAlarm reads). One stop is the starter's next attempt to absorb, so the
+  # group's policy refused would leave this tripwire deaf. A delivery
+  # EventBridge could not make, to the log group or the starter, pages
+  # nobody: it costs the stop's record and up to a minute's wait for the
+  # backstop. One stop is the starter's next attempt to absorb, so the
   # threshold is one chain's worth of attempts in the window
   # (dispatch/webhook/starter.mjs MAX_START_ATTEMPTS): stops the attempts are
-  # not beating. A chain that runs out of attempts pages on its own
-  # (StarterGaveUpAlarm).
+  # not beating. A chain that runs out of attempts pages here, not on the
+  # starter's start-gave-up line, since its stops are the ones counted. A
+  # chain whose stops fall in two windows pages when the backstop's next
+  # chain adds its own, or as a stalled lane.
   DispatchNotRunAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -910,28 +909,6 @@ Resources:
       Period: 900
       EvaluationPeriods: 1
       Threshold: 3
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertsTopic]
-
-  # A stop event EventBridge could not hand the starter or the log group (a
-  # throttle past the rule's retries, a permission gone) loses the stop's
-  # record. The fire is not lost: it is on the lane, and the backstop
-  # starts its task within a minute.
-  DispatchNotRunUndeliveredAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: governor-not-run-undelivered
-      AlarmDescription: '[tripwire] EventBridge could not deliver a dispatcher task''s stop event to the starter or the log group. Read the governor-not-run rule''s failed invocations. The fire waits on the lane, and the backstop starts its task within a minute; the stop''s record in /governor may be missing. One page needs nothing more. If it repeats, check in the stack that the rule''s targets still exist and that EventBridge may invoke the starter and write to /governor.'
-      Namespace: AWS/Events
-      MetricName: FailedInvocations
-      Dimensions:
-        - Name: RuleName
-          Value: !Ref DispatchNotRunRule
-      Statistic: Sum
-      Period: 900
-      EvaluationPeriods: 1
-      Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
@@ -1264,36 +1241,6 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt DispatchTaskStoppedRule.Arn
-
-  # A chain of tasks that each failed to start, MAX_START_ATTEMPTS of them
-  # (dispatch/webhook/starter.mjs): the starter gives up on the chain and
-  # logs `start-gave-up`. Each line is one object, which Lambda's JSON log
-  # format nests under `message`.
-  StarterGaveUpFilter:
-    Type: AWS::Logs::MetricFilter
-    Properties:
-      LogGroupName: !Ref StarterLogGroup
-      FilterPattern: '{ $.message.event = "start-gave-up" }'
-      MetricTransformations:
-        - MetricNamespace: governor
-          MetricName: StartsGivenUp
-          MetricValue: '1'
-          DefaultValue: 0
-
-  StarterGaveUpAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: governor-start-gave-up
-      AlarmDescription: '[tripwire] Dispatcher tasks failed to start MAX_START_ATTEMPTS (dispatch/webhook/starter.mjs) times in a row, so the starter gave up on them. Read /aws/lambda/governor-starter for the start-gave-up line, and /governor for the stops'' stoppedReason. Mend what stoppedReason names, as for governor-not-run. The fires wait on the lane; the next poke or the backstop tries again.'
-      Namespace: governor
-      MetricName: StartsGivenUp
-      Statistic: Sum
-      Period: 900
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertsTopic]
 
   # Every way the lane can stall shows as its oldest fire growing old:
   # RunTask refused at every call, a starter that cannot list or count, a

@@ -631,7 +631,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'R4 still waits and no task runs. The starter reads attempt 1 from the stopped task\'s startedBy and calls RunTask again as attempt-2.', focus: ['starter', 'task'],
           moves: [...checks(), { e: 'e-run', k: 'signal', t: 'RunTask', d: 700 }],
           apply: (s) => { s.starter = [WAITS + ' · tasks 0', '→ RunTask, attempt-2']; startTask(s); } },
-        { c: 'This task starts and takes R4. The starter allows 3 attempts in a row. When a third fails, it logs start-gave-up at error, which pages, and the next receiver call or the backstop begins a new chain.', focus: ['task', 'out'],
+        { c: 'This task starts and takes R4. The starter allows 3 attempts in a row. When a third fails, it logs start-gave-up at error, and the next receiver call or the backstop begins a new chain. The three failed starts page through the governor-not-run alarm.', focus: ['task', 'out'],
           pre: (s) => { take(s); }, moves: turnMoves('R4', 'review'),
           apply: (s) => { working(s, 'R4'); out(s, 'review posted'); } },
       ],

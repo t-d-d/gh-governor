@@ -21,8 +21,9 @@
  * A task that fails to start never took a fire, so the fire is still on the
  * lane. Its stop starts the next attempt, which rides on the task's
  * startedBy, up to MAX_START_ATTEMPTS in a row. Past that the starter starts
- * nothing for the chain and logs `start-gave-up` at error, which pages; the
- * next poke or the backstop begins a new chain.
+ * nothing for the chain and logs `start-gave-up` at error; the next poke or
+ * the backstop begins a new chain. The chain's failed starts page through
+ * the governor-not-run alarm, which counts their stop events.
  *
  * ECS's API is eventually consistent: ListTasks may miss a task for a few
  * seconds after RunTask started it. So the starter also counts the task it
