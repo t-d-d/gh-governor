@@ -333,7 +333,7 @@ What comes next, each one work I know how to do:
 Ideas I have not proved. Each needs a spike before it earns a place on the roadmap.
 
 - **A hosted governor.** Try governor on one repo with no AWS account to set up. It has to work without holding anyone's Claude login, which Anthropic's terms do not let a service do. The second provider on the roadmap is the way in: you would bring your own API key.
-- **Other agents.** Once `provider` is a key, another vendor is another value for it. Anything that offers remote coding sessions could do the building, such as Cursor, OpenAI's Codex or Google's Jules. The nearest step is smaller. A review is a model call with no tools, so another vendor's model could review what Claude wrote.
+- **Other agents.** Once `provider` is a key, another vendor is another value for it. Anything that offers remote coding sessions could do the building, such as Grok Build (formerly Cursor), OpenAI's Codex, Google's Antigravity agents, GitHub's Copilot cloud agent or Cognition's Devin. The nearest step is smaller. A review is a model call with no tools, so another vendor's model could review what Claude wrote.
 - **Tickets from somewhere else.** Governor uses GitHub for two jobs: hosting the code and its pull requests, and holding the tickets. The two can be split, so a factory's tickets could live in Linear while its pull requests stay on GitHub.
 - **Work that starts from a chat.** A hook already starts a session from a signed request, so a message in Slack or WhatsApp needs only a small caller. I run one for WhatsApp already.
 
