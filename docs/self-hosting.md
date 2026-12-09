@@ -1,6 +1,6 @@
 # Running your own governor
 
-What governor runs on, the steps to deploy your own, and, once it runs, how to run a turn by hand, mint the login again, read the alarms and troubleshoot. [Serving a repo](serving-a-repo.md) says how a repo opts in, and [How governor works](https://t-d-d.github.io/gh-governor/overview.html) is a short overview.
+What governor runs on, the steps to deploy your own, and, once it runs, how to run a turn by hand, mint the login again, read the alarms, troubleshoot, and remove it. [Serving a repo](serving-a-repo.md) says how a repo opts in, and [How governor works](https://t-d-d.github.io/gh-governor/overview.html) is a short overview.
 
 - [How governor runs](#how-governor-runs)
 - [Fork and deploy](#fork-and-deploy)
@@ -8,6 +8,7 @@ What governor runs on, the steps to deploy your own, and, once it runs, how to r
 - [Minting the login](#minting-the-login)
 - [Alarms](#alarms)
 - [Troubleshooting](#troubleshooting)
+- [Removing governor](#removing-governor)
 
 ## How governor runs
 
@@ -206,3 +207,26 @@ What follows covers what no alarm reports.
 **A session was not archived.** Its last reply's last line must start `Signing off`, and the session must be idle. `dispatch-signoff` in `/governor` names each candidate and the decision.
 
 **A task was slow to start.** Each task's ECS stop event is in `/governor` as an `ECS Task State Change` line. The image pull is `pullStartedAt` to `pullStoppedAt`, and the whole start is `createdAt` to `startedAt`. Find the line by the task ARN that the starter's `task-started` line names. ECS forgets a stopped task after about an hour, so `aws ecs describe-tasks` answers only for a recent one.
+
+## Removing governor
+
+[scripts/remove-governor.mjs](../scripts/remove-governor.mjs) takes governor out of its AWS account: the `governor-alarm-hook`, `governor` and `governor-bootstrap` stacks, every parameter under `/governor/`, the `governor` repository in ECR, and the `governor-build-…` bucket. No stack owns the parameters, which hold the login and every key, and the deploy makes the repository and the bucket outside the stacks.
+
+1. Delete the repo's `AWS_DEPLOY_ROLE_ARN` secret, so no deploy runs during the removal.
+2. List what the script would remove. Without `--remove` it removes nothing:
+
+   ```
+   node scripts/remove-governor.mjs --profile <p>
+   ```
+
+   It names the account and region first. As in [step 4](#4-save-the-secrets-and-the-alert-address), set `AWS_REGION` to the deploy's region if the profile's is another.
+3. Remove it all:
+
+   ```
+   node scripts/remove-governor.mjs --profile <p> --remove
+   ```
+
+   It removes the stacks one at a time and waits for each, so it takes some minutes. If a removal fails, the script stops and says why. Fix the cause and run it again to remove what is left. On an account it has emptied, it says nothing is left.
+4. Remove by hand what the script cannot reach, which it lists last: the GitHub App, the repo's other Actions secrets and variables, and the claude.ai sign-in the stored login came from. Deleting the App uninstalls it everywhere. Deleting the login's parameter does not sign the login out.
+
+A served repo keeps its `.github/governor.json`, which nothing reads once the App is gone.

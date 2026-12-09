@@ -283,7 +283,7 @@ A review loop works without governor too. Its skill is a file, and you run it by
 
 ## Run your own
 
-Each deployment is one person's factory: it serves the GitHub accounts on its owner list, on one Claude subscription. To try it, you deploy your own. You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription. On AWS it is serverless and pay as you go (Fargate, Lambda, SQS and DynamoDB), with no EC2 instance and no server left running. The author's AWS bill is under $10 a month.
+Each deployment is one person's factory: it serves the GitHub accounts on its owner list, on one Claude subscription. To try it, you deploy your own. You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription. On AWS it is serverless and pay as you go (Fargate, Lambda, SQS and DynamoDB), with no EC2 instance and no server left running. The author's AWS bill is under $10 a month. To take it out again, one script [removes it from the AWS account](docs/self-hosting.md#removing-governor).
 
 1. **Deploy governor.** Create a GitHub App, apply two CloudFormation stacks, and save a claude.ai login. [Running your own governor](docs/self-hosting.md) has every step.
 2. **Opt a repo in.** Install the App, then ask Claude Code, in the repo, to set it up:
