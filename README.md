@@ -6,16 +6,13 @@
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![Built by Claude Code sessions](https://img.shields.io/badge/built%20by-Claude%20Code%20sessions-d97757)](docs/building-with-agents.md)
 
-Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are one worked example, to copy or to ignore.
+Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#use-the-playbook-without-governor), to copy or to ignore.
 
 Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens on a pull request back to the session that wrote it.
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Someone else can write the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
 
-**Two ways to start.**
-
-- **Without AWS, today.** Ask Claude Code in your repo to `Add the module review loop from https://github.com/t-d-d/gh-governor/tree/main/examples/loops/module-review to this repo`, then type `/module-review`. It reads one module whole and opens one pull request with what it found. Nothing starts by itself on this route: you run each skill. [The playbook](#use-the-playbook-without-governor) lists the rules, skills and checklists to take.
-- **The whole factory.** [Deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month, and so far only the author has deployed it.
+**To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month, and so far only the author has deployed it.
 
 What you get:
 
@@ -37,7 +34,7 @@ Most of what keeps the agents on track here is plain files that work in any repo
 - [docs/constraints/](docs/constraints/README.md): architectural rules in a fixed format, including the alternatives that were rejected and why, each held by `fitness:` tests that fail the gate when a change breaks the rule.
 - [The pull request template](.github/pull_request_template.md): a table that maps each acceptance criterion to the test that answers it.
 
-More to take: [examples/loops/](examples/loops/) holds every loop in the table below, [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
+More to take: [examples/loops/](examples/loops/) holds every loop in the table below, [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. A loop with a `SKILL.md` works without governor: you run the skill by hand. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
 
 ## It builds itself
 
