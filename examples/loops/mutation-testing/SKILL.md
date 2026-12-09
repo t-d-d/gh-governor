@@ -18,8 +18,8 @@ A suite is a set of modules and the test files that run them. The ledger lists e
 
 Read the ledger on the remote default branch, and search for open pull requests titled `Mutation testing: <suite>`. Leave a suite that has one, since an earlier run holds it. Of the rest:
 
-1. A suite never run goes first. A cluster the ledger lists as not yet run counts as one, and this run scopes it into a new suite.
-2. Then the suite whose modules or test files have the most commits since its last run.
+1. A suite never run goes first. A cluster the ledger lists as not yet run counts as one, and this run scopes it into a new suite. On a tie, the first in the ledger wins.
+2. Then the suite with the most commits since its last run, counting its modules, its test files and its own definition. Count from the commit that added its last ledger row, so a run's own tests do not count.
 
 A suite with no commit since its last run is skipped, because a second run returns the same survivors. Where every suite is skipped, say so in your reply and sign off. That run records nothing.
 
@@ -33,7 +33,7 @@ A narrow suite overstates its survivors, since a test it leaves out may kill one
 
 Where you changed the suite or its tests, run the tool's dry run first. A broken suite then fails in seconds, not an hour in.
 
-A run takes an hour or more. Start it in the background and keep the session working until it exits, since a session left idle can be stopped with the run half done. Keep the tool's raw report out of the repo. Write the survivors out as a list of file, line, mutator, replacement and source line.
+A run takes an hour or more. Start it in the background and keep the session working until it exits, since a session left idle can be stopped with the run half done. Where the run stops before it ends, split the suite in two in the file that defines the suites, and open the pull request with the split and no ledger row. Keep the tool's raw report out of the repo. Write the survivors out as a list of file, line, mutator, replacement and source line.
 
 ## 4. Group the survivors
 
