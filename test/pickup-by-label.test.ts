@@ -124,7 +124,7 @@ describe('an entry naming its environment', () => {
   });
 });
 
-// A bridge's entry counts only where the owner added its label
+// A bridge's entry counts only where a repo admin added its label
 // (`pickupRun`, dispatch/pickup.mjs), so the repo's read marks each entry
 // whose environment the login's list gives `kind: bridge`.
 describe('fitness: trust.md, an entry whose environment is a bridge is marked from the environment list', () => {

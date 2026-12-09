@@ -670,10 +670,13 @@ describe('the claim gives a ready ticket the run its byLabel entries choose', ()
 });
 
 // An entry whose environment is a Remote Control bridge sends the session to
-// the owner's own machine, where it runs as the machine's user with nobody
-// approving its commands. So its label counts only where the repo's owner
-// added it last; governor's App and the rest of trust.start do not count.
-describe('fitness: trust.md, a byLabel entry naming a bridge counts only where the owner added its label', () => {
+// a person's own machine, where it runs as the machine's user with nobody
+// approving its commands. So its label counts only where someone with admin
+// on the repo added it last, and trust.start also counts them; governor's App
+// never does. On a personal repo only the owner holds admin, and governor
+// reads nothing for the owner; on an organization's repo it reads the adder's
+// permission.
+describe('fitness: trust.md, a byLabel entry naming a bridge counts only where a repo admin added its label', () => {
   /** The factory's file with a cloud entry and a bridge entry, the bridge marked as repos.mjs marks it from the environment list. */
   const bridged = (trust?: Record<string, unknown>) => {
     const file = JSON.parse(factoryFile('.github/governor.json'));
@@ -689,30 +692,74 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where t
     return read.config;
   };
   const readyAdds = READY.map((label) => ({ label, actor: 'acme', bot: false, ours: false }));
-  const macBy = (add: Record<string, unknown>) => ({ labelAdds: async () => [...readyAdds, { label: 'needs: mac', bot: false, ours: false, ...add }] });
+  /** Each login whose permission a reader was asked for. */
+  const permissions = (by: Record<string, string | Error>) => {
+    const read: string[] = [];
+    const permissionOf = async (login: string) => {
+      read.push(login);
+      const got = by[login] ?? 'none';
+      if (got instanceof Error) throw got;
+      return got;
+    };
+    return { read, permissionOf };
+  };
+  const macBy = (add: Record<string, unknown>, by: Record<string, string | Error> = {}) => {
+    const { read, permissionOf } = permissions(by);
+    return { read, reader: { labelAdds: async () => [...readyAdds, { label: 'needs: mac', bot: false, ours: false, ...add }], permissionOf } };
+  };
 
-  test('a bridge entry\'s label last added by someone in trust.start other than the owner matches no entry, with one warn line', async () => {
-    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: macBy({ actor: 'pat' }) });
+  test('a bridge entry\'s label a repo admin in trust.start added last matches, on an organization\'s repo', async () => {
+    const { read, reader } = macBy({ actor: 'pat' }, { pat: 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
-    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }]);
-    const warned = logged.filter((l) => l.level === 'warn');
-    assert.equal(warned.length, 1, JSON.stringify(logged));
-    assert.equal(warned[0]!.event, PICKUP_ROUTE_UNCOUNTED);
-    assert.deepEqual(warned[0]!.labels, ['needs: mac']);
+    assert.equal(asked.length, 1, JSON.stringify(logged));
+    assert.equal(asked[0]!.environment, 'env_01MAC');
+    assert.deepEqual(read, ['pat']);
+    assert.deepEqual(logged.filter((l) => l.event === PICKUP_ROUTE_UNCOUNTED), []);
   });
 
-  test('a bridge entry\'s label the owner added last matches, in any case', async () => {
-    const { ctx, asked } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: macBy({ actor: 'Acme' }) });
+  test('a bridge entry\'s label last added by someone in trust.start without admin matches no entry, with one warn line', async () => {
+    for (const permission of ['write', 'maintain', 'read', 'none']) {
+      const { reader } = macBy({ actor: 'pat' }, { pat: permission });
+      const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
+      await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+      assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }], permission);
+      const warned = logged.filter((l) => l.level === 'warn');
+      assert.equal(warned.length, 1, JSON.stringify(logged));
+      assert.equal(warned[0]!.event, PICKUP_ROUTE_UNCOUNTED);
+      assert.deepEqual(warned[0]!.labels, ['needs: mac']);
+      assert.deepEqual(warned[0]!.addedBy, ['pat']);
+    }
+  });
+
+  test('a bridge entry\'s label a repo admin outside trust.start added last matches no entry', async () => {
+    const { reader } = macBy({ actor: 'pat' }, { pat: 'admin' });
+    const { ctx, asked, logged } = context({
+      config: bridged({ start: ['OWNER', 'MEMBER'] }),
+      labels: () => [...READY, 'needs: mac'],
+      reader: { ...reader, repoOwnerType: async () => 'Organization', outsideCollaborators: async () => ['pat'] },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }], JSON.stringify(logged));
+    assert.ok(logged.some((l) => l.event === PICKUP_ROUTE_UNCOUNTED && l.level === 'warn'), JSON.stringify(logged));
+  });
+
+  test('on a personal repo, a bridge entry\'s label the owner added last matches, in any case, with no permission read', async () => {
+    const { read, reader } = macBy({ actor: 'Acme' });
+    const { ctx, asked } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     assert.equal(asked.length, 1);
     assert.equal(asked[0]!.environment, 'env_01MAC');
+    assert.deepEqual(read, []);
   });
 
   test('a bridge entry\'s label the owner added last matches no entry where trust.start leaves the owner out', async () => {
+    const { reader } = macBy({ actor: 'acme' });
     const { ctx, asked, logged } = context({
       config: bridged({ start: ['MEMBER', 'COLLABORATOR'] }),
       labels: () => [...READY, 'needs: mac'],
       reader: {
+        ...reader,
         repoOwnerType: async () => 'User',
         outsideCollaborators: async () => [],
         labelAdds: async () => [...READY.map((label) => ({ label, actor: 'pat', bot: false, ours: false })), { label: 'needs: mac', actor: 'acme', bot: false, ours: false }],
@@ -723,18 +770,59 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where t
     assert.ok(logged.some((l) => l.event === PICKUP_ROUTE_UNCOUNTED && l.level === 'warn'), JSON.stringify(logged));
   });
 
-  test('a bridge entry\'s label governor\'s own App added last matches no entry', async () => {
-    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: macBy({ actor: 'governor-app[bot]', bot: true, ours: true }) });
+  test('a bridge entry\'s label governor\'s own App added last matches no entry, and reads no permission', async () => {
+    const { read, reader } = macBy({ actor: 'governor-app[bot]', bot: true, ours: true }, { 'governor-app[bot]': 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }]);
     assert.ok(logged.some((l) => l.event === PICKUP_ROUTE_UNCOUNTED && l.level === 'warn'), JSON.stringify(logged));
+    assert.deepEqual(read, []);
+  });
+
+  test('a failed read of a bridge entry\'s adder\'s permission leaves the ticket unclaimed, and nothing starts', async () => {
+    const { reader } = macBy({ actor: 'pat' }, { pat: new Error('HTTP 502') });
+    const { ctx, asked, writes, held } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, []);
+    assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
+    assert.deepEqual(held, [], 'no failed-launch record: the next fire reads again');
+  });
+
+  test('a bridge entry\'s label a bot login added last matches no entry, and reads no permission, where its row says nothing of its type', async () => {
+    const { read, reader } = macBy({ actor: 'labeler[bot]', bot: undefined }, { 'labeler[bot]': 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }], JSON.stringify(logged));
+    assert.deepEqual(read, []);
+  });
+
+  test('a failed read of the label events behind a bridge entry says the events failed, not a permission', async () => {
+    const { reader } = macBy({ actor: 'pat' }, { pat: 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: { ...reader, labelAdds: async () => { throw new Error('HTTP 502'); } } });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, []);
+    const claim = logged.find((l) => l.event === 'dispatch-claim' && l.outcome === 'not claimed');
+    assert.match(String(claim?.error), /^who added needs: mac could not be read: HTTP 502/, JSON.stringify(logged));
+  });
+
+  test('a ticket whose matched entries name no bridge reads no permission', async () => {
+    const { read, permissionOf } = permissions({ pat: 'admin' });
+    const { ctx, asked } = context({
+      config: bridged(),
+      labels: () => [...READY, 'size: hard'],
+      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }], permissionOf },
+    });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.environment, 'env_01CLOUD');
+    assert.deepEqual(read, []);
   });
 
   test('a cloud entry\'s label counts by trust.start as before, beside a bridge entry', async () => {
     const { ctx, asked } = context({
       config: bridged(),
       labels: () => [...READY, 'size: hard', 'needs: mac'],
-      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }, { label: 'needs: mac', actor: 'pat', bot: false, ours: false }] },
+      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }, { label: 'needs: mac', actor: 'pat', bot: false, ours: false }], permissionOf: async () => 'write' },
     });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     assert.equal(asked.length, 1);
@@ -749,7 +837,7 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where t
     const { ctx, asked, logged } = context({
       config,
       labels: () => [...READY, 'size: hard'],
-      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }] },
+      reader: { labelAdds: async () => [...readyAdds, { label: 'size: hard', actor: 'pat', bot: false, ours: false }], permissionOf: async () => 'write' },
     });
     await launchPlan(plan([ticket(5)]), ctx, clockFrom());
     assert.equal(asked.length, 1);

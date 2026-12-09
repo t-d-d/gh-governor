@@ -634,6 +634,8 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
   let ownerType = null;
   /** The repo's outside collaborators, read once a reader, for the same reason. @type {Promise<string[]> | null} */
   let outside = null;
+  /** Each login's permission on the repo, keyed in lower case, read once a reader. @type {Map<string, Promise<string>>} */
+  const permissions = new Map();
   /**
    * An issue's `event` rows that name a label, oldest first: the one read
    * behind `labelAdds` and `labelRemovals`.
@@ -1417,6 +1419,28 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       if (rows.length >= pages * 100) throw new Error(`the repo has more outside collaborators than the ${pages * 100} governor reads`);
       return rows.map((row) => String(row?.login ?? ''));
     })()),
+
+    /**
+     * A login's permission on the repo, GitHub's `permission`: `admin`,
+     * `write`, `read` or `none`. Read once a login a reader: a bridge
+     * entry's label counts only where someone with `admin` added it
+     * (`adminAdded`, dispatch/start.mjs), and one person may ready many
+     * tickets in a turn. A read that fails is not kept, so a later ask
+     * reads again.
+     *
+     * @param {string} login
+     * @returns {Promise<string>}
+     */
+    permissionOf: (login) => {
+      const key = login.toLowerCase();
+      let found = permissions.get(key);
+      if (found === undefined) {
+        permissions.set(key, found = call('GET', `/repos/${repo}/collaborators/${encodeURIComponent(key)}/permission`)
+          .then((row) => String(row?.permission ?? ''))
+          .catch((error) => { permissions.delete(key); throw error; }));
+      }
+      return found;
+    },
 
     /**
      * An issue's label removals, oldest first, from its events: the label,

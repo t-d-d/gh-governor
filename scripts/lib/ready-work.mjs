@@ -319,7 +319,7 @@ export const authorPicked = (ticket, by = PICKUP_BY) => by.includes(String(ticke
  *
  * @param {LabelAdd} add
  */
-const botAdd = (add) => add.bot === true || /\[bot\]$/i.test(add.actor);
+export const botAdd = (add) => add.bot === true || /\[bot\]$/i.test(add.actor);
 
 /**
  * Whether a ticket's `labeled` events are read to judge its ready labels

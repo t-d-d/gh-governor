@@ -1048,6 +1048,22 @@ describe('githubReader', () => {
     assert.equal(calls.length, 2);
   });
 
+  // A bridge entry's label counts where an admin added it (`pickupRun`,
+  // dispatch/pickup.mjs), and a turn may judge many tickets one person readied.
+  test('permissionOf reads a login\'s permission on the repo, once a login a reader', async () => {
+    const { fetch, calls } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/collaborators/pat/permission': { permission: 'admin', role_name: 'admin', user: { login: 'pat' } },
+      'https://api.github.com/repos/acme/factory/collaborators/sam/permission': { permission: 'write', role_name: 'maintain', user: { login: 'sam' } },
+    });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
+    for (let i = 0; i < 2; i += 1) {
+      assert.equal(await reader.permissionOf('pat'), 'admin');
+      assert.equal(await reader.permissionOf('Pat'), 'admin');
+      assert.equal(await reader.permissionOf('sam'), 'write');
+    }
+    assert.equal(calls.length, 2);
+  });
+
   // An outside collaborator cut off past the last page would read as a
   // member, a failed lookup taken for someone in trust.start.
   test('outsideCollaborators throws where the list fills every page it reads', async () => {

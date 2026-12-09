@@ -161,6 +161,7 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  *   labelAdds: (n: number) => Promise<Array<{ label: string, at: string, actor: string, ours?: boolean }>>,
  *   repoOwnerType: () => Promise<string>,
  *   outsideCollaborators: () => Promise<string[]>,
+ *   permissionOf: (login: string) => Promise<string>,
  *   ensureLabel: (name: string, description?: string) => Promise<void>,
  *   defaultBranch: () => Promise<string>,
  *   mergedSince: (base: string, since: string) => Promise<import('./periodics.mjs').Counted[]>,
