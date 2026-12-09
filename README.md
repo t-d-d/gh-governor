@@ -10,7 +10,7 @@ Coding agents can write a pull request. The work around one is still manual: pic
 
 It watches each of your repos that installs its GitHub App, starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription for each ready ticket, and relays everything that happens on that ticket's pull request back to the session that wrote it.
 
-**Who it is for.** One developer with their own repos and a Claude Pro or Max plan. That can be a start-up's only engineer: they run it on their login, and a founder who is a collaborator on the repo writes tickets for it. It is not a team product: each deployment runs on one person's Claude login.
+**Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Someone else can write the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
 
 **Two ways to start.**
 
