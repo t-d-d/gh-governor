@@ -2109,7 +2109,7 @@ describe('run — the login\'s account', () => {
 
 /**
  * A refresh does not move the refresh token's expiry: it is fixed at mint,
- * about 14 days on, and past it the next CLI run gets `invalid_grant` and the
+ * about four weeks on, and past it the next CLI run gets `invalid_grant` and the
  * dispatcher stops. Each turn says so while there is time to re-mint.
  */
 describe('run — a login near its refresh expiry', () => {

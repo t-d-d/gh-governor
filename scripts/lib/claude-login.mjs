@@ -192,7 +192,7 @@ const dateOrNull = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? new 
 /**
  * When the two tokens expire. A refresh rotates both tokens and moves the
  * access expiry, but the refresh expiry stays where the mint set it, about
- * 14 days on: past it the CLI's refresh gets `invalid_grant` and the login
+ * four weeks on: past it the CLI's refresh gets `invalid_grant` and the login
  * is dead however often it was used. Re-mint before it.
  *
  * @param {StoredLogin} login

@@ -436,7 +436,7 @@ describe('infra/governor.cfn.yml — the alarms', () => {
 
   /**
    * The refresh token's expiry is fixed at mint: the login dies about
-   * 14 days on however often it is used. Each turn within three days of it
+   * four weeks on however often it is used. Each turn within three days of it
    * logs `dispatch-login-expiring`; this pages while there is time to re-mint.
    */
   test('a login near its refresh expiry pages, read off its own event, never off a level', () => {
