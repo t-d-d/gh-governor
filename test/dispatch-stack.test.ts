@@ -651,7 +651,7 @@ describe('infra/governor.cfn.yml — the alarms', () => {
     assert.ok(Number(alarm?.Properties?.Period) * Number(alarm?.Properties?.EvaluationPeriods) <= 900, 'heard within fifteen minutes');
     // The starter's next attempt absorbs a transient, so one stop does not
     // page: as many stops in the window as one chain's attempts is a fault
-    // the attempts are not beating. A chain that gives up pages itself.
+    // the attempts are not beating. A chain that gives up pages here too.
     assert.equal(alarm?.Properties?.Threshold, MAX_START_ATTEMPTS);
     assert.match(alarm?.Properties?.AlarmDescription ?? '', /MAX_START_ATTEMPTS/, 'a threshold sized off a code constant names it');
     assert.equal(alarm?.Properties?.TreatMissingData, 'notBreaching');
@@ -751,6 +751,43 @@ describe('infra/governor.cfn.yml — the alarms', () => {
     for (const [id, r] of Object.entries(template.Resources)) {
       if (r.Type === 'AWS::CloudWatch::Alarm') assert.equal(r.DeletionPolicy, undefined, `${id} is retained`);
     }
+  });
+
+  /**
+   * AWS bills a custom metric for each hour it holds data. A filter with a
+   * default value writes it for every line it does not match, so its metric
+   * held data, and was billed, every hour whether or not its event happened.
+   * Without one, a filter's metric holds no data in an hour with no match,
+   * so an alarm on it must read missing data as not breaching. An alarm on
+   * a metric no filter feeds is not bound here.
+   */
+  test('a filter writes only its matches, and an alarm on a filter\'s metric reads no data as OK', () => {
+    const filters = resourcesOfType(template, 'AWS::Logs::MetricFilter');
+    assert.ok(filters.length > 0);
+    const fed = new Set<string>();
+    for (const [id, f] of filters) {
+      for (const t of f.Properties?.MetricTransformations ?? []) {
+        assert.equal(t.DefaultValue, undefined, `${id} writes a default value on every line it does not match`);
+        fed.add(`${t.MetricNamespace}/${t.MetricName}`);
+      }
+    }
+    const onFed = resourcesOfType(template, 'AWS::CloudWatch::Alarm')
+      .filter(([, a]) => fed.has(`${a.Properties?.Namespace}/${a.Properties?.MetricName}`));
+    assert.ok(onFed.length > 0);
+    for (const [id, a] of onFed) assert.equal(a.Properties?.TreatMissingData, 'notBreaching', id);
+  });
+
+  /**
+   * EventBridge failing to hand a stop event to the starter or the log
+   * group costs the stop's record and up to a minute's wait for the
+   * backstop, so the owner chose to page nobody for it. The not-run alarm
+   * counts the rule's matches, which a failed delivery does not change.
+   */
+  test('no alarm reads the not-run rule\'s failed deliveries', () => {
+    const onRule = resourcesOfType(template, 'AWS::CloudWatch::Alarm')
+      .filter(([, a]) => a.Properties?.Namespace === 'AWS/Events'
+        && (a.Properties?.Dimensions ?? []).some((d: { Value?: string }) => d.Value === '${DispatchNotRunRule}'));
+    assert.deepEqual(onRule.map(([, a]) => a.Properties?.MetricName), ['TriggeredRules']);
   });
 });
 
@@ -1060,19 +1097,18 @@ describe('infra/governor.cfn.yml — the fire lane', () => {
     assert.ok(Number(config?.Properties?.MaximumEventAgeInSeconds) <= 60);
   });
 
-  test('a chain of tasks that failed to start pages, read off the starter\'s own event', () => {
-    const filter = template.Resources.StarterGaveUpFilter;
-    assert.equal(filter?.Properties?.LogGroupName, '${StarterLogGroup}');
-    // The starter logs one object, which Lambda's JSON format nests under message.
-    assert.equal(filter?.Properties?.FilterPattern, '{ $.message.event = "start-gave-up" }');
-    const metric = filter?.Properties?.MetricTransformations?.[0];
-    const alarm = template.Resources.StarterGaveUpAlarm;
-    assert.equal(alarm?.Properties?.Namespace, metric?.MetricNamespace);
-    assert.equal(alarm?.Properties?.MetricName, metric?.MetricName);
-    assert.equal(Number(alarm?.Properties?.Threshold), 1);
-    assert.match(alarm?.Properties?.AlarmDescription ?? '', /^\[tripwire\]/);
-    assert.match(alarm?.Properties?.AlarmDescription ?? '', /MAX_START_ATTEMPTS/);
+  /**
+   * The chain the starter gives up on is MAX_START_ATTEMPTS failed starts,
+   * each a stop the not-run rule matches, and the not-run alarm pages at that
+   * many in its window. A page off the give-up line would be a second page
+   * for the same fault, so the line is for the operator to read.
+   */
+  test('a chain of tasks that failed to start pages once, through the not-run alarm, not off the starter\'s give-up', () => {
+    for (const [id, f] of resourcesOfType(template, 'AWS::Logs::MetricFilter')) {
+      assert.doesNotMatch(String(f.Properties?.FilterPattern), /start-gave-up/, `${id} pages on the starter's give-up`);
+    }
     assert.ok(MAX_START_ATTEMPTS >= 2);
+    assert.equal(template.Resources.DispatchNotRunAlarm?.Properties?.Threshold, MAX_START_ATTEMPTS);
   });
 
   // Every stall shows as the oldest fire growing old: RunTask refused at
