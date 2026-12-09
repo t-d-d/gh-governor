@@ -24,6 +24,7 @@ import { build, parseFire } from '../dispatch/webhook/fire.mjs';
 import { readPost, sessionNamedIn, unlinkSession } from '../dispatch/webhook/subscribe.mjs';
 import { SWITCHES, readConfig, type RepoConfig } from '../dispatch/repo-config.mjs';
 import { planTicket } from '../dispatch/ticket-fire.mjs';
+import { handleMessage } from '../dispatch/message-fire.mjs';
 import { correctionText, takeText } from '../dispatch/take.mjs';
 import { SESSION_RULES } from '../dispatch/session-rules.mjs';
 import { turnExitCode } from './helpers/turn-exit.ts';
@@ -334,6 +335,25 @@ describe('planTicket: a body edit that moved the owner link, under sessionRules'
     assert.deepEqual(texts, [takeText(7, 'kept')]);
     assert.match(texts[0]!, /the session its body named as owner is kept for trusted devices,/);
     assert.doesNotMatch(texts[0]!, /archived/);
+  });
+
+  test('the old owner\'s notice names no ticket it owns: a refusal as kept for trusted devices is no note that it still owns the ticket', async () => {
+    // The edit moved the owner link, so the old owner may no longer own the
+    // ticket: a kept refusal is a take, and the editor owns it.
+    const kept = context({ kept: [OWNER] });
+    await planTicket(editFire(), kept.ctx);
+    const notice = kept.sent.find((s) => s.session === OWNER);
+    assert.ok(notice);
+    assert.equal(notice.opts.specOwnerOf, undefined);
+  });
+
+  test('an issue owner\'s message of a body edit that moved its link names no ticket the old owner owns', async () => {
+    const kept = context({ kept: [OWNER] });
+    const ctx = { ...(kept.ctx as Record<string, unknown>), repo: REPO, reader: async () => (await (kept.ctx as { readerFor: () => Promise<unknown> }).readerFor()), findEditor: async () => null, deploysOf: async () => undefined };
+    await handleMessage({ kind: 'message', session: EDITOR, on: 7, subscribed: true, text: 'The body of #7 was edited.', authors: ['OWNER'], moved: { old: 'owned', from: OWNER } } as never, ctx as never);
+    const notice = kept.sent.find((s) => s.session === OWNER);
+    assert.ok(notice);
+    assert.equal(notice.opts.specOwnerOf, undefined);
   });
 
   test('a take is no correction: a second take is confirmed again', async () => {

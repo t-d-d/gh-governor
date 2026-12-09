@@ -88,6 +88,7 @@ const fakes = (over: {
   claim?: string;
   holding?: readonly string[];
   count?: (m: Counted) => Promise<Count>;
+  readerFails?: string;
 } = {}) => {
   const sent: Message[] = [];
   const counted: Counted[] = [];
@@ -116,7 +117,7 @@ const fakes = (over: {
   const delivery = deliveries({
     prompts: FACTORY_PROMPTS,
     signOff: over.signOff ?? true,
-    reader: async () => { readers += 1; return reader as never; },
+    reader: async () => { readers += 1; if (over.readerFails !== undefined) throw new Error(over.readerFails); return reader as never; },
     repo: over.repo ?? REPO,
     relay: over.relay ?? RELAY,
     ...(over.claim === undefined ? {} : { claim: over.claim }),
@@ -1451,5 +1452,13 @@ describe('a ticket\'s spec owner kept for trusted devices', () => {
     const refused = fakes({ send: trustedDevice, reader: { ...thread([]), comment: async () => { throw new Error('HTTP 403'); } } });
     assert.equal((await refused.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 })).kept, true);
     assert.ok(refused.logged.some((l) => l.event === 'dispatch-kept' && l.level === 'error' && /403/.test(String(l.error))));
+  });
+
+  test('a reader that cannot be built, its token not minted, is logged at error, and the delivery stands', async () => {
+    const f = fakes({ send: trustedDevice, readerFails: 'the installation token could not be minted' });
+    const told = await f.deliver({ session: OWNER }, 'x', { on: [7], specOwnerOf: 7 });
+    assert.equal(told.kept, true);
+    assert.deepEqual(notes(f), []);
+    assert.ok(f.logged.some((l) => l.event === 'dispatch-kept' && l.level === 'error' && /minted/.test(String(l.error))), JSON.stringify(f.logged));
   });
 });

@@ -528,13 +528,13 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   or a deploy, where the session may sign off, so it ends with the
  *   standing line; by default where it is `closing`. `commit`: the push
  *   the message is of, not told to the session that wrote it. `owns`: the
- *   PRs the session is told of as their owner. `specOwnerOf`: the issue
- *   whose spec owner the session is. Should it refuse as kept for trusted
- *   devices, the issue is told so once (`noteKept`, dispatch/kept.mjs).
- *   Should it answer archived,
+ *   PRs the session is told of as their owner. Should it answer archived,
  *   the live session on each one's head branch is sent the message instead
  *   and named in its body, before any fallback starts; a takeover's PR and
- *   a recipient's PR count without being named here. `strict`: with no
+ *   a recipient's PR count without being named here. `specOwnerOf`: the
+ *   issue whose spec owner the session is. Should it refuse as kept for
+ *   trusted devices, the issue is told so once (`noteKept`,
+ *   dispatch/kept.mjs). `strict`: with no
  *   fallback, a lookup of that branch session that fails fails the
  *   delivery rather than reaching nobody, for a caller that would start a
  *   session of its own where nobody took the message.
@@ -1167,7 +1167,7 @@ export const deliveries = (deps) => {
     // A spec owner kept for trusted devices is running, owns the ticket,
     // and hears nothing more from governor: the ticket says so, once.
     if (told.kept === true && specOwnerOf !== undefined && !noted.has(`${specOwnerOf} ${sessionId(session)}`)) {
-      if (await noteKept({ reader: await deps.reader(), repo: deps.repo, issue: specOwnerOf, owner: session, log: deps.log })) noted.add(`${specOwnerOf} ${sessionId(session)}`);
+      if (await noteKept({ reader: deps.reader, repo: deps.repo, issue: specOwnerOf, owner: session, log: deps.log })) noted.add(`${specOwnerOf} ${sessionId(session)}`);
     }
     return { ...told, skipped: null };
   };

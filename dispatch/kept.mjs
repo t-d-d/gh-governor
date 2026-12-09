@@ -61,12 +61,13 @@ export const keptOn = (thread, owner) => thread.some((row) => row.ours && row.bo
 
 /**
  * Leave the note on `issue` about `owner`, unless governor's App left one
- * for that owner already. A thread that cannot be read posts nothing, and
- * it and a comment GitHub refuses are logged at error: the message's
- * refusal stands either way, and the next refused message tries again.
+ * for that owner already. A reader that cannot be built or a thread that
+ * cannot be read posts nothing, and they and a comment GitHub refuses are
+ * logged at error: the message's refusal stands either way, and the next
+ * refused message tries again.
  *
  * @param {{
- *   reader: { allComments: (n: number) => Promise<ReadonlyArray<{ body: string, ours: boolean }>>, comment: (n: number, body: string) => Promise<unknown> },
+ *   reader: () => Promise<{ allComments: (n: number) => Promise<ReadonlyArray<{ body: string, ours: boolean }>>, comment: (n: number, body: string) => Promise<unknown> }>,
  *   repo: string,
  *   issue: number,
  *   owner: string,
@@ -76,8 +77,11 @@ export const keptOn = (thread, owner) => thread.some((row) => row.ours && row.bo
  */
 export const noteKept = async ({ reader, repo, issue, owner, log }) => {
   const about = { repo, issue, session: owner };
+  /** @type {Awaited<ReturnType<typeof reader>>} */
+  let github;
   try {
-    if (keptOn(await reader.allComments(issue), owner)) {
+    github = await reader();
+    if (keptOn(await github.allComments(issue), owner)) {
       log(KEPT, { level: 'info', ...about, outcome: 'noted already' });
       return true;
     }
@@ -86,7 +90,7 @@ export const noteKept = async ({ reader, repo, issue, owner, log }) => {
     return false;
   }
   try {
-    await reader.comment(issue, keptComment(owner));
+    await github.comment(issue, keptComment(owner));
     log(KEPT, { ...about, outcome: 'commented' });
     return true;
   } catch (error) {

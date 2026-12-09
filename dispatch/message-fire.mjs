@@ -89,8 +89,10 @@ export const handleMessage = async (invocation, ctx) => {
       // owner's goes to the live session on the PR's head branch.
       owns: on === undefined || invocation.subscribed === true ? [] : [on],
       // An issue's owner, its spec owner: kept for trusted devices, it is
-      // noted on the issue (dispatch/kept.mjs).
-      ...(on !== undefined && invocation.subscribed === true && 'session' in invocation ? { specOwnerOf: on } : {}),
+      // noted on the issue (dispatch/kept.mjs). An edit that moved the
+      // owner link goes to the old owner, which a kept refusal makes a
+      // take, so nothing is noted.
+      ...(on !== undefined && invocation.subscribed === true && 'session' in invocation && moved === null ? { specOwnerOf: on } : {}),
     },
   );
   // An issue's owner refused, archived or kept for trusted devices: nobody

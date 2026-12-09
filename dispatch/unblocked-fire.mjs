@@ -213,11 +213,11 @@ export const planUnblocked = async (invocation, ctx) => {
     const sent = [];
     /** @type {{ asked: string[], archived: string[], kept: string[], unreached: string[] }} */
     const asks = { asked: [], archived: [], kept: [], unreached: [] };
-    for (const { session, owns, merged } of builders) {
+    for (const { session, role, owns, merged } of builders) {
       // A PR's builder that answers archived hands the message to the live
       // session on its PRs' head branches, as a PR's owner does. One whose
       // PR has merged is told so.
-      const told = await ctx.delivery().deliver({ session }, merged ? `${text}\n\n${mergedNote(issue)}` : text, { source: GITHUB_SOURCE, kind: 'unblocked', on: [issue], owns });
+      const told = await ctx.delivery().deliver({ session }, merged ? `${text}\n\n${mergedNote(issue)}` : text, { source: GITHUB_SOURCE, kind: 'unblocked', on: [issue], owns, ...(role === 'builder' ? {} : { specOwnerOf: issue }) });
       sent.push(told);
       // A refusal whose ask the live session on the branch failed to take
       // reached nobody, which is no vacant role. A session asked twice,
