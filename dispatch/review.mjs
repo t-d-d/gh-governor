@@ -84,9 +84,10 @@
  * a gone session's PR over; a success or a neutral reaches a live owner and
  * starts nobody. A comment edited in place at a new head or body sends
  * the comment as it now reads where it asks the owner for work, or where
- * a message is owed. One edited in place at the same head and body, or at
- * a body that only governor's own lines changed (a session link, an
- * owner-unknown line), tells nobody again.
+ * a message is owed. One edited in place at a body that only governor's
+ * own lines changed (a session link, an owner-unknown line) sends only an
+ * owed message, and one edited in place at the same head and body tells
+ * nobody again.
  *
  * `reviewPull` reads and writes through the injected reader.
  */
@@ -770,7 +771,8 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // place at this head and body tells nobody, and keeps an owed message.
     // Governor's own body edits, a session link written or an owner-unknown
     // line, are a new body but no new ask: a takeover's session has the
-    // comment in its prompt, so they tell nobody. A verdict that holds no
+    // comment in its prompt, so they tell nobody unless a message is owed,
+    // which goes in its place as at any new body. A verdict that holds no
     // prose digest tells, since it does not say what changed.
     const prior = verdict?.owed ?? null;
     const message = ownerMessage({ pull, text, acts });
