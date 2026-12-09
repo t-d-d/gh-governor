@@ -5,7 +5,7 @@ How tickets move from filed to built. Governor reads a repo's labels by the role
 ## What governor needs from a repo
 
 - **Tickets move by labels.** Governor reads a ticket's labels and no Projects field, board column or status.
-- **An order between tickets is a native blocked-by link.** Governor starts no ticket while one it is blocked by is open, and starts it when the last one closes.
+- **An order between tickets is a native blocked-by link.** Governor starts no ticket while one it is blocked by is open, and starts it when the last one closes. The link is the only record: a ticket's body carries no blocker line, since governor reads none and a line can disagree with the links.
 
 ## The roles
 

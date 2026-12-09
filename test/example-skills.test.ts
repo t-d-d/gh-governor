@@ -72,6 +72,27 @@ describe('examples/skills/', () => {
     assert.ok(readme.includes('(../../skills/fetch-ticket/README.md)'), 'links the skill\'s README');
   });
 
+  test('no skill tells a session to read or write a `Blocked by:` line in an issue body', () => {
+    // Pickup reads a ticket's blockers from its native blocked-by links alone,
+    // so a body line is a second record that can disagree with them.
+    const dirs = ['.claude/skills/', SKILLS];
+    for (const dir of dirs) {
+      for (const name of readdirSync(new URL(dir, root))) {
+        const path = `${dir}${name}/SKILL.md`;
+        if (!existsSync(new URL(path, root))) continue;
+        assert.doesNotMatch(read(path), /Blocked by:/, path);
+      }
+    }
+  });
+
+  test('fetch-ticket still checks the blockers through the issue\'s dependencies', () => {
+    assert.match(read(`${SKILLS}fetch-ticket/SKILL.md`), /dependencies\/blocked_by/);
+  });
+
+  test('the ticket workflow\'s README says a ticket\'s body carries no blocker line', () => {
+    assert.match(read('examples/loops/ticket-workflow/README.md'), /body carries no blocker line/);
+  });
+
   test('this repo\'s humanOnly list covers the examples\' skills', () => {
     const got = readConfig(read('.github/governor.json'));
     assert.ok(got.ok, JSON.stringify(got));

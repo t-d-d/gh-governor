@@ -17,7 +17,8 @@ it names, for this repo, what the steps below describe by purpose.
    issue, and stop. If the open pull request is your own, carry on with it.
 3. **Check the blockers.** The issue's dependencies list them
    (`gh api repos/{owner}/{repo}/issues/<number>/dependencies/blocked_by`),
-   and so does a `Blocked by:` line in the body. Fetch each one's state. If any is open, say so in a comment on the issue and stop. A closed
+   and nothing else does: a blocker named in the body is not one. Fetch
+   each one's state. If any is open, say so in a comment on the issue and stop. A closed
    Human chore records its result in its closing comment. Read it when the
    issue says it needs that result.
 4. **Read the comments** for anything the body does not already say. A
