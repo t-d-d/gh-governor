@@ -1575,7 +1575,9 @@ const handleReview = async (invocation, ctx) => {
     log: ctx.log,
     spent: (pr, usage) => { spent.set(pr, usage); },
   });
-  // Each new comment's owner hears it from this turn: its message goes
+  // Each new comment's owner hears it from this turn, and so does the
+  // owner of a comment edited in place at a new head or body that asks
+  // for work or replaces an owed message: its message goes
   // onto the lane as a `message` fire, which runs as a turn of its own,
   // so the send and any takeover have their own deadline however late in
   // a sweep the comment was posted. The relay sends the comment itself

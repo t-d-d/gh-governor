@@ -82,9 +82,12 @@
  * of their own. Only a verdict that asks the session for work
  * (`asksOwner`), a failure and a conflict, carries the fallback that takes
  * a gone session's PR over; a success or a neutral reaches a live owner and
- * starts nobody. A comment
- * edited in place tells nobody again, unless a message is owed: at a new
- * head or body it then sends the comment as it now reads in its place.
+ * starts nobody. A comment edited in place at a new head or body sends
+ * the comment as it now reads where it asks the owner for work, or where
+ * a message is owed. One edited in place at a body that only governor's
+ * own lines changed (a session link, an owner-unknown line) sends only an
+ * owed message, and one edited in place at the same head and body tells
+ * nobody again.
  *
  * `reviewPull` reads and writes through the injected reader.
  */
@@ -97,7 +100,7 @@ import { oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
 import { checkLabel, checklist, checksFailure, dependabotAnswer } from './checklist.mjs';
 import { bodyDigest, closedBy, closingTickets, foreignClosings, lastReview, namedOwners, proseClosings, reviewMarker } from './pr-body.mjs';
-import { sessionNamedIn } from './webhook/subscribe.mjs';
+import { relinkSession, sessionNamedIn } from './webhook/subscribe.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { RED_CONCLUSIONS } from '../scripts/lib/github-app.mjs';
 
@@ -135,13 +138,15 @@ import { RED_CONCLUSIONS } from '../scripts/lib/github-app.mjs';
  *   each red, green or pending, a check run with the slug of its App. `ownCheck`: governor's own
  *   latest run of a check at a commit, with its title, or null. `ciRuns`: a workflow's runs at a commit,
  *   newest first.
- * @typedef {{ headSha: string, bodySha: string, readSha: string | null, pass: { reason: string, at: string } | null, again: boolean, owed?: Owed | null }} Verdict
+ * @typedef {{ headSha: string, bodySha: string, readSha: string | null, pass: { reason: string, at: string } | null, again: boolean, owed?: Owed | null, proseSha?: string }} Verdict
  *   What a review that commented decided, as the next review relies on it:
  *   the head and body digest it read, the digest of what the model read
  *   (`readDigest`, dispatch/checklist.mjs) or null where the code decided,
  *   the model's pass with its reason and the head it was given at, or null,
- *   `again` for a test-8 fail, read again at the same head, and `owed`, the
- *   owner's message the lane refused, left out where none is owed.
+ *   `again` for a test-8 fail, read again at the same head, `owed`, the
+ *   owner's message the lane refused, left out where none is owed, and
+ *   `proseSha`, the digest of the body less what governor writes into it
+ *   ({@link proseDigest}), left out by a verdict written before it.
  * @typedef {{ comment: string, message: import('./webhook/fire.mjs').MessageFire, tries: number }} Owed
  *   An owner's message no review turn has queued yet: the comment it tells
  *   of, with its marker, the message as the review built it, fallback and
@@ -178,6 +183,26 @@ const ASKS = 'This is your pull request, and the review asks this of you. Do it 
 
 /** What a message from the review says under the comment, where it asks nothing. */
 const NOTICE = 'This is your pull request. This is a notice: the review asks nothing of you. Do not open a new branch or PR.';
+
+/** The link {@link proseDigest} writes in place of any owner link. */
+const PROSE_LINK = 'https://claude.ai/code/session_PROSE';
+
+/**
+ * The digest of a PR body less what governor writes into it: its owner link,
+ * as a takeover, a link written back or the review's own `name` writes it,
+ * and an owner-unknown line. Two bodies that differ only there have the same
+ * digest. A body too long or too deeply nested to read for its link is
+ * digested as it is.
+ *
+ * @param {string} body
+ */
+export const proseDigest = (body) => {
+  try {
+    return bodyDigest(relinkSession(body, PROSE_LINK));
+  } catch {
+    return bodyDigest(body);
+  }
+};
 
 /**
  * The PR's owner's message of a review comment, as a `message` fire for the
@@ -500,8 +525,9 @@ const bumpAnswer = async (reader, pull, list, red, redCi) => {
  *   the PR, a check's end at that head. A PR whose author `trusted` leaves
  *   out got its `neutral` check at that head from the push's own fire,
  *   so it is skipped without another. `tell`: the turn's hand-off of the
- *   owner's message of each new comment ({@link ownerMessage}); without
- *   it, nobody is told. `name`: the owner's link written into a body that
+ *   owner's message of each new comment, and of a comment edited in place
+ *   at a new head or body that asks the owner for work or replaces an owed
+ *   message ({@link ownerMessage}); without it, nobody is told. `name`: the owner's link written into a body that
  *   names no session, where a live session holds the head branch, before
  *   the body is read: the body as written, or null where nothing was. It
  *   is not asked where the verdict stands at this head and body, nor for a
@@ -733,19 +759,29 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     said = true;
     // A new comment's owner hears it from this turn, which knows its
     // verdict: the relay sends governor's comment to nobody. An edit in
-    // place tells nobody again, unless a message is owed. The hand-off goes
-    // before the verdict's write, so a write that fails still leaves the
-    // owner told, and one the lane refuses is owed on the verdict for the
-    // next review turn. An owed message goes only once a newer one is
-    // queued or owed in its place: a new comment's own message replaces
-    // it, and an edit in place at a new head or body sends the comment as
-    // it now reads in its place, with its tries. An edit in place at this
-    // head and body keeps it.
+    // place at a new head or body that still asks the owner for work sends
+    // the comment as it now reads: the owner edited or pushed to meet it
+    // and waits on the rerun, and the same test can fail with a new ask.
+    // The hand-off goes before the verdict's write, so a write that fails
+    // still leaves the owner told, and one the lane refuses is owed on the
+    // verdict for the next review turn. An owed message goes only once a
+    // newer one is queued or owed in its place: a new comment's own message
+    // replaces it, and an edit in place at a new head or body sends the
+    // comment as it now reads in its place, with its tries. An edit in
+    // place at this head and body tells nobody, and keeps an owed message.
+    // Governor's own body edits, a session link written or an owner-unknown
+    // line, are a new body but no new ask: a takeover's session has the
+    // comment in its prompt, so they tell nobody unless a message is owed,
+    // which goes in its place as at any new body. A verdict that holds no
+    // prose digest tells, since it does not say what changed.
     const prior = verdict?.owed ?? null;
     const message = ownerMessage({ pull, text, acts });
+    const proseSha = proseDigest(pull.body);
+    const moved = verdict === null || verdict.headSha !== pull.headSha || verdict.proseSha !== proseSha;
     const owed = !saidAlready ? await handOff(body, message, 0)
-      : prior === null || sameHead ? prior
-        : await handOff(body, message, prior.tries);
+      : sameHead ? prior
+        : prior !== null ? await handOff(body, message, prior.tries)
+          : acts && moved ? await handOff(body, message, 0) : null;
     // After the comment: one GitHub refused leaves no verdict, so the next
     // fire reads the PR again. Another review's item standing is its own
     // verdict, as good as this one.
@@ -756,6 +792,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       pass: answer.conclusion === 'success' && readSha !== null ? { reason: answer.reason, at: answer.reused ?? pull.headSha } : null,
       again: answer.conclusion === 'failure' && answer.push === true,
       ...(owed === null ? {} : { owed }),
+      proseSha,
     });
     return { ...reviewed, outcome, reason: text };
   } catch (error) {

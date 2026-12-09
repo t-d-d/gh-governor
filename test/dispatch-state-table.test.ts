@@ -259,6 +259,29 @@ describe('dynamoState: the state table', () => {
     await assert.rejects(halfPass.verdict(REPO, 12), /malformed/);
   });
 
+  // The prose digest lets a rerun at a new body tell the owner only where more than governor's own lines changed.
+  test('a verdict keeps the digest of its body\'s prose, and an item written before it reads without one', async () => {
+    const AT = '2026-10-20T12:00:00.000Z';
+    const H = 'a'.repeat(40);
+    const B = 'b'.repeat(64);
+    const P = 'c'.repeat(64);
+    let stored: Record<string, any> | undefined;
+    const state = dynamoState({
+      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
+        if (command.constructor.name === 'PutItemCommand') { stored = { ...command.input.Item, at: { S: AT } }; return {}; }
+        return { Item: stored };
+      },
+    } as never, 'T');
+    await state.recordVerdict(REPO, 12, null, { headSha: H, bodySha: B, readSha: null, pass: null, again: false, proseSha: P });
+    assert.deepEqual(stored?.proseSha, { S: P });
+    assert.deepEqual(await state.verdict(REPO, 12), { headSha: H, bodySha: B, readSha: null, pass: null, again: false, at: AT, proseSha: P });
+    await state.recordVerdict(REPO, 12, null, { headSha: H, bodySha: B, readSha: null, pass: null, again: false });
+    assert.equal(stored?.proseSha, undefined);
+    assert.equal('proseSha' in (await state.verdict(REPO, 12))!, false, 'an older item reads with no digest');
+    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'review#acme/factory' }, sk: { S: '12' }, headSha: { S: H }, bodySha: { S: B }, again: { BOOL: false }, at: { S: AT }, proseSha: { N: '1' } } }) } as never, 'T');
+    await assert.rejects(malformed.verdict(REPO, 12), /malformed/);
+  });
+
   // A review whose owner's message the lane refused keeps the message on its verdict, so the next review turn sends it.
   test('a PR review\'s verdict may hold an owed message, written as JSON and read back whole', async () => {
     const H = 'a'.repeat(40);
