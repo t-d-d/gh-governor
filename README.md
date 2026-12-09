@@ -243,7 +243,7 @@ flowchart LR
 
 Some of the problems it solves, for engineers building something similar:
 
-- **A Fargate task, not a Lambda.** `claude --cloud` will not run without a terminal, and Lambda has no pseudo-terminal. The task starts when a fire is queued and exits after a minute idle, so the AWS bill is a fraction of a cent a fire.
+- **A Fargate task, not a Lambda.** `claude --cloud` will not run without a terminal, and Lambda has no pseudo-terminal. The task starts when a fire is queued and exits after a minute idle, so a fire costs a fraction of a cent.
 - **One login, one lane.** Every turn refreshes a single stored claude.ai login, and each refresh rotates the token, so two turns at once would leave one holding a dead login. Every fire goes through one FIFO queue to one task, one turn at a time.
 - **Code decides before the model does.** The PR review checks the tickets a pull request closes, its human-only paths and its required checks in code, before any model call. The model has no tools, answers in a fixed JSON shape, and judges only what code cannot.
 - **Code review is the repo's, not governor's.** Governor does not decide where code gets reviewed. This repo reviews it before every push: the `pre-push` skill has a clean-room sub-agent, with a fresh context and no part in writing the code, review the diff at high effort, and each finding ends fixed, filed as an issue, or dismissed only after the session has traced it through the code or run it. The PR review's model reads no diff. It reads the description, the tickets and the list of changed files, and judges whether the change does what its tickets ask. The only file text it reads is a rule file the repo lists in `prReview.quote`, whole before and after the change, to judge whether a rule changed. The code itself is judged by the repo's CI and required checks, which the review will not pass while red.
@@ -283,7 +283,7 @@ A review loop works without governor too. Its skill is a file, and you run it by
 
 ## Run your own
 
-Each deployment is one person's factory: it serves the GitHub accounts on its owner list, on one Claude subscription. To try it, you deploy your own. You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription.
+Each deployment is one person's factory: it serves the GitHub accounts on its owner list, on one Claude subscription. To try it, you deploy your own. You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription. On AWS it is serverless and pay as you go (Fargate, Lambda, SQS and DynamoDB), with no EC2 instance and no server left running. The author's AWS bill is under $10 a month.
 
 1. **Deploy governor.** Create a GitHub App, apply two CloudFormation stacks, and save a claude.ai login. [Running your own governor](docs/self-hosting.md) has every step.
 2. **Opt a repo in.** Install the App, then ask Claude Code, in the repo, to set it up:
@@ -334,7 +334,7 @@ What comes next, each one work I know how to do:
 Ideas I have not proved. Each needs a spike before it earns a place on the roadmap.
 
 - **A hosted governor.** Try governor on one repo with no AWS account to set up. It has to work without holding anyone's Claude login, which Anthropic's terms do not let a service do. The second provider on the roadmap is the way in: you would bring your own API key.
-- **Other agents.** Once `provider` is a key, another vendor is another value for it. Anything that offers remote coding sessions could do the building, such as Cursor, OpenAI's Codex or Google's Jules. The nearest step is smaller. A review is a model call with no tools, so another vendor's model could review what Claude wrote.
+- **Other agents.** Once `provider` is a key, another vendor is another value for it. Anything that offers remote coding sessions could do the building, such as Grok Build (formerly Cursor), OpenAI's Codex, Google's Antigravity agents, GitHub's Copilot cloud agent or Cognition's Devin. The nearest step is smaller. A review is a model call with no tools, so another vendor's model could review what Claude wrote.
 - **Tickets from somewhere else.** Governor uses GitHub for two jobs: hosting the code and its pull requests, and holding the tickets. The two can be split, so a factory's tickets could live in Linear while its pull requests stay on GitHub.
 - **Work that starts from a chat.** A hook already starts a session from a signed request, so a message in Slack or WhatsApp needs only a small caller. I run one for WhatsApp already.
 
