@@ -25,6 +25,7 @@ Conclude `neutral`, and name the doubt, where the ticket is clear but not obviou
 - It guards against a case nobody has seen happen, and its text gives no log line, run or issue where it did.
 - It says it is speculative, or doubts its own worth.
 - It removes or weakens a check, a test, an alarm or a limit.
+- Its `Found while building:` line names three or more tickets. Ask whether one wider fix would end the run.
 - It builds a non-goal, or repeats an open issue.
 - It fails one of checks 4 to 6 above.
 
