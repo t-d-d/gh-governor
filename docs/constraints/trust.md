@@ -42,12 +42,15 @@ text as its task works with push access on the operator's login.
   of who added it starts nothing for the ticket that turn.
 - A pickup `byLabel` entry whose environment is a Remote Control bridge,
   one the login's environment list gives `kind: bridge` or does not hold,
-  counts only where its label's latest `labeled` event was by the repo's
-  owner, and the label also counts by `trust.start` (`ownerAdded`,
-  dispatch/start.mjs; `pickupRun`, dispatch/pickup.mjs). Governor's own App
-  and the rest of `trust.start` do not count for it. A failed read of the
-  environment list or of who added the label starts nothing for the ticket
-  that turn.
+  counts only where its label's latest `labeled` event was by someone with
+  `admin` on the repo, and the label also counts by `trust.start`
+  (`adminAdded`, dispatch/start.mjs; `pickupRun`, dispatch/pickup.mjs).
+  Governor reads the adder's permission from the repo, once a login a turn,
+  and reads nothing for the login the repo's slug starts with, who holds
+  `admin` on a personal repo. Governor's own App, other bots and the rest of
+  `trust.start` do not count for it. A failed read of the environment list,
+  of who added the label or of the adder's permission starts nothing for
+  the ticket that turn.
 - An uncounted or refused readying logs at warn, never error, and gets one
   comment under `<!-- governor:uncounted-ready -->`, governor's one refusal
   comment, posted whatever the switches say. A ticket only its own template,
@@ -80,9 +83,10 @@ text as its task works with push access on the operator's login.
   added: an entry can send a ticket to an environment that holds more than
   the repo's own does.
 - Do not let a `byLabel` entry that names a bridge match on a label anyone
-  but the owner added, governor's App included: a bridge session runs on
-  the owner's machine as its user, in `auto` mode, and reaches whatever
-  that user holds. Do not take an entry's environment for a cloud one
+  without `admin` on the repo added, governor's App included: a bridge
+  session runs on a person's machine as its user, in `auto` mode, and
+  reaches whatever that user holds. The `admin` rule is per repo, not per
+  machine: any admin may send a ticket to any bridge the file names. Do not take an entry's environment for a cloud one
   without reading its kind from the environment list.
 - Do not let a missing association count as trusted: a fake or a lost field
   would then open the route to anyone.
@@ -94,4 +98,4 @@ text as its task works with push access on the operator's login.
 - Do not log an uncounted ready label at error: a stranger opening issues
   must not be able to page the operator.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428. A `governor:subscribe` line names no session since #372, which removed the lines. A pickup `byLabel` entry's label counts by the ready label's rule since #972, and only where the owner added it when the entry names a bridge since #979.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428. A `governor:subscribe` line names no session since #372, which removed the lines. A pickup `byLabel` entry's label counts by the ready label's rule since #972, and only where the owner added it when the entry names a bridge since #979. Where the entry names a bridge, it counts where someone with `admin` on the repo added it, so an organization's repo can send a ticket to a machine, since https://github.com/t-d-d/gh-governor/issues/1101.

@@ -194,25 +194,42 @@ export const countedLabels = async ({ reader, repo, ticket, labels, start }) => 
 };
 
 /**
- * Which of `labels` the repo's owner added last, by a ticket's `labeled`
- * events, oldest first: the stricter rule a pickup `byLabel` entry whose
- * environment is a Remote Control bridge counts by (`pickupRun`,
- * dispatch/pickup.mjs). The owner is the login the repo's slug starts
- * with, matched in any case, so on an organization's repo nobody is.
- * Governor's own App is not the owner, and neither is anyone else in
- * `trust.start`. `unnamed` holds each label no event names.
+ * Which of `labels` someone with `admin` on the repo added last, by a
+ * ticket's `labeled` events, oldest first: the stricter rule a pickup
+ * `byLabel` entry whose environment is a Remote Control bridge counts by
+ * (`pickupRun`, dispatch/pickup.mjs). The login the repo's slug starts with
+ * holds `admin` on a personal repo, so governor reads nothing for it; for
+ * anyone else it reads their permission (`permissionOf`). Governor's own App
+ * and other bots never count, and their permission is not read. `unnamed` holds each label
+ * no event names. A permission read that fails throws, and the caller
+ * starts nothing that turn.
  *
- * @param {{ repo: string, adds: ReadonlyArray<import('../scripts/lib/ready-work.mjs').LabelAdd>, labels: readonly string[] }} args
- * @returns {{ owned: string[], others: Array<{ label: string, actor: string | null }>, unnamed: string[] }}
+ * @param {{
+ *   repo: string,
+ *   adds: ReadonlyArray<import('../scripts/lib/ready-work.mjs').LabelAdd>,
+ *   labels: readonly string[],
+ *   permissionOf?: ((login: string) => Promise<string>) | undefined,
+ * }} args
+ * @returns {Promise<{ admitted: string[], others: Array<{ label: string, actor: string | null }>, unnamed: string[] }>}
  */
-export const ownerAdded = ({ repo, adds, labels }) => {
+export const adminAdded = async ({ repo, adds, labels, permissionOf = noLookup }) => {
   const owner = String(repo.split('/')[0] ?? '').toLowerCase();
-  /** @type {ReturnType<typeof ownerAdded>} */
-  const out = { owned: [], others: [], unnamed: [] };
+  /** @type {Awaited<ReturnType<typeof adminAdded>>} */
+  const out = { admitted: [], others: [], unnamed: [] };
+  /** Each login's permission, read once a call. @type {Map<string, Promise<string>>} */
+  const read = new Map();
+  /** @param {string} login */
+  const isAdmin = async (login) => {
+    const key = login.toLowerCase();
+    if (key === owner) return true;
+    let got = read.get(key);
+    if (got === undefined) read.set(key, got = permissionOf(login));
+    return await got === 'admin';
+  };
   for (const label of labels) {
     const last = adds.filter((a) => a.label.toLowerCase() === label.toLowerCase()).at(-1);
     if (last === undefined) out.unnamed.push(label);
-    else if (last.ours !== true && last.actor.toLowerCase() === owner) out.owned.push(label);
+    else if (last.ours !== true && last.bot !== true && last.actor !== '' && await isAdmin(last.actor)) out.admitted.push(label);
     else out.others.push({ label, actor: last.actor });
   }
   return out;
