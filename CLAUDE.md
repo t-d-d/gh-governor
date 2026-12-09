@@ -7,7 +7,8 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 
 ## Scope
 
-- Work you find in passing becomes an issue. Do not fix it in the branch you are on.
+- Work you find in passing is your ticket's work if the pull request would be wrong or incomplete without it. Do it here and list it under Drift. The same fault in another place counts, so look for every place before you push.
+- Anything else becomes an issue, with a pull request of its own.
 
 ## Before any code edit
 
@@ -40,6 +41,7 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 ## Issues
 
 - Given an issue number, run the `fetch-ticket` skill first.
+- Before you raise an issue, run the `write-a-ticket` skill.
 - An issue is picked up as soon as it is labelled `mode: afk`, and goes from its text to a pull request without stopping to ask.
 - Anything only the owner can do is not yours: a secret, a repository variable, the App's settings, the claude.ai login, an AWS setting. Say what is needed and stop.
 - When your pull request has merged or closed, or you are done and have none, make the last line of your reply `Signing off.` or `Signing off: <reason>`. That archives the session. Do not sign off while the owner is working with you.

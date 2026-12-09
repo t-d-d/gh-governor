@@ -53,7 +53,7 @@ needs the gain most: its effect alone reads as churn.
 
 **Steps.** Where the ticket is one step of longer work, add a paragraph of
 its own below that, two short sentences at most. It is a step when it has a
-parent issue or a `Blocked by:` line, when an open ticket is blocked by
+parent issue or a native blocked-by link, when an open ticket is blocked by
 it, or when it finishes what an earlier ticket left for later. It names:
 
 - which step this is, and the issue the work started from;
@@ -71,6 +71,11 @@ and what the complexity buys. Never "nothing" when a new mechanism exists.
 criteria, the PRD, a decision record, or the obvious approach, and why. A
 criterion met differently from its wording goes here, first. "Matches #N
 as written" when there is none.
+
+Found work done in this pull request goes here too: one line each,
+saying what was done and why the pull request would be wrong or
+incomplete without it. Found work that does not meet that test is an
+issue of its own, not a line here.
 
 **Closing keywords.** Only the `Closes #N` line at the top puts a closing
 word next to an issue number. GitHub matches close, fix or resolve plus
