@@ -85,8 +85,6 @@ A factory is a set of loops. Each one is a prompt or a skill, which tells the ag
 - **The first-line operator.** A CloudWatch alarm starts a session through a signed hook. The session reads the alarm, the logs and the open issues, then files a ticket or opens the fix. Governor's own stack is watched this way: [the prompt](.github/hooks/operator.md) is one file, and [one stack](docs/hooks.md#a-caller-on-aws) sends a topic's alarms to it.
 - **The retro loop.** A weekly session reads the transcripts of the week's sessions, which the [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships. A defect becomes a ready ticket in the same run. A proposed change to the instructions, the skills or the checks goes on a ledger, and waits to recur before a person reviews it.
 
-**A loop can propose a change to the factory, and cannot merge one.** A repo marks the files that set its rules, such as the agents' instructions, the skills and `governor.json`, as human-only paths. A pull request that touches one waits for a person, whatever the review concludes.
-
 #### Loops to copy
 
 | Loop | What it does | Runs | Needs |
@@ -124,7 +122,7 @@ A dark factory runs with the lights off, because nobody works on the floor. Each
 |---|---|
 | Pickup and PR messages | Review and merge every pull request. |
 | The PR review, with `merge` off | Merge the pull requests the model passed. |
-| The PR review, with `merge` on | Only what the review cannot pass, such as a change to a human-only path. |
+| The PR review, with `merge` on | Only what the review cannot pass, such as a change to a human-only path, if the repo lists any. |
 
 Start at the first row. The PR review judges a pull request from its description, its tickets and the list of files it changes. It reads no diff: CI and the repo's required checks judge the code, and so does a code review where the repo puts one. So a repo with thin tests should keep a person on every merge.
 
