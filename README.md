@@ -212,7 +212,7 @@ The rules, skills and checklists in this repo are plain files, and they work in 
 
 ### Under the hood
 
-Every event governor acts on, a GitHub webhook, the hourly schedule or a signed hook, becomes a *fire*: one message on a queue, which the dispatcher task runs as one turn.
+Every event governor acts on, a GitHub webhook, the hourly schedule or a signed hook, becomes a *fire*: one message on a queue, which the dispatcher task runs as one turn. The dashed arrows only start the task: the starter takes nothing off the queue.
 
 ```mermaid
 flowchart LR
@@ -220,9 +220,9 @@ flowchart LR
     EB["Hourly schedule<br/>EventBridge"] --> R
     HK["Signed hooks"] --> R
     R --> Q["One FIFO queue<br/>SQS"]
-    R --> ST["Starter<br/>Lambda"]
-    ST --> T["Dispatcher task<br/>ECS Fargate"]
-    Q --> T
+    R -.->|pokes| ST["Starter<br/>Lambda"]
+    ST -.->|starts one if none runs| T["Dispatcher task<br/>ECS Fargate"]
+    Q -->|one fire per turn| T
     T --> CC["Claude Code<br/>cloud sessions"]
     T <--> DB[("State<br/>DynamoDB")]
     SM[("claude.ai login<br/>Parameter Store")] <--> T
