@@ -18,34 +18,44 @@ What you get:
 
 - **[One file defines the factory.](#one-file-defines-the-factory)** A repo's policy sits in `.github/governor.json`, beside the code, and changes by pull request.
 - **[The factory runs in loops.](#loops)** One loop builds tickets, others review what was built, and a retro proposes changes to all of them.
-- **[Everything is on the record.](#everything-on-the-record)** Governor works through GitHub issues and pull requests, so what an agent did, and why, is there to read.
 - **[It fits the process you have.](#it-fits-the-process-you-have)** Governor reads your labels and waits for your CI.
+- **[Everything is on the record.](#everything-on-the-record)** Governor works through GitHub issues and pull requests, so what an agent did, and why, is there to read.
 
 The name comes from the governor on a steam engine, which holds the engine's speed with nobody at the throttle ([more below](#why-governor)).
 
 I'm [Thomas Dickinson](https://www.linkedin.com/in/thomasdaviddickinson/). Governor is the machinery that builds [Podstow](https://podstow.com), my paid production service, factored out and made open source. Agents write all of Podstow's code, and most of its pull requests merge with no person. [More about me, and where governor came from](#who-built-it-and-where-it-came-from).
 
-## It builds itself
+## How it works
 
-On 28 October 2026 governor's code moved into this repo. Since then governor has worked its own backlog: it picks up the tickets, and Claude Code sessions write every pull request.
+### The life of a ticket
 
-How fast it goes says little, because a factory merges as fast as easy tickets arrive. What matters is what it can safely merge, and that depends on how well the repo can check a change: its tests, its gate and its deploy checks. That investment is the repo's, not governor's. Here, every merge passes the gate's lint, type checks and tests, a fault that gets through is fixed forward by the next change, and each deploy runs a probe against the new task, which has caught one faulty deploy.
+A repo names its own ready label. The diagram uses this repo's, `mode: afk`, for away from keyboard: a ticket an agent may take on its own.
 
-I review the pull requests governor leaves for me ([below](#how-dark-the-factory-runs)) by weighing the net complexity a change adds against its value. The description makes that quick to judge: it lists what the change adds and removes, says whether the system got simpler or more complex and what the complexity buys, and maps every acceptance criterion to the test or check that answers it.
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant GH as GitHub
+    participant G as governor
+    participant S as Claude Code session
+    P->>GH: Label a ticket "mode: afk"
+    GH->>G: Webhook
+    G->>S: Start a cloud session on the ticket
+    S->>GH: Open a pull request
+    GH->>G: Review comments, CI, conflicts
+    G->>S: Relay each one to the session that wrote the PR
+    S->>GH: Push the fixes
+    alt The repo lets the review merge
+        G->>GH: Review against the repo's checklist, and merge on a pass
+    else A person merges
+        P->>GH: Review and merge
+    end
+    Note over G,GH: A change to a path the repo marks human-only waits for a person
+    G->>S: Your change is live, if the repo turns on deploy messages
+    S->>G: "Signing off."
+    G->>S: Archive the session
+```
 
-### One feature, start to finish
-
-The `Blocked until:` feature ([PRD #185](https://github.com/t-d-d/gh-governor/issues/185)) was split into four tickets, each blocked by one before it. Governor picked up each blocked ticket within two minutes of its blocker's pull request merging, and all four had merged by the next morning ([#213](https://github.com/t-d-d/gh-governor/pull/213), [#231](https://github.com/t-d-d/gh-governor/pull/231), [#235](https://github.com/t-d-d/gh-governor/pull/235), [#236](https://github.com/t-d-d/gh-governor/pull/236)). #213 opened 14 minutes after pickup, then waited almost nine hours, overnight, for review.
-
-### Two changes the factory made to itself
-
-Governor merges a change to its own code with nobody looking only where its review finds a simplification or a correction. A change to its rules always waits for me. Here is one of each.
-
-**Straight through.** On 5 December 2026 the session building [#882](https://github.com/t-d-d/gh-governor/issues/882) filed a cleanup that its code review had left for later ([#942](https://github.com/t-d-d/gh-governor/issues/942)). Governor's [ticket ready review](examples/loops/ticket-ready-review/) marked it ready 13 seconds later and started a session. That session saw the ticket depended on work not yet merged, stopped, and marked it blocked. Governor held the ticket until the blocker merged, started a new session 70 seconds after, passed [its pull request](https://github.com/t-d-d/gh-governor/pull/957) as a simplification and merged it. The change was live 45 minutes after the ticket was filed. No person labelled, reviewed or merged it.
-
-**With me.** On 5 December 2026 governor's PR review left [#953](https://github.com/t-d-d/gh-governor/pull/953) for me with [a comment](https://github.com/t-d-d/gh-governor/pull/953#issuecomment-7443624641) that said what the pull request was not, and not what the change bought. The fix changed the `pr-description` skill and the review's checklist ([963](https://github.com/t-d-d/gh-governor/pull/963), [965](https://github.com/t-d-d/gh-governor/pull/965), [969](https://github.com/t-d-d/gh-governor/pull/969)), and I merged all three, since each changed a human-only path.
-
-## One file defines the factory
+### One file defines the factory
 
 `.github/governor.json` holds a repo's policy, one section per feature: which tickets an agent may take, what a review checks, which paths wait for a person, which loops run and when, and whose words governor acts on. The smallest working file turns on the build loop:
 
@@ -66,18 +76,18 @@ Governor merges a change to its own code with nobody looking only where its revi
 - **Strangers start nothing.** By default governor acts only on issues, labels and comments from a repo's owners, members and collaborators. A stranger's issue on a public repo starts no session, and a stranger's comment reaches none. [The trust rules](docs/constraints/trust.md) say who may do what.
 - **A new repo copies one.** [The starter kit](examples/starter/) holds two policies, and governor picks a copied file up with no deploy. [The config reference](docs/config-reference.md) lists every key.
 
-## Loops
+### Loops
 
 A factory is a set of loops. Each one is a prompt or a skill, which tells the agent what to do, and an entry in `governor.json`, which says when governor runs it. What a loop finds comes back as tickets, and the factory builds them.
 
 - **The build loop.** A ready ticket gets a session. The session opens a pull request, the review and CI answer it, and the change merges and ships. [The life of a ticket](#the-life-of-a-ticket) shows it.
-- **Review loops.** Recurring sessions read what the build loop produced, and file a ticket for each thing worth changing: a code review every 10 merges, say, or a weekly backlog review that lists the tickets left stuck. Podstow runs ten. Four are not about code: user feedback, the cloud bill, the marketing figures and playback faults each get a session of their own.
+- **Review loops.** Recurring sessions read what the build loop produced, and file a ticket for each thing worth changing: a code review every 10 merges, say, or a weekly backlog review that lists the tickets left stuck. A review loop need not be about code: user feedback or the cloud bill can each get a session of their own.
 - **The first-line operator.** A CloudWatch alarm starts a session through a signed hook. The session reads the alarm, the logs and the open issues, then files a ticket or opens the fix. Governor's own stack is watched this way: [the prompt](.github/hooks/operator.md) is one file, and [one stack](docs/hooks.md#a-caller-on-aws) sends a topic's alarms to it.
-- **The retro loop.** Podstow's weekly retro reads the transcript of every session from the repos I work in, this one included. The [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships them. A defect becomes a ready ticket in the same run. A proposed change to the instructions, the skills or the checks goes on a ledger, and most wait to recur in a second week before I review them. About a third of the first ten weeks' proposals stopped recurring with nothing changed.
+- **The retro loop.** A weekly session reads the transcripts of the week's sessions, which the [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships. A defect becomes a ready ticket in the same run. A proposed change to the instructions, the skills or the checks goes on a ledger, and waits to recur before a person reviews it.
 
-**A loop can propose a change to the factory, and cannot merge one.** In this repo `CLAUDE.md`, the skills, `governor.json`, the workflows, the stack and the constraint files are human-only paths. A pull request that touches one waits for a person, whatever the review concludes.
+**A loop can propose a change to the factory, and cannot merge one.** A repo marks the files that set its rules, such as the agents' instructions, the skills and `governor.json`, as human-only paths. A pull request that touches one waits for a person, whatever the review concludes.
 
-### Loops to copy
+#### Loops to copy
 
 | Loop | What it does | Runs | Needs |
 |---|---|---|---|
@@ -106,17 +116,21 @@ to this repo.
 
 It fits the loop to your labels and paths, and opens a pull request for you to merge.
 
-## Everything on the record
+### How dark the factory runs
 
-Governor works through GitHub issues and pull requests. Every ticket an agent took, every review, every merge and every change to the factory's own rules is there, and each post a session writes carries that session's link.
+A dark factory runs with the lights off, because nobody works on the floor. Each repo chooses how close to that it gets, and how much human-in-the-loop review it keeps:
 
-You do not have to read it. It is there when you want to know why something happened, and being able to check afterwards is what lets you hand over more.
+| The repo turns on | What is left for a person |
+|---|---|
+| Pickup and PR messages | Review and merge every pull request. |
+| The PR review, with `merge` off | Merge the pull requests the model passed. |
+| The PR review, with `merge` on | Only what the review cannot pass, such as a change to a human-only path. |
 
-The record is also how the factory works. Sessions share no memory. A ticket is what a session builds from, a pull request's description is what the review reads, and last week's record is what the retro reads.
+Start at the first row. The PR review judges a pull request from its description, its tickets and the list of files it changes. It reads no diff: CI and the repo's required checks judge the code, and so does a code review where the repo puts one. So a repo with thin tests should keep a person on every merge.
 
-It is a record, not a commentary. A session comments when a reply is needed and does not narrate its progress, and governor explains a refusal once.
+What a person keeps is plain config: a list of human-only paths, each with its reason, as in [the test fixture's file](test/fixtures/factory/.github/governor.json). They cover the architectural rules, the agents' own instructions and skills, the infrastructure, and the deploy and promotion gates.
 
-## It fits the process you have
+### It fits the process you have
 
 Governor adds no board, no dashboard and no new place to look. It reads the labels your repo already uses, waits for the CI you already run, and opens pull requests your reviewers already know how to read. You name those labels and checks in the file.
 
@@ -126,51 +140,79 @@ Start with one label on one ticket. With only pickup and PR messages on, a perso
 
 It needs two things from a repo. Tickets move by labels, since governor reads no Projects field. An order between tickets is a native `blocked by` link.
 
-## The life of a ticket
+### Everything on the record
 
-In this repo, the label `mode: afk`, for away from keyboard, marks a ticket an agent may take on its own.
+Governor works through GitHub issues and pull requests. Every ticket an agent took, every review, every merge and every change to the factory's own rules is there, and each post a session writes carries that session's link.
 
-```mermaid
-sequenceDiagram
-    actor P as Person
-    participant GH as GitHub
-    participant G as governor
-    participant S as Claude Code session
-    P->>GH: Label a ticket "mode: afk"
-    GH->>G: Webhook
-    G->>S: Start a cloud session on the ticket
-    S->>GH: Open a pull request
-    GH->>G: Review comments, CI, conflicts
-    G->>S: Relay each one to the session that wrote the PR
-    S->>GH: Push the fixes
-    alt The repo lets the review merge
-        G->>GH: Review against the repo's checklist, and merge on a pass
-    else A person merges
-        P->>GH: Review and merge
-    end
-    Note over G,GH: A change to a path the repo marks human-only waits for a person
-    G->>S: Your change is live, if the repo turns on deploy messages
-    S->>G: "Signing off."
-    G->>S: Archive the session
-```
+You do not have to read it. It is there when you want to know why something happened, and being able to check afterwards is what lets you hand over more.
 
-## How dark the factory runs
+The record is also how the factory works. Sessions share no memory. A ticket is what a session builds from, a pull request's description is what the review reads, and last week's record is what the retro reads.
 
-A dark factory runs with the lights off, because nobody works on the floor. Each repo chooses how close to that it gets, and how much human-in-the-loop review it keeps:
+It is a record, not a commentary. A session comments when a reply is needed and does not narrate its progress, and governor explains a refusal once.
 
-| The repo turns on | What is left for a person |
-|---|---|
-| Pickup and PR messages | Review and merge every pull request. |
-| The PR review, with `merge` off | Merge the pull requests the model passed. |
-| The PR review, with `merge` on | Only what the review cannot pass, such as a change to a human-only path. Podstow's repo runs this way, and most of its pull requests merge with no person. |
+## Governor in use
 
-Start at the first row. The PR review judges a pull request from its description, its tickets and the list of files it changes. It reads no diff: CI and the repo's required checks judge the code, and so does a code review where the repo puts one. So a repo with thin tests should keep a person on every merge.
+Governor builds two repos every day: its own, and Podstow's.
 
-What a person keeps is plain config: a list of human-only paths, each with its reason, as in [the test fixture's file](test/fixtures/factory/.github/governor.json). They cover the architectural rules, the agents' own instructions and skills, the infrastructure, and the deploy and promotion gates.
+### It builds itself
 
-This repo sits between the last two rows. Its review has `merge` on, and its checklist passes only two kinds of pull request: one whose description shows it simplifies the code and changes no behaviour, and one that corrects a behaviour nobody chose, gives nothing up and names a test that failed on the old behaviour. I merge every other. The code is reviewed before every push: the `pre-push` skill has a clean-room sub-agent, with a fresh context and no part in writing the code, review the diff, and each finding ends fixed, filed as an issue, or dismissed only after the session has traced it through the code or run it.
+On 28 October 2026 governor's code moved into this repo. Since then governor has worked its own backlog: it picks up the tickets, and Claude Code sessions write every pull request.
 
-## Under the hood
+How fast it goes says little, because a factory merges as fast as easy tickets arrive. What matters is what it can safely merge, and that depends on how well the repo can check a change: its tests, its gate and its deploy checks. That investment is the repo's, not governor's. Here, every merge passes the gate's lint, type checks and tests, a fault that gets through is fixed forward by the next change, and each deploy runs a probe against the new task, which has caught one faulty deploy.
+
+This repo sits between the last two rows of [the table above](#how-dark-the-factory-runs). Its review has `merge` on, and its checklist passes only two kinds of pull request: one whose description shows it simplifies the code and changes no behaviour, and one that corrects a behaviour nobody chose, gives nothing up and names a test that failed on the old behaviour. I merge every other. The code is reviewed before every push: the `pre-push` skill has a clean-room sub-agent, with a fresh context and no part in writing the code, review the diff, and each finding ends fixed, filed as an issue, or dismissed only after the session has traced it through the code or run it.
+
+I review the pull requests governor leaves for me by weighing the net complexity a change adds against its value. The description makes that quick to judge: it lists what the change adds and removes, says whether the system got simpler or more complex and what the complexity buys, and maps every acceptance criterion to the test or check that answers it.
+
+#### One feature, start to finish
+
+The `Blocked until:` feature ([PRD #185](https://github.com/t-d-d/gh-governor/issues/185)) was split into four tickets, each blocked by one before it. Governor picked up each blocked ticket within two minutes of its blocker's pull request merging, and all four had merged by the next morning ([#213](https://github.com/t-d-d/gh-governor/pull/213), [#231](https://github.com/t-d-d/gh-governor/pull/231), [#235](https://github.com/t-d-d/gh-governor/pull/235), [#236](https://github.com/t-d-d/gh-governor/pull/236)). #213 opened 14 minutes after pickup, then waited almost nine hours, overnight, for review.
+
+#### Two changes the factory made to itself
+
+Governor merges a change to its own code with nobody looking only where its review finds a simplification or a correction. A change to its rules always waits for me. Here is one of each.
+
+**Straight through.** On 5 December 2026 the session building [#882](https://github.com/t-d-d/gh-governor/issues/882) filed a cleanup that its code review had left for later ([#942](https://github.com/t-d-d/gh-governor/issues/942)). Governor's [ticket ready review](examples/loops/ticket-ready-review/) marked it ready 13 seconds later and started a session. That session saw the ticket depended on work not yet merged, stopped, and marked it blocked. Governor held the ticket until the blocker merged, started a new session 70 seconds after, passed [its pull request](https://github.com/t-d-d/gh-governor/pull/957) as a simplification and merged it. The change was live 45 minutes after the ticket was filed. No person labelled, reviewed or merged it.
+
+**With me.** On 5 December 2026 governor's PR review left [#953](https://github.com/t-d-d/gh-governor/pull/953) for me with [a comment](https://github.com/t-d-d/gh-governor/pull/953#issuecomment-7443624641) that said what the pull request was not, and not what the change bought. The fix changed the `pr-description` skill and the review's checklist ([963](https://github.com/t-d-d/gh-governor/pull/963), [965](https://github.com/t-d-d/gh-governor/pull/965), [969](https://github.com/t-d-d/gh-governor/pull/969)), and I merged all three, since each changed a human-only path.
+
+### Podstow
+
+[Podstow](https://podstow.com), my production service, runs at the last row of the table: its review has `merge` on, and most of its pull requests merge with no person. It runs ten review loops. Four are not about code: user feedback, the cloud bill, the marketing figures and playback faults each get a session of their own.
+
+Its weekly retro reads the transcript of every session from the repos I work in, this one included. Most proposed changes wait to recur in a second week before I review them, and about a third of the first ten weeks' proposals stopped recurring with nothing changed.
+
+## Run your own
+
+You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription. On AWS it is serverless and pay as you go, with no server left running, and the author's bill is under $10 a month. To take it out again, one script [removes it from the AWS account](docs/self-hosting.md#removing-governor).
+
+1. **Deploy governor.** Create a GitHub App, apply two CloudFormation stacks, and save a claude.ai login. [Running your own governor](docs/self-hosting.md) has every step.
+2. **Opt a repo in.** Install the App, then ask Claude Code, in the repo, to set it up:
+
+   ```
+   Set this repo up for governor, following
+   https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md
+   ```
+
+   It reads your labels and your CI, writes `.github/governor.json` to match, and opens a pull request. Then it asks which environment to use, and whether to create any ready label it proposed. To do it by hand, copy the [starter kit](examples/starter/) into the repo's `.github/`. The kit also holds [a dark-factory file](examples/starter/.github/governor.dark-factory.json), with the PR review merging each pass, and [the starter kit's page](docs/serving-a-repo.md#the-starter-kit) says which values to set first.
+
+3. **Label a ticket `mode: afk`.** Governor starts a session on it, and comments the session's link on the ticket.
+
+### Personal, on purpose
+
+Governor is built for one developer running their own repos on their own Claude subscription. One login, one queue and one task are enough for one person's backlog, and they keep the moving parts few. What that choice costs:
+
+- **It depends on Claude Code internals.** Governor starts a session by driving `claude --cloud` in a pseudo-terminal, with flags the CLI does not document, and reads a session's last reply from the sessions API. A CLI release can break it. The probe after each deploy, and the stack's CloudWatch alarms, are how that shows up.
+- **What it holds.** A copy of your claude.ai login, as an encrypted parameter in your own AWS account, and a GitHub App with read and write on a repo's contents, issues, pull requests and checks.
+- **Your login, your terms.** Anthropic's terms do not let you share a login or run one for other people, which is why governor is personal and not a service. It runs the Claude Code CLI as published, signed in as you through Anthropic's own sign-in, on your own repos. How [the terms](https://code.claude.com/docs/en/legal-and-compliance)' limit on automated use applies to a tool like this is open to interpretation. I run it this way on a Max plan. You sign in again about every four weeks, and an alarm warns three days ahead.
+- **Your plan sets the ceiling.** The plan's usage limits, not AWS, cap how much the factory builds, and the hourly sweep starts at most two ticket sessions by default. `runsOn` sets the model and effort for the repo, and for a feature or a label within it, so the factory can run on one model while you work in another. Claude's own apps show how much of the plan is used. Governor does not yet show where it went ([roadmap](#roadmap)).
+- **It runs on Claude Code and GitHub.** No second agent runtime exists, and GitHub holds both the code and the tickets. The [roadmap](#roadmap) and [Further out](#further-out) list what could change that.
+
+### Without governor
+
+The rules, skills and checklists in this repo are plain files, and they work in any repo with Claude Code. Without governor nothing is hands off: you start every session, every review and every loop yourself, and pass on what comes back. To take them, start with [CLAUDE.md](CLAUDE.md), [the skills](.claude/skills/), [the constraint files](docs/constraints/README.md), [the loops](examples/loops/) and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins). [How this repo is built](docs/building-with-agents.md) explains how they fit together.
+
+### Under the hood
 
 Every event governor acts on, a GitHub webhook, the hourly schedule or a signed hook, becomes a *fire*: one message on a queue, which the dispatcher task runs as one turn.
 
@@ -201,36 +243,6 @@ Two CloudFormation stacks hold all of it, and GitHub Actions deploys them after 
 
 **[Watch a GitHub event travel through the system, animated](https://t-d-d.github.io/gh-governor/fire-lane.html)**, from the webhook to the queue and the task.
 
-## Personal, on purpose
-
-Governor is built for one developer running their own repos on their own Claude subscription. One login, one queue and one task are enough for one person's backlog, and they keep the moving parts few. What that choice costs:
-
-- **It depends on Claude Code internals.** Governor starts a session by driving `claude --cloud` in a pseudo-terminal, with flags the CLI does not document, and reads a session's last reply from the sessions API. A CLI release can break it. The probe after each deploy, and the stack's CloudWatch alarms, are how that shows up.
-- **What it holds.** A copy of your claude.ai login, as an encrypted parameter in your own AWS account, and a GitHub App with read and write on a repo's contents, issues, pull requests and checks.
-- **Your login, your terms.** Anthropic's terms do not let you share a login or run one for other people, which is why governor is personal and not a service. It runs the Claude Code CLI as published, signed in as you through Anthropic's own sign-in, on your own repos. How [the terms](https://code.claude.com/docs/en/legal-and-compliance)' limit on automated use applies to a tool like this is open to interpretation. I run it this way on a Max plan. You sign in again about every four weeks, and an alarm warns three days ahead.
-- **Your plan sets the ceiling.** The plan's usage limits, not AWS, cap how much the factory builds, and the hourly sweep starts at most two ticket sessions by default. `runsOn` sets the model and effort for the repo, and for a feature or a label within it, so the factory can run on one model while you work in another. Claude's own apps show how much of the plan is used. Governor does not yet show where it went ([roadmap](#roadmap)).
-- **It runs on Claude Code and GitHub.** No second agent runtime exists, and GitHub holds both the code and the tickets. The [roadmap](#roadmap) and [Further out](#further-out) list what could change that.
-
-## Run your own
-
-You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, the Claude Code CLI, and a Claude Pro or Max subscription. On AWS it is serverless and pay as you go, with no server left running, and the author's bill is under $10 a month. To take it out again, one script [removes it from the AWS account](docs/self-hosting.md#removing-governor).
-
-1. **Deploy governor.** Create a GitHub App, apply two CloudFormation stacks, and save a claude.ai login. [Running your own governor](docs/self-hosting.md) has every step.
-2. **Opt a repo in.** Install the App, then ask Claude Code, in the repo, to set it up:
-
-   ```
-   Set this repo up for governor, following
-   https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md
-   ```
-
-   It reads your labels and your CI, writes `.github/governor.json` to match, and opens a pull request. Then it asks which environment to use, and whether to create any ready label it proposed. To do it by hand, copy the [starter kit](examples/starter/) into the repo's `.github/`. The kit also holds [a dark-factory file](examples/starter/.github/governor.dark-factory.json), with the PR review merging each pass, and [the starter kit's page](docs/serving-a-repo.md#the-starter-kit) says which values to set first.
-
-3. **Label a ticket `mode: afk`.** Governor starts a session on it, and comments the session's link on the ticket.
-
-## Without governor
-
-The rules, skills and checklists in this repo are plain files, and they work in any repo with Claude Code. Without governor nothing is hands off: you start every session, every review and every loop yourself, and pass on what comes back. To take them, start with [CLAUDE.md](CLAUDE.md), [the skills](.claude/skills/), [the constraint files](docs/constraints/README.md), [the loops](examples/loops/) and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins). [How this repo is built](docs/building-with-agents.md) explains how they fit together.
-
 ## Roadmap
 
 What comes next, each one work I know how to do:
@@ -251,11 +263,13 @@ Ideas I have not proved. Each needs a spike first.
 - **A factory for a team.** Today every session runs on one developer's login, so all the work is attributed to that developer. A team would give the agent a seat and a GitHub user of its own. What then needs working out is who owns a ticket when people and agents both take them.
 - **Tickets and work from elsewhere.** A factory's tickets could live in Linear while its pull requests stay on GitHub. A message in Slack or WhatsApp can already start a session through a hook, and I run one for WhatsApp.
 
-## Who built it, and where it came from
+## About
+
+### Who built it, and where it came from
 
 Governor is my personal software factory. Its ideas come from two places.
 
-**A start-up.** I founded and run [Podstow](https://podstow.com), a paid article-to-podcast service. Coding agents write all of its code, automated checks decide what merges, and my approval sits on the specification, before the code exists. Governor serves its repo with `merge` on, so most pull requests merge with no person.
+**A start-up.** I founded and run [Podstow](https://podstow.com), a paid article-to-podcast service. Coding agents write all of its code, automated checks decide what merges, and my approval sits on the specification, before the code exists.
 
 **Regulated banking.** Before that I was a platform lead at a bank, where release gates that people ran by hand became automated checks, designed with the security and risk teams. Governor applies the same idea to agents: specification first, quality built into the pipeline as automated checks, and a person's approval only where no check can replace it.
 
@@ -263,16 +277,16 @@ I designed governor and the rules its agents work under, and I shape and approve
 
 Thomas Dickinson · [LinkedIn](https://www.linkedin.com/in/thomasdaviddickinson/) · [GitHub](https://github.com/t-d-d)
 
-## Documentation
-
-[Loops to copy](examples/loops/) · [Serving a repo](docs/serving-a-repo.md) · [Config reference](docs/config-reference.md) · [Running your own governor](docs/self-hosting.md) · [Serving tickets from a machine](docs/serving-from-a-machine.md) · [Hooks](docs/hooks.md) · [How governor works](https://t-d-d.github.io/gh-governor/overview.html) · [How this repo is built](docs/building-with-agents.md) · [Constraints](docs/constraints/README.md)
-
-## Why "governor"?
+### Why "governor"?
 
 A governor is the part of an engine that holds its speed steady with nobody at the throttle. On James Watt's steam engines, two weights spin on a shaft the engine drives. When the engine speeds up they swing out and close the steam valve, and when it slows they drop and open it. James Clerk Maxwell's 1868 paper *On Governors* is often taken as the start of control theory, and the word shares its Greek root, *kybernētēs*, the steersman, with cybernetics.
 
 This governor does that job for a software factory. Agents do the work, and each repo's config file sets the limits: which tickets they may start, whether a passing review merges, and which files wait for a person.
 
-## Licence
+### Documentation
+
+[Loops to copy](examples/loops/) · [Serving a repo](docs/serving-a-repo.md) · [Config reference](docs/config-reference.md) · [Running your own governor](docs/self-hosting.md) · [Serving tickets from a machine](docs/serving-from-a-machine.md) · [Hooks](docs/hooks.md) · [How governor works](https://t-d-d.github.io/gh-governor/overview.html) · [How this repo is built](docs/building-with-agents.md) · [Constraints](docs/constraints/README.md)
+
+### Licence
 
 Apache-2.0. See [LICENSE](LICENSE).
