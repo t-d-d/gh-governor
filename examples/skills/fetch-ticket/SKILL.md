@@ -18,7 +18,11 @@ it names, for this repo, what the steps below describe by purpose.
 3. **Check the blockers.** The issue's dependencies list them
    (`gh api repos/{owner}/{repo}/issues/<number>/dependencies/blocked_by`),
    and nothing else does: a blocker named in the body is not one. Fetch
-   each one's state. If any is open, say so in a comment on the issue and stop. A closed
+   each one's state. The list leaves out a blocker you cannot see, but the
+   issue's `issue_dependencies_summary.blocked_by` from step 1 still counts
+   it, so where that count is more than the open ones you found, an open
+   blocker is hidden from you. If any is open, say so in a comment on the
+   issue and stop. A closed
    Human chore records its result in its closing comment. Read it when the
    issue says it needs that result.
 4. **Read the comments** for anything the body does not already say. A
