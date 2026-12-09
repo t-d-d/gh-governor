@@ -10,7 +10,7 @@ Coding agents can write a pull request. The work around one is still manual: pic
 
 Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
 
-**Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Others can collaborate on the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
+**Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Others can collaborate on the tickets, a product manager for example, but every session runs on that one developer's Claude login.
 
 **To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer, and a free GitHub plan is enough. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month.
 
