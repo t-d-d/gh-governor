@@ -8,11 +8,11 @@
 
 Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#without-governor), to copy or to ignore.
 
-Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens on a pull request back to the session that wrote it.
+Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Someone else can write the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
 
-**To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month.
+**To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer, and a free GitHub plan is enough. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month.
 
 What you get:
 
@@ -153,15 +153,6 @@ sequenceDiagram
     S->>G: "Signing off."
     G->>S: Archive the session
 ```
-
-### Why not just use an agent you assign or mention?
-
-Tools such as GitHub's Copilot coding agent and the Claude Code GitHub Action write a change when a person assigns them an issue or mentions them. Governor does not drive those tools. It starts its own Claude Code cloud sessions and runs the loop around the change:
-
-- **It finds the work.** It takes tickets from the backlog unasked, and holds one while its blockers are open or its date has not come.
-- **One session per ticket, for the ticket's whole life.** The agent that wrote the code also hears when the default branch goes red after its merge, when another merge conflicts with its branch, and when its change ships.
-- **The policy is yours.** It sits in your repo as a file you review, not in a vendor's settings.
-- **Your own accounts.** It runs on your Claude subscription, your AWS account, and your GitHub accounts and organisations. A free GitHub plan is enough.
 
 ## How dark the factory runs
 
