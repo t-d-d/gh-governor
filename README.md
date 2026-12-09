@@ -230,7 +230,7 @@ flowchart LR
 
 Some of the problems it solves, for engineers building something similar:
 
-- **A Fargate task, not a Lambda.** `claude --cloud` will not run without a terminal, and Lambda has no pseudo-terminal. The task starts when a fire is queued and exits after a minute idle, so a fire costs a fraction of a cent.
+- **A Fargate task, not a Lambda.** `claude --cloud` will not run without a terminal, and Lambda has no pseudo-terminal. Once the receiver queues a fire, the starter Lambda starts a task if none is running, and the task exits after a minute idle, so a fire costs a fraction of a cent.
 - **One login, one lane.** Every turn refreshes a single stored claude.ai login, and each refresh rotates the token, so two turns at once would leave one holding a dead login. Every fire goes through one FIFO queue to one task, one turn at a time.
 - **Code decides before the model does.** The PR review checks the tickets a pull request closes, its human-only paths and its required checks in code, before any model call. The model has no tools, answers in a fixed JSON shape, and judges only what code cannot.
 - **Relayed text names who wrote it, a check on prompt injection.** Every message governor relays into a session opens with a line saying it came from GitHub, not from the operator, so the session weighs each quoted remark by who wrote it. Only people with a say in the repo can summon a session, and a hook's prompt lives in the repo, where a pull request reviews it.
