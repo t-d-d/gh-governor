@@ -1,6 +1,6 @@
 # governor
 
-**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Label an issue, and an AI agent writes the pull request, answers its review, fixes what breaks, and signs off once the change ships. The same file schedules recurring sessions that review what was built and file the next tickets.
+**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Governor takes tickets from the backlog and has AI agents build them, through review, merge and deploy where the repo allows. A ticket's label, a schedule or a webhook starts a session, to build a change or to review what was built. Review sessions file tickets of their own, to improve the code and the factory itself. The decisions that matter stay with a person: each repo names the changes that wait for one, such as a change to the factory's own rules.
 
 [![Deploy](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
@@ -22,7 +22,7 @@ What you get:
 - **[One file defines the factory.](#one-file-defines-the-factory)** A repo's policy sits in `.github/governor.json`, beside the code, and changes by pull request.
 - **[The factory runs in loops.](#loops)** One loop builds tickets, others review what was built, and a retro proposes changes to all of them.
 - **[Everything is on the record.](#everything-on-the-record)** Governor works through GitHub issues and pull requests, so what an agent did, and why, is there to read.
-- **[It fits the process you have.](#it-fits-the-process-you-have)** Governor reads your labels and waits for your CI. It brings no board and no dashboard.
+- **[It fits the process you have.](#it-fits-the-process-you-have)** Governor reads your labels and waits for your CI.
 
 The name comes from the governor on a steam engine, which holds the engine's speed with nobody at the throttle ([more below](#why-governor)).
 
@@ -37,7 +37,7 @@ Most of what keeps the agents on track here is plain files that work in any repo
 - [docs/constraints/](docs/constraints/README.md): architectural rules in a fixed format, including the alternatives that were rejected and why, each held by `fitness:` tests that fail the gate when a change breaks the rule.
 - [The pull request template](.github/pull_request_template.md): a table that maps each acceptance criterion to the test that answers it.
 
-More to take: [examples/loops/](examples/loops/) holds every loop in the table below, [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. A loop with a `SKILL.md` works without governor: you run the skill by hand. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
+More to take: [examples/loops/](examples/loops/) holds every loop in the table below, [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
 
 ## It builds itself
 
@@ -85,7 +85,7 @@ Governor merges a change to its own code with nobody looking only where its revi
 A factory is a set of loops. Each one is a prompt or a skill, which tells the agent what to do, and an entry in `governor.json`, which says when governor runs it. What a loop finds comes back as tickets, and the factory builds them.
 
 - **The build loop.** A ready ticket gets a session. The session opens a pull request, the review and CI answer it, and the change merges and ships. "How it works", below, shows it.
-- **Review loops.** Recurring sessions read what the build loop produced, and file a ticket for each thing worth changing: a code review every 10 merges, say, or a weekly backlog review that lists the tickets left stuck. [Podstow](https://podstow.com), my production service, runs ten. Four are not about code: user feedback, the cloud bill, the marketing figures and playback faults each get a session of their own.
+- **Review loops.** Recurring sessions read what the build loop produced, and file a ticket for each thing worth changing: a code review every 10 merges, say, or a weekly backlog review that lists the tickets left stuck. Podstow runs ten. Four are not about code: user feedback, the cloud bill, the marketing figures and playback faults each get a session of their own.
 - **The first-line operator.** A CloudWatch alarm starts a session through a signed hook. The session reads the alarm, the logs and the open issues, then files a ticket or opens the fix. Governor's own stack is watched this way: [the prompt](.github/hooks/operator.md) is one file, and [one stack](docs/hooks.md#a-caller-on-aws) sends a topic's alarms to it.
 - **The retro loop.** Podstow's weekly retro reads the transcript of every session from the repos I work in, this one included. The [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships them. A defect becomes a ready ticket in the same run. A proposed change to the instructions, the skills or the checks goes on a ledger, and most wait to recur in a second week before I review them. About a third of the first ten weeks' proposals stopped recurring with nothing changed.
 
