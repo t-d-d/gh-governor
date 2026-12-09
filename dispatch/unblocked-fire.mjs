@@ -76,7 +76,7 @@ const readUnblocked = async (reader, issue, sleep, statusOf) => {
  * @param {string} title The ticket's, which the fire does not carry.
  */
 const sendNotice = async (ctx, invocation, about, session, ask, title) => {
-  const told = await ctx.delivery().deliver({ session }, unblockedNotice(invocation, ask, title), { source: GITHUB_SOURCE, kind: 'unblocked', on: [invocation.issue] });
+  const told = await ctx.delivery().deliver({ session }, unblockedNotice(invocation, ask, title), { source: GITHUB_SOURCE, kind: 'unblocked', on: [invocation.issue], specOwnerOf: invocation.issue });
   ctx.log('dispatch-unblocked', { ...about, session, role: 'spec owner', notice: true, ...(told.ok || told.refused ? {} : { level: told.capped ? 'info' : 'error' }), outcome: outcomeOf(told), ...(told.error === null ? {} : { error: told.error }) });
 };
 

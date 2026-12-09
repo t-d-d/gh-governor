@@ -88,6 +88,9 @@ export const handleMessage = async (invocation, ctx) => {
       // The PR owner's message, not an issue filer's: an archived
       // owner's goes to the live session on the PR's head branch.
       owns: on === undefined || invocation.subscribed === true ? [] : [on],
+      // An issue's owner, its spec owner: kept for trusted devices, it is
+      // noted on the issue (dispatch/kept.mjs).
+      ...(on !== undefined && invocation.subscribed === true && 'session' in invocation ? { specOwnerOf: on } : {}),
     },
   );
   // An issue's owner refused, archived or kept for trusted devices: nobody

@@ -236,3 +236,16 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     assert.doesNotMatch(sent[0]!.text, /has merged/);
   });
 });
+
+// A spec owner kept for trusted devices is told about on the ticket once
+// (dispatch/kept.mjs): each send to the spec owner names the ticket it owns.
+describe('planTicket: the spec owner\'s send names the ticket it owns, a builder\'s does not', () => {
+  test('unclaimed and claimed, the spec owner\'s send carries specOwnerOf; the builder\'s does not', async () => {
+    const unclaimed = context();
+    await planTicket(fire({ labels: ['mode: afk'] }), unclaimed.ctx);
+    assert.equal(unclaimed.sent[0]!.opts.specOwnerOf, 7);
+    const claimed = context();
+    await planTicket(fire(), claimed.ctx);
+    assert.deepEqual(claimed.sent.map((s) => [s.session, s.opts.specOwnerOf]), [[SPEC, 7], [BUILDER, undefined]]);
+  });
+});

@@ -161,6 +161,9 @@ export const planTicket = async (invocation, ctx) => {
       on: [issue],
       closing: closing === true,
       owns,
+      // The spec owner, kept for trusted devices, is noted on the ticket
+      // (dispatch/kept.mjs).
+      ...(role === 'builder' ? {} : { specOwnerOf: issue }),
     });
     sent.push(delivered);
     if (role !== 'builder') notice = delivered;
