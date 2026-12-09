@@ -8,7 +8,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { TOLD, specOwnerNote, specOwnerTeller, tellerFor, unmarked } from '../dispatch/told.mjs';
+import { TOLD, specOwnerNote, specOwnerTeller, tellBuilderChange, tellerFor, unmarked } from '../dispatch/told.mjs';
 import { WAIT_UNREADABLE_MARKER, reportUnreadable } from '../dispatch/waits.mjs';
 
 const REPO = 'acme/factory';
@@ -76,6 +76,19 @@ describe('the spec owner\'s message of governor\'s comment', () => {
     const failed = logs();
     await specOwnerTeller({ read: async () => ({ body: `x\n\n${SPEC}`, association: 'OWNER' }), relay: ['OWNER'], deliver: async () => delivered({ ok: false, error: 'HTTP 500' }) as never, log: failed.log, repo: REPO })(7, 'x');
     assert.ok(failed.logged.some((l) => l.level === 'error' && l.outcome === 'not messaged'));
+  });
+
+  test('its send names the ticket the session owns, so a refusal as kept for trusted devices is noted there', async () => {
+    const options: Array<Record<string, unknown>> = [];
+    await specOwnerTeller({ read: async () => ({ body: `x\n\n${SPEC}`, association: 'OWNER' }), relay: ['OWNER'], deliver: async (_s, _t, o) => { options.push(o); return delivered() as never; }, log: logs().log, repo: REPO })(7, 'x');
+    assert.equal(options[0]?.specOwnerOf, 7);
+  });
+
+  test('a change of builder names the ticket to its spec owner\'s send, and not to the displaced builder\'s', async () => {
+    const GONE = 'https://claude.ai/code/session_01OLDBUILDER';
+    const sent: Array<[string, unknown]> = [];
+    await tellBuilderChange({ deliver: async (session, _t, o) => { sent.push([session, (o as Record<string, unknown>).specOwnerOf]); return delivered() as never; }, log: logs().log, repo: REPO, issue: 7, title: 'A ticket', url: 'u', owner: SPEC, builder: 'https://claude.ai/code/session_01NEW', displaced: GONE });
+    assert.deepEqual(sent, [[SPEC, 7], [GONE, undefined]]);
   });
 
   test('a turn\'s tellers send one at a time, however many comments go side by side', async () => {
