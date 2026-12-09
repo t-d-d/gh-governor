@@ -113,6 +113,7 @@ A factory is a set of loops. Each one is a prompt or a skill, which tells the ag
 | [Ticket workflow](examples/loops/ticket-workflow/) | The labels and the lifecycle the other loops read, with the role each label plays. | On every ticket. | Nothing. |
 | [Code review](examples/loops/code-review/) | Reads the merged pull requests against the code as it stands, and files a ticket for each defect. | Every 10 merges, or weekly. | Nothing. |
 | [Module review](examples/loops/module-review/) | Reviews one high-risk module whole, and opens one pull request with the fixes. | Weekly. | Nothing. |
+| [Mutation testing](examples/loops/mutation-testing/) | Runs mutation testing over one suite of tests, and opens one pull request with tests for the holes it finds. | Weekly. | A mutation tool. |
 | [Constraint review](examples/loops/constraint-review/) | Reads the architectural rules as one set, for rules that disagree. | Weekly. | Constraint files. |
 | [Backlog review](examples/loops/backlog-review/) | Checks new tickets against the code, and lists the tickets left stuck. | Every 5 issues opened, or weekly. | The ticket workflow. |
 | [Weekly review](examples/loops/weekly-review/) | Looks back over failed runs and redone work, and files a ticket for each lesson. | Weekly. | Nothing. |
