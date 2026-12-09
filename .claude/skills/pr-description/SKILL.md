@@ -72,6 +72,11 @@ criteria, the PRD, a decision record, or the obvious approach, and why. A
 criterion met differently from its wording goes here, first. "Matches #N
 as written" when there is none.
 
+Found work done in this pull request goes here too: one line each,
+saying what was done and why the pull request would be wrong or
+incomplete without it. Found work that does not meet that test is an
+issue of its own, not a line here.
+
 **Closing keywords.** Only the `Closes #N` line at the top puts a closing
 word next to an issue number. GitHub matches close, fix or resolve plus
 `#N` anywhere in the body and reads no negation, so "does not fix #N"

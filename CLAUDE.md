@@ -7,7 +7,8 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 
 ## Scope
 
-- Work you find in passing becomes an issue. Do not fix it in the branch you are on.
+- Work you find in passing is your ticket's work if the pull request would be wrong or incomplete without it. Do it here and list it under Drift. The same fault in another place counts, so look for every place before you push.
+- Anything else becomes an issue, with a pull request of its own.
 
 ## Before any code edit
 

@@ -31,7 +31,7 @@ This repo's [governor.json](../.github/governor.json) turns on `pickup`, `summon
 7. **Review.** Governor relays everything on the pull request to the session that wrote it: the owner's comments and reviews, pushes, and the conflicts that other merges leave. The session answers them on the same branch.
 8. **Merge and sign-off.** Governor merges a simplification or a correction its review concludes `success` for, and the owner merges the rest. The session ends its last reply with `Signing off.`, and governor archives it at its next turn.
 
-Work a session finds in passing becomes a new issue, not a fix in the branch it is on, so each pull request delivers one ticket and reads in one screen.
+Work a session finds in passing goes one of two ways. If the pull request would be wrong or incomplete without it, such as the same fault in another place, the session does it in that pull request and lists it under Drift. Anything else becomes a new issue with a pull request of its own, so each pull request still delivers one ticket.
 
 ## The files that keep it on track
 
