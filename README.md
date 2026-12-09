@@ -12,7 +12,7 @@ Governor watches each of your repos that installs its GitHub App. A ticket's lab
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Someone else can write the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
 
-**To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month, and so far only the author has deployed it.
+**To try it,** [deploy your own](#run-your-own). You need a Claude Pro or Max subscription and an AWS account you can administer. Set-up takes less than an hour. It is serverless on AWS and costs the author under $10 a month.
 
 What you get:
 
@@ -81,7 +81,7 @@ Governor merges a change to its own code with nobody looking only where its revi
 
 A factory is a set of loops. Each one is a prompt or a skill, which tells the agent what to do, and an entry in `governor.json`, which says when governor runs it. What a loop finds comes back as tickets, and the factory builds them.
 
-- **The build loop.** A ready ticket gets a session. The session opens a pull request, the review and CI answer it, and the change merges and ships. "How it works", below, shows it.
+- **The build loop.** A ready ticket gets a session. The session opens a pull request, the review and CI answer it, and the change merges and ships. [The life of a ticket](#the-life-of-a-ticket) shows it.
 - **Review loops.** Recurring sessions read what the build loop produced, and file a ticket for each thing worth changing: a code review every 10 merges, say, or a weekly backlog review that lists the tickets left stuck. Podstow runs ten. Four are not about code: user feedback, the cloud bill, the marketing figures and playback faults each get a session of their own.
 - **The first-line operator.** A CloudWatch alarm starts a session through a signed hook. The session reads the alarm, the logs and the open issues, then files a ticket or opens the fix. Governor's own stack is watched this way: [the prompt](.github/hooks/operator.md) is one file, and [one stack](docs/hooks.md#a-caller-on-aws) sends a topic's alarms to it.
 - **The retro loop.** Podstow's weekly retro reads the transcript of every session from the repos I work in, this one included. The [session-logs plugin](https://github.com/t-d-d/claude-plugins/tree/main/plugins/session-logs) ships them. A defect becomes a ready ticket in the same run. A proposed change to the instructions, the skills or the checks goes on a ledger, and most wait to recur in a second week before I review them. About a third of the first ten weeks' proposals stopped recurring with nothing changed.
@@ -137,7 +137,7 @@ Start with one label on one ticket. With only pickup and PR messages on, a perso
 
 It needs two things from a repo. Tickets move by labels, since governor reads no Projects field. An order between tickets is a native `blocked by` link.
 
-## How it works
+## The life of a ticket
 
 In this repo, the label `mode: afk`, for away from keyboard, marks a ticket an agent may take on its own.
 
