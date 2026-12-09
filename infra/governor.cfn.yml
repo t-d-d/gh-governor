@@ -482,7 +482,7 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
-  # The login's refresh expiry is fixed at mint, about 14 days on; refreshes
+  # The login's refresh expiry is fixed at mint, about four weeks on; refreshes
   # do not move it. Past it the dispatcher stops and
   # DispatchErrorsAlarm pages, too late. Each turn within
   # LOGIN_EXPIRY_WARNING_MS (scripts/lib/claude-login.mjs, three days) of it

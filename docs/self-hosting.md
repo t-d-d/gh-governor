@@ -14,7 +14,7 @@ What governor runs on, the steps to deploy your own, and, once it runs, how to r
 
 - **One task on AWS.** The turns run in one ECS Fargate task, arm64, half a vCPU and a gigabyte. It needs a pseudo-terminal to start a cloud session, which Lambda cannot give. The task takes each fire off the queue and runs it as its own turn, one at a time, and exits once the queue has been empty for a minute. Only one task runs at a time.
 - **A webhook receiver.** The App's webhook posts every installation's events to one Lambda Function URL. The receiver checks the signature, routes the event from its payload, queues a fire on a FIFO queue, and calls a starter Lambda. The starter starts the task when a fire waits and none runs, never two at once. It also hears every task's stop, and runs every minute as a backstop.
-- **One claude.ai login.** The task creates sessions with a stored claude.ai login, kept in Parameter Store. Each turn refreshes it and writes it back. The login's refresh expiry is fixed when it is minted, about two weeks on, so it must be minted again before then; an alarm warns three days ahead.
+- **One claude.ai login.** The task creates sessions with a stored claude.ai login, kept in Parameter Store. Each turn refreshes it and writes it back. The login's refresh expiry is fixed when it is minted, about four weeks on, so it must be minted again before then; an alarm warns three days ahead.
 - **An hourly schedule.** EventBridge fires the receiver every hour. That fire sweeps every served repo: it starts due periodics, picks up ready tickets in each repo whose pickup interval has passed, writes heartbeats, and archives signed-off sessions.
 
 Governor runs from one CloudFormation stack, `governor` ([infra/governor.cfn.yml](../infra/governor.cfn.yml)). A second stack, `governor-bootstrap` ([infra/bootstrap.cfn.yml](../infra/bootstrap.cfn.yml)), holds the deploy's role. The secrets are SecureString parameters in Parameter Store, which the operator writes and no stack creates. [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) applies both on a green push to `main`. A fire costs a fraction of a cent, and no GitHub Actions minutes.
@@ -184,7 +184,7 @@ node scripts/mint-claude-login.mjs                 # CloudShell
 
 It first checks that the AWS identity can reach the parameter, and stops if not. It signs in under a throwaway config directory, so the login the machine already holds is never read or written. Pick the subscription option and sign in as the account the sessions run under. It refuses a setup-token, writes the parameter, and prints the scopes and both expiries. A standard parameter holds 4 KB. The script and the task both write the login with the tier `Intelligent-Tiering`, so AWS stores a larger login as an advanced parameter, which costs $0.05 a month and never goes back to standard. An advanced parameter holds 8 KB, and a login over that cannot be stored.
 
-Never sign that login out: a sign-out revokes the stored copy too. Each refresh moves the access token's expiry but not the refresh expiry, which is fixed about two weeks after the mint. Past it, governor stops, so mint again before then. `governor-login-expiring` pages three days ahead.
+Never sign that login out: a sign-out revokes the stored copy too. Each refresh moves the access token's expiry but not the refresh expiry, which is fixed about four weeks after the mint. Past it, governor stops, so mint again before then. `governor-login-expiring` pages three days ahead.
 
 ## Alarms
 
