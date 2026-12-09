@@ -59,6 +59,7 @@ const SKILL_LOOPS: Record<string, string> = {
   retro: 'Retro',
   'cost-review': 'Cost review',
   'ticket-verify': 'Ticket verify',
+  'mutation-testing': 'Mutation testing',
 };
 
 /** The loops whose skill is read by a section other than `periodics`. */
@@ -105,9 +106,9 @@ const dependsOn = (folder: string): string[] =>
   });
 
 describe('examples/loops/', () => {
-  test('holds thirteen loops: three reviews, seven with a skill, two with a prompt file, and the ticket workflow', () => {
+  test('holds fourteen loops: three reviews, eight with a skill, two with a prompt file, and the ticket workflow', () => {
     assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 13);
+    assert.equal(folders.length, 14);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -220,6 +221,16 @@ describe('examples/loops/', () => {
     }
     assert.match(skill, /Never stamp to clear a backlog/);
     assert.match(skill, /<!-- ticket-verify -->/, 'one comment per ticket, found by its marker');
+  });
+
+  test('the mutation testing loop runs weekly, takes a suite never run first, then the most changed, and skips one unchanged since its last run', () => {
+    const entry = entryOf('mutation-testing') as { periodics: { sessions: Record<string, { when: Json }> } };
+    assert.deepEqual(entry.periodics.sessions['Mutation testing']?.when, { days: 7 });
+    const skill = read(`${LOOPS}mutation-testing/SKILL.md`);
+    assert.match(skill, /A suite never run goes first/);
+    assert.match(skill, /the most commits since its last run/);
+    assert.match(skill, /A suite with no commit since its last run is skipped/);
+    assert.match(skill, /`Mutation testing: <suite>`/, 'titles its pull request so the next run can find it');
   });
 
   test('a loop with a skill says in its README where the skill goes', () => {
