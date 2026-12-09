@@ -53,7 +53,7 @@ needs the gain most: its effect alone reads as churn.
 
 **Steps.** Where the ticket is one step of longer work, add a paragraph of
 its own below that, two short sentences at most. It is a step when it has a
-parent issue or a `Blocked by:` line, when an open ticket is blocked by
+parent issue or a native blocked-by link, when an open ticket is blocked by
 it, or when it finishes what an earlier ticket left for later. It names:
 
 - which step this is, and the issue the work started from;
