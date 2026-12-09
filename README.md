@@ -29,7 +29,7 @@ I'm [Thomas Dickinson](https://www.linkedin.com/in/thomasdaviddickinson/). Gover
 
 ### The life of a ticket
 
-A repo names its own ready label. The diagram uses this repo's, `mode: afk`, for away from keyboard: a ticket an agent may take on its own.
+A repo names its own ready label. The diagram uses this repo's, `mode: afk` (away from keyboard): a ticket an agent may take on its own.
 
 ```mermaid
 sequenceDiagram
