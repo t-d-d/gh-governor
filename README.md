@@ -6,7 +6,7 @@
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![Built by Claude Code sessions](https://img.shields.io/badge/built%20by-Claude%20Code%20sessions-d97757)](docs/building-with-agents.md)
 
-Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#use-the-playbook-without-governor), to copy or to ignore.
+Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#without-governor), to copy or to ignore.
 
 Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens on a pull request back to the session that wrote it.
 
@@ -24,17 +24,6 @@ What you get:
 The name comes from the governor on a steam engine, which holds the engine's speed with nobody at the throttle ([more below](#why-governor)).
 
 I'm [Thomas Dickinson](https://www.linkedin.com/in/thomasdaviddickinson/). Governor is the machinery that builds [Podstow](https://podstow.com), my paid production service, factored out and made open source. Agents write all of Podstow's code, and most of its pull requests merge with no person. [More about me, and where governor came from](#who-built-it-and-where-it-came-from).
-
-## Use the playbook without governor
-
-Most of what keeps the agents on track here is plain files that work in any repo with Claude Code:
-
-- [CLAUDE.md](CLAUDE.md): the rules every session reads first. Two of them: "Write the failing test first. Watch it fail for the reason you expect, then write the code." "Never weaken or delete a test to get the gate green."
-- [.claude/skills/](.claude/skills/): `fetch-ticket` gathers a ticket's full context, `constraints` has the agent read the relevant rules before it edits code, `pre-push` runs the gate and a code review before every push, and `pr-description` writes a pull request a reviewer can judge in one screen.
-- [docs/constraints/](docs/constraints/README.md): architectural rules in a fixed format, including the alternatives that were rejected and why, each held by `fitness:` tests that fail the gate when a change breaks the rule.
-- [The pull request template](.github/pull_request_template.md): a table that maps each acceptance criterion to the test that answers it.
-
-More to take: [examples/loops/](examples/loops/) holds every loop in the table below, [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. A loop with a `SKILL.md` works without governor: you run the skill by hand. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
 
 ## It builds itself
 
@@ -246,6 +235,19 @@ You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, th
    It reads your labels and your CI, writes `.github/governor.json` to match, and opens a pull request. Then it asks which environment to use, and whether to create any ready label it proposed. To do it by hand, copy the [starter kit](examples/starter/) into the repo's `.github/`. The kit also holds [a dark-factory file](examples/starter/.github/governor.dark-factory.json), with the PR review merging each pass, and [the starter kit's page](docs/serving-a-repo.md#the-starter-kit) says which values to set first.
 
 3. **Label a ticket `mode: afk`.** Governor starts a session on it, and comments the session's link on the ticket.
+
+## Without governor
+
+The rules, skills and checklists in this repo are plain files, and they work in any repo with Claude Code. What you lose is everything governor does between them. Nothing starts on its own, so you pick each ticket and start each session. Nobody tells a session that its review came in, that CI went red or that its change shipped, so you pass each on by hand. No review holds a pull request to your checklist or keeps the human-only paths for you, and nothing archives a session when its work is done.
+
+What to take:
+
+- [CLAUDE.md](CLAUDE.md): the rules every session reads first. Two of them: "Write the failing test first. Watch it fail for the reason you expect, then write the code." "Never weaken or delete a test to get the gate green."
+- [.claude/skills/](.claude/skills/): `fetch-ticket` gathers a ticket's full context, `constraints` has the agent read the relevant rules before it edits code, `pre-push` runs the gate and a code review before every push, and `pr-description` writes a pull request a reviewer can judge in one screen.
+- [docs/constraints/](docs/constraints/README.md): architectural rules in a fixed format, including the alternatives that were rejected and why, each held by `fitness:` tests that fail the gate when a change breaks the rule.
+- [The pull request template](.github/pull_request_template.md): a table that maps each acceptance criterion to the test that answers it.
+
+More to take: [examples/loops/](examples/loops/) holds every loop in [the table above](#loops-to-copy), [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. A loop with a `SKILL.md` works without governor: you run the skill by hand. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
 
 ## Roadmap
 
