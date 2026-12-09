@@ -1,6 +1,6 @@
 # governor
 
-**A software factory for your own GitHub repos, defined by one file in the repo.** Agents pick up tickets and carry each to a merged, deployed change. Define recurring reviews that raise improvement tickets. You choose which decisions stay with you.
+**Governor is a software factory for your own GitHub repos, defined by one file in the repo.** It picks up tickets and has AI agents carry each to a merged, deployed change. It reviews each ticket and each pull request against rules you set, and runs recurring reviews that raise improvement tickets. You choose which decisions stay with you.
 
 [![Deploy](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
