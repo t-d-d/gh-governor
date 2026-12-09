@@ -216,16 +216,26 @@ Every event governor acts on, a GitHub webhook, the hourly schedule or a signed 
 
 ```mermaid
 flowchart LR
-    GH["GitHub App webhooks"] --> R["Receiver<br/>Lambda"]
-    EB["Hourly schedule<br/>EventBridge"] --> R
-    HK["Signed hooks"] --> R
-    R --> Q["One FIFO queue<br/>SQS"]
-    R -.->|pokes| ST["Starter<br/>Lambda"]
-    ST -.->|starts one if none runs| T["Dispatcher task<br/>ECS Fargate"]
+    GH["GitHub App webhooks"]
+    EB["Hourly schedule<br/>EventBridge"]
+    HK["Signed hooks"]
+    R["Receiver<br/>Lambda"]
+    Q["One FIFO queue<br/>SQS"]
+    ST["Starter<br/>Lambda"]
+    T["Dispatcher task<br/>ECS Fargate"]
+    CC["Claude Code<br/>cloud sessions"]
+    DB[("State<br/>DynamoDB")]
+    SM[("claude.ai login<br/>Parameter Store")]
+    EB --> R
+    GH --> R
+    HK --> R
+    R --> Q
     Q -->|one fire per turn| T
-    T --> CC["Claude Code<br/>cloud sessions"]
-    T <--> DB[("State<br/>DynamoDB")]
-    SM[("claude.ai login<br/>Parameter Store")] <--> T
+    T --> CC
+    T <--> DB
+    T <--> SM
+    R -.->|pokes| ST
+    ST -.->|starts one if none runs| T
 ```
 
 Some of the problems it solves, for engineers building something similar:
