@@ -18,7 +18,7 @@
  * looked up the same way (dispatch/dispatch-fire.mjs).
  */
 
-import { addedBy, authorHasSay, readsAdders, startRefused } from '../scripts/lib/ready-work.mjs';
+import { addedBy, authorHasSay, botAdd, readsAdders, startRefused } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { narrows } from './trust.mjs';
 
@@ -229,7 +229,7 @@ export const adminAdded = async ({ repo, adds, labels, permissionOf = noLookup }
   for (const label of labels) {
     const last = adds.filter((a) => a.label.toLowerCase() === label.toLowerCase()).at(-1);
     if (last === undefined) out.unnamed.push(label);
-    else if (last.ours !== true && last.bot !== true && last.actor !== '' && await isAdmin(last.actor)) out.admitted.push(label);
+    else if (last.ours !== true && !botAdd(last) && last.actor !== '' && await isAdmin(last.actor)) out.admitted.push(label);
     else out.others.push({ label, actor: last.actor });
   }
   return out;

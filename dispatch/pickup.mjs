@@ -187,10 +187,18 @@ export const pickupRun = async ({ config, reader, repo, ticket, log }) => {
   // refused matches no entry whoever added it, so its adder is not read.
   const startCounted = new Set(judged.counted.map((l) => l.toLowerCase()));
   const toAdmit = bridged.filter((l) => startCounted.has(l.toLowerCase()));
-  try {
-    if (toAdmit.length > 0) owned = await adminAdded({ repo, adds: await once.labelAdds(ticket.number), labels: toAdmit, permissionOf: reader.permissionOf });
-  } catch (error) {
-    return { unread: `whether whoever added ${toAdmit.join(', ')} holds admin could not be read: ${error instanceof Error ? error.message : String(error)}` };
+  if (toAdmit.length > 0) {
+    let bridgeAdds;
+    try {
+      bridgeAdds = await once.labelAdds(ticket.number);
+    } catch (error) {
+      return { unread: `who added ${toAdmit.join(', ')} could not be read: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    try {
+      owned = await adminAdded({ repo, adds: bridgeAdds, labels: toAdmit, permissionOf: reader.permissionOf });
+    } catch (error) {
+      return { unread: `whether whoever added ${toAdmit.join(', ')} holds admin could not be read: ${error instanceof Error ? error.message : String(error)}` };
+    }
   }
   // As `countedLabels` reads a lagging label: on a ticket whose author has
   // a say, a label no event names yet is most likely one whose event lags.

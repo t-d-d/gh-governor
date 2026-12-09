@@ -788,6 +788,23 @@ describe('fitness: trust.md, a byLabel entry naming a bridge counts only where a
     assert.deepEqual(held, [], 'no failed-launch record: the next fire reads again');
   });
 
+  test('a bridge entry\'s label a bot login added last matches no entry, and reads no permission, where its row says nothing of its type', async () => {
+    const { read, reader } = macBy({ actor: 'labeler[bot]', bot: undefined }, { 'labeler[bot]': 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, [{ prompt: 'work on #5', sessionName: 'ticket-5', issue: 5, repo: REPO }], JSON.stringify(logged));
+    assert.deepEqual(read, []);
+  });
+
+  test('a failed read of the label events behind a bridge entry says the events failed, not a permission', async () => {
+    const { reader } = macBy({ actor: 'pat' }, { pat: 'admin' });
+    const { ctx, asked, logged } = context({ config: bridged(), labels: () => [...READY, 'needs: mac'], reader: { ...reader, labelAdds: async () => { throw new Error('HTTP 502'); } } });
+    await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+    assert.deepEqual(asked, []);
+    const claim = logged.find((l) => l.event === 'dispatch-claim' && l.outcome === 'not claimed');
+    assert.match(String(claim?.error), /^who added needs: mac could not be read: HTTP 502/, JSON.stringify(logged));
+  });
+
   test('a ticket whose matched entries name no bridge reads no permission', async () => {
     const { read, permissionOf } = permissions({ pat: 'admin' });
     const { ctx, asked } = context({
