@@ -23,10 +23,10 @@ import { bodyDigest, reviewMarker } from '../dispatch/pr-body.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { asksOwner, commentKey, commentText, mergeConflictText } from '../dispatch/webhook/review-comment.mjs';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
-import { sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
+import { markOwnerUnknown, relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { FIRE_BUDGET, fireWeight } from '../dispatch/webhook/fire.mjs';
-import { ownerMessage } from '../dispatch/review.mjs';
+import { ownerMessage, proseDigest } from '../dispatch/review.mjs';
 import { APP_ID, BODY, DEPENDABOT_COMMIT, FILES, HEAD, IAM, MERGE_BASE, PASS, REPO, SKILL, cliOutput, dependabotRow, pullRow } from './helpers/dispatch-review-fixtures.ts';
 import type { Answer, FileRow, Pull, PullCommit, TicketRow } from './helpers/dispatch-review-fixtures.ts';
 import { factoryFile } from './helpers/factory.ts';
@@ -58,7 +58,7 @@ const DOUBT: Answer = { conclusion: 'neutral', reason: 'the description says the
 type Thread = { id: number; body: string; created_at: string; ours: boolean };
 
 /** A PR's verdict item in the state table, as the review reads it. */
-type Verdict = { headSha: string, bodySha: string, readSha: string | null, pass: { reason: string, at: string } | null, again: boolean, at: string, owed?: Owed | null };
+type Verdict = { headSha: string, bodySha: string, readSha: string | null, pass: { reason: string, at: string } | null, again: boolean, at: string, owed?: Owed | null, proseSha?: string };
 
 /** An owner's message a review could not queue, kept on its verdict for the next review turn. */
 type Owed = { comment: string, message: { kind: string, text: string, on: number, fallback?: unknown }, tries: number };
@@ -349,6 +349,9 @@ const textOf = (answer: Answer, conflict = false) => commentText(answer as Param
 
 const marked = (text: string, head = HEAD, body = BODY) => `${text}\n\n${reviewMarker(head, bodyDigest(body))}`;
 
+/** A comment's text without its marker, as the owner's message carries it. */
+const withoutMarker = (body: string) => body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '');
+
 /** The digest of what the model reads for the harness's PR as it stands by default: its body, its files, ticket #748 and the checklist. */
 const READ = readDigest({
   pull: pullRow() as never,
@@ -512,7 +515,6 @@ describe('run — a human-only path a ticket\'s mode label waives', () => {
  */
 describe('run — what reaches the owner session', () => {
   const REVIEWER = 'https://claude.ai/code/session_01REVIEWER';
-  const withoutMarker = (body: string) => body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '');
 
   test('the review turn sends into no session and starts none itself: it queues the owner\'s fire', async () => {
     for (const h of [harness({ answers: [PASS] }), harness({ answers: [IAM] }), harness({ answers: [COSTS] }), harness({ pulls: { 767: pullRow({ mergeable: false }) } })]) {
@@ -976,7 +978,7 @@ describe('run: an owner\'s message the lane refused is owed', () => {
       assert.equal(edited.commentEdits.length, 1);
       const fires = ownerFires(edited);
       assert.equal(fires.length, 1, JSON.stringify(at));
-      assert.ok(fires[0]!.text!.includes(edited.commentEdits[0]!.body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '')), 'the comment as it now reads');
+      assert.ok(fires[0]!.text!.includes(withoutMarker(edited.commentEdits[0]!.body)), 'the comment as it now reads');
       assert.ok(fires[0]!.text!.includes('no cost is named'));
       assert.ok(fires[0]!.fallback, 'the fallback the review chose');
       assert.equal(edited.verdictWrites.at(-1)!.verdict.owed, undefined);
@@ -1006,24 +1008,46 @@ describe('run: an owner\'s message the lane refused is owed', () => {
   // The owner edited or pushed to meet the fail, and the rerun fails the
   // same test with a new ask: the owner waits on that verdict, so the
   // comment as it now reads is sent though no message was owed.
-  for (const [what, at] of [['body', { bodySha: 'f'.repeat(64) }], ['head', { headSha: MOVED }]] as const) {
+  const EDITED = BODY.replace('Adds the review fire.', 'Adds the review fire, and says what it costs.');
+  const rerun = async (pull: Partial<Pull>, verdict: Partial<Verdict> = {}, { older = false } = {}) => {
+    const first = harness({ answers: [COSTS] });
+    await review({ kind: 'review', pr: 767 }, first);
+    assert.equal(ownerFires(first).length, 1, 'the first comment told its owner');
+    const { proseSha, ...written } = first.verdictWrites[0]!.verdict;
+    const item = { ...written, ...(older ? {} : { proseSha }), at: '2026-09-26T11:00:00.000Z', ...verdict } as Verdict;
+    const h = harness({ pulls: { 767: pullRow(pull) }, verdicts: { 767: item }, answers: [{ ...COSTS, reason: 'no cost is named' }], thread: [{ id: 41, body: first.comments[0]!.body, created_at: 't', ours: true }] });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
+    assert.deepEqual([h.comments.length, h.commentEdits.length], [0, 1]);
+    return { h, result };
+  };
+  for (const [what, pull, verdict] of [['body', { body: EDITED }, {}], ['head', {}, { headSha: MOVED }]] as const) {
     test(`a rerun at a new ${what} that fails the same test edits the comment and queues one message to the owner, with the comment as it now reads`, async () => {
-      const { item, comment } = await owedVerdict();
-      const { owed: _, ...none } = item;
-      const edited = harness({ verdicts: { 767: { ...none, ...at } }, answers: [{ ...COSTS, reason: 'no cost is named' }], thread: [{ id: 41, body: comment, created_at: 't', ours: true }] });
-      const result = await review({ kind: 'review', pr: 767, headSha: HEAD }, edited);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
-      assert.deepEqual([edited.comments.length, edited.commentEdits.length], [0, 1]);
-      const fires = ownerFires(edited);
+      const { h, result } = await rerun(pull, verdict);
+      const fires = ownerFires(h);
       assert.equal(fires.length, 1);
-      assert.ok(fires[0]!.text!.includes(edited.commentEdits[0]!.body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '')), 'the comment as it now reads');
+      assert.ok(fires[0]!.text!.includes(withoutMarker(h.commentEdits[0]!.body)), 'the comment as it now reads');
       assert.ok(fires[0]!.text!.includes('no cost is named'));
       assert.ok(fires[0]!.fallback, 'the fallback the review chose');
-      assert.equal(edited.verdictWrites.at(-1)!.verdict.owed, undefined);
+      assert.equal(h.verdictWrites.at(-1)!.verdict.owed, undefined);
       assert.match(String((result.reviews[0] as { told?: string }).told), /queued/);
       assert.equal(exitCodeFor(result as never), 0);
     });
   }
+
+  test('a rerun at a body governor changed, by a session link written or an owner-unknown line, edits the comment and tells nobody: the owner has it already', async () => {
+    const takenOver = relinkSession(BODY, 'https://claude.ai/code/session_01TAKER');
+    for (const body of [takenOver, markOwnerUnknown(takenOver, '2026-09-26T12:00:00.000Z')]) {
+      const { h } = await rerun({ body });
+      assert.deepEqual(h.queued, [], body);
+      assert.equal(h.verdictWrites.at(-1)!.verdict.proseSha, proseDigest(BODY), 'the prose read is the same');
+    }
+  });
+
+  test('a verdict written before it kept the prose digest tells the owner on a rerun at a new body: what the owner read is not known', async () => {
+    const { h } = await rerun({ body: relinkSession(BODY, 'https://claude.ai/code/session_01TAKER') }, {}, { older: true });
+    assert.equal(ownerFires(h).length, 1);
+  });
 
   test('a rerun at the same head and body that edits the comment in place queues nothing', async () => {
     const first = harness({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }] });
@@ -1038,6 +1062,15 @@ describe('run: an owner\'s message the lane refused is owed', () => {
     assert.equal(still.commentEdits.length, 1);
     assert.deepEqual(still.queued, []);
     assert.equal(still.verdictWrites.at(-1)!.verdict.owed, undefined);
+  });
+
+  test('a neutral at a new head that edits its comment in place, with no message owed, tells nobody: it asks the owner for nothing', async () => {
+    const h = harness({ answers: [DOUBT], thread: [{ id: 41, body: marked(textOf(DOUBT), MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
+    assert.equal(h.commentEdits.length, 1);
+    assert.deepEqual(h.queued, []);
+    assert.equal(h.verdictWrites.at(-1)!.verdict.owed, undefined);
   });
 
   test('a refusal before the last try logs at warn, counts the try and keeps the message; the third drops it, logs at error and fails the turn', async () => {
@@ -1367,13 +1400,16 @@ describe('run — a conflict said already', () => {
     assert.deepEqual(h.merges, []);
   });
 
-  test('a conflict after a merge to main\'s conflict comment edits that comment and posts nothing: the owner was told of it', async () => {
+  test('a conflict after a merge to main\'s conflict comment edits that comment and posts nothing; at a new body, the owner hears it as it now reads', async () => {
     const merged = mergeConflictText({ mainSha: MOVED, merged: 793 });
     const h = harness({ pulls: { 767: pullRow({ mergeable: false }) }, thread: [{ id: 41, body: marked(merged, HEAD, `${BODY}\n${merged}`), created_at: 't', ours: true }], verdicts: { 767: itemAt(HEAD, { bodySha: sha256(`${BODY}\n${merged}`) }) } });
     const result = await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
     assert.deepEqual(h.comments, []);
     assert.deepEqual(h.commentEdits, [{ id: 41, body: asked(textOf(PASS, true)) }]);
+    const fires = ownerFires(h);
+    assert.equal(fires.length, 1);
+    assert.ok(fires[0]!.text!.includes(textOf(PASS, true)));
   });
 
   test('a conflict after a fail comment is a new comment', async () => {
@@ -1584,11 +1620,11 @@ describe('fitness: run, the review reads its earlier verdict from the state tabl
   test('every review that comments records its verdict after the comment, over the item it read', async () => {
     const pass = harness({ verdicts: { 767: null } });
     await review({ kind: 'review', pr: 767, headSha: HEAD }, pass);
-    assert.deepEqual(pass.verdictWrites, [{ repo: REPO, pr: 767, read: null, verdict: { headSha: HEAD, bodySha: sha256(BODY), readSha: READ, pass: { reason: PASS.reason, at: HEAD }, again: false } }]);
+    assert.deepEqual(pass.verdictWrites, [{ repo: REPO, pr: 767, read: null, verdict: { headSha: HEAD, bodySha: sha256(BODY), readSha: READ, pass: { reason: PASS.reason, at: HEAD }, again: false, proseSha: proseDigest(BODY) } }]);
     const read = FAIL_ITEM(EARLIER);
     const fail = harness({ verdicts: { 767: read }, answers: [COSTS] });
     await review({ kind: 'review', pr: 767, headSha: HEAD }, fail);
-    assert.deepEqual(fail.verdictWrites, [{ repo: REPO, pr: 767, read, verdict: { headSha: HEAD, bodySha: sha256(BODY), readSha: READ, pass: null, again: false } }]);
+    assert.deepEqual(fail.verdictWrites, [{ repo: REPO, pr: 767, read, verdict: { headSha: HEAD, bodySha: sha256(BODY), readSha: READ, pass: null, again: false, proseSha: proseDigest(BODY) } }]);
     const red = harness({ verdicts: { 767: null }, required: ['gate'], checks: [{ name: 'gate', state: 'red' }] });
     await review({ kind: 'review', pr: 767, headSha: HEAD }, red);
     assert.deepEqual(red.verdictWrites.map((w) => [w.verdict.readSha, w.verdict.pass, w.verdict.again]), [[null, null, true]], 'a test-8 fail is read again at the same head');

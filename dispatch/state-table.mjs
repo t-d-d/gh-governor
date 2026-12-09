@@ -261,12 +261,12 @@ export const dynamoState = (client, table) => {
       const passAt = item.passAt?.S;
       // A malformed item is a failed read, never a missing one.
       const owed = item.owed === undefined ? null : owedOf(item.owed.S);
-      if (headSha === undefined || bodySha === undefined || at === undefined || typeof again !== 'boolean' || (item.readSha !== undefined && item.readSha.S === undefined) || (reason === undefined) !== (passAt === undefined) || owed === undefined) {
+      if (headSha === undefined || bodySha === undefined || at === undefined || typeof again !== 'boolean' || (item.readSha !== undefined && item.readSha.S === undefined) || (item.proseSha !== undefined && item.proseSha.S === undefined) || (reason === undefined) !== (passAt === undefined) || owed === undefined) {
         throw new Error(`the review verdict item for ${repo}#${pr} is malformed: ${JSON.stringify(item)}`);
       }
-      return { headSha, bodySha, readSha: item.readSha?.S ?? null, pass: reason === undefined || passAt === undefined ? null : { reason, at: passAt }, again, at, ...(owed === null ? {} : { owed }) };
+      return { headSha, bodySha, readSha: item.readSha?.S ?? null, pass: reason === undefined || passAt === undefined ? null : { reason, at: passAt }, again, at, ...(owed === null ? {} : { owed }), ...(item.proseSha === undefined ? {} : { proseSha: item.proseSha.S }) };
     },
-    recordVerdict: async (repo, pr, read, { headSha, bodySha, readSha, pass, again, owed }) => {
+    recordVerdict: async (repo, pr, read, { headSha, bodySha, readSha, pass, again, owed, proseSha }) => {
       try {
         await client.send(new PutItemCommand({
           TableName: table,
@@ -278,6 +278,7 @@ export const dynamoState = (client, table) => {
             ...(pass === null ? {} : { passReason: { S: pass.reason }, passAt: { S: pass.at } }),
             again: { BOOL: again },
             ...(owed == null ? {} : { owed: { S: JSON.stringify(owed) } }),
+            ...(proseSha === undefined ? {} : { proseSha: { S: proseSha } }),
             at: { S: new Date().toISOString() },
             [STATE_TTL_ATTRIBUTE]: { N: String(Math.floor(Date.now() / 1000) + VERDICT_TTL_S) },
           },
