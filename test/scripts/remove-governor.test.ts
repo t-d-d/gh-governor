@@ -50,7 +50,7 @@ const account = (held: { stacks?: Record<string, string>; parameters?: Record<st
           case 'cloudformation describe-stacks': {
             const name = flag(argv, '--stack-name');
             if (!stacks.has(name)) return fail(`An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id ${name} does not exist`);
-            if (flag(argv, '--query') === 'Stacks[0].StackStatusReason') return ok(`${reasons.get(name) ?? 'None'}\n`);
+            if (flag(argv, '--query') === 'Stacks[0].[StackStatus,StackStatusReason]') return ok(`${stacks.get(name)}\t${reasons.get(name) ?? 'None'}\n`);
             assert.equal(flag(argv, '--query'), 'Stacks[0].StackStatus');
             return ok(`${stacks.get(name)}\n`);
           }
@@ -193,7 +193,7 @@ describe('remove-governor', () => {
 
   test('a stack that will not delete stops the run with its reason, and a second run removes the rest', () => {
     const a = deployment({ stuck: { governor: 'The following resource(s) failed to delete: [Cluster].' } });
-    assert.throws(() => removeGovernor(parseArgs(['--remove']), a.io), /governor.*failed to delete: \[Cluster\].*run this again/s);
+    assert.throws(() => removeGovernor(parseArgs(['--remove']), a.io), /stack governor was not removed: it is DELETE_FAILED: The following resource\(s\) failed to delete: \[Cluster\]\. Its events.*run this again/s);
     assert.ok(a.stacks.has('governor-bootstrap'));
     assert.equal(a.parameters.size, Object.keys(VALUES).length);
     assert.deepEqual(a.state, { repository: true, bucket: true });

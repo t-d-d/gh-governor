@@ -143,9 +143,11 @@ const remove = (item, args, io) => {
       run(['cloudformation', 'delete-stack', '--stack-name', item.name]);
       const waited = io.aws(['cloudformation', 'wait', 'stack-delete-complete', '--stack-name', item.name], args.profile);
       if (waited.status !== 0) {
-        const why = io.aws(['cloudformation', 'describe-stacks', '--stack-name', item.name, '--query', 'Stacks[0].StackStatusReason', '--output', 'text'], args.profile);
-        const reason = why.status === 0 ? String(why.stdout ?? '').trim() : '';
-        throw new Error(`stack ${item.name} was not removed: ${reason && reason !== 'None' ? reason : stderrOf(waited)} Its events in the CloudFormation console say more. Fix that and run this again, which removes what is left.`);
+        // The waiter gives up after an hour, so the stack may still be deleting.
+        const why = io.aws(['cloudformation', 'describe-stacks', '--stack-name', item.name, '--query', 'Stacks[0].[StackStatus,StackStatusReason]', '--output', 'text'], args.profile);
+        const [status = '', reason = ''] = why.status === 0 ? String(why.stdout ?? '').trim().split('\t') : [];
+        const said = status ? `it is ${status}${reason && reason !== 'None' ? `: ${reason}` : ''}` : stderrOf(waited);
+        throw new Error(`stack ${item.name} was not removed: ${said.replace(/\.?\s*$/, '.')} Its events in the CloudFormation console say more. Fix that and run this again, which removes what is left.`);
       }
       break;
     }
@@ -167,7 +169,11 @@ const remove = (item, args, io) => {
 if (isCliEntry(import.meta.url, process.argv[1])) {
   try {
     removeGovernor(parseArgs(process.argv.slice(2)), {
-      aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+      aws: (argv, profile) => {
+        const exit = spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        if (exit.error) throw exit.error;
+        return exit;
+      },
       log: console.log,
     });
   } catch (error) {
