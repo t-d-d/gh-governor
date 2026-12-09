@@ -238,16 +238,7 @@ You need an AWS account you can administer, the AWS CLI, Node 22.18 or later, th
 
 ## Without governor
 
-The rules, skills and checklists in this repo are plain files, and they work in any repo with Claude Code. What you lose is everything governor does between them. Nothing starts on its own, so you pick each ticket and start each session. Nobody tells a session that its review came in, that CI went red or that its change shipped, so you pass each on by hand. No review holds a pull request to your checklist or keeps the human-only paths for you, and nothing archives a session when its work is done.
-
-What to take:
-
-- [CLAUDE.md](CLAUDE.md): the rules every session reads first. Two of them: "Write the failing test first. Watch it fail for the reason you expect, then write the code." "Never weaken or delete a test to get the gate green."
-- [.claude/skills/](.claude/skills/): `fetch-ticket` gathers a ticket's full context, `constraints` has the agent read the relevant rules before it edits code, `pre-push` runs the gate and a code review before every push, and `pr-description` writes a pull request a reviewer can judge in one screen.
-- [docs/constraints/](docs/constraints/README.md): architectural rules in a fixed format, including the alternatives that were rejected and why, each held by `fitness:` tests that fail the gate when a change breaks the rule.
-- [The pull request template](.github/pull_request_template.md): a table that maps each acceptance criterion to the test that answers it.
-
-More to take: [examples/loops/](examples/loops/) holds every loop in [the table above](#loops-to-copy), [examples/skills/](examples/skills/) holds `fetch-ticket` as a copy to fit to your own repo, and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins) hold the skills I install in every repo, such as `unslop` and `pr-description`. A loop with a `SKILL.md` works without governor: you run the skill by hand. [How this repo is built](docs/building-with-agents.md) explains how the pieces fit together.
+The rules, skills and checklists in this repo are plain files, and they work in any repo with Claude Code. Without governor nothing is hands off: you start every session, every review and every loop yourself, and pass on what comes back. To take them, start with [CLAUDE.md](CLAUDE.md), [the skills](.claude/skills/), [the constraint files](docs/constraints/README.md), [the loops](examples/loops/) and [my Claude Code plugins](https://github.com/t-d-d/claude-plugins). [How this repo is built](docs/building-with-agents.md) explains how they fit together.
 
 ## Roadmap
 
