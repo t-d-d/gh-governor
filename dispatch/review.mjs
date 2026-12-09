@@ -82,9 +82,10 @@
  * of their own. Only a verdict that asks the session for work
  * (`asksOwner`), a failure and a conflict, carries the fallback that takes
  * a gone session's PR over; a success or a neutral reaches a live owner and
- * starts nobody. A comment
- * edited in place tells nobody again, unless a message is owed: at a new
- * head or body it then sends the comment as it now reads in its place.
+ * starts nobody. A comment edited in place at a new head or body sends
+ * the comment as it now reads where it asks the owner for work, or where
+ * a message is owed. One edited in place at the same head and body tells
+ * nobody again.
  *
  * `reviewPull` reads and writes through the injected reader.
  */
@@ -733,19 +734,21 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     said = true;
     // A new comment's owner hears it from this turn, which knows its
     // verdict: the relay sends governor's comment to nobody. An edit in
-    // place tells nobody again, unless a message is owed. The hand-off goes
-    // before the verdict's write, so a write that fails still leaves the
-    // owner told, and one the lane refuses is owed on the verdict for the
-    // next review turn. An owed message goes only once a newer one is
-    // queued or owed in its place: a new comment's own message replaces
-    // it, and an edit in place at a new head or body sends the comment as
-    // it now reads in its place, with its tries. An edit in place at this
-    // head and body keeps it.
+    // place at a new head or body that still asks the owner for work sends
+    // the comment as it now reads: the owner edited or pushed to meet it
+    // and waits on the rerun, and the same test can fail with a new ask.
+    // The hand-off goes before the verdict's write, so a write that fails
+    // still leaves the owner told, and one the lane refuses is owed on the
+    // verdict for the next review turn. An owed message goes only once a
+    // newer one is queued or owed in its place: a new comment's own message
+    // replaces it, and an edit in place at a new head or body sends the
+    // comment as it now reads in its place, with its tries. An edit in
+    // place at this head and body tells nobody, and keeps an owed message.
     const prior = verdict?.owed ?? null;
     const message = ownerMessage({ pull, text, acts });
     const owed = !saidAlready ? await handOff(body, message, 0)
-      : prior === null || sameHead ? prior
-        : await handOff(body, message, prior.tries);
+      : sameHead || (prior === null && !acts) ? prior
+        : await handOff(body, message, prior?.tries ?? 0);
     // After the comment: one GitHub refused leaves no verdict, so the next
     // fire reads the PR again. Another review's item standing is its own
     // verdict, as good as this one.

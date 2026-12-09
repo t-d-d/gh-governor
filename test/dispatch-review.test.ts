@@ -587,13 +587,15 @@ describe('run — what reaches the owner session', () => {
     assert.ok(fires[0]!.fallback);
   });
 
-  test('a fail said already is an edit in place, which queues nothing', async () => {
+  test('a fail said already at a new head is an edit in place, which tells the owner the comment as it now reads', async () => {
     const h = harness({ answers: [{ ...COSTS, reason: 'no cost is named for the module' }], thread: [{ id: 41, body: marked(textOf(COSTS), MOVED), created_at: 't', ours: true }], verdicts: { 767: itemAt(MOVED) } });
     const result = await review({ kind: 'review', pr: 767 }, h);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
     assert.deepEqual(h.comments, []);
     assert.equal(h.commentEdits.length, 1);
-    assert.deepEqual(h.queued, []);
+    const fires = ownerFires(h);
+    assert.equal(fires.length, 1);
+    assert.ok(fires[0]!.text!.includes(withoutMarker(h.commentEdits[0]!.body)));
   });
 
   test('with prMessages off, the comment and the check stand and no fire is queued, as the receiver\'s fire was refused before', async () => {
@@ -1001,14 +1003,41 @@ describe('run: an owner\'s message the lane refused is owed', () => {
     assert.equal(exitCodeFor(three as never), 1);
   });
 
-  test('an edit in place at a new head or body with no message owed tells nobody', async () => {
-    const { item, comment } = await owedVerdict();
-    const { owed: _, ...none } = item;
-    const edited = harness({ verdicts: { 767: { ...none, headSha: MOVED } }, answers: [{ ...COSTS, reason: 'no cost is named' }], thread: [{ id: 41, body: comment, created_at: 't', ours: true }] });
-    const result = await review({ kind: 'review', pr: 767, headSha: HEAD }, edited);
+  // The owner edited or pushed to meet the fail, and the rerun fails the
+  // same test with a new ask: the owner waits on that verdict, so the
+  // comment as it now reads is sent though no message was owed.
+  for (const [what, at] of [['body', { bodySha: 'f'.repeat(64) }], ['head', { headSha: MOVED }]] as const) {
+    test(`a rerun at a new ${what} that fails the same test edits the comment and queues one message to the owner, with the comment as it now reads`, async () => {
+      const { item, comment } = await owedVerdict();
+      const { owed: _, ...none } = item;
+      const edited = harness({ verdicts: { 767: { ...none, ...at } }, answers: [{ ...COSTS, reason: 'no cost is named' }], thread: [{ id: 41, body: comment, created_at: 't', ours: true }] });
+      const result = await review({ kind: 'review', pr: 767, headSha: HEAD }, edited);
+      assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
+      assert.deepEqual([edited.comments.length, edited.commentEdits.length], [0, 1]);
+      const fires = ownerFires(edited);
+      assert.equal(fires.length, 1);
+      assert.ok(fires[0]!.text!.includes(edited.commentEdits[0]!.body.replace(/\n\n<!-- governor:pr-review [^>]* -->$/, '')), 'the comment as it now reads');
+      assert.ok(fires[0]!.text!.includes('no cost is named'));
+      assert.ok(fires[0]!.fallback, 'the fallback the review chose');
+      assert.equal(edited.verdictWrites.at(-1)!.verdict.owed, undefined);
+      assert.match(String((result.reviews[0] as { told?: string }).told), /queued/);
+      assert.equal(exitCodeFor(result as never), 0);
+    });
+  }
+
+  test('a rerun at the same head and body that edits the comment in place queues nothing', async () => {
+    const first = harness({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }] });
+    await review({ kind: 'review', pr: 767 }, first);
+    assert.equal(ownerFires(first).length, 1, 'the first comment told its owner');
+    const item = { ...first.verdictWrites[0]!.verdict, at: '2026-09-26T11:00:00.000Z' } as Verdict;
+    assert.equal(item.again, true);
+    const thread = [{ id: 41, body: first.comments[0]!.body, created_at: 't', ours: true }];
+    const still = harness({ required: ['gate'], checks: [{ name: 'gate', state: 'red' }], verdicts: { 767: item }, thread });
+    const result = await review({ kind: 'review', pr: 767 }, still);
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
-    assert.deepEqual(edited.queued, []);
-    assert.equal(edited.verdictWrites.at(-1)!.verdict.owed, undefined);
+    assert.equal(still.commentEdits.length, 1);
+    assert.deepEqual(still.queued, []);
+    assert.equal(still.verdictWrites.at(-1)!.verdict.owed, undefined);
   });
 
   test('a refusal before the last try logs at warn, counts the try and keeps the message; the third drops it, logs at error and fails the turn', async () => {
