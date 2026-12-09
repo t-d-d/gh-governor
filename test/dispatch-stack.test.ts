@@ -651,7 +651,8 @@ describe('infra/governor.cfn.yml — the alarms', () => {
     assert.ok(Number(alarm?.Properties?.Period) * Number(alarm?.Properties?.EvaluationPeriods) <= 900, 'heard within fifteen minutes');
     // The starter's next attempt absorbs a transient, so one stop does not
     // page: as many stops in the window as one chain's attempts is a fault
-    // the attempts are not beating. A chain that gives up pages here too.
+    // the attempts are not beating. A chain the starter gives up on pages
+    // through this alarm alone.
     assert.equal(alarm?.Properties?.Threshold, MAX_START_ATTEMPTS);
     assert.match(alarm?.Properties?.AlarmDescription ?? '', /MAX_START_ATTEMPTS/, 'a threshold sized off a code constant names it');
     assert.equal(alarm?.Properties?.TreatMissingData, 'notBreaching');
