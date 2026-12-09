@@ -1,6 +1,6 @@
 # governor
 
-**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Governor takes tickets from the backlog and has AI agents build them, through review, merge and deploy where the repo allows. A ticket's label, a schedule or a webhook starts a session, to build a change or to review what was built. Review sessions file tickets of their own, to improve the code and the factory itself. The decisions that matter stay with a person: each repo names the changes that wait for one, such as a change to the factory's own rules.
+**A software factory for your own GitHub repos, defined by one file in each repo and improved by pull request.** Agents take tickets from the backlog and carry each one to a merged, deployed change. Recurring reviews file new tickets that are then picked up. You keep the decisions that matter. The factory proposes changes to its own rules, you approve them, and over time you hand over more.
 
 [![Deploy](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/t-d-d/gh-governor/actions/workflows/deploy.yml)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
@@ -8,7 +8,7 @@
 
 Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work for one developer and their repos, as a team lead does for a team. That is what a software factory means here: agents build, and the repo's own rules and checks decide what ships.
 
-It watches each of your repos that installs its GitHub App, starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription for each ready ticket, and relays everything that happens on that ticket's pull request back to the session that wrote it.
+Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens on a pull request back to the session that wrote it.
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Someone else can write the tickets, a product manager for example, but every session runs on that one developer's Claude login, so it is not a team product.
 
