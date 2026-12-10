@@ -28,16 +28,18 @@ Order: catch up, check, review, push. A check only counts against the merged tre
 The session that wrote the code does not review it. Start one sub-agent
 with a fresh context, give it no part of this conversation, and have it
 run the `code-review` skill at `high` over `git diff origin/main...HEAD`
-and report every finding back to you, changing no file. Without that
+and report its findings back to you, changing no file. Without that
 range the skill reviews only the commits since the last push, or
 compares against a local `main` that step 1 did not update. This holds
 whatever the skill would do at that level: if it would run its review
 angles inline in the session that calls it, that session is the
-sub-agent, not yours.
+sub-agent, not yours. If you cannot start a sub-agent, stop and say so:
+do not review your own diff and push.
 
-At high effort the skill also reports findings it is unsure of. It reads
-neither the issue nor `docs/constraints/`. Judge each finding against
-both, and make the fixes you keep yourself.
+When it reports, run `git status` and revert any change it left in the
+working tree. At high effort the skill also reports findings it is
+unsure of. It reads neither the issue nor `docs/constraints/`. Judge
+each finding against both, and make the fixes you keep yourself.
 
 If the skill is not available, start two sub-agents with a fresh context
 over the same range, one for correctness and one for conventions and test
