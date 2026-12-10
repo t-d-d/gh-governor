@@ -35,8 +35,8 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('fetch-ticket, stamped-tests and unslop are three', () => {
-    for (const folder of ['fetch-ticket', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
+  test('fetch-ticket, pr-description, stamped-tests and unslop are four', () => {
+    for (const folder of ['fetch-ticket', 'pr-description', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
   });
 
   test('no skill says where it came from in an UPSTREAM.md, which names no commit: its credits do', () => {
@@ -72,6 +72,13 @@ describe('a skill copied from another repo', () => {
     const withScript = copies().filter((folder) => filesOf(folder).some(isScript));
     assert.ok(withScript.includes('stamped-tests'), 'stamped-tests has its script');
     for (const folder of withScript) assert.ok(ignores.includes(`${SKILLS}${folder}/**`), `eslint ignores ${SKILLS}${folder}/**`);
+  });
+
+  test('pr-description says in "Running it here" what a body in this repo is held to', () => {
+    const closing = read(`${SKILLS}pr-description/SKILL.md`).split('\n## Running it here\n')[1] ?? '';
+    for (const value of ['.github/pull_request_template.md', 'owner', 'Governor\'s review', 'docs/constraints/', 'npm run gate', 'scripts/conformance.mjs', 'https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html']) {
+      assert.ok(closing.includes(value), value);
+    }
   });
 
   test('says in its front matter what to read before editing it', () => {
