@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
-      url: "https://github.com/t-d-d/skills/blob/29741b148d7326241aaec661e247e3776241cc0a/skills/stamped-tests/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/2ee0a7ea081efe6785e3f12631ba424246eaecfa/skills/stamped-tests/SKILL.md"
 ---
 
 # Stamped tests
@@ -127,6 +127,7 @@ State these limits to the user when setting the tier up, because they decide wha
 - **Non-file inputs.** Model versions behind an alias, remote APIs, time, randomness. Pin them through `env` or `tools`, or make them files.
 - **Directory listings.** A task that globs a directory at runtime depends on which files exist. Cover the whole directory in `inputs` so a new file changes the hash.
 - **Stat-only checks** of existing files are not treated as reads.
+- **An ignored file opened read-write that may create it**, as SQLite opens a database, is taken as the task's own output. A file git tracks, or sees as untracked and not ignored, is a read.
 - **Files outside the repo** are ignored, on the basis that `tools` pins them.
 - **Nondeterminism.** A flaky pass gets frozen. Only `audit` finds this.
 
