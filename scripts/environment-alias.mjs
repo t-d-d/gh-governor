@@ -5,15 +5,27 @@
  * alias at a time. The parameter is the only record: each change reads the
  * map, changes one alias and writes the map back.
  *
- *   node scripts/environment-alias.mjs add <owner/name> <alias> <environment> [--profile <aws profile>]
+ *   node scripts/environment-alias.mjs add <owner/name> <alias> [<environment>] [--profile <aws profile>]
  *   node scripts/environment-alias.mjs remove <owner/name> <alias> [--profile <aws profile>]
  *   node scripts/environment-alias.mjs list [--profile <aws profile>]
+ *   node scripts/environment-alias.mjs bridges [--profile <aws profile>]
  *
  * `<alias>` is the name a repo's file gives after its `~`, and may be given
  * with the `~`. `<environment>` is a cloud environment's name as
  * `/remote-env` lists it, or its ID. Removing a repo's last alias drops the
  * repo. A malformed alias, repo or environment, or a map not in the
  * parameter's shape, is refused, and nothing is written.
+ *
+ * `bridges` lists the login's Remote Control bridges, each with the aliases
+ * that map it, by name or ID, or `unmapped`. `add` with no environment, run
+ * in a terminal, offers the unmapped bridges to pick with the arrow keys
+ * and Return. Both read the list governor resolves names against
+ * (scripts/lib/environment-providers.mjs) under governor's own login, the
+ * SecureString /governor/claude-login. The script uses that login's access
+ * token as it is and never refreshes or writes it: the dispatcher owns the
+ * login and stores it back after each refresh, so a refresh here would
+ * leave the stored copy dead. An expired token stops the script before any
+ * request.
  *
  * The value is handed to the aws CLI as a file, as scripts/save-secret.mjs
  * hands a secret, and the file is removed whether the write succeeded or
@@ -27,17 +39,28 @@ import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { ALIAS_NAME, ENVIRONMENT_ALIASES, REPO_NAME, aliasMapOf } from './lib/environment-aliases.mjs';
-import { NOT_FOUND, getArgv } from './lib/parameter-store.mjs';
+import { NOT_FOUND, PARAMETERS, getArgv } from './lib/parameter-store.mjs';
+import { parseLogin, readStoredLogin } from './lib/claude-login.mjs';
+import { BRIDGE_KIND, ENVIRONMENTS_API, environmentHeaders } from './lib/environment-providers.mjs';
 
 /**
+ * The commands that change or show the map alone.
+ *
  * @typedef {{ profile?: string } & (
  *   { command: 'list' }
  *   | { command: 'add', repo: string, alias: string, environment: string }
  *   | { command: 'remove', repo: string, alias: string }
+ * )} MapArgs
+ *
+ * Every command: the two that read the login's list besides.
+ *
+ * @typedef {MapArgs | { profile?: string } & (
+ *   { command: 'bridges' }
+ *   | { command: 'add', repo: string, alias: string, environment?: undefined }
  * )} Args
  */
 
-const USAGE = 'add <owner/name> <alias> <environment>, remove <owner/name> <alias>, or list';
+const USAGE = 'add <owner/name> <alias> [<environment>], remove <owner/name> <alias>, list, or bridges';
 
 /**
  * @param {string[]} argv
@@ -47,7 +70,7 @@ export const parseArgs = (argv) => {
   const { values, positionals } = nodeParseArgs({ args: argv, allowPositionals: true, options: { profile: { type: 'string' } } });
   const profile = values.profile ? { profile: values.profile } : {};
   const [command, repo, given, environment, ...rest] = positionals;
-  if (command === 'list' && positionals.length === 1) return { command, ...profile };
+  if ((command === 'list' || command === 'bridges') && positionals.length === 1) return { command, ...profile };
   if ((command !== 'add' && command !== 'remove') || rest.length > 0) throw new Error(`give ${USAGE}`);
   if (repo === undefined || !REPO_NAME.test(repo)) throw new Error(`${command} takes a repo's owner/name first: ${USAGE}`);
   const alias = given?.replace(/^~/, '');
@@ -56,7 +79,8 @@ export const parseArgs = (argv) => {
     if (environment !== undefined) throw new Error(`remove takes no environment: ${USAGE}`);
     return { command, repo, alias, ...profile };
   }
-  if (environment === undefined || environment.trim() === '' || environment.trim().startsWith('~')) throw new Error('add takes the environment\'s name as /remote-env lists it, or its ID, not another alias');
+  if (environment === undefined) return { command, repo, alias, ...profile };
+  if (environment.trim() === '' || environment.trim().startsWith('~')) throw new Error('add takes the environment\'s name as /remote-env lists it, or its ID, not another alias');
   return { command, repo, alias, environment: environment.trim(), ...profile };
 };
 
@@ -66,6 +90,21 @@ export const parseArgs = (argv) => {
  * @property {(text: string) => string} writeTemp - Writes `text` to a file only this user reads, and returns its path.
  * @property {(path: string) => void} remove
  * @property {(line: string) => void} log
+ */
+
+/**
+ * @typedef {object} Terminal
+ * @property {{ setRawMode: (on: boolean) => unknown, resume: () => unknown, pause: () => unknown, on: (event: 'data', listener: (chunk: Buffer | string) => void) => unknown, off: (event: 'data', listener: (chunk: Buffer | string) => void) => unknown }} input
+ * @property {{ write: (text: string) => unknown }} output
+ */
+
+/**
+ * @typedef {Io & {
+ *   fetch: (url: string, init: { headers: Record<string, string>, signal?: AbortSignal }) => Promise<{ ok: boolean, status: number, json: () => Promise<unknown> }>,
+ *   now: () => number,
+ *   terminal: Terminal | null,
+ * }} BridgeIo
+ *   `terminal`: the operator's terminal, null where stdin or stdout is not one.
  */
 
 /**
@@ -104,7 +143,7 @@ const writeMap = (map, args, io) => {
 };
 
 /**
- * @param {Args} args
+ * @param {MapArgs} args
  * @param {Io} io
  */
 export const environmentAlias = (args, io) => {
@@ -132,9 +171,139 @@ export const environmentAlias = (args, io) => {
   io.log(`${key}: ~${args.alias} removed.`);
 };
 
+/** How long the list's read may take. */
+const LIST_TIMEOUT_MS = 10_000;
+
+/**
+ * The access token and organization of governor's stored login, read and
+ * never written. A value that is not a login, or a token that has expired,
+ * throws before any request.
+ *
+ * @param {Args} args
+ * @param {BridgeIo} io
+ */
+const storedToken = (args, io) => {
+  const name = PARAMETERS['claude-login'];
+  const read = io.aws(getArgv(name), args.profile);
+  if (read.status !== 0) throw new Error(`aws ssm get-parameter ${name} failed: ${String(read.stderr ?? '').trim()}`);
+  const stored = readStoredLogin(String(read.stdout ?? '').trim());
+  const parsed = parseLogin(stored.credentials);
+  if (!parsed.ok) throw new Error(`${name} is not a login: ${parsed.reason}`);
+  const { accessToken, expiresAt } = parsed.login.claudeAiOauth;
+  if (typeof expiresAt === 'number' && expiresAt <= io.now()) {
+    throw new Error(`the access token has expired in ${name} (${new Date(expiresAt).toISOString()}). This script never refreshes governor's login; its next turn that runs the CLI does. Run this again after that.`);
+  }
+  return { token: accessToken, organization: stored.account?.organizationUuid ?? null };
+};
+
+/**
+ * The login's bridges, each by ID and name, in the order the list gives them.
+ *
+ * @param {Args} args
+ * @param {BridgeIo} io
+ * @returns {Promise<Array<{ id: string, name: string }>>}
+ */
+const loginBridges = async (args, io) => {
+  const { token, organization } = storedToken(args, io);
+  const response = await io.fetch(ENVIRONMENTS_API, { headers: environmentHeaders(token, organization), signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`GET /v1/environment_providers: ${response.status}`);
+  const listed = /** @type {{ environments?: unknown }} */ (await response.json());
+  const entries = listed && typeof listed === 'object' ? listed.environments : undefined;
+  if (!Array.isArray(entries)) throw new Error('the login\'s environment list holds no `environments` array');
+  return entries.flatMap((entry) => {
+    const { environment_id: id, name, kind } = /** @type {Record<string, unknown>} */ (entry ?? {});
+    return kind === BRIDGE_KIND && typeof id === 'string' && typeof name === 'string' ? [{ id, name }] : [];
+  });
+};
+
+/**
+ * Each `owner/name ~alias` that maps the bridge, by its name or its ID.
+ *
+ * @param {import('./lib/environment-aliases.mjs').AliasMap} map
+ * @param {{ id: string, name: string }} bridge
+ */
+const mappingsOf = (map, bridge) => Object.entries(map).flatMap(([repo, aliases]) =>
+  Object.entries(aliases).filter(([, environment]) => environment === bridge.name || environment === bridge.id).map(([alias]) => `${repo} ~${alias}`));
+
+/** The keys the picker reads, as a terminal in raw mode sends them. */
+const KEYS = Object.freeze({ up: ['\x1b[A', '\x1bOA'], down: ['\x1b[B', '\x1bOB'], pick: ['\r', '\n'], quit: ['\x1b', '\x03', 'q'] });
+
+/**
+ * Offer `choices` in the terminal, one a line with a marker on the current
+ * one, moved with the arrow keys. Return picks it; Escape, `q` or Ctrl-C
+ * picks none. Raw mode is turned off again either way.
+ *
+ * @param {string[]} choices
+ * @param {Terminal} terminal
+ * @returns {Promise<string | null>}
+ */
+export const pick = (choices, { input, output }) => new Promise((resolve) => {
+  let at = 0;
+  const draw = (/** @type {boolean} */ again) => {
+    output.write(`${again ? `\x1b[${choices.length}A\x1b[J` : ''}${choices.map((c, i) => `${i === at ? '> ' : '  '}${c}`).join('\n')}\n`);
+  };
+  /** @param {string | null} chosen */
+  const done = (chosen) => {
+    input.off('data', onData);
+    input.setRawMode(false);
+    input.pause();
+    resolve(chosen);
+  };
+  /** @param {Buffer | string} chunk */
+  const onData = (chunk) => {
+    const key = String(chunk);
+    if (KEYS.up.includes(key)) at = (at + choices.length - 1) % choices.length;
+    else if (KEYS.down.includes(key)) at = (at + 1) % choices.length;
+    else if (KEYS.pick.includes(key)) return done(choices[at] ?? null);
+    else if (KEYS.quit.includes(key)) return done(null);
+    else return undefined;
+    return draw(true);
+  };
+  output.write('Pick the bridge with the arrow keys and Return, or Escape to stop:\n');
+  draw(false);
+  input.setRawMode(true);
+  input.on('data', onData);
+  input.resume();
+});
+
+/**
+ * Every command: `bridges` and `add` with no environment read the login's
+ * list, and the rest change or show the map alone (`environmentAlias`).
+ *
+ * @param {Args} args
+ * @param {BridgeIo} io
+ */
+export const aliasCommand = async (args, io) => {
+  if (args.command === 'bridges') {
+    const map = readMap(args, io);
+    const bridges = await loginBridges(args, io);
+    if (bridges.length === 0) {
+      io.log('The login\'s environment list holds no Remote Control bridge.');
+      return;
+    }
+    io.log(bridges.map((bridge) => {
+      const mappings = mappingsOf(map, bridge);
+      return `${bridge.name}  ${mappings.length === 0 ? 'unmapped' : mappings.join(', ')}`;
+    }).join('\n'));
+    return;
+  }
+  if (args.command !== 'add' || args.environment !== undefined) {
+    environmentAlias(/** @type {MapArgs} */ (args), io);
+    return;
+  }
+  if (io.terminal === null) throw new Error(`add ${args.repo} ${args.alias} takes <environment> when not run in a terminal: nothing was written. \`bridges\` lists the names.`);
+  const map = readMap(args, io);
+  const unmapped = (await loginBridges(args, io)).filter((bridge) => mappingsOf(map, bridge).length === 0);
+  if (unmapped.length === 0) throw new Error('The login has no unmapped bridge to offer: nothing was written. `bridges` shows what maps each one.');
+  const chosen = await pick(unmapped.map((bridge) => bridge.name), io.terminal);
+  if (chosen === null) throw new Error('No bridge was picked: nothing was written.');
+  environmentAlias({ ...args, environment: chosen }, io);
+};
+
 if (isCliEntry(import.meta.url, process.argv[1])) {
+  const { stdin, stdout } = process;
   try {
-    environmentAlias(parseArgs(process.argv.slice(2)), {
+    await aliasCommand(parseArgs(process.argv.slice(2)), {
       aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
       writeTemp: (text) => {
         const path = join(mkdtempSync(join(tmpdir(), 'governor-aliases-')), 'value.json');
@@ -143,6 +312,9 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
       },
       remove: (path) => rmSync(join(path, '..'), { recursive: true, force: true }),
       log: console.log,
+      fetch: (url, init) => fetch(url, init),
+      now: Date.now,
+      terminal: stdin.isTTY && stdout.isTTY ? { input: stdin, output: stdout } : null,
     });
   } catch (error) {
     console.error(/** @type {Error} */ (error).message);
