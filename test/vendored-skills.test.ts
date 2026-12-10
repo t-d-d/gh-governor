@@ -35,8 +35,19 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('stamped-tests is one', () => {
-    assert.ok(copies().includes('stamped-tests'), `the copies are: ${copies().join(', ') || 'none'}`);
+  test('stamped-tests and unslop are two', () => {
+    for (const folder of ['stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
+  });
+
+  test('no skill says where it came from in an UPSTREAM.md, which names no commit: its credits do', () => {
+    for (const folder of readdirSync(new URL(SKILLS, root))) {
+      const found = filesOf(folder).filter((file) => /(^|\/)upstream\.md$/i.test(file));
+      assert.deepEqual(found, [], folder);
+    }
+  });
+
+  test('unslop keeps the licence its author gave it', () => {
+    assert.match(read(`${SKILLS}unslop/LICENSE`), /MIT License/);
   });
 
   test('credits its upstream first, in a list, with the url pinned to a full commit id', () => {
