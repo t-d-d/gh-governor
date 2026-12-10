@@ -20,7 +20,7 @@
  * that map it, by name or ID, or `unmapped`. `add` with no environment, run
  * in a terminal, offers the unmapped bridges to pick with the arrow keys
  * and Return. Both read the list governor resolves names against
- * (scripts/lib/environment-providers.mjs) under governor's own login, the
+ * (scripts/lib/environment-aliases.mjs) under governor's own login, the
  * SecureString /governor/claude-login. The script uses that login's access
  * token as it is and never refreshes or writes it: the dispatcher owns the
  * login and stores it back after each refresh, so a refresh here would
@@ -38,10 +38,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
-import { ALIAS_NAME, ENVIRONMENT_ALIASES, REPO_NAME, aliasMapOf } from './lib/environment-aliases.mjs';
+import { ALIAS_NAME, BRIDGE_KIND, ENVIRONMENTS_API, ENVIRONMENT_ALIASES, REPO_NAME, aliasMapOf, environmentHeaders } from './lib/environment-aliases.mjs';
 import { NOT_FOUND, PARAMETERS, getArgv } from './lib/parameter-store.mjs';
 import { parseLogin, readStoredLogin } from './lib/claude-login.mjs';
-import { BRIDGE_KIND, ENVIRONMENTS_API, environmentHeaders } from './lib/environment-providers.mjs';
 
 /**
  * The commands that change or show the map alone.

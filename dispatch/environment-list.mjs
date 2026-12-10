@@ -13,7 +13,7 @@
 
 import { ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-import { ENVIRONMENTS_API, environmentHeaders } from '../scripts/lib/environment-providers.mjs';
+import { ENVIRONMENTS_API, environmentHeaders } from '../scripts/lib/environment-aliases.mjs';
 
 const SENDS = 3;
 const RESEND_PAUSE_MS = 1_000;

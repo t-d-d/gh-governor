@@ -42,8 +42,7 @@ import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
 import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
-import { ALIAS_RULE, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
-import { BRIDGE_KIND } from '../scripts/lib/environment-providers.mjs';
+import { ALIAS_RULE, BRIDGE_KIND, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
 
 /** Where the file lives, on the repo's default branch. */
 export const CONFIG_PATH = '.github/governor.json';
