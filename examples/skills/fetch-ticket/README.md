@@ -2,6 +2,8 @@
 
 A skill a session runs first when it is given a ticket. It is not a loop: governor never starts it, and it has no entry in `.github/governor.json`.
 
+The skill is in t-d-d/skills: [skills/fetch-ticket/SKILL.md](https://github.com/t-d-d/skills/blob/37058b6dc60ad934d1a74d0523e9a80d3a5afe9e/skills/fetch-ticket/SKILL.md).
+
 ## What it does
 
 The session reads the ticket, its comments, its blockers, its parent and the issues the parent cites, and the written rules that bind the work. It stops, and says why in a comment, where the ticket is closed, held for a person, already has another session's pull request, or waits on an open blocker. Otherwise it states what the ticket delivers, its acceptance criteria, the rules that bind it, and any conflict, before it writes any code.
@@ -19,7 +21,7 @@ First, whenever a session is given an issue number. The session the [ticket work
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/fetch-ticket/SKILL.md`.
+- Copy the skill from the link above to `.claude/skills/fetch-ticket/SKILL.md`, and credit it to that link.
 - Rewrite its last section, "Running it here": how a session reaches GitHub, the hold label, the parent line and its label, and where the written rules live.
 - In a repo with no written rules, take out step 6, the rules line under "Then state" and the "Written rules" line.
 - Add this line to the repo's `CLAUDE.md`, so every session runs it:

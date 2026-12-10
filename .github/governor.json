@@ -17,7 +17,7 @@
       { "glob": ".github/workflows/**", "reason": "the gate and the deploy from main" },
       { "glob": ".github/actions/**", "reason": "the actions the workflows run" },
       { "glob": "infra/**", "reason": "the stack governor runs in, with its IAM and its alarms" },
-      { "glob": "examples/skills/**", "reason": "the skills this repo's own skills pull in, so every session here runs them" },
+      { "glob": "examples/skills/**", "reason": "the skills another repo copies on this repo's word" },
       { "glob": "docs/constraints/**", "reason": "the rules in force: changing what one means needs an issue the owner agrees to" }
     ],
     "tickets": { "forbid": [{ "labels": ["type: prd"] }] },
