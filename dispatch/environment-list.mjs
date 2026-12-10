@@ -13,15 +13,7 @@
 
 import { ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
-
-/**
- * The login's cloud environments, the list `/remote-env` shows: the CLI
- * reads it with `GET /v1/environment_providers` under the login's token and
- * its organization, and a session-create falls back to the first entry when
- * its default environment ID is not in it. So the dispatcher turns a name
- * into its ID itself, and never hands the CLI a name.
- */
-export const ENVIRONMENTS_API = 'https://api.anthropic.com/v1/environment_providers';
+import { ENVIRONMENTS_API, environmentHeaders } from '../scripts/lib/environment-aliases.mjs';
 
 const SENDS = 3;
 const RESEND_PAUSE_MS = 1_000;
@@ -43,7 +35,7 @@ export const environmentList = async ({ fetch, sleep, log }, token, organization
     let response;
     try {
       response = await fetch(ENVIRONMENTS_API, {
-        headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', ...(organization === null ? {} : { 'x-organization-uuid': organization }) },
+        headers: environmentHeaders(token, organization),
         signal: AbortSignal.timeout(ARCHIVE_TIMEOUT_MS),
       });
       if (!response.ok) return { error: new Error(`GET /v1/environment_providers: ${response.status}`), resend: RESENT_STATUSES.has(response.status) };
