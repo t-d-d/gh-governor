@@ -4,6 +4,7 @@
  * a fake `claude` on PATH or a fake client. None reaches the network.
  */
 
+import './helpers/git-env.ts';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

@@ -7,6 +7,7 @@
  * this repo's history.
  */
 
+import './helpers/git-env.ts';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
