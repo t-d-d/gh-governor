@@ -29,6 +29,8 @@ const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
 
 /** A row's author where GitHub named none: no login, and NONE, as a trust list reads it. */
 const UNREAD = { author: '', association: 'NONE', bot: false, own: false };
+/** The pull request a check run links to as its Details. */
+const PULL = 'https://github.com/t-d-d/askme-mcp/pull/12';
 
 const b64url = (s: string) => Buffer.from(s, 'base64url').toString('utf8');
 
@@ -1699,17 +1701,24 @@ describe('a served repo\'s reads', () => {
     const posted: unknown[] = [];
     const { fetch } = fakeFetch({ 'https://api.github.com/repos/t-d-d/askme-mcp/check-runs': (init: RequestInit | undefined) => { posted.push({ method: init?.method, body: JSON.parse(String(init?.body)) }); return { id: 1 }; } });
     const reader = githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch });
-    await reader.checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'neutral', title: 'Waits for a person.', summary: 'Waits for a person. A person merges it.' });
-    await reader.checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'in_progress', title: 'Waits for gate.', summary: 'The review runs when gate ends.' });
+    await reader.checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'neutral', title: 'Waits for a person.', summary: 'Waits for a person. A person merges it.', url: PULL });
+    await reader.checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'in_progress', title: 'Waits for gate.', summary: 'The review runs when gate ends.', url: PULL });
     assert.deepEqual(posted, [
-      { method: 'POST', body: { name: 'governor', head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'neutral', output: { title: 'Waits for a person.', summary: 'Waits for a person. A person merges it.' } } },
-      { method: 'POST', body: { name: 'governor', head_sha: 'b'.repeat(40), status: 'in_progress', output: { title: 'Waits for gate.', summary: 'The review runs when gate ends.' } } },
+      { method: 'POST', body: { name: 'governor', head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'neutral', details_url: PULL, output: { title: 'Waits for a person.', summary: 'Waits for a person. A person merges it.' } } },
+      { method: 'POST', body: { name: 'governor', head_sha: 'b'.repeat(40), status: 'in_progress', details_url: PULL, output: { title: 'Waits for gate.', summary: 'The review runs when gate ends.' } } },
     ]);
+  });
+
+  test('checkRun sends no Details link where it has no URL for one: GitHub refuses a link that is not a URL', async () => {
+    const posted: unknown[] = [];
+    const { fetch } = fakeFetch({ 'https://api.github.com/repos/t-d-d/askme-mcp/check-runs': (init: RequestInit | undefined) => { posted.push(JSON.parse(String(init?.body))); return { id: 1 }; } });
+    await githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch }).checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'success', title: 'Passes.', summary: 'Passes.', url: '' });
+    assert.deepEqual(posted, [{ name: 'governor', head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success', output: { title: 'Passes.', summary: 'Passes.' } }]);
   });
 
   test('checkRun\'s refusal throws with its status: an installation without the Checks write answers 403', async () => {
     const { fetch } = fakeFetch({ 'https://api.github.com/repos/t-d-d/askme-mcp/check-runs': () => new Response('{"message":"Resource not accessible by integration"}', { status: 403, statusText: 'Forbidden' }) });
-    await assert.rejects(githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch }).checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'success', title: 'Passes.', summary: 'Passes.' }), (error: { status?: number }) => error.status === 403);
+    await assert.rejects(githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch }).checkRun({ name: 'governor', sha: 'b'.repeat(40), state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL }), (error: { status?: number }) => error.status === 403);
   });
 
   describe('ownCheck reads governor\'s own latest run of a name at a commit, with its title', () => {
@@ -1753,8 +1762,8 @@ describe('a served repo\'s reads', () => {
 
     test('a verdict over governor\'s own waiting run updates that run and creates none', async () => {
       const { reader, done, calls } = writes([waiting]);
-      await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.' });
-      assert.deepEqual(done, [{ method: 'PATCH', url: `${POST}/41`, body: { status: 'completed', conclusion: 'success', output: { title: 'Passes.', summary: 'Passes.' } } }]);
+      await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL });
+      assert.deepEqual(done, [{ method: 'PATCH', url: `${POST}/41`, body: { status: 'completed', conclusion: 'success', details_url: PULL, output: { title: 'Passes.', summary: 'Passes.' } } }]);
       const read = new URL(calls[0]!.url);
       assert.equal(read.pathname, `/repos/t-d-d/askme-mcp/commits/${SHA}/check-runs`);
       assert.equal(read.searchParams.get('check_name'), 'governor');
@@ -1764,30 +1773,30 @@ describe('a served repo\'s reads', () => {
 
     test('a waiting write over a waiting run updates it, so one waiting run remains', async () => {
       const { reader, done } = writes([waiting]);
-      await reader.checkRun({ name: 'governor', sha: SHA, state: 'in_progress', title: 'Waits for ci.', summary: 'The review runs when ci ends.' });
-      assert.deepEqual(done, [{ method: 'PATCH', url: `${POST}/41`, body: { status: 'in_progress', output: { title: 'Waits for ci.', summary: 'The review runs when ci ends.' } } }]);
+      await reader.checkRun({ name: 'governor', sha: SHA, state: 'in_progress', title: 'Waits for ci.', summary: 'The review runs when ci ends.', url: PULL });
+      assert.deepEqual(done, [{ method: 'PATCH', url: `${POST}/41`, body: { status: 'in_progress', details_url: PULL, output: { title: 'Waits for ci.', summary: 'The review runs when ci ends.' } } }]);
     });
 
     test('a completed run is a verdict and is never edited; with none at the commit, a new run is created', async () => {
       for (const latest of [[{ ...waiting, status: 'completed', conclusion: 'failure' }], []]) {
         const { reader, done } = writes(latest);
-        await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.' });
-        assert.deepEqual(done, [{ method: 'POST', url: POST, body: { name: 'governor', head_sha: SHA, status: 'completed', conclusion: 'success', output: { title: 'Passes.', summary: 'Passes.' } } }], JSON.stringify(latest));
+        await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL });
+        assert.deepEqual(done, [{ method: 'POST', url: POST, body: { name: 'governor', head_sha: SHA, status: 'completed', conclusion: 'success', details_url: PULL, output: { title: 'Passes.', summary: 'Passes.' } } }], JSON.stringify(latest));
       }
     });
 
     test('a governor run from another App is never updated', async () => {
       const { reader, done } = writes([{ ...waiting, app: { id: 5 } }]);
-      await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.' });
+      await reader.checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL });
       assert.deepEqual(done.map((d) => [d.method, d.url]), [['POST', POST]]);
       const bare = fakeFetch({ [LIST]: { check_runs: [waiting] }, [POST]: { id: 9 } });
-      await githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch: bare.fetch }).checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.' });
+      await githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch: bare.fetch }).checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL });
       assert.deepEqual(bare.calls.map((c) => [c.init?.method, c.url]), [['POST', POST]]);
     });
 
     test('a 403 on the read throws with its status, as one on the write does', async () => {
       const { fetch } = fakeFetch({ [LIST]: () => new Response('{"message":"Resource not accessible by integration"}', { status: 403, statusText: 'Forbidden' }) });
-      await assert.rejects(githubReader({ token: 't', repo: 't-d-d/askme-mcp', appId: APP, fetch }).checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.' }), (error: { status?: number }) => error.status === 403);
+      await assert.rejects(githubReader({ token: 't', repo: 't-d-d/askme-mcp', appId: APP, fetch }).checkRun({ name: 'governor', sha: SHA, state: 'success', title: 'Passes.', summary: 'Passes.', url: PULL }), (error: { status?: number }) => error.status === 403);
     });
   });
 

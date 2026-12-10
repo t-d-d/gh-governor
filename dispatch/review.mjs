@@ -127,7 +127,7 @@ import { RED_CONCLUSIONS } from '../scripts/lib/github-app.mjs';
  *   comment: (n: number, body: string) => Promise<void>,
  *   updateComment: (id: number, body: string) => Promise<void>,
  *   merge: (n: number, options: { sha: string }) => Promise<{ merged: boolean, sha: string }>,
- *   checkRun: (run: { name: string, sha: string, state: CheckState, title: string, summary: string }) => Promise<void>,
+ *   checkRun: (run: { name: string, sha: string, state: CheckState, title: string, summary: string, url: string }) => Promise<void>,
  *   requiredChecks: (branch: string) => Promise<string[]>,
  *   checksAt: (sha: string) => Promise<Array<{ name: string, state: 'red' | 'green' | 'pending', app?: string }>>,
  *   ownCheck: (name: string, sha: string) => Promise<{ state: 'red' | 'green' | 'pending', title: string } | null>,
@@ -579,8 +579,10 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
   // Set once a pass's success check is written and its merge is sent: a
   // fault after that is the merge's, not a review that did not run.
   let merging = false;
+  // The check's Details link: the pull request it reviews.
+  let url = '';
   /**
-   * The `governor` check at the head read. A 403 on the read of the runs
+   * The `governor` check at the head read, linked to the pull request. A 403 on the read of the runs
    * already there, or on the write, is an installation that has not granted
    * the Checks permission: recorded, and the review goes on. Any other
    * refusal throws.
@@ -591,7 +593,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
    */
   const check = async (state, title, summary) => {
     try {
-      await reader.checkRun({ name: CHECK, sha: /** @type {string} */ (reviewed.headSha), state, title, summary });
+      await reader.checkRun({ name: CHECK, sha: /** @type {string} */ (reviewed.headSha), state, title, summary, url });
       reviewed.check = state;
     } catch (error) {
       if (/** @type {{ status?: number }} */ (error)?.status !== 403) throw error;
@@ -601,6 +603,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
   try {
     let pull = await reader.pullRequest(number);
     reviewed.headSha = pull.headSha;
+    url = pull.html_url;
     if (pull.state !== 'open') return skip(`#${number} is ${pull.state}`);
     if (pull.draft) return skip(`#${number} is a draft`);
     // A stacked PR's pass would merge it into the branch below, not the default branch.
