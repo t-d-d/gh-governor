@@ -97,7 +97,9 @@ touches, go back to step 1. Then push the branch. Never push to main.
 
 ## Running it here
 
-- **Checks:** `npm run gate`.
+- **Checks:** `npm run gate`. A docs-only change still runs
+  `npm run scan`, and `npm run constraints` where it touches
+  `docs/constraints/`.
 - **Written rules:** `docs/constraints/`. The `constraints` skill lists
   each file with its `Relevance:` line, which names the paths it covers.
   A diff that changes what a rule means links the issue where the owner

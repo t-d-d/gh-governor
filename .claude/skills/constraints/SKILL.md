@@ -1,6 +1,6 @@
 ---
 name: constraints
-description: Check the architectural-constraint catalogue before changing code. Must run before making or planning any code or test edit, however small, and before editing a constraint file. Not needed for other docs-only edits. The stack, the workflows, the Dockerfile and package.json count as code.
+description: Check the architectural-constraint catalogue before changing code. Must run before making or planning any code or test edit, however small, and before editing a constraint file. Not needed for other docs-only edits. Config, the deployment definition and package.json count as code.
 allowed-tools: Bash(cd ${CLAUDE_SKILL_DIR}/../../..), Bash(grep *), Bash(echo *)
 metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
@@ -55,7 +55,8 @@ not run. Run it yourself from the repo root.
 
 ## Running it here
 
-- **Code:** the stack, the workflows, the Dockerfile and `package.json`
-  count as code.
+- **Code:** config, the stack, the workflows, the Dockerfile and
+  `package.json` count as code. `.claude/rules/constraints.md` lists the
+  paths.
 - **Changing a constraint:** a change to what a rule means takes an issue
   the owner agrees to, linked from the file's History line.
