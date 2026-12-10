@@ -136,7 +136,7 @@ const harness = (over: {
   /** The runs the CI workflow's list answers at the head: one green run of the factory's `ci.yml` at HEAD by default. */
   ciRuns?: CiRun[],
   /** The check write: GitHub's refusal, for one that throws. */
-  checkRun?: (run: { name: string, sha: string, state: string, title: string, summary: string }) => Promise<void>,
+  checkRun?: (run: { name: string, sha: string, state: string, title: string, summary: string, url: string }) => Promise<void>,
   /** The comment write: GitHub's refusal, for one that throws. */
   comment?: () => Promise<void>,
   /** The sessions the state table says governor started; a string is the error its read fails with. */
@@ -160,7 +160,7 @@ const harness = (over: {
   /** The PR body write: GitHub's refusal, for one that throws. */
   updatePull?: () => Promise<void>,
 } = {}) => {
-  const checkRuns: Array<{ name: string, sha: string, state: string, title: string, summary: string }> = [];
+  const checkRuns: Array<{ name: string, sha: string, state: string, title: string, summary: string, url: string }> = [];
   /** How many enqueues the turn has made, to answer a list of refusals in order. */
   let enqueues = 0;
   /** The review's writes in the order made: each check by its state, the merge, the comment. */
@@ -200,7 +200,7 @@ const harness = (over: {
     requiredChecks: async (branch: string) => { requiredReads.push(branch); return over.required ?? []; },
     checksAt: async (sha: string) => withListed(over.checksAt?.(sha) ?? over.checks ?? [], listedIn(over.config ?? factoryFile(CONFIG_PATH))),
     ownCheck: async () => over.own ?? null,
-    checkRun: async (run: { name: string, sha: string, state: string, title: string, summary: string }) => {
+    checkRun: async (run: { name: string, sha: string, state: string, title: string, summary: string, url: string }) => {
       if (over.checkRun) await over.checkRun(run);
       checkRuns.push(run);
       writes.push(`check ${run.state}`);
@@ -448,6 +448,29 @@ describe('run — a review fire, end to end', () => {
         assert.doesNotMatch(body, /claude\.ai\/code\/session_/);
       }
     }
+  });
+});
+
+describe('run: the governor check\'s Details link', () => {
+  // With no details_url, GitHub links a check run to the App's homepage,
+  // which can name a repo the reader cannot open.
+  test('every check the review writes links to the pull request it reviews', async () => {
+    const opened = JSON.parse(factoryFile(CONFIG_PATH));
+    const owners = JSON.stringify({ ...opened, trust: { ...opened.trust, task: ['OWNER'], review: ['OWNER'] } });
+    const url = `https://github.com/${REPO}/pull/767`;
+    const cases = [
+      harness(),
+      harness({ answers: [IAM] }),
+      harness({ answers: [COSTS] }),
+      harness({ config: owners }),
+      harness({ required: ['gate'], checks: [{ name: 'gate', state: 'pending' }] }),
+      harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed: Required status check "gate" is in progress.'), { status: 405 }); } }),
+    ];
+    for (const h of cases) await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(
+      cases.map((h) => h.checkRuns.map((c) => [c.state, c.url])),
+      [[['success', url]], [['neutral', url]], [['failure', url]], [['neutral', url]], [['in_progress', url]], [['success', url], ['failure', url]]],
+    );
   });
 });
 

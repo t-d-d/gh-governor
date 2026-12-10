@@ -1258,13 +1258,16 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
      * App, or any run for a reader without `appId`, is never governor's.
      * GitHub shows the latest run of a name. The lane runs one turn at a
      * time, so no other governor write lands between the read and the
-     * update. Needs the App's Checks write, and a refusal of the read or the
-     * write throws with its status.
+     * update. `url` is the run's Details link: without one GitHub links the
+     * App's homepage, which can name a repo the reader cannot open. An empty
+     * `url` sends none, since GitHub refuses a run whose link is not a URL.
+     * Needs the App's Checks write, and a refusal of the read or the write
+     * throws with its status.
      *
-     * @param {{ name: string, sha: string, state: 'in_progress' | 'success' | 'failure' | 'neutral', title: string, summary: string }} run
+     * @param {{ name: string, sha: string, state: 'in_progress' | 'success' | 'failure' | 'neutral', title: string, summary: string, url: string }} run
      */
-    checkRun: async ({ name, sha, state, title, summary }) => {
-      const result = state === 'in_progress' ? { status: 'in_progress' } : { status: 'completed', conclusion: state };
+    checkRun: async ({ name, sha, state, title, summary, url }) => {
+      const result = { ...(state === 'in_progress' ? { status: 'in_progress' } : { status: 'completed', conclusion: state }), ...(url === '' ? {} : { details_url: url }) };
       if (appId !== undefined) {
         const answer = await call('GET', `/repos/${repo}/commits/${sha}/check-runs?${new URLSearchParams({ check_name: name, filter: 'latest', app_id: String(appId), per_page: '100' })}`);
         const waiting = (answer?.check_runs ?? []).find((/** @type {any} */ r) => r?.name === name && r?.app?.id === appId && r?.status !== 'completed' && Number.isSafeInteger(r?.id));
