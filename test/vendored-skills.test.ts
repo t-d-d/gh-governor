@@ -112,13 +112,13 @@ describe('a skill copied from another repo', () => {
 
   test('pre-push says in "Running it here" what a push in this repo runs and waits for', () => {
     const closing = closingOf('pre-push');
-    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**More:** No run starts on a branch here', 'never end a turn with the pull request in draft']) assert.ok(closing.includes(value), value);
+    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**More:** No run starts on a branch here', 'goes back to ready once `gate` is green at its new head', 'never end a turn with the pull request in draft']) assert.ok(closing.includes(value), value);
   });
 
   test('github-tooling gives the calls that pre-push\'s draft step needs', () => {
-    assert.match(read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '', /set it to draft before you push/, 'upstream still has the step');
+    assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /set it to draft before you push/, 'upstream still has the step');
     const tooling = read(`${SKILLS}github-tooling/SKILL.md`);
-    for (const call of ['pulls/<n>/ccr/convert_to_draft', 'pulls/<n>/ccr/ready_for_review']) assert.ok(tooling.includes(call), call);
+    for (const row of ['| `gh pr ready <n> --undo` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/convert_to_draft` |', '| `gh pr ready <n>` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/ready_for_review` |']) assert.ok(tooling.split('\n').includes(row), row);
     assert.ok(closingOf('pre-push').includes('`github-tooling` gives the calls that set draft and ready'), 'the closing section points there');
   });
 

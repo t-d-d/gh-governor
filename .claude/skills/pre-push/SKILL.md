@@ -133,8 +133,9 @@ Never push to main.
   it.
 - **Who merges:** The owner, or governor's review for the two kinds of
   pull request `CLAUDE.md` names.
-- **More:** No run starts on a branch here, so step 5 has none to wait
-  for: raise the pull request straight after the push. A draft gets no
-  review and no conflict message from governor, so never end a turn with
-  the pull request in draft. `github-tooling` gives the calls that set
-  draft and ready.
+- **More:** No run starts on a branch here, so step 5 has no run of
+  yours to wait for: raise the pull request straight after the push. An
+  open pull request goes back to ready once `gate` is green at its new
+  head. A draft gets no review and no conflict message from governor, so
+  never end a turn with the pull request in draft. `github-tooling`
+  gives the calls that set draft and ready.
