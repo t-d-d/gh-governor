@@ -17,9 +17,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
 
-// A git hook sets these, and with them a `git -C <temporary repo>` below would write to this repo instead.
-for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[name];
-
 const EVAL = join(REPO_ROOT, 'evals/setup');
 const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tests/stamp.mjs');
 const TASK = 'setup-eval';

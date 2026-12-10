@@ -26,7 +26,7 @@ const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: 
 describe('a test that runs git, with GIT_DIR set', () => {
   test('the helper clears every variable git names as local to a repo', () => {
     const named = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n').filter(Boolean);
-    assert.deepEqual([...GIT_LOCAL_ENV].sort(), named.sort());
+    assert.deepEqual(named.filter((name) => !GIT_LOCAL_ENV.includes(name)), [], 'a newer git names more: add them to the helper');
     for (const name of GIT_LOCAL_ENV) assert.equal(process.env[name], undefined, name);
   });
 
@@ -52,12 +52,13 @@ describe('a test that runs git, with GIT_DIR set', () => {
     }
   });
 
-  test('every test file that runs git imports the helper', () => {
-    const runsGit = /\b(?:spawn|spawnSync|execFile|execFileSync)\(\s*'git'/;
+  test('every test file that runs git imports the helper before anything else', () => {
+    const runsGit = /\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync)\(\s*['"]git\b/;
     const code = (path: string) => readFileSync(path, 'utf8').replace(/`[^`]*`/g, '``');
+    const firstImport = (path: string) => readFileSync(path, 'utf8').match(/^import .*$/m)?.[0];
     const missing = filesUnder(TEST_DIR)
       .filter((path) => runsGit.test(code(path)))
-      .filter((path) => !/^import '(?:\.\.?\/)+(?:helpers\/)?git-env\.ts';$/m.test(readFileSync(path, 'utf8')))
+      .filter((path) => !/^import '(?:\.\.?\/)+(?:helpers\/)?git-env\.ts';$/.test(firstImport(path) ?? ''))
       .map((path) => relative(REPO_ROOT, path));
     assert.deepEqual(missing, []);
   });
