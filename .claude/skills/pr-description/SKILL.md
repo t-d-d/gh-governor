@@ -1,43 +1,51 @@
 ---
 name: pr-description
-description: "Write or rewrite a pull request title and body that a reviewer can read in one screen. Use when raising or updating a pull request (pre-push step 5 points here), or when asked to tidy a description."
+description: "Write or rewrite a pull request title and body that a reviewer can read in one screen. Use when raising or updating a pull request, or when asked to tidy a description."
+metadata:
+  # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
+  credits:
+    - skill: pr-description
+      url: "https://github.com/t-d-d/skills/blob/227db51eb8d1fa9a478d98478eb24f4f2e073837/skills/pr-description/SKILL.md"
 ---
 
 # Pull request description
 
+§ Running it here names, for this repo, what the sections below describe
+by purpose: its template, its readers, its records and its checks.
+
 ## Who reads it
 
-The owner, who merges, and anyone reading this public repo afterwards.
+The person who merges, and anyone reading the repo's history afterwards.
 Neither reads the diff first. They want to know whether the change is
 going the right way: is it more complicated than it needs to be, and has
-it drifted from what the issue, the PRD or a decision record said. Nothing
-already decided there is argued again here.
+it drifted from what the issue or a design record said. Nothing already
+decided there is argued again here.
 
-The body is also the record the next session reads to learn what the
-system now is.
+The body is also the record the next person or agent reads to learn what
+the system now is.
 
 ## Inputs
 
-Fill it from the diff, the issue and the constraint files the change
-touched. Do not fill it from memory of the session. Read the diff once
-more before writing, and read the issue again from GitHub: an issue edited
-after you picked it up changes what the pull request must meet.
+Fill it from the diff, the issue, and any design records or rules the
+change touched. Do not fill it from memory of the session. Read the diff
+once more before writing, and read the issue again: an issue edited after
+you picked it up changes what the pull request must meet.
 
 For the step line, read what the issue is part of: the parent its body
-names, its blockers, and the tickets it blocks
+names, its blockers, and the issues it blocks
 (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocking`).
 
 ## Title
 
-Imperative and specific. It says what changes, and for whom. "Refuse an
-ask whose link is not https", not "Fix link validation".
+Imperative and specific. It says what changes, and for whom. "Refuse a
+link that is not https", not "Fix link validation".
 
 ## Body
 
-Use `.github/pull_request_template.md`. Fill every section, strip the
-comments, and add no sections. Aim for about 200 words before *Left for
-later*. Every sentence must make sense to someone who has not opened the
-diff.
+If the repo has a pull request template, use it: fill every section, strip
+the comments, and add no sections. Otherwise use the sections below, in
+this order. Aim for about 200 words before *Left for later*. Every
+sentence must make sense to someone who has not opened the diff.
 
 **Outcome.** One sentence, two at most. Most readers skim, and this is
 the sentence they keep, so it carries both halves: what is true after merge
@@ -51,26 +59,26 @@ wrong. "Cleaner" and "more consistent" name no gain. A fixed fault is its
 own gain, so do not say it twice. A change to tests, structure or tooling
 needs the gain most: its effect alone reads as churn.
 
-**Steps.** Where the ticket is one step of longer work, add a paragraph of
+**Steps.** Where the issue is one step of longer work, add a paragraph of
 its own below that, two short sentences at most. It is a step when it has a
-parent issue or a native blocked-by link, when an open ticket is blocked by
-it, or when it finishes what an earlier ticket left for later. It names:
+parent issue or a native blocked-by link, when an open issue is blocked by
+it, or when it finishes what an earlier issue left for later. It names:
 
 - which step this is, and the issue the work started from;
 - the next step, and what is true once the last one merges;
 - anything this step alone leaves worse until then.
 
-A ticket that stands alone gets none.
+An issue that stands alone gets none.
 
 **Adds / removes.** One line per thing the system gains or loses: a
-module, a route, a tool field, a dependency, a permission, a stored item,
-a test tier. Removals count. Then one net line: simpler or more complex,
-and what the complexity buys. Never "nothing" when a new mechanism exists.
+module, a route, a flag, a dependency, a permission, a stored item, a test
+tier. Removals count. Then one net line: simpler or more complex, and what
+the complexity buys. Never "nothing" when a new mechanism exists.
 
 **Drift.** Only where the pull request departs from the issue's acceptance
-criteria, the PRD, a decision record, or the obvious approach, and why. A
-criterion met differently from its wording goes here, first. "Matches #N
-as written" when there is none.
+criteria, a design record, or the obvious approach, and why. A criterion
+met differently from its wording goes here, first. "Matches #N as written"
+when there is none.
 
 Found work done in this pull request goes here too: one line each,
 saying what was done and why the pull request would be wrong or
@@ -82,11 +90,6 @@ word next to an issue number. GitHub matches close, fix or resolve plus
 `#N` anywhere in the body and reads no negation, so "does not fix #N"
 closes it. Write "#N is not addressed here".
 
-**Pages.** When the pull request adds or changes a file in `docs/pages/`,
-link a preview of each such page under *Outcome*. Pages publishes only from
-main, so the link renders the branch's file through raw.githack.com:
-`https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html`.
-
 **Verification.** A table with one row per acceptance criterion of each
 issue this closes. Every criterion gets a row, including ones nothing
 answers yet. The rows come from the issue, never from what the session
@@ -94,17 +97,16 @@ chose to test.
 
 `Green at` is one of:
 
-- `merge`: a gate test answers it.
-- `deploy`: the deploy's read-back (scripts/conformance.mjs) or the task's
-  probe answers it.
-- `by hand`: only the owner can check it, such as a session a real ticket
-  starts, or an alarm email arriving. Say exactly what to do.
+- `merge`: a test that runs on the pull request answers it.
+- `deploy`: a check that runs after a deploy answers it, where the repo
+  has one.
+- `by hand`: only a person can check it. Say exactly what to do.
 - an issue number: nothing answers it yet, and that issue owns it. The
   number appears again under *Left for later*.
 
 Where the change corrects a behaviour, the row for it names the test and
-says that it failed on the old behaviour. The review sees no diff, and
-reads that to tell a correction from a new feature.
+says that it failed on the old behaviour. A reader who has not opened the
+diff reads that to tell a correction from a new feature.
 
 A dash is not a value. Below the table, say what was not checked and why,
 one line each.
@@ -121,7 +123,7 @@ waits. "None" when there is nothing.
   changes what the reader decides.
 - A file list. The diff has it.
 - A defence of a choice nobody would question.
-- A restatement of the PRD or a decision record. Link it, or say where
+- A restatement of the issue or a design record. Link it, or say where
   this departs from it.
 
 Run the `unslop` skill over the result.
@@ -134,7 +136,7 @@ Run the `unslop` skill over the result.
    why it is worth merging? Where this is a step, does the next line say
    what follows it?
 3. Is the first sentence of *Drift* the thing most likely to make the
-   owner stop the merge?
+   person merging stop?
 4. Does every acceptance criterion appear in the table, and does every
    row that is not green at merge say who checks it or which issue owns it?
 
@@ -145,12 +147,12 @@ An illustration of the shape, not a real pull request.
 > Closes #12
 >
 > ## Outcome
-> A served repo can write its own sign-off ask, so the ask fits how its
-> sessions end their work. Until now every repo got the default.
+> `report --json` prints its rows as one JSON array, so a script no longer
+> parses the table.
 >
 > ## Adds / removes
-> - Adds the `signOff` prompt key to the config file's schema.
-> - Net: one more prompt key. No new switch, table record or grant.
+> - Adds the `--json` flag to `report`.
+> - Net: one flag and one output path. No new dependency.
 >
 > ## Drift
 > Matches #12 as written.
@@ -158,10 +160,9 @@ An illustration of the shape, not a real pull request.
 > ## Verification
 > | Acceptance criterion | Answered by | Green at |
 > |---|---|---|
-> | A file's `signOff` replaces the default ask | `test/dispatch-deliveries.test.ts` | merge |
-> | A file without it gets the default | `test/dispatch-deliveries.test.ts` | merge |
-> | An unknown prompt key fails the schema | `test/dispatch-repos.test.ts` | merge |
-> | A session in a served repo hears the repo's ask | The owner comments on a served repo's PR and reads the message its session gets | by hand |
+> | `--json` prints the rows as a JSON array | `test/report.test.ts` | merge |
+> | Without the flag the table is unchanged | `test/report.test.ts` | merge |
+> | The README shows the flag | Run the README's example on a real report | by hand |
 >
 > ## Left for later
 > None.
@@ -169,9 +170,27 @@ An illustration of the shape, not a real pull request.
 A step's *Outcome*, from a pull request that changes only tests:
 
 > ## Outcome
-> The turn tests use the turn's own deps shape, so a deps change no
-> longer needs a helper kept in step.
+> The report tests build their rows with the report's own builder, so a
+> new column no longer needs a helper kept in step.
 >
-> This is step 2 of 3 from #40. After #42, a misplaced fake fails the
-> types in every turn test, and until then one passes unnoticed in four
-> files.
+> This is step 2 of 3 from #40. After #42, a row with a missing column
+> fails the types in every report test, and until then one passes
+> unnoticed in four files.
+
+## Running it here
+
+- **Template:** `.github/pull_request_template.md`.
+- **Readers:** The owner merges, or governor's review does where it may.
+  The review reads the body and sees no diff. Anyone can read
+  this public repo afterwards. `pre-push` step 5 sends a session here.
+- **Records:** the design records are PRDs, which are issues labelled
+  `type: prd`, and decisions, which live in issues. The written rules are
+  the constraint files in `docs/constraints/`.
+- **Green at:** `merge` is a test `npm run gate` runs. `deploy` is the
+  deploy's read-back (`scripts/conformance.mjs`) or the task's probe.
+  `by hand` is the owner's, such as a session a real ticket starts, or an
+  alarm email arriving.
+- **More:** when the pull request adds or changes a file in `docs/pages/`,
+  link a preview of each such page under *Outcome*. Pages publishes only
+  from main, so the link renders the branch's file through raw.githack.com:
+  `https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html`.
