@@ -100,11 +100,14 @@ describe('examples/setup.md', () => {
     const credit = between(text(), '## Credit a copy', '\n## ');
     const block = /```yaml\n([\s\S]*?)```/.exec(credit)?.[1];
     assert.ok(block, 'gives the block');
-    // mattpocock/skills credits a skill it adapted under `metadata.credits`.
-    const credits = (yaml.load(block) as { metadata?: { credits?: { skill?: unknown; url?: unknown } } }).metadata?.credits;
-    assert.ok(credits, 'under metadata.credits');
-    assert.equal(typeof credits.skill, 'string', 'names the example');
-    assert.match(String(credits.url), /^https:\/\/github\.com\/t-d-d\/gh-governor\/blob\/<commit>\/examples\//, 'pinned to a commit');
+    // The vendor-skills skill writes `metadata.credits` as a list, nearest upstream first, so a copy credited here reads the same way.
+    const credits = (yaml.load(block) as { metadata?: { credits?: unknown } }).metadata?.credits;
+    assert.ok(Array.isArray(credits), 'metadata.credits is a list');
+    assert.equal(credits.length, 1, 'with one entry');
+    const first = credits[0] as { skill?: unknown; url?: unknown };
+    assert.equal(typeof first.skill, 'string', 'names the example');
+    assert.match(String(first.url), /^https:\/\/github\.com\/t-d-d\/gh-governor\/blob\/<commit>\/examples\//, 'pinned to a commit');
+    assert.match(credit, /put the new one above them and leave them as they are/, 'keeps a copy\'s existing credits below the new one');
     assert.match(credit, /prompt\.md/, 'says a prompt file\'s copy gets front matter for it');
     for (const job of ['## Add one loop', '## Add one skill']) {
       assert.ok(between(text(), job, '\n## ').includes('"Credit a copy"'), `${job} points at it`);
@@ -116,7 +119,9 @@ describe('examples/setup.md', () => {
     for (const part of ['git diff', 'main', 'Running it here', 'README', 'pull request']) assert.ok(update.includes(part), part);
     assert.match(update, /move the pin/i);
     // A fork's own clone would take the fork's main: the copy's url says which repo is upstream.
-    assert.match(update, /clone of the repo the copy's `url` names/, 'reads upstream from the copy\'s url');
+    assert.match(update, /clone of the repo the first credit's `url` names/, 'reads upstream from the first credit\'s url');
+    assert.match(update, /Follow the first credit only/, 'follows the first credit only');
+    assert.match(update, /`credits` is a mapping[^.]*list/, 'turns a copy credited before the list form into a list');
   });
 
   test('names no environment, account or session id', () => {
