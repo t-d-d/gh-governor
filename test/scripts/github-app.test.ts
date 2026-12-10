@@ -1771,6 +1771,12 @@ describe('a served repo\'s reads', () => {
       assert.equal(read.searchParams.get('app_id'), String(APP));
     });
 
+    test('an update with no URL for a Details link sends none, as a new run does', async () => {
+      const { reader, done } = writes([waiting]);
+      await reader.checkRun({ name: 'governor', sha: SHA, state: 'failure', title: 'Fails.', summary: 'Fails.', url: '' });
+      assert.deepEqual(done, [{ method: 'PATCH', url: `${POST}/41`, body: { status: 'completed', conclusion: 'failure', output: { title: 'Fails.', summary: 'Fails.' } } }]);
+    });
+
     test('a waiting write over a waiting run updates it, so one waiting run remains', async () => {
       const { reader, done } = writes([waiting]);
       await reader.checkRun({ name: 'governor', sha: SHA, state: 'in_progress', title: 'Waits for ci.', summary: 'The review runs when ci ends.', url: PULL });

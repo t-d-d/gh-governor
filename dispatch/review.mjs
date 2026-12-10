@@ -582,10 +582,10 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
   // The check's Details link: the pull request it reviews.
   let url = '';
   /**
-   * The `governor` check at the head read, linked to the pull request. A 403 on the read of the runs
-   * already there, or on the write, is an installation that has not granted
-   * the Checks permission: recorded, and the review goes on. Any other
-   * refusal throws.
+   * The `governor` check at the head read, linked to the pull request. A
+   * 403 on the read of the runs already there, or on the write, is an
+   * installation that has not granted the Checks permission: recorded, and
+   * the review goes on. Any other refusal throws.
    *
    * @param {CheckState} state
    * @param {string} title
