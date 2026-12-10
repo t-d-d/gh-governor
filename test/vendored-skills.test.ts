@@ -35,7 +35,7 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('fetch-ticket, pr-description, stamped-tests and unslop are four', () => {
+  test('fetch-ticket, pr-description, stamped-tests and unslop are copies', () => {
     for (const folder of ['fetch-ticket', 'pr-description', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
   });
 
@@ -75,8 +75,11 @@ describe('a skill copied from another repo', () => {
   });
 
   test('pr-description says in "Running it here" what a body in this repo is held to', () => {
-    const closing = read(`${SKILLS}pr-description/SKILL.md`).split('\n## Running it here\n')[1] ?? '';
-    for (const value of ['.github/pull_request_template.md', 'owner', 'Governor\'s review', 'docs/constraints/', 'npm run gate', 'scripts/conformance.mjs', 'https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html']) {
+    const parts = read(`${SKILLS}pr-description/SKILL.md`).split('\n## Running it here\n');
+    assert.equal(parts.length, 2, 'one "Running it here" section');
+    const closing = parts[1] ?? '';
+    assert.doesNotMatch(closing, /Replace each line/, 'upstream\'s placeholder lines are filled in');
+    for (const value of ['.github/pull_request_template.md', 'The owner', 'governor\'s review', 'this public repo', 'design records', '`type: prd`', 'docs/constraints/', 'npm run gate', 'scripts/conformance.mjs', 'https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html']) {
       assert.ok(closing.includes(value), value);
     }
   });

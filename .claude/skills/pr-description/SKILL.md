@@ -180,11 +180,12 @@ A step's *Outcome*, from a pull request that changes only tests:
 ## Running it here
 
 - **Template:** `.github/pull_request_template.md`.
-- **Readers:** the owner merges. Governor's review reads the body and sees
-  no diff. `pre-push` step 5 sends a session here.
-- **Records:** a PRD is an issue labelled `type: prd`. The written rules
-  are the constraint files in `docs/constraints/`. Decisions live in
-  issues.
+- **Readers:** The owner merges, or governor's review does where it may.
+  The review reads the body and sees no diff. Anyone can read
+  this public repo afterwards. `pre-push` step 5 sends a session here.
+- **Records:** the design records are PRDs, which are issues labelled
+  `type: prd`, and decisions, which live in issues. The written rules are
+  the constraint files in `docs/constraints/`.
 - **Green at:** `merge` is a test `npm run gate` runs. `deploy` is the
   deploy's read-back (`scripts/conformance.mjs`) or the task's probe.
   `by hand` is the owner's, such as a session a real ticket starts, or an
