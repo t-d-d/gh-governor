@@ -28,7 +28,10 @@ const creditsOf = (folder: string): unknown => {
 };
 
 const copies = () => readdirSync(new URL(SKILLS, root)).filter((folder) => creditsOf(folder) !== undefined);
-const filesOf = (folder: string) => readdirSync(new URL(`${SKILLS}${folder}/`, root));
+/** Every file in a copy, at any depth, as a path below its folder. */
+const filesOf = (folder: string) => readdirSync(new URL(`${SKILLS}${folder}/`, root), { recursive: true, encoding: 'utf8' });
+const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
+const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
   test('stamped-tests is one', () => {
@@ -47,14 +50,14 @@ describe('a skill copied from another repo', () => {
 
   test('the test command runs each copied script\'s test', () => {
     const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test;
-    const tests = copies().flatMap((folder) => filesOf(folder).filter((file) => file.endsWith('.test.mjs')).map((file) => `${SKILLS}${folder}/${file}`));
+    const tests = copies().flatMap((folder) => filesOf(folder).filter(isTest).map((file) => `${SKILLS}${folder}/${file}`));
     assert.ok(tests.includes(`${SKILLS}stamped-tests/stamp.test.mjs`), 'stamped-tests has its test');
     for (const path of tests) assert.ok(command.split(/\s+/).includes(path), `npm test runs ${path}`);
   });
 
   test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {
     const ignores = (eslintConfig as { ignores?: string[] }[]).flatMap((entry) => (Object.keys(entry).length === 1 ? entry.ignores ?? [] : []));
-    const withScript = copies().filter((folder) => filesOf(folder).some((file) => file.endsWith('.mjs')));
+    const withScript = copies().filter((folder) => filesOf(folder).some(isScript));
     assert.ok(withScript.includes('stamped-tests'), 'stamped-tests has its script');
     for (const folder of withScript) assert.ok(ignores.includes(`${SKILLS}${folder}/**`), `eslint ignores ${SKILLS}${folder}/**`);
   });
