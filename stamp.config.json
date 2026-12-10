@@ -1,0 +1,26 @@
+{
+  "tasks": {
+    "setup-eval": {
+      "run": "node evals/setup/check-report.mjs",
+      "inputs": [
+        "README.md",
+        "examples/**",
+        "schema/**",
+        "docs/config-reference.md",
+        "evals/setup/**",
+        "checker/config-check.mjs",
+        "dispatch/checklist.mjs",
+        "dispatch/heartbeat.mjs",
+        "dispatch/repo-config.mjs",
+        "dispatch/session-rules.mjs",
+        "dispatch/trust.mjs",
+        "scripts/lib/error-message.mjs"
+      ],
+      "covered": [
+        "stamp.config.json",
+        ".gitignore",
+        "**/.gitignore"
+      ]
+    }
+  }
+}
