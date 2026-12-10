@@ -54,7 +54,7 @@ A loop that works only beside another names it in "What it needs" as one bullet.
 
 Each folder under `examples/skills/` is one skill a session runs, whether or not a loop started the session. Governor never starts a skill, and a skill has no entry: [fetch-ticket](skills/fetch-ticket/README.md). The skill itself is in https://github.com/t-d-d/skills, and its README here links it. Read the README first.
 
-1. **Copy its skill** from the link its README gives to `.claude/skills/<skill>/SKILL.md` in the repo. Credit it as "Credit a copy" below says, with that link as the `url`.
+1. **Copy its skill** from the link its README gives to `.claude/skills/<skill>/SKILL.md` in the repo. Credit it as "Credit a copy" below says, with that link as the `url`. Above `credits:`, add the comment line that repo's [vendor-skills](https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md) skill gives.
 2. **Fit it to the repo.** Make each change its README's "Fitting it to a repo" lists, starting with the skill's closing section, "Running it here".
 3. **Add its line** to the repo's `CLAUDE.md`. Its README gives the line, which tells every session when to run the skill.
 4. **Open a pull request** that names the skill, links its README, and lists each value you changed from the example.
@@ -72,8 +72,8 @@ metadata:
 
 ## Update a copy
 
-1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy. A copy whose `credits` is a mapping holds one credit: make it a list with that one entry.
-2. **Read what changed upstream.** Follow the first credit only. In a clone of the repo the first credit's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved. The `fetch-ticket` skill moved to another repo: pin a copy of it to where it [arrived there](https://github.com/t-d-d/skills/blob/74914344bdfca16c5e5adc407950b42864227078/skills/fetch-ticket/SKILL.md), unchanged, and update it from that repo.
+1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter, or `github.com/t-d-d/skills/blob/` for a skill that repo holds. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy. A copy whose `credits` is a mapping holds one credit: make it a list with that one entry.
+2. **Read what changed upstream.** Follow the first credit only. In a clone of the repo the first credit's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved. The `fetch-ticket` skill moved to another repo. Take what changed here first: `git diff <commit> 205117de946221c157d9da6fb6c25011e6005aaf -- <path>`. Then pin the copy to where the skill [arrived there](https://github.com/t-d-d/skills/blob/74914344bdfca16c5e5adc407950b42864227078/skills/fetch-ticket/SKILL.md), which holds the same text, and update it from that repo.
 3. **Apply them to the copy.** Keep its "Running it here" and every other line the repo changed. A diff of the example at `<commit>` against the copy shows those lines. Where both changed the same lines, merge them and say how in the pull request.
 4. **Read the example's README** again. A new line under "What it needs" or "Fitting it to a repo" may need another change, such as a key in `.github/governor.json`.
 5. **Move the pin.** Put the full id of the commit you updated to, which `git rev-parse main` prints in that clone, in the first credit's `url`.

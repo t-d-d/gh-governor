@@ -56,12 +56,22 @@ describe('examples/skills/', () => {
     for (const folder of folders) assert.ok(setup.includes(`(skills/${folder}/README.md)`), `setup.md links ${folder}`);
     const section = setup.split('## Add one skill')[1]?.split('\n## ')[0] ?? '';
     assert.match(section, /from the link its README gives/);
+    // A copy this repo's own rule would accept carries the comment that sends an editor to the vendor-skills skill.
+    assert.match(section, /comment line[^.]*https:\/\/github\.com\/t-d-d\/skills\/blob\/main\/skills\/vendor-skills\/SKILL\.md/);
   });
 
   test('setup.md says where a copy of fetch-ticket credited to this repo updates from', () => {
     const section = read('examples/setup.md').split('## Update a copy')[1] ?? '';
     assert.match(section, /fetch-ticket/);
     assert.match(section, /https:\/\/github\.com\/t-d-d\/skills\/blob\/[0-9a-f]{40}\/skills\/fetch-ticket\/SKILL\.md/);
+    // The example changed here after the first copies were made: those changes come first, or the new pin hides them.
+    assert.match(section, /fetch-ticket[^\n]*git diff <commit> [0-9a-f]{40} -- <path>/);
+  });
+
+  test('setup.md finds a copy credited to t-d-d/skills when it updates copies', () => {
+    const step = read('examples/setup.md').split('## Update a copy')[1]?.split('\n2. ')[0] ?? '';
+    assert.ok(step.includes('github.com/t-d-d/gh-governor/blob/'), 'a copy of an example here');
+    assert.ok(step.includes('github.com/t-d-d/skills/blob/'), 'a copy of a skill that repo holds');
   });
 
   test('the ticket workflow\'s README links the fetch-ticket skill', () => {
