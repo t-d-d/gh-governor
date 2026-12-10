@@ -2,13 +2,15 @@
 // stamp.mjs: record a slow check's passing result in git, and rerun the check only when its
 // input files change.
 //
-//   check  [task...] [--require-traced] [--require-author=<name>]
+//   check  [task...] [--require-traced] [--require-author=<name or email>]
 //                                  Do the committed stamps still match the inputs? Cheap.
 //   run    [task...] [--force] [--no-trace] [--strict]
 //                                  Run stale tasks under a file-access trace, check that the
 //                                  declared globs cover what was read, and write stamps.
+//                                  --strict refuses --no-trace.
 //   audit  [task...]               Rerun fresh tasks and write nothing. Fail if a stamp says
-//                                  pass and the rerun fails.
+//                                  pass and the rerun fails, or a task's stamp is stale or
+//                                  missing, so it could not be audited.
 //   list                           Show each task's state.
 //
 // Config: stamp.config.json at the repo root. Stamps: .stamps/<task>.json, committed.
@@ -25,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 // it makes every stamp stale. Raise it only when a change here alters what a stamp vouches
 // for: which files are hashed, how, or what the trace accepts. A release that changes none
 // of those leaves it alone, and existing stamps stay fresh.
-export const FORMAT = 1;
+export const FORMAT = 2;
 
 const RUNNER = process.env.STAMP_RUNNER || 'local';
 const ALWAYS_IGNORED = (f) => f === '.git' || f.startsWith('.git/') || f === '.stamps' || f.startsWith('.stamps/');
@@ -75,6 +77,12 @@ function loadTasks(root) {
     if (!/^[\w.-]+$/.test(name)) die(`task name "${name}" must match [A-Za-z0-9_.-]+`);
     if (typeof t.run !== 'string') die(`task "${name}" needs a "run" command`);
     if (!Array.isArray(t.inputs) || t.inputs.length === 0) die(`task "${name}" needs "inputs" globs`);
+    for (const key of ['inputs', 'covered', 'env', 'tools']) {
+      const v = t[key];
+      if (v !== undefined && !(Array.isArray(v) && v.every((x) => typeof x === 'string'))) {
+        die(`task "${name}": "${key}" must be a list of strings`);
+      }
+    }
   }
   return tasks;
 }
@@ -160,25 +168,105 @@ const PROBE = new Set([
   'access', 'faccessat', 'faccessat2', 'readlink', 'readlinkat',
 ]);
 const FORK = new Set(['clone', 'clone3', 'fork', 'vfork']);
+// Calls that give a file a second name, or a new one. For each, where its source and its
+// destination sit in the argument list: [dirfd index or -1, path index].
+const RENAME = {
+  rename: [[-1, 0], [-1, 1]],
+  renameat: [[0, 1], [2, 3]],
+  renameat2: [[0, 1], [2, 3]],
+  link: [[-1, 0], [-1, 1]],
+  linkat: [[0, 1], [2, 3]],
+  symlink: [[-1, 0], [-1, 1]],
+  symlinkat: [[-1, 0], [1, 2]],
+};
 const UNFINISHED = '<unfinished ...>';
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+/** Decodes a string as strace prints it. A byte it will not show as itself is a C escape: é is \303\251. */
+export function unescapeStrace(s) {
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] !== '\\') {
+      const cp = s.codePointAt(i);
+      if (cp > 0xffff) i++;
+      bytes.push(...Buffer.from(String.fromCodePoint(cp), 'utf8'));
+      continue;
+    }
+    const n = s[++i];
+    const oct = s.slice(i).match(/^[0-7]{1,3}/);
+    const hex = s.slice(i).match(/^x([0-9a-fA-F]{2})/);
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8) & 0xff);
+      i += oct[0].length - 1;
+    } else if (hex) {
+      bytes.push(parseInt(hex[1], 16));
+      i += 2;
+    } else bytes.push(ESCAPES[n] ?? n.charCodeAt(0));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+// Splits a call's arguments at the commas between them, not those inside a string, an
+// array, a struct or a directory strace prints after a file descriptor.
+function splitArgs(args) {
+  const out = [];
+  let cur = '';
+  let depth = 0;
+  for (let i = 0; i < args.length; i++) {
+    const c = args[i];
+    if (c === '"') {
+      const str = args.slice(i).match(/^"(?:[^"\\]|\\.)*"/)?.[0] ?? args.slice(i);
+      cur += str;
+      i += str.length - 1;
+      continue;
+    }
+    if ('[{(<'.includes(c)) depth++;
+    else if (']})>'.includes(c)) depth--;
+    else if (c === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+}
 
 /**
  * Reads the text of an `strace -f -y -e trace=%file,%process` log. Returns repo-relative
- * paths: reads (opened read-only, and not written by the task first), writes, and probes
+ * paths: reads (opened for reading, and not written by the task first), writes, and probes
  * (paths the task looked for that were not there), with a count of paths outside the repo.
+ *
+ * A read-write open of a file the task has not written is a read too, unless it truncates
+ * the file or creates it. An open with O_CREAT and without O_EXCL may find the file there or
+ * not, so `existed` says which paths were there before the run. Without it, every one was.
+ *
+ * A file renamed, linked or symlinked is followed: a read of the new name is a read of the
+ * old one, so a file the task wrote and renamed is still its own output.
  */
-export function parseTrace(text, root) {
+export function parseTrace(text, root, { existed = () => true } = {}) {
   const cwd = new Map();
   const pending = new Map();
   const reads = new Set();
   const writes = new Set();
   const probes = new Set();
+  const aliases = new Map(); // a new name -> the repo path it holds, or null when outside the repo
   let external = 0;
 
   const toRel = (abs) => {
     if (abs === root) return '';
     if (!abs.startsWith(`${root}/`)) return null;
     return abs.slice(root.length + 1);
+  };
+  // The file a read of `rel` reaches, following renames and links. Null when it is outside the repo.
+  const target = (rel) => {
+    for (let hops = 0; aliases.has(rel) && hops < 40; hops++) rel = aliases.get(rel);
+    return rel;
+  };
+  const read = (rel) => {
+    const t = target(rel);
+    if (t !== null && !writes.has(t) && !ALWAYS_IGNORED(t)) reads.add(t);
   };
 
   for (const raw of text.split('\n')) {
@@ -197,7 +285,7 @@ export function parseTrace(text, root) {
     }
     const call = rest.match(/^(\w+)\((.*)\)\s+= (-?\d+|\?)(?:<[^>]*>)?(?: (\w+))?/);
     if (!call) continue;
-    const [, sys, args, ret, errno] = call;
+    const [, sys, argText, ret, errno] = call;
     const ok = ret !== '?' && Number(ret) >= 0;
 
     if (FORK.has(sys)) {
@@ -205,14 +293,43 @@ export function parseTrace(text, root) {
       continue;
     }
     const isExec = sys === 'execve' || sys === 'execveat';
-    if (!OPEN.has(sys) && !PROBE.has(sys) && !isExec && sys !== 'chdir') continue;
+    if (!OPEN.has(sys) && !PROBE.has(sys) && !isExec && sys !== 'chdir' && !RENAME[sys]) continue;
 
-    // The first argument of an *at call is AT_FDCWD</cwd> or fd</dir> under strace -y.
-    const dirfd = args.match(/^(?:AT_FDCWD|\d+)(?:<([^>]*)>)?,\s*/);
-    const quoted = args.match(/"((?:[^"\\]|\\.)*)"/);
-    if (!quoted || quoted[1] === '') continue;
-    const p = quoted[1].replace(/\\(["\\])/g, '$1');
-    const abs = path.posix.resolve(dirfd?.[1] ?? cwd.get(pid) ?? root, p);
+    const args = splitArgs(argText);
+    const str = (i) => {
+      const q = args[i]?.match(/^"((?:[^"\\]|\\.)*)"$/);
+      return q ? unescapeStrace(q[1]) : null;
+    };
+    // A directory descriptor is AT_FDCWD</cwd> or fd</dir> under strace -y.
+    const dirOf = (i) => {
+      const d = i < 0 ? null : args[i]?.match(/^(?:AT_FDCWD|\d+)<(.*)>$/);
+      return d ? unescapeStrace(d[1]) : (cwd.get(pid) ?? root);
+    };
+
+    if (RENAME[sys]) {
+      if (!ok) continue;
+      const [[fromDir, fromPath], [toDir, toPath]] = RENAME[sys];
+      const from = str(fromPath);
+      const to = str(toPath);
+      if (!from || !to) continue;
+      const toAbs = path.posix.resolve(dirOf(toDir), to);
+      const toRelPath = toRel(toAbs);
+      if (toRelPath === null || toRelPath === '' || ALWAYS_IGNORED(toRelPath)) continue;
+      // A symlink's target is relative to the folder the link is in.
+      const fromAbs = sys.startsWith('symlink')
+        ? path.posix.resolve(path.posix.dirname(toAbs), from)
+        : path.posix.resolve(dirOf(fromDir), from);
+      const fromRel = toRel(fromAbs);
+      aliases.set(toRelPath, fromRel === null ? null : target(fromRel));
+      writes.add(toRelPath);
+      continue;
+    }
+
+    // An *at call starts with a directory descriptor, and the path follows it.
+    const isAt = /^(?:AT_FDCWD|-?\d+)(?:<.*>)?$/.test(args[0]);
+    const p = str(isAt ? 1 : 0);
+    if (!p) continue;
+    const abs = path.posix.resolve(dirOf(isAt ? 0 : -1), p);
 
     if (sys === 'chdir') {
       if (ok) cwd.set(pid, abs);
@@ -226,13 +343,20 @@ export function parseTrace(text, root) {
     if (rel === '' || ALWAYS_IGNORED(rel)) continue;
 
     if (isExec) {
-      if (ok && !writes.has(rel)) reads.add(rel);
+      if (ok) read(rel);
     } else if (OPEN.has(sys)) {
-      const writeIntent = sys === 'creat' || /O_(WRONLY|RDWR|CREAT|TRUNC|APPEND)/.test(args);
+      const flags = sys === 'creat' ? 'O_WRONLY|O_CREAT|O_TRUNC' : argText;
+      const has = (f) => new RegExp(`\\bO_${f}\\b`).test(flags);
+      const writeIntent = ['WRONLY', 'RDWR', 'CREAT', 'TRUNC', 'APPEND'].some(has);
       if (ok) {
-        if (/O_DIRECTORY/.test(args)) continue;
-        if (writeIntent) writes.add(rel);
-        else if (!writes.has(rel)) reads.add(rel);
+        if (has('DIRECTORY')) continue;
+        const readIntent = !has('WRONLY') && !has('TRUNC') && !(has('CREAT') && has('EXCL'));
+        // A read-write open with O_CREAT reads what was there only if something was.
+        if (readIntent && (!has('CREAT') || writes.has(target(rel)) || existed(rel))) read(rel);
+        if (writeIntent) {
+          writes.add(rel);
+          if (has('TRUNC')) aliases.delete(rel);
+        }
       } else if (errno === 'ENOENT' && !writeIntent) probes.add(rel);
     } else if (errno === 'ENOENT') probes.add(rel);
   }
@@ -285,13 +409,15 @@ function cli(root, argv) {
       const r = spawnSync(task.run, { cwd: root, shell: true, stdio: 'inherit' });
       return { exit: r.status ?? 1, seconds: (Date.now() - started) / 1000, trace: null };
     }
+    // The files there before the run, so a read-write open that creates a file is no read.
+    const before = new Set(repoFiles(root));
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-'));
     const log = path.join(tmp, 'trace.log');
     const r = spawnSync('strace', ['-f', '-qq', '-y', '-e', 'trace=%file,%process', '-o', log, 'sh', '-c', task.run], {
       cwd: root,
       stdio: 'inherit',
     });
-    const parsed = parseTrace(fs.readFileSync(log, 'utf8'), root);
+    const parsed = parseTrace(fs.readFileSync(log, 'utf8'), root, { existed: (f) => before.has(f) });
     fs.rmSync(tmp, { recursive: true, force: true });
     return { exit: r.status ?? 1, seconds: (Date.now() - started) / 1000, trace: parsed };
   };
@@ -310,19 +436,21 @@ function cli(root, argv) {
     }
   };
 
-  // Who last committed the stamp file. This catches a stamp written outside CI by accident.
-  // A git author name can be set to anything, so it does not stop a deliberate liar.
+  // Who last committed the stamp file: its whole author name or its whole email must be the
+  // one wanted. This catches a stamp written outside CI by accident. A git author name can be
+  // set to anything, so it does not stop a deliberate liar.
   const stampAuthorProblem = (name, wanted) => {
     const rel = `.stamps/${name}.json`;
     const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
     if (git('status', '--porcelain', '--', rel)) return 'the stamp has uncommitted changes';
-    const author = git('log', '-1', '--format=%an <%ae>', '--', rel);
-    return author.includes(wanted) ? null : `the stamp was last committed by "${author}", not "${wanted}"`;
+    const [authorName, email] = git('log', '-1', '--format=%an%x00%ae', '--', rel).split('\0');
+    if (authorName === wanted || email === wanted) return null;
+    return `the stamp was last committed by "${authorName} <${email}>", not "${wanted}"`;
   };
 
   const check = (tasks, flags) => {
     let bad = 0;
-    const wantAuthor = [...flags].find((f) => f.startsWith('--require-author='))?.split('=')[1];
+    const wantAuthor = flags.get('--require-author');
     if (wantAuthor) {
       const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: root, encoding: 'utf8' }).trim();
       if (shallow === 'true') die('--require-author needs full history (fetch-depth: 0 in actions/checkout)');
@@ -350,6 +478,7 @@ function cli(root, argv) {
 
   const run = (tasks, flags) => {
     const strict = flags.has('--strict');
+    if (strict && flags.has('--no-trace')) die('--strict refuses to stamp an untraced run, so it cannot take --no-trace');
     const canTrace = !flags.has('--no-trace') && straceAvailable();
     if (!canTrace && !flags.has('--no-trace')) {
       const msg = 'strace is unavailable (it needs Linux with ptrace allowed)';
@@ -415,12 +544,17 @@ function cli(root, argv) {
     return failed ? 1 : 0;
   };
 
+  // A task whose stamp is stale or missing cannot be audited, and that fails the audit too:
+  // a hash that differs here, as when an env value is set only where stamps are written,
+  // would otherwise pass with nothing rerun.
   const audit = (tasks) => {
     let lies = 0;
+    let unaudited = 0;
     for (const [name, task] of tasks) {
       const { state, stamp } = stateOf(name, task);
       if (state !== 'fresh') {
-        console.log(`${state.padEnd(8)} ${name}  (nothing to audit)`);
+        console.log(`${state.toUpperCase().padEnd(8)} ${name}  (not audited: the stamp does not match the inputs here)`);
+        unaudited++;
         continue;
       }
       console.log(`AUDIT    ${name}: ${task.run}`);
@@ -434,7 +568,8 @@ function cli(root, argv) {
       const then = JSON.stringify(stamp.result ?? null);
       console.log(`agree    ${name}${now !== then ? `\n    the result differs: stamped ${then}\n                        now     ${now}` : ''}`);
     }
-    return lies ? 1 : 0;
+    if (unaudited) console.log(`\n${unaudited} task(s) not audited. Each needs "stamp run", or the same env and tools as where it was stamped.`);
+    return lies || unaudited ? 1 : 0;
   };
 
   const list = (tasks) => {
@@ -446,14 +581,30 @@ function cli(root, argv) {
     return 0;
   };
 
+  // Each command's flags. A flag that takes a value is written --flag=value.
+  const FLAGS = {
+    check: { '--require-traced': false, '--require-author': true },
+    run: { '--force': false, '--no-trace': false, '--strict': false },
+    audit: {},
+    list: {},
+  };
   const [cmd, ...rest] = argv;
-  const flags = new Set(rest.filter((a) => a.startsWith('--')));
-  const names = rest.filter((a) => !a.startsWith('--'));
   const commands = { check, run, audit, list };
   if (!commands[cmd]) {
-    console.error('usage: stamp.mjs <check|run|audit|list> [task...] [--force] [--no-trace] [--strict] [--require-traced] [--require-author=<name>]');
+    console.error('usage: stamp.mjs <check|run|audit|list> [task...] [--force] [--no-trace] [--strict] [--require-traced] [--require-author=<name or email>]');
     return 2;
   }
+  const flags = new Map();
+  for (const a of rest.filter((x) => x.startsWith('--'))) {
+    const eq = a.indexOf('=');
+    const flag = eq < 0 ? a : a.slice(0, eq);
+    const takesValue = FLAGS[cmd][flag];
+    if (takesValue === undefined) die(`${cmd} does not take ${a}`);
+    if (takesValue && (eq < 0 || eq === a.length - 1)) die(`${flag} needs a value: ${flag}=<value>`);
+    if (!takesValue && eq >= 0) die(`${flag} takes no value`);
+    flags.set(flag, takesValue ? a.slice(eq + 1) : true);
+  }
+  const names = rest.filter((a) => !a.startsWith('--'));
   const all = loadTasks(root);
   const selected = names.length === 0 ? Object.entries(all) : names.map((n) => (all[n] ? [n, all[n]] : die(`unknown task "${n}"`)));
   return commands[cmd](selected, flags);

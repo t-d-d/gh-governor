@@ -12,7 +12,7 @@
     "constraints": "node scripts/constraints-check.mjs",
     "lint": "eslint . --max-warnings 0",
     "types": "tsc -p .",
-    "test": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-concurrency=4 --test-timeout=60000 'test/**/*.test.ts' .claude/skills/stamped-tests/stamp.test.mjs"
+    "test": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test --test-concurrency=4 --test-timeout=60000 'test/**/*.test.ts' .claude/skills/stamped-tests/stamp.test.mjs .claude/skills/constraints/index.test.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "3.1006.0",

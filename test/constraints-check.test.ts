@@ -95,6 +95,12 @@ describe('checkConstraints', () => {
     assert.deepEqual(kinds({ ...files, 'test/x.test.ts': "const f = 'docs/constraints/promotion-gate.md';" }), []);
   });
 
+  test('reads a fixture path in a test file outside test/, such as a copied skill\'s test', () => {
+    const files = { 'docs/constraints/thing.md': constraint() };
+    assert.deepEqual(kinds({ ...files, '.claude/skills/constraints/index.test.mjs': "const f = 'docs/constraints/api.md';" }), []);
+    assert.deepEqual(kinds({ ...files, '.claude/skills/constraints/SKILL.md': 'Read docs/constraints/api.md first.' }), ['unresolved'], 'a file beside it that is no test still cites');
+  });
+
   test('reads a prose word with a slash, such as read/write, as no glob', () => {
     assert.deepEqual(kinds({ 'docs/constraints/thing.md': constraint({ relevance: 'A read/write of the thing: dispatch/thing.mjs' }) }), []);
   });

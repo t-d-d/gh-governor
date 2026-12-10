@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
-      url: "https://github.com/t-d-d/skills/blob/6bc86f071994ef352731497263483e48d68ac800/skills/stamped-tests/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/cdca755057fbeb98cf0745ef39cb0d5597aae1f5/skills/stamped-tests/SKILL.md"
 ---
 
 # Stamped tests
@@ -60,13 +60,15 @@ Below, `stamp` stands for `node` followed by the script's path.
 ```bash
 stamp check                              # gate: is every stamp fresh?
 stamp check --require-traced             # CI gate: also reject untraced stamps
-stamp check --require-author=stamp-bot   # main gate: CI must have committed the stamp
+stamp check --require-author=stamp-bot   # main gate: CI must have committed the stamp (whole name or email)
 stamp run                                # run stale tasks under a trace, write stamps
 stamp run eval-summaries --force
-stamp run --strict                       # also fail on probes, and refuse to stamp untraced
-stamp audit                              # rerun fresh tasks, fail if a stamp disagrees
+stamp run --strict                       # also fail on probes, and refuse to stamp untraced (so no --no-trace)
+stamp audit                              # rerun fresh tasks, fail if a stamp disagrees or is stale or missing
 stamp list
 ```
+
+A flag the command does not take, or one missing its value, exits 2 and names it. So does a task whose `inputs`, `covered`, `env` or `tools` is not a list of strings.
 
 The script carries a format version that is part of every input hash. It rises only when the hashing or coverage rules change, and then every stamp goes stale once. An update of the script that changes neither leaves stamps fresh.
 
@@ -81,10 +83,11 @@ The script carries a format version that is part of every input hash. It rises o
 
 3. **Commit the stamp with the change that made it stale.** The pleasant version is: edit, `run`, commit code and stamp together. A pre-commit hook or CI step running `check` catches a forgotten stamp.
 
-4. **Wire the gates.** Copy `assets/github-workflow.yml` to `.github/workflows/stamp.yml` and adjust the lines marked ADJUST. Each job runs the repo's copy of the script. `stamp.test.mjs` runs the workflow's steps from `assets/github-workflow.yml`, so change a step in both files. It has three jobs:
+4. **Wire the gates.** Copy `assets/github-workflow.yml` to `.github/workflows/stamp.yml` and adjust the lines marked ADJUST. Each job runs the repo's copy of the script. `stamp.test.mjs` runs the workflow's steps from `assets/github-workflow.yml`, so change a step in both files. Every job sets up the same tools and sees the same variables, because a stamp hashes its task's `tools` output and `env` values: set what a task's `env` names in the workflow's top-level `env`, and keep the setup steps alike in every job. It has four jobs:
    - `stamp` on PRs and manual dispatch: runs stale tasks under a trace, commits the stamps onto the same branch, then verifies. Manual dispatch (`gh workflow run stamp.yml --ref my-branch`) is how someone on a Mac gets a traced, trusted run.
+   - `fork` on PRs from a fork, which get a read-only token and so skip `stamp`: `check --require-traced`, so a stale stamp fails on the PR and not on main.
    - `gate` on pushes to main: `check --require-traced --require-author=stamp-bot`.
-   - `audit` nightly: reruns everything with stamps ignored. This is what catches nondeterminism and anything the trace cannot see, and it is where exploratory twins run.
+   - `audit` nightly: reruns every task and compares the result with its stamp. This is what catches nondeterminism and anything the trace cannot see, and it is where exploratory twins run. A task whose stamp reads stale or missing there fails the audit, since it was not rerun. The usual cause is an `env` value or a tool set up in the `stamp` job and not in `audit`.
 
 ## Local stamps versus CI stamps
 
@@ -126,6 +129,7 @@ State these limits to the user when setting the tier up, because they decide wha
 - **Non-file inputs.** Model versions behind an alias, remote APIs, time, randomness. Pin them through `env` or `tools`, or make them files.
 - **Directory listings.** A task that globs a directory at runtime depends on which files exist. Cover the whole directory in `inputs` so a new file changes the hash.
 - **Stat-only checks** of existing files are not treated as reads.
+- **An ignored file opened read-write that may create it**, as SQLite opens a database, is taken as the task's own output. A file git tracks, or sees as untracked and not ignored, is a read.
 - **Files outside the repo** are ignored, on the basis that `tools` pins them.
 - **Nondeterminism.** A flaky pass gets frozen. Only `audit` finds this.
 

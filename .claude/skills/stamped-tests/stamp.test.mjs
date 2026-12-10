@@ -1,7 +1,7 @@
-import { test, describe } from 'node:test';
+import { after, test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,20 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'stamp.mjs');
 // Loaded lazily so a missing script fails each case with its own message.
 const lib = () => import(SCRIPT);
 
+// Every temporary folder a case makes, removed when the run ends.
+const temps = [];
+const tempDir = (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+});
+
+// The machine's git config can turn on commit signing, and a signer that is
+// missing or refuses would fail every commit. Each repo here turns it off.
+const NO_SIGN = ['-c', 'commit.gpgsign=false'];
 
 const git = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8' });
@@ -35,8 +49,9 @@ const config = (repo, tasks) => write(repo, 'stamp.config.json', JSON.stringify(
 
 /** A repo with two source files and the given tasks, committed. */
 function makeRepo(tasks, files = {}) {
-  const repo = mkdtempSync(join(tmpdir(), 'stamped-'));
+  const repo = tempDir('stamped-');
   git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'user.name', 'someone');
   git(repo, 'config', 'user.email', 'someone@example.com');
   for (const [path, text] of Object.entries({ 'src/a.txt': 'a\n', 'src/b.txt': 'b\n', ...files })) write(repo, path, text);
@@ -152,7 +167,7 @@ describe("stamp.mjs: a task's own definition is part of its hash", () => {
     const source = readFileSync(SCRIPT, 'utf-8');
     const line = `export const FORMAT = ${FORMAT};`;
     assert.ok(source.includes(line), `the script has no line "${line}"`);
-    const raised = join(mkdtempSync(join(tmpdir(), 'stamped-script-')), 'stamp.mjs');
+    const raised = join(tempDir('stamped-script-'), 'stamp.mjs');
     writeFileSync(raised, source.replace(line, `export const FORMAT = ${FORMAT + 1};`));
     assert.equal(stamp(repo, ['check'], {}, raised).status, 1);
   });
@@ -202,6 +217,66 @@ describe('stamp.mjs: audit', () => {
     assert.match(r.out, /DISAGREE\s+t/);
     assert.equal(readFileSync(join(repo, '.stamps/t.json'), 'utf-8'), before);
   });
+
+  test('fails when a task it was asked to audit has a stale or missing stamp, and names it', () => {
+    const repo = makeRepo({ t: PASS, u: { run: 'cat src/b.txt', inputs: ['src/b.txt'] } });
+    stamp(repo, ['run', '--no-trace', 't']);
+    const missing = stamp(repo, ['audit']);
+    assert.equal(missing.status, 1, missing.out);
+    assert.match(missing.out, /MISSING\s+u/);
+    assert.equal(stamp(repo, ['audit', 't']).status, 0);
+    write(repo, 'src/a.txt', 'a2\n');
+    const stale = stamp(repo, ['audit', 't']);
+    assert.equal(stale.status, 1, stale.out);
+    assert.match(stale.out, /STALE\s+t/);
+  });
+});
+
+describe('stamp.mjs: flags and config the script does not take', () => {
+  const stamped = () => {
+    const repo = makeRepo({ t: PASS });
+    stamp(repo, ['run', '--no-trace']);
+    return repo;
+  };
+
+  for (const args of [
+    ['check', '--require-trace'],
+    ['check', '--force'],
+    ['run', '--no-trace', '--forse'],
+    ['audit', '--strict'],
+    ['list', '--x'],
+  ]) {
+    test(`${args.join(' ')} exits 2 and names the flag`, () => {
+      const r = stamp(stamped(), args);
+      assert.equal(r.status, 2, r.out);
+      assert.ok(r.out.includes(args.at(-1)), r.out);
+    });
+  }
+
+  for (const flag of ['--require-author', '--require-author=']) {
+    test(`check ${flag} with no value exits 2 and names the flag`, () => {
+      const r = stamp(stamped(), ['check', flag]);
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, /--require-author/);
+    });
+  }
+
+  test('run --strict --no-trace exits 2 and writes no stamp', () => {
+    const repo = makeRepo({ t: PASS });
+    const r = stamp(repo, ['run', '--strict', '--no-trace']);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /--strict/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  for (const key of ['inputs', 'covered', 'env', 'tools']) {
+    test(`a string in place of a list for "${key}" exits 2 and names the key`, () => {
+      const repo = makeRepo({ t: { ...PASS, [key]: 'src/a.txt' } });
+      const r = stamp(repo, ['list']);
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, new RegExp(`"${key}"`));
+    });
+  }
 });
 
 describe('stamp.mjs: who wrote the stamp', () => {
@@ -239,6 +314,18 @@ describe('stamp.mjs: who wrote the stamp', () => {
     assert.match(r.out, /stamp-bot/);
   });
 
+  test('it matches the whole name or the whole email, not part of either', () => {
+    const repo = stamped();
+    git(repo, 'add', '-A');
+    commitAs(repo, 'stamp-bot');
+    assert.equal(stamp(repo, ['check', '--require-author=stamp-bot@example.com']).status, 0);
+    for (const part of ['stamp', 'bot', 'example.com', 'stamp-bot <stamp-bot@example.com>']) {
+      const r = stamp(repo, ['check', `--require-author=${part}`]);
+      assert.equal(r.status, 1, `${part}: ${r.out}`);
+      assert.match(r.out, /UNTRUSTED\s+t/);
+    }
+  });
+
   test('it rejects a stamp with uncommitted changes', () => {
     const repo = stamped();
     const r = stamp(repo, ['check', '--require-author=stamp-bot']);
@@ -250,8 +337,8 @@ describe('stamp.mjs: who wrote the stamp', () => {
     const repo = stamped();
     git(repo, 'add', '-A');
     commitAs(repo, 'stamp-bot');
-    const shallow = join(mkdtempSync(join(tmpdir(), 'stamped-shallow-')), 'clone');
-    git(tmpdir(), 'clone', '-q', '--depth', '1', `file://${repo}`, shallow);
+    const shallow = join(tempDir('stamped-shallow-'), 'clone');
+    git(tmpdir(), 'clone', '-q', ...NO_SIGN, '--depth', '1', `file://${repo}`, shallow);
     const r = stamp(shallow, ['check', '--require-author=stamp-bot']);
     assert.equal(r.status, 2);
     assert.match(r.out, /full history/);
@@ -336,6 +423,70 @@ describe('stamp.mjs: the trace parser', () => {
     assert.deepEqual([...t.reads], []);
     assert.equal(t.external, 1);
   });
+
+  test('a read-write open of a file the task did not write is a read and a write', async () => {
+    const t = await parse(open(100, 'secret.cfg', 'O_RDWR|O_CLOEXEC'), open(100, 'fixture.db', 'O_RDWR|O_CREAT|O_CLOEXEC, 0644'));
+    assert.deepEqual([...t.reads].sort(), ['fixture.db', 'secret.cfg']);
+    assert.deepEqual([...t.writes].sort(), ['fixture.db', 'secret.cfg']);
+  });
+
+  test('a read-write open is no read when it truncates, or creates a file that was not there before', async () => {
+    const { parseTrace } = await lib();
+    const existed = (f) => f === 'old.db';
+    const t = parseTrace(
+      [
+        open(100, 'new.db', 'O_RDWR|O_CREAT|O_CLOEXEC, 0644'),
+        open(100, 'old.db', 'O_RDWR|O_CREAT|O_CLOEXEC, 0644'),
+        open(100, 'trunc.txt', 'O_RDWR|O_TRUNC'),
+        open(100, 'excl.txt', 'O_RDWR|O_CREAT|O_EXCL, 0600'),
+        open(100, 'log.txt', 'O_WRONLY|O_APPEND'),
+      ].join('\n'),
+      ROOT,
+      { existed },
+    );
+    assert.deepEqual([...t.reads], ['old.db']);
+    assert.equal(t.writes.size, 5);
+  });
+
+  test('a name strace prints with escapes is decoded, in the path and in the directory', async () => {
+    const t = await parse(
+      `100 openat(AT_FDCWD<${ROOT}>, "src/caf\\303\\251.txt", O_RDONLY) = 3`,
+      `100 openat(AT_FDCWD<${ROOT}/d\\303\\251j\\303\\240>, "vu.txt", O_RDONLY) = 3`,
+      `100 openat(AT_FDCWD<${ROOT}>, "a\\\"b\\\\c\\tx", O_RDONLY) = 3`,
+    );
+    assert.deepEqual([...t.reads].sort(), ['a"b\\c\tx', 'déjà/vu.txt', 'src/café.txt']);
+  });
+
+  test('a file the task wrote and renamed is its own output under the new name', async () => {
+    const t = await parse(
+      open(100, 'out/r.tmp', 'O_WRONLY|O_CREAT|O_TRUNC, 0666'),
+      `100 renameat2(AT_FDCWD<${ROOT}>, "out/r.tmp", AT_FDCWD<${ROOT}>, "out/r.json", RENAME_NOREPLACE) = 0`,
+      open(100, 'out/r.json'),
+      open(100, 'out/s.tmp', 'O_WRONLY|O_CREAT|O_TRUNC, 0666'),
+      `100 rename("out/s.tmp", "out/s.json") = 0`,
+      open(100, 'out/s.json'),
+    );
+    assert.deepEqual([...t.reads], []);
+    assert.ok(t.writes.has('out/r.json') && t.writes.has('out/s.json'));
+  });
+
+  test('a read through a rename, a link or a symlink of a file the task did not write is a read of that file', async () => {
+    const t = await parse(
+      `100 renameat2(AT_FDCWD<${ROOT}>, "src/a.txt", AT_FDCWD<${ROOT}>, "out/a", 0) = 0`,
+      open(100, 'out/a'),
+      `100 linkat(AT_FDCWD<${ROOT}>, "src/b.txt", AT_FDCWD<${ROOT}>, "out/b", 0) = 0`,
+      open(100, 'out/b'),
+      `100 symlinkat("../src/c.txt", AT_FDCWD<${ROOT}>, "out/c") = 0`,
+      open(100, 'out/c'),
+      `100 symlink("/etc/hosts", "out/d") = 0`,
+      open(100, 'out/d'),
+      `100 linkat(AT_FDCWD<${ROOT}>, "src/e.txt", AT_FDCWD<${ROOT}>, "out/e", 0) = 0`,
+      open(100, 'out/e', 'O_WRONLY|O_CREAT|O_TRUNC, 0666'),
+      open(100, 'out/e'),
+    );
+    assert.deepEqual([...t.reads].sort(), ['src/a.txt', 'src/b.txt', 'src/c.txt']);
+    assert.ok(['out/a', 'out/b', 'out/c', 'out/d', 'out/e'].every((f) => t.writes.has(f)));
+  });
 });
 
 describe('stamp.mjs: the coverage check', () => {
@@ -393,6 +544,30 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     assert.equal(stamp(repo, ['check', '--require-traced']).status, 0);
   });
 
+  test('a tracked file opened read-write and read is a read, and blocks the stamp', { skip }, () => {
+    const rdwr = { run: 'cat 0<>secret.cfg; cat src/a.txt', inputs: ['src/a.txt'] };
+    const repo = makeRepo({ t: rdwr }, { 'secret.cfg': 's\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+secret\.cfg/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a non-ASCII file name is decoded and matched by its glob', { skip }, () => {
+    const repo = makeRepo({ t: { run: 'cat src/café.txt', inputs: ['src/**'] } }, { 'src/café.txt': 'c\n' });
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  test('a file the task wrote, renamed and read is its own output', { skip }, () => {
+    const run = 'mkdir -p out && cat src/a.txt > out/r.tmp && mv out/r.tmp out/r.json && cat out/r.json';
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { '.gitignore': 'out/\n' });
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
   test('a traced run replaces a fresh untraced stamp', { skip }, () => {
     const repo = makeRepo({ t: PASS });
     stamp(repo, ['run', '--no-trace']);
@@ -401,7 +576,7 @@ describe('stamp.mjs: a traced run, end to end', async () => {
   });
 });
 
-// The example workflow runs the script in three jobs. Its steps are bash, so
+// The example workflow runs the script in four jobs. Its steps are bash, so
 // these cases run each one the way a GitHub runner does and assert what it
 // does. A repo that changes a step in its own copy of the workflow changes
 // the example here to match, so the step stays tested.
@@ -436,7 +611,7 @@ describe('the example workflow', () => {
       encoding: 'utf-8',
       cwd,
     });
-  const githubOutput = () => join(mkdtempSync(join(tmpdir(), 'stamped-out-')), 'output');
+  const githubOutput = () => join(tempDir('stamped-out-'), 'output');
 
   test('no script takes a ${{ }} expression, so each runs here as it runs there', () => {
     for (const name of ['Run stale tasks', 'Commit stamps', "Report the run's status"]) assert.doesNotMatch(step(name), /\$\{\{/);
@@ -456,8 +631,8 @@ describe('the example workflow', () => {
   describe('the commit step', () => {
     const cloneWithStamp = () => {
       const origin = makeRepo({ t: PASS });
-      const work = join(mkdtempSync(join(tmpdir(), 'stamped-work-')), 'clone');
-      git(tmpdir(), 'clone', '-q', `file://${origin}`, work);
+      const work = join(tempDir('stamped-work-'), 'clone');
+      git(tmpdir(), 'clone', '-q', ...NO_SIGN, `file://${origin}`, work);
       git(origin, 'checkout', '-q', '--detach');
       stamp(work, ['run', '--no-trace']);
       return { origin, work };
@@ -499,5 +674,38 @@ describe('the example workflow', () => {
     assert.match(text(), /node "\$STAMP" check --require-traced$/m);
     assert.match(text(), /node "\$STAMP" audit$/m);
     assert.match(text(), /fetch-depth: 0/);
+  });
+
+  /** Each job under `jobs:`, by name, as its lines, read without a YAML parser. */
+  const jobs = () => {
+    const out = {};
+    let name = null;
+    for (const l of text().split('\n').slice(text().split('\n').indexOf('jobs:') + 1)) {
+      const m = l.match(/^  ([\w-]+):$/);
+      if (m) out[(name = m[1])] = [];
+      else if (name) out[name].push(l);
+    }
+    return out;
+  };
+
+  // A stamp hashes its task's tools and env, so a job set up unlike the stamp
+  // job reads the stamp job's stamps as stale.
+  test('every job that runs the script sets up what the stamp job sets up', () => {
+    const setup = (lines) => lines.filter((l) => /ADJUST: setup/.test(l) || /^\s+- uses: actions\/setup-/.test(l)).join('\n');
+    const all = jobs();
+    assert.deepEqual(Object.keys(all), ['stamp', 'fork', 'gate', 'audit']);
+    const want = setup(all.stamp);
+    assert.match(want, /setup-node/);
+    for (const [name, lines] of Object.entries(all)) assert.equal(setup(lines), want, `the ${name} job's setup differs from the stamp job's`);
+    for (const [name, lines] of Object.entries(all)) assert.doesNotMatch(lines.join('\n'), /^ {4}env:/m, `the ${name} job has an env the other jobs do not see`);
+  });
+
+  test("a fork's pull request is checked read-only, so a stale stamp fails before main", () => {
+    const fork = jobs().fork.join('\n');
+    assert.match(fork, /head\.repo\.full_name != github\.repository/);
+    assert.match(jobs().stamp.join('\n'), /head\.repo\.full_name == github\.repository/);
+    assert.match(fork, /contents: read/);
+    assert.match(fork, /node "\$STAMP" check --require-traced$/m);
+    assert.doesNotMatch(fork, /secrets\.|git push/);
   });
 });
