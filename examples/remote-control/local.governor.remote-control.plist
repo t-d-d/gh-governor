@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  A LaunchAgent that keeps governor's Remote Control server running on a Mac
+  (docs/serving-from-a-machine.md). It starts at login, as the signed-in user,
+  so the CLI can read its login from the user's keychain.
+
+  Replace /Users/you with your home folder, governor-clone with the clone kept
+  for governor, and the CLI's path with the output of `command -v claude`.
+  launchd does not expand ~ or $HOME.
+
+  Install:
+    cp local.governor.remote-control.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.governor.remote-control.plist
+  Remove:
+    launchctl bootout gui/$(id -u)/local.governor.remote-control
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.governor.remote-control</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/.local/bin/claude</string>
+    <string>remote-control</string>
+    <string>--spawn</string>
+    <string>worktree</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/you/governor-clone</string>
+
+  <!-- launchd starts a job with a bare PATH. The server needs git, and the
+       sessions it starts need the tools you use in a terminal. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/you/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Start it again whenever it exits, at most once a minute. -->
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+
+  <key>StandardOutPath</key>
+  <string>/Users/you/Library/Logs/governor-remote-control.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/Library/Logs/governor-remote-control.log</string>
+</dict>
+</plist>
