@@ -13,7 +13,10 @@
  * reads its checklist from main (CLAUDE.md, Branches and pull requests).
  * Its `mode` issue review readies a new ticket that is obvious, and labels
  * the rest as waiting for an edit or for a person
- * (.github/issue-review/mode.md).
+ * (.github/issue-review/mode.md). A ready ticket a repo admin labels
+ * `needs: mac` starts on the Remote Control machine the operator maps the
+ * `~mac` alias to for this repo (docs/serving-from-a-machine.md). The mode
+ * review skips such a ticket, so a person readies each one.
  */
 
 import { test } from 'node:test';
@@ -129,4 +132,21 @@ test('this repo\'s mode issue review readies a ticket only on a success, skips a
   const checklist = resolved.config.issueReviews?.reviews[0]?.prompt ?? '';
   assert.match(checklist, /pass only a ticket that is obvious/);
   assert.match(checklist, /From round 3 on, conclude `neutral`/);
+});
+
+test('this repo\'s pickup sends a needs: mac ticket to the machine its ~mac alias names, and nothing else', () => {
+  // An alias keeps the machine's name out of this public repo's file.
+  const read = readConfig(own(CONFIG_PATH));
+  assert.ok(read.ok, JSON.stringify(read));
+  assert.deepEqual(read.config.pickup?.byLabel, [{ labels: ['needs: mac'], environment: '~mac' }]);
+});
+
+test('this repo\'s mode review never readies a needs: mac ticket, so a person reads each one before it runs on the machine', () => {
+  // Sessions post as the operator's login, an admin, so the admin rule alone
+  // would let a session's ticket reach the machine with nobody reading it.
+  const read = readConfig(own(CONFIG_PATH));
+  assert.ok(read.ok, JSON.stringify(read));
+  const review = (read.config.issueReviews?.reviews ?? []).find((r) => r.name === 'mode');
+  assert.ok(review !== undefined);
+  assert.ok((review.when.exclude ?? []).some((label) => label.toLowerCase() === 'needs: mac'));
 });
