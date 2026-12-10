@@ -87,14 +87,36 @@ describe('fitness: public-repo.md, a repo names its environment by an alias the 
     assert.equal((await repoServed(reads(file('~mac'), upper)))?.config.environment, 'env_01MAC');
   });
 
-  test('an alias the parameter does not map for the repo leaves it unserved, naming the alias and no mapped value', async () => {
+  test('an entry\'s alias the parameter does not map for the repo drops that entry and serves the repo, naming the alias and no mapped value', async () => {
     const r = reads(file('env_01ASK', '~mac'), MAPPED, 't-d-d/b');
-    assert.equal(await repoServed(r), null);
+    const served = await repoServed(r);
+    assert.ok(served, JSON.stringify(r.logged));
+    assert.equal(served.config.environment, 'env_01ASK');
+    assert.equal(served.config.pickup?.byLabel, undefined);
+    assert.deepEqual(served.config.pickup?.dropped, [{ labels: ['needs: mac'], path: 'pickup.byLabel.0.runsOn.environment' }]);
     const invalid = invalidOf(r.logged);
     assert.equal(invalid?.repo, 't-d-d/b');
     assert.equal(invalid?.level, 'error');
     assert.match(String(invalid?.fault), /^pickup\.byLabel\.0\.runsOn\.environment: the environment alias "~mac" is not mapped for t-d-d\/b in \/governor\/environment-aliases/);
     assert.doesNotMatch(JSON.stringify(r.logged), /my-mac|env_01MAC/);
+  });
+
+  test('the file\'s own alias the parameter does not map leaves the repo unserved', async () => {
+    const r = reads(file('~mac', 'env_01MAC'), MAPPED, 't-d-d/b');
+    assert.equal(await repoServed(r), null);
+    assert.match(String(invalidOf(r.logged)?.fault), /^environment: the environment alias "~mac" is not mapped for t-d-d\/b/);
+  });
+
+  test('an entry\'s alias with no parameter, or a parameter not in its shape, drops that entry with the alarm, and serves the repo', async () => {
+    for (const text of ['', 'not json']) {
+      const r = reads(file('env_01ASK', '~mac'), text);
+      const served = await repoServed(r);
+      assert.ok(served, text);
+      assert.deepEqual(served.config.pickup?.dropped?.map((d) => d.labels), [['needs: mac']], text);
+      const invalid = invalidOf(r.logged);
+      assert.equal(invalid?.level, 'error', text);
+      assert.match(String(invalid?.fault), /^pickup\.byLabel\.0\.runsOn\.environment: the environment alias "~mac"/, text);
+    }
   });
 
   test('an alias mapped to a name the login\'s list does not hold leaves the repo unserved, never showing the name', async () => {

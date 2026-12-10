@@ -58,7 +58,7 @@ import { readVerdict, rowVerdict } from '../../dispatch/ticket-verdict.mjs';
  */
 
 /**
- * @typedef {{ repo: string, reader: Reader, labels: import('./ready-work.mjs').Labels, by?: readonly string[] | undefined, start?: readonly string[] | undefined, prompts?: Record<string, string | undefined>, signOff?: boolean, deployMessages?: boolean, failed?: ReadonlyMap<number, string> | undefined }} Source
+ * @typedef {{ repo: string, reader: Reader, labels: import('./ready-work.mjs').Labels, by?: readonly string[] | undefined, start?: readonly string[] | undefined, prompts?: Record<string, string | undefined>, signOff?: boolean, deployMessages?: boolean, failed?: ReadonlyMap<number, string> | undefined, dropped?: readonly string[] | undefined }} Source
  *   A served repo's tickets: its reader, its config file's ready, claim and
  *   excluded labels, whose tickets pickup starts (`byOf`,
  *   dispatch/pickup.mjs; `PICKUP_BY` where unset), who may ready one

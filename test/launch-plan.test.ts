@@ -14,7 +14,8 @@ import assert from 'node:assert/strict';
 import { CAP_ZERO_REASON, CLAIM_STRANDED, REPO_SKIPPED, ROUTINE_REFUSED, launchPlan } from '../dispatch/launch-plan.mjs';
 import { LAUNCH_TIMEOUT_MS, latestStart, turnClock } from '../dispatch/clock.mjs';
 import { readConfig } from '../dispatch/repo-config.mjs';
-import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED, PICKUP_ROUTE_UNCOUNTED } from '../dispatch/pickup.mjs';
+import { PICKUP_FAILED_HOLD_MS, PICKUP_FAILED_UNRECORDED, PICKUP_ROUTE_DROPPED, PICKUP_ROUTE_UNCOUNTED } from '../dispatch/pickup.mjs';
+import { repoServed } from '../dispatch/repos.mjs';
 import { LAUNCH_FAILED_EVENT, LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { SPEC_OWNER } from '../dispatch/deliveries.mjs';
 import { relinkSession } from '../dispatch/webhook/subscribe.mjs';
@@ -665,6 +666,54 @@ describe('the claim gives a ready ticket the run its byLabel entries choose', ()
     assert.deepEqual(asked, []);
     assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
     assert.deepEqual(held, [], 'no failed-launch record: the next fire reads again');
+  });
+
+  // A dropped entry's ticket is meant for an environment governor cannot
+  // name this turn. Starting it on the file's own environment would put a
+  // machine's ticket in the cloud, and claiming it would stop the sweep
+  // from trying again once the entry resolves.
+  describe('a ready ticket carrying a dropped entry\'s label', () => {
+    const PROVIDERS = JSON.parse(readFileSync('test/fixtures/environment-providers.json', 'utf8'));
+    /** The factory's file with a `needs: mac` entry naming `my-mac`, served against `listed`. */
+    const servedWith = async (listed: unknown) => {
+      const file = JSON.parse(factoryFile('.github/governor.json'));
+      file.pickup.byLabel = [{ labels: ['needs: mac'], runsOn: { environment: 'my-mac' } }];
+      const served = await repoServed({
+        owners: ['acme'],
+        repo: REPO,
+        log: () => {},
+        token: async () => 'ghs_x',
+        config: async (_repo: string, _token: string, path = '.github/governor.json') => (path === '.github/governor.json' ? JSON.stringify(file) : factoryFile(path)),
+        environments: async () => listed,
+        environmentAliases: async () => '',
+      });
+      assert.ok(served);
+      return served.config;
+    };
+    const adminAdds = async () => [...READY, 'needs: mac'].map((label) => ({ label, actor: 'acme', bot: false, ours: false }));
+    const reader = { labelAdds: adminAdds, repoOwnerType: async () => 'User', outsideCollaborators: async () => [] };
+
+    test('starts nothing, stays unclaimed with no failed-launch record, counts as no failed launch, and logs at warn', async () => {
+      const gone = { environments: PROVIDERS.environments.filter((e: { name: string }) => e.name !== 'my-mac') };
+      const { ctx, asked, writes, held, logged } = context({ config: await servedWith(gone), labels: () => [...READY, 'needs: mac'], reader });
+      const ran = await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+      assert.deepEqual(asked, []);
+      assert.deepEqual(writes, [], 'no claim label, and no ready label taken off');
+      assert.deepEqual(held, [], 'no failed-launch record: the next sweep tries again');
+      assert.deepEqual(ran, [], 'not a failed launch, so the turn raises no launch fault');
+      const warned = logged.filter((l) => l.event === PICKUP_ROUTE_DROPPED);
+      assert.equal(warned.length, 1, JSON.stringify(logged));
+      assert.equal(warned[0]!.level, 'warn');
+      assert.equal(warned[0]!.issue, 5);
+      assert.deepEqual(warned[0]!.labels, ['needs: mac']);
+    });
+
+    test('starts on its entry\'s environment at the first sweep after the entry resolves', async () => {
+      const { ctx, asked } = context({ config: await servedWith(PROVIDERS), labels: () => [...READY, 'needs: mac'], reader });
+      await launchPlan(plan([ticket(5)]), ctx, clockFrom());
+      assert.equal(asked.length, 1);
+      assert.equal(asked[0]!.environment, 'env_01MAC');
+    });
   });
 
 });

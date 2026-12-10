@@ -41,6 +41,25 @@ describe('the selection skips a ticket whose launch failed inside the hour', () 
   });
 });
 
+// A dropped byLabel entry's ticket is held at the selection, as a failed
+// launch's is, so a machine left offline does not spend every sweep's cap
+// on tickets that cannot start.
+describe('the selection skips a ticket carrying a dropped byLabel entry\'s label', () => {
+  const marked = { ...reader, readyIssues: async () => [{ ...row(5), labels: ['mode: afk', 'needs: mac'] }, row(6)], ticket: async (n: number) => (n === 5 ? { ...row(5), labels: ['mode: afk', 'needs: mac'] } : row(n)) };
+
+  test('the sweep passes over it, and it takes no place under the cap', async () => {
+    const refused: Array<{ repo: string; issue: number; verdict: { why?: string } }> = [];
+    const plan = await planSchedule({ sources: [{ repo: REPO, reader: marked as never, labels: LABELS, dropped: ['needs: mac'] }], cap: 1, now: NOW, refused: refused as never });
+    assert.deepEqual(plan.map((d) => d.issue), [6]);
+    assert.deepEqual(refused.map(({ issue, verdict }) => ({ issue, why: verdict.why })), [{ issue: 5, why: 'dropped' }]);
+  });
+
+  test('once the entry resolves, the ticket is picked up', async () => {
+    const plan = await planSchedule({ sources: [{ repo: REPO, reader: marked as never, labels: LABELS }], cap: 1, now: NOW });
+    assert.deepEqual(plan.map((d) => d.issue), [5]);
+  });
+});
+
 describe('failedLaunchesOf', () => {
   test('reads the repo\'s records and keeps only those still standing', async () => {
     const asked: string[] = [];
