@@ -67,6 +67,7 @@ describe('fitness: a repo without the file, or with a file that fails the schema
     token: async () => 'ghs',
     config: async () => file,
     environments: async () => ({ environments: [{ environment_id: 'env_01ASK', name: 'askme' }] }),
+    environmentAliases: async () => '',
     log: () => {},
   });
 
@@ -132,6 +133,7 @@ const depsOver = (fetch: typeof globalThis.fetch): PathDeps => {
       archive: async () => ({ status: 200, body: '{}' }),
       sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
     },
+    parameters: {},
     cli: {
       secret: { get: async () => storedLogin(login, { accountUuid: 'a', organizationUuid: 'o' }), put: async () => {} },
       workspace: { prepare: () => {}, writeLogin: (t: string) => { onDisk = t; }, readLogin: () => onDisk, useAccount: () => {} },

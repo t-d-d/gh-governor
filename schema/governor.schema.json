@@ -14,7 +14,8 @@
         "environment": {
           "type": "string",
           "minLength": 1,
-          "description": "Required. The claude.ai cloud environment the repo's sessions start in: its name as `/remote-env` lists it, or its ID. A public repo should use the name."
+          "pattern": "^(?:[^~]|~[A-Za-z0-9_-]+$)",
+          "description": "Required. The claude.ai cloud environment the repo's sessions start in: its name as `/remote-env` lists it, its ID, or an environment alias, `~` and a name such as `~mac`, which the operator maps to one of those for this repo in the Parameter Store parameter `/governor/environment-aliases`. A public repo should use a name or an alias, never an ID."
         },
         "model": {
           "description": "The model every session governor starts in the repo runs on, and each review's model run: a model's name as the CLI's `--model` takes it, such as `claude-sonnet-5-5`. Governor passes the name on as written, and does not check it against the models the login can use. A section, a periodic, a hook or an issue review whose own `runsOn` sets `model` uses that instead. Default `claude-opus-5-5`.",
@@ -250,9 +251,10 @@
                 "type": "object",
                 "properties": {
                   "environment": {
-                    "description": "The claude.ai cloud environment a matching ticket's session starts in, in place of the file's `runsOn.environment`: its name as `/remote-env` lists it, or its ID. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry's labels count only where someone with `admin` on the repo added them, and governor reads the login's environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.",
+                    "description": "The claude.ai cloud environment a matching ticket's session starts in, in place of the file's `runsOn.environment`: its name as `/remote-env` lists it, its ID, or an environment alias, `~` and a name, which the operator maps for this repo in `/governor/environment-aliases`. A public repo names a Remote Control machine by an alias, so its file does not show the machine's name. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry's labels count only where someone with `admin` on the repo added them, and governor reads the login's environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "pattern": "^(?:[^~]|~[A-Za-z0-9_-]+$)"
                   },
                   "model": {
                     "description": "The model a matching ticket's session runs on, in place of pickup's `runsOn.model` and the file's.",

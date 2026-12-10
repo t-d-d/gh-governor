@@ -19,12 +19,13 @@ describe('test deps: a misplaced fake fails tsc', () => {
     const misplaced: PathDeps = {
       github: {},
       anthropic: {},
+      parameters: {},
       // @ts-expect-error enqueue belongs under lane, not cli
       cli: { enqueue: async () => 'm-1' },
       state: {}, lane: {}, task: {}, time: {}, limits: {}, log: () => {},
     };
     const unknown: PathDeps = {
-      github: {}, anthropic: {}, cli: {}, state: {}, lane: {}, task: {}, time: {}, limits: {}, log: () => {},
+      github: {}, anthropic: {}, parameters: {}, cli: {}, state: {}, lane: {}, task: {}, time: {}, limits: {}, log: () => {},
       // @ts-expect-error the turn takes no group named clis
       clis: {},
     };
@@ -36,6 +37,7 @@ describe('test deps: a misplaced fake fails tsc', () => {
       github: { owners: [], installations: null, repo: () => ({ token: async () => 't', reader: async () => null, configFile: async () => null }) },
       // @ts-expect-error the anthropic group has sessions, not session
       anthropic: { ...group, session: null },
+      parameters: {},
       cli: { workspace: null, secret: null, launch: null, message: null, probe: null },
       state: { table: null, hooks: null },
       lane: {}, task: {},
@@ -50,7 +52,7 @@ describe('test deps: a misplaced fake fails tsc', () => {
     // A member the turn adds, renames or drops turns one of these to false, which fails tsc.
     const groups: SameNames<Deps, TestDeps> = true;
     const members: { [Group in Exclude<keyof Deps, 'log'>]: SameNames<Deps[Group], TestDeps[Group]> } = {
-      github: true, anthropic: true, cli: true, state: true, lane: true, task: true, time: true, limits: true,
+      github: true, anthropic: true, parameters: true, cli: true, state: true, lane: true, task: true, time: true, limits: true,
     };
     assert.ok(groups && Object.values(members).every(Boolean));
   });

@@ -154,6 +154,7 @@ const depsOf = (reader: unknown, launches: string[], messages: string[], errors:
     routines: () => ({}),
     uuid: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
   },
+  parameters: {},
   cli: {
     secret: { get: async () => storedLogin(LOGIN, { accountUuid: 'acc-1', organizationUuid: 'org-1' }), put: async () => {} },
     workspace: { prepare: () => ({ home: '/tmp/home', cwd: '/tmp/repo' }), writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },

@@ -212,6 +212,14 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  *   routine's prompt event.
  *
  * @typedef {{
+ *   environmentAliases: () => Promise<string>,
+ * }} ParameterDeps
+ *   What the operator writes by hand in Parameter Store, beyond the
+ *   secrets. `environmentAliases`: the text of `/governor/environment-aliases`
+ *   (scripts/lib/environment-aliases.mjs), empty where the operator wrote
+ *   none; a read that fails throws.
+ *
+ * @typedef {{
  *   workspace: {
  *     prepare: (repo?: string) => void,
  *     writeLogin: (text: string) => void,
@@ -278,6 +286,7 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  * @typedef {{
  *   github: GithubDeps,
  *   anthropic: AnthropicDeps,
+ *   parameters: ParameterDeps,
  *   cli: CliDeps,
  *   state: StateDeps,
  *   lane: LaneDeps,
@@ -589,7 +598,10 @@ const turnOf = async (event, deps, built) => {
     }
     return deps.anthropic.environments(token, await login.organization());
   })());
-  const reads = { owners: deps.github.owners, token: tokenFor, config: (/** @type {string} */ repo, /** @type {string} */ _token, /** @type {string | undefined} */ path) => deps.github.repo(repo).configFile(path), environments, log: deps.log };
+  /** The operator's environment aliases, read at most once a turn, and only for a file giving an alias. @type {Promise<string> | null} */
+  let aliasesRead = null;
+  const environmentAliases = () => (aliasesRead ??= deps.parameters.environmentAliases());
+  const reads = { owners: deps.github.owners, token: tokenFor, config: (/** @type {string} */ repo, /** @type {string} */ _token, /** @type {string | undefined} */ path) => deps.github.repo(repo).configFile(path), environments, environmentAliases, log: deps.log };
   const readAt = new Date(deps.time.now()).toISOString();
   /**
    * Each served repo's hooks, key versions and hourly caps, each of its

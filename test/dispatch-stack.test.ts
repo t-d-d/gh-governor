@@ -16,6 +16,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOGIN_EXPIRY_WARNING_MS } from '../scripts/lib/claude-login.mjs';
 import { PARAMETERS } from '../scripts/lib/parameter-store.mjs';
+import { ENVIRONMENT_ALIASES } from '../scripts/lib/environment-aliases.mjs';
 import {
   ACCOUNT_ID_PLACEHOLDER,
   asList,
@@ -63,6 +64,9 @@ const arnOfParameter = (name: string) => `arn:aws:ssm:us-east-1:${ACCOUNT}:param
 const loginArn = arnOfParameter(loginName);
 const appArn = arnOfParameter(appName);
 const writerArn = arnOfParameter(writerName);
+// The environment aliases are a String the operator writes
+// (scripts/environment-alias.mjs): names kept out of public files, no secret.
+const aliasesArn = arnOfParameter(ENVIRONMENT_ALIASES);
 const LOG_GROUP = '/governor';
 /** An EventBridge rule's target that writes into the dispatch log group. */
 const DISPATCH_LOG_TARGET = `arn:aws:logs:us-east-1:${ACCOUNT}:log-group:\${DispatchLogGroup}`;
@@ -106,7 +110,7 @@ describe('infra/governor.cfn.yml — the task', () => {
 
   test('carries every setting the turn reads, and no credential in its environment', () => {
     const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
-    for (const name of ['CLAUDE_LOGIN_PARAMETER', 'GITHUB_APP_PARAMETER', 'DISPATCH_OWNERS', 'DISPATCH_CAP', 'MESSAGE_CEILING', 'SESSION_LOG_PARAMETER', 'SESSION_LOG_URL']) {
+    for (const name of ['CLAUDE_LOGIN_PARAMETER', 'GITHUB_APP_PARAMETER', 'DISPATCH_OWNERS', 'DISPATCH_CAP', 'MESSAGE_CEILING', 'SESSION_LOG_PARAMETER', 'SESSION_LOG_URL', 'ENVIRONMENT_ALIASES_PARAMETER']) {
       assert.ok(env.has(name), `${name} missing from the container environment`);
     }
     // Every fire names its repo, and the bare schedule fire sweeps the served ones.
@@ -245,7 +249,12 @@ describe('infra/governor.cfn.yml — the grants', () => {
     assert.equal(env.get('DISPATCH_FIRES_DEAD_QUEUE_URL'), '${DispatchFiresDeadQueue}');
   });
 
-  test('the task reads its three secrets, writes the login alone, and nothing else', () => {
+  test('names the environment aliases parameter to the task', () => {
+    const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
+    assert.equal(env.get('ENVIRONMENT_ALIASES_PARAMETER'), ENVIRONMENT_ALIASES);
+  });
+
+  test('the task reads its three secrets and the environment aliases, writes the login alone, and nothing else', () => {
     assert.deepEqual(
       [...new Set(taskStatements.flatMap(actionsOf))].sort(),
       ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
@@ -254,7 +263,7 @@ describe('infra/governor.cfn.yml — the grants', () => {
     assert.equal(puts.length, 1);
     assert.deepEqual(resourcesOf(puts[0]!), [loginArn], 'PutParameter reaches a parameter that is not the login');
     const gets = taskStatements.filter((s) => actionsOf(s).includes('ssm:GetParameter'));
-    assert.deepEqual(new Set(gets.flatMap(resourcesOf)), new Set([loginArn, appArn, writerArn]));
+    assert.deepEqual(new Set(gets.flatMap(resourcesOf)), new Set([loginArn, appArn, writerArn, aliasesArn]));
   });
 
   // The sweep reads each session's sign-off from the session's own events

@@ -12,6 +12,7 @@ export type RepoFake = { token: () => Promise<string>; reader: () => Promise<any
 export type TestDeps = {
   github: { owners: string[]; installations: any; fileReads?: any; repo: (repo: string) => RepoFake };
   anthropic: { sessions: any; archive: any; routines: any; environments?: any; uuid: any };
+  parameters: { environmentAliases?: any };
   cli: { workspace: any; secret: any; launch: any; message: any; review?: any; refreshLogin?: any; probe: any; transcript?: any };
   state: { table: any; hooks: any };
   lane: { fires?: any; enqueue?: any };

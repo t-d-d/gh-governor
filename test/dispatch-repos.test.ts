@@ -45,6 +45,7 @@ const reads = (files: Record<string, string | null | Error>) => {
       return file ?? null;
     },
     environments: async () => { asked.push('environments'); return ENVIRONMENTS; },
+    environmentAliases: async () => '',
   };
 };
 
