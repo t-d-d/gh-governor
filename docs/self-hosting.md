@@ -107,6 +107,7 @@ From a machine with the AWS CLI signed in as an identity that may write those pa
 3. The claude.ai login: `node scripts/mint-claude-login.mjs --profile <p>`. It goes to `/governor/claude-login`. It signs in under a throwaway directory, so the login your machine already holds is untouched. Sign in with the subscription account the sessions will run under. It prints the login's expiry; mint again before that date.
 4. The address the alarms email, a plain String parameter: `aws ssm put-parameter --name /governor/alert-email --type String --value <address> --profile <p>`. The stack reads it there on every deploy, so it never passes through GitHub. To change it, put the new address with `--overwrite`, deploy, and confirm the subscription AWS emails to the new address.
 5. Optional, with a drop box: the drop-box writer, `node scripts/save-secret.mjs session-log-writer --file <writer.txt> --profile <p>`. The file holds 32 or more lowercase hex digits. It goes to `/governor/session-log-writer`.
+6. Optional, once a served repo names an environment by alias: `node scripts/environment-alias.mjs add <owner/name> <alias> <environment> --profile <p>`. It maps the alias for that repo in `/governor/environment-aliases`, a plain String, since it holds names rather than a secret. `remove <owner/name> <alias>` and `list` change and show the map. [Serving tickets from a machine](serving-from-a-machine.md) says when a repo needs one.
 
 ### 5. Set the repository variables and secrets
 

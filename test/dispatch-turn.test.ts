@@ -174,6 +174,7 @@ type Launch = { prompt: string; sessionName: string; model: string; effort?: str
 type Over = {
   github?: Partial<Omit<TestDeps['github'], 'repo'>> & { repo?: (repo: string) => Partial<RepoFake> };
   anthropic?: Partial<TestDeps['anthropic']>;
+  parameters?: Partial<TestDeps['parameters']>;
   cli?: Partial<TestDeps['cli']>;
   state?: { table?: Record<string, unknown>; hooks?: unknown };
   lane?: Partial<TestDeps['lane']>;
@@ -204,6 +205,7 @@ const overlaid = (deps: TestDeps, over: Over): TestDeps => {
   return {
     github: { ...deps.github, ...over.github, repo },
     anthropic: { ...deps.anthropic, ...over.anthropic },
+    parameters: { ...deps.parameters, ...over.parameters },
     cli: { ...deps.cli, ...over.cli },
     state: { table: { ...deps.state.table, ...over.state?.table }, hooks: over.state?.hooks ?? deps.state.hooks },
     lane: { ...deps.lane, ...over.lane },
@@ -388,6 +390,8 @@ const harness = (...overs: Over[]) => {
       }),
       uuid: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
     },
+    // No environment aliases unless a test maps some: the operator wrote none.
+    parameters: { environmentAliases: async () => '' },
     cli: {
       secret: {
         get: async () => {
@@ -8562,6 +8566,22 @@ describe('run — every served repo', () => {
     assert.equal(environmentOf(ASKME), 'env_01ASKME');
     assert.equal(environmentOf(REPO), 'env_01FACTORY');
     assert.deepEqual(asked, [['sk-ant-oat01-a', 'org-1']], 'one read for both repos');
+  });
+
+  test('files giving environment aliases launch in the environments the parameter maps, the parameter read once a turn', async () => {
+    let reads = 0;
+    const aliases = JSON.stringify({ [REPO]: { home: 'acme' }, [ASKME]: { home: 'askme' } });
+    const factoryAliased = JSON.stringify({ ...JSON.parse(FACTORY_FILE), runsOn: { environment: '~home' } });
+    const h = twoRepos({ askmeFile: named('~home'), over: {
+      github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? factoryAliased : named('~home')) }) },
+      anthropic: { environments: async () => ENVIRONMENTS },
+      parameters: { environmentAliases: async () => { reads += 1; return aliases; } },
+    } });
+    await run({ source: 'aws.events' }, h.deps as never);
+    const environmentOf = (repo: string) => (h.launches.find((l) => (l as unknown as { repo: string }).repo === repo) as unknown as { environment: string }).environment;
+    assert.equal(environmentOf(ASKME), 'env_01ASKME');
+    assert.equal(environmentOf(REPO), 'env_01FACTORY');
+    assert.equal(reads, 1, 'one read for both repos');
   });
 
   test('a name matching no environment, or two, is an alarmed dispatch-config-invalid naming the repo, and the repo is skipped', async () => {

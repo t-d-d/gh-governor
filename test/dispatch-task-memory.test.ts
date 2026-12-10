@@ -160,6 +160,7 @@ describe('a task\'s turns for one repo', () => {
     token: g.githubToken,
     config: g.configFile,
     environments: async () => ENVIRONMENTS,
+    environmentAliases: async () => '',
     log: () => {},
   });
 

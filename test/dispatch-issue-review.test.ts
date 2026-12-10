@@ -1256,6 +1256,7 @@ describe('run: an issueReview fire through the turn', () => {
         sessions: { list: async () => ({ data: [] }), get: async () => null, events: async () => ({ data: [] }) },
         archive: async () => ({ ok: true }),
       },
+      parameters: {},
       cli: {
         secret: { get: async () => LOGIN, put: async () => {} },
         workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },

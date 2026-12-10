@@ -1,7 +1,8 @@
 /**
  * The task's reads of its secrets, and its write of the login, in Parameter
- * Store. Each is a SecureString under the account's default key, which
- * `WithDecryption` reads with no KMS permission of the task's own.
+ * Store. Each secret is a SecureString under the account's default key, which
+ * `WithDecryption` reads with no KMS permission of the task's own. The
+ * environment aliases are a String, which the same read returns as it is.
  */
 
 import { GetParameterCommand, PutParameterCommand } from '@aws-sdk/client-ssm';

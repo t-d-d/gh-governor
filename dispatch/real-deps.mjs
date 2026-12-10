@@ -468,6 +468,11 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
       environments: (token, organization) => environmentList({ fetch, sleep, log }, token, organization),
       uuid: () => randomUUID(),
     },
+    parameters: {
+      // A String the operator writes with scripts/environment-alias.mjs;
+      // none is empty, which a file giving an alias reads as a fault.
+      environmentAliases: () => (env.ENVIRONMENT_ALIASES_PARAMETER ? parameters.getOptional(env.ENVIRONMENT_ALIASES_PARAMETER) : Promise.resolve('')),
+    },
     cli: {
       workspace: {
         // The turn's own directory, where a message and a review run, a

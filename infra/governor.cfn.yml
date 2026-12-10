@@ -212,6 +212,13 @@ Resources:
                   - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/claude-login'
                   - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/github-app'
                   - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/session-log-writer'
+              # A String the operator writes with scripts/environment-alias.mjs:
+              # each repo's environment aliases, names a public repo's file
+              # keeps out of sight, and no secret.
+              - Sid: ReadTheEnvironmentAliases
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/governor/environment-aliases'
               # The CLI rotates the refresh token when it refreshes; the
               # rotated login has to go back or the next turn holds a dead one.
               - Sid: WriteBackTheLogin
@@ -352,6 +359,9 @@ Resources:
               Value: !Ref MessageCeiling
             - Name: SESSION_LOG_PARAMETER
               Value: /governor/session-log-writer
+            # Optional: a repo's file that gives no alias never reads it.
+            - Name: ENVIRONMENT_ALIASES_PARAMETER
+              Value: /governor/environment-aliases
             # Where the review's transcripts go; empty ships none.
             - Name: SESSION_LOG_URL
               Value: !Ref DropBoxUrl
@@ -631,7 +641,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: governor-config-invalid
-      AlarmDescription: '[tripwire] A served repo''s .github/governor.json fails its schema, so the dispatcher skips the repo: no pickup, no messages, no archiving. Read /governor for the dispatch-config-invalid line; it names the repo and the fault. Fix the file on the repo''s default branch (dispatch/repo-config.mjs holds the schema); the next fire serves the repo again.'
+      AlarmDescription: '[tripwire] A served repo''s .github/governor.json fails its schema, or names an environment governor cannot resolve, so the dispatcher skips the repo: no pickup, no messages, no archiving. Read /governor for the dispatch-config-invalid line; it names the repo and the fault. Fix the file on the repo''s default branch (dispatch/repo-config.mjs holds the schema), or, where the fault names an environment alias, map it with scripts/environment-alias.mjs; the next fire serves the repo again.'
       Namespace: governor
       MetricName: ConfigInvalid
       Statistic: Sum

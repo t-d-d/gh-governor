@@ -107,6 +107,7 @@ describe('an entry naming its environment', () => {
     token: async () => 'ghs_x',
     config: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? text : null),
     environments: async () => ENVIRONMENTS,
+    environmentAliases: async () => '',
   });
 
   test('is served with the ID of the environment of that name', async () => {
@@ -139,6 +140,7 @@ describe('fitness: trust.md, an entry whose environment is a bridge is marked fr
       token: async () => 'ghs_x',
       config: async (_repo: string, _token: string, path = CONFIG_PATH) => (path === CONFIG_PATH ? text : null),
       environments: async () => { asked.push('environments'); return environments(); },
+      environmentAliases: async () => '',
     };
   };
   const entries = (...environments: string[]) => file({ pickup: { byLabel: environments.map((environment, i) => ({ labels: [`route: ${i}`], runsOn: { environment } })) } });

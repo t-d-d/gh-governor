@@ -274,6 +274,7 @@ const harness = (over: {
         get: async () => null,
       },
     },
+    parameters: {},
     cli: {
       secret: { get: async () => LOGIN, put: async () => {} },
       workspace: { prepare: () => {}, writeLogin: () => {}, readLogin: () => LOGIN, useAccount: () => {} },

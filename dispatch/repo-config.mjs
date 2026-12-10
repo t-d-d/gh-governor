@@ -42,6 +42,7 @@ import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
 import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
+import { ALIAS_RULE, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
 
 /** Where the file lives, on the repo's default branch. */
 export const CONFIG_PATH = '.github/governor.json';
@@ -145,6 +146,15 @@ export const CONNECTOR_NAME = /^[A-Za-z0-9_-]+$/;
 const runSetting = ({ model, effort, connectors }) => ({ ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(connectors === undefined ? {} : { connectors: /** @type {string[]} */ (connectors) }) });
 
 /**
+ * A `runsOn.environment`: a cloud environment's name or ID, or an
+ * environment alias, `~` and a name, which governor looks up in the
+ * operator's `/governor/environment-aliases` when it reads the repo
+ * (dispatch/repos.mjs). Only the alias's form is checked here: whether it
+ * is mapped needs the parameter.
+ */
+const environmentValue = z.string().trim().min(1, 'a cloud environment name, its ID (env_…), or an alias (~name)').regex(ENVIRONMENT_VALUE, ALIAS_RULE);
+
+/**
  * `runsOn`, what a place's sessions or model run runs on, defined here once
  * and reused by each place that takes it. The file's own, required, takes
  * `environment`, `model` and `effort`, and is every place's default. A
@@ -163,7 +173,7 @@ const runSetting = ({ model, effort, connectors }) => ({ ...(model === undefined
 const runsOnSchema = ({ starts, connectors = false, modelNote = '' } = {}) => {
   const shape = starts === undefined
     ? {
-        environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').meta({ description: 'Required. The claude.ai cloud environment the repo\'s sessions start in: its name as `/remote-env` lists it, or its ID. A public repo should use the name.' }),
+        environment: environmentValue.meta({ description: 'Required. The claude.ai cloud environment the repo\'s sessions start in: its name as `/remote-env` lists it, its ID, or an environment alias, `~` and a name such as `~mac`, which the operator maps to one of those for this repo in the Parameter Store parameter `/governor/environment-aliases`. A public repo should use a name or an alias, never an ID.' }),
         model: modelName.optional().meta({ description: `The model every session governor starts in the repo runs on, and each review's model run: a model's name as the CLI's \`--model\` takes it, such as \`claude-sonnet-5-5\`. Governor passes the name on as written, and does not check it against the models the login can use. A section, a periodic, a hook or an issue review whose own \`runsOn\` sets \`model\` uses that instead. Default \`${DEFAULT_MODEL}\`.` }),
         effort: z.enum(EFFORTS).optional().meta({ description: `The effort every session governor starts in the repo runs at, and each review's model run: ${EFFORTS.map((e) => `\`${e}\``).join(', ')}, as the CLI's \`--effort\` takes it. A section, a periodic, a hook or an issue review whose own \`runsOn\` sets \`effort\` uses that instead. It does not reach a periodic that names \`connectors\`, since a routine run takes no effort. Default none: each run takes its model's own default.` }),
       }
@@ -472,7 +482,7 @@ const waitsSchema = z.strictObject({
 const pickupByLabelSchema = z.strictObject({
   labels: z.array(label).min(1).meta({ description: 'The labels that match a ready ticket carrying any of them, in any case. At least one. None may be a ready label, the claim label or an excluded label. A label counts only where its latest add was by someone in `trust.start`, or by governor\'s own App, as a ready label does. Where the entry\'s `runsOn.environment` is a Remote Control bridge, one the login\'s environment list gives `kind: bridge`, a label counts only where someone with `admin` on the repo added it last, and `trust.start` also counts them: governor\'s App and the rest of `trust.start` do not count. On a personal repo only the owner holds `admin`; on an organization\'s repo the organization\'s owners and the repo\'s admins do. A label that does not count matches no entry, and governor logs that at warn.' }),
   runsOn: z.strictObject({
-    environment: z.string().trim().min(1, 'a cloud environment name, or its ID (env_…)').optional().meta({ description: 'The claude.ai cloud environment a matching ticket\'s session starts in, in place of the file\'s `runsOn.environment`: its name as `/remote-env` lists it, or its ID. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry\'s labels count only where someone with `admin` on the repo added them, and governor reads the login\'s environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.' }),
+    environment: environmentValue.optional().meta({ description: 'The claude.ai cloud environment a matching ticket\'s session starts in, in place of the file\'s `runsOn.environment`: its name as `/remote-env` lists it, its ID, or an environment alias, `~` and a name, which the operator maps for this repo in `/governor/environment-aliases`. A public repo names a Remote Control machine by an alias, so its file does not show the machine\'s name. Where it is a Remote Control bridge, the session runs on that machine as its user, so the entry\'s labels count only where someone with `admin` on the repo added them, and governor reads the login\'s environment list to learn its kind even when this gives an ID. An ID the list does not hold is judged a bridge.' }),
     model: modelName.optional().meta({ description: 'The model a matching ticket\'s session runs on, in place of pickup\'s `runsOn.model` and the file\'s.' }),
     effort: z.enum(EFFORTS).optional().meta({ description: 'The effort a matching ticket\'s session runs at, in place of pickup\'s `runsOn.effort` and the file\'s.' }),
   })

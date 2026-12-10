@@ -15,9 +15,18 @@
  * list read that fails refuses the repo's part as a failed contents read does.
  * So does a prompt file's read; a prompt file that is
  * missing or empty is `dispatch-config-invalid`, naming the key and path.
+ *
+ * An environment alias, `~name` (scripts/lib/environment-aliases.mjs), is
+ * looked up in the operator's `/governor/environment-aliases` for the repo,
+ * then resolved as a name or ID is. The parameter is read only for a file
+ * that gives an alias. An alias it does not map for the repo, an alias with
+ * no parameter, or a parameter not in its shape is `dispatch-config-invalid`,
+ * and no fault shows what an alias maps to. A read of the parameter that
+ * fails refuses the repo's part as a failed contents read does.
  */
 
 import { CONFIG_PATH, OLD_CONFIG_PATH, environmentFrom, isBridge, namesEnvironment, readConfig, resolveFiles } from './repo-config.mjs';
+import { ENVIRONMENT_ALIASES, aliasMapOf, aliasOf, mappedAlias } from '../scripts/lib/environment-aliases.mjs';
 import { ownerListed } from './webhook/fire.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
@@ -32,6 +41,7 @@ export const CONFIG_INVALID = 'dispatch-config-invalid';
  *   token: (repo: string) => Promise<string>,
  *   config: (repo: string, token: string, path?: string) => Promise<string | null>,
  *   environments: () => Promise<unknown>,
+ *   environmentAliases: () => Promise<string>,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  * }} Reads
  *   `token`: an installation token for the repo; a mint that fails throws.
@@ -41,6 +51,9 @@ export const CONFIG_INVALID = 'dispatch-config-invalid';
  *   `environments`: the login's cloud environment list, parsed, read only
  *   for a file that names its environment, or whose pickup `byLabel`
  *   entries name any environment; a read that fails throws.
+ *   `environmentAliases`: the text of the operator's
+ *   `/governor/environment-aliases`, empty where there is none, read only
+ *   for a file that gives an alias; a read that fails throws.
  */
 
 /** Whether `account` is on the owner list: the receiver's own test (webhook/fire.mjs). */
@@ -54,7 +67,7 @@ export { ownerListed };
  * @param {string} repo
  * @returns {Promise<{ served: Served } | { notServed: true } | { unread: string, what: string }>}
  */
-const judge = async ({ token: mint, config, environments, log }, repo) => {
+const judge = async ({ token: mint, config, environments, environmentAliases, log }, repo) => {
   const token = await mint(repo);
   /** @type {string | null} */
   let text;
@@ -98,6 +111,23 @@ const judge = async ({ token: mint, config, environments, log }, repo) => {
   const routes = read.config.pickup?.byLabel ?? [];
   const named = [{ path: 'environment', environment: read.config.environment }, ...routes.flatMap((r, i) => (r.environment === undefined ? [] : [{ path: `pickup.byLabel.${i}.runsOn.environment`, environment: r.environment }]))];
   if (named.length === 1 && !namesEnvironment(read.config.environment)) return { served: { repo, token, config: read.config } };
+  /** @type {import('../scripts/lib/environment-aliases.mjs').AliasMap} */
+  let aliases = {};
+  if (named.some(({ environment }) => aliasOf(environment) !== null)) {
+    let text;
+    try {
+      text = await environmentAliases();
+    } catch (error) {
+      log('dispatch-environment-aliases-unread', { level: 'error', repo, error: messageOf(error) });
+      return { unread: messageOf(error), what: `the environment aliases (${ENVIRONMENT_ALIASES}) for ${repo}` };
+    }
+    const map = aliasMapOf(text);
+    if ('fault' in map) {
+      log(CONFIG_INVALID, { level: 'error', repo, fault: map.fault });
+      return { notServed: true };
+    }
+    aliases = map.map;
+  }
   /** @type {unknown} */
   let listed;
   /** @type {string[]} */
@@ -107,9 +137,18 @@ const judge = async ({ token: mint, config, environments, log }, repo) => {
   try {
     listed = await environments();
     for (const [at, { path, environment }] of named.entries()) {
-      const resolved = environmentFrom(environment, listed);
+      const alias = aliasOf(environment);
+      const mapped = alias === null ? environment : mappedAlias(aliases, repo, alias);
+      if (mapped === undefined) {
+        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: the environment alias "${environment}" is not mapped for ${repo} in ${ENVIRONMENT_ALIASES}` });
+        return { notServed: true };
+      }
+      const resolved = environmentFrom(mapped, listed);
       if ('fault' in resolved) {
-        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${resolved.fault}` });
+        // An alias's fault names the alias alone: what it maps to is the
+        // name the repo's file keeps out of sight.
+        const fault = alias === null ? resolved.fault : `the environment alias "${environment}" names no one cloud environment in the login's list`;
+        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${fault}` });
         return { notServed: true };
       }
       ids.push(resolved.id);
