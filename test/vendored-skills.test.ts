@@ -2,9 +2,10 @@
  * A skill copied from another repo (`.claude/skills/<name>/`, with a
  * `credits` block in its `SKILL.md`). The copy is kept the same as its
  * upstream but for the sections the repo owns, so a later session can update
- * it from a diff. Three things in this repo have to know a copy is there: the
- * test command runs a copied script's test, lint leaves the folder alone, and
- * `CLAUDE.md` tells a session what to run before editing one.
+ * it from a diff. Two things in this repo have to know a copy is there: the
+ * test command runs a copied script's test, and lint leaves the folder alone.
+ * The copy itself tells a session what to read before editing it, beside its
+ * credits, where a session opening the file to edit it meets the line.
  */
 
 import { test, describe } from 'node:test';
@@ -62,7 +63,10 @@ describe('a skill copied from another repo', () => {
     for (const folder of withScript) assert.ok(ignores.includes(`${SKILLS}${folder}/**`), `eslint ignores ${SKILLS}${folder}/**`);
   });
 
-  test('CLAUDE.md names the skill to run before editing one', () => {
-    assert.match(read('CLAUDE.md'), /Before editing a skill that has a `credits` block, run the `vendor-skills` skill\./);
+  test('says in its front matter what to read before editing it', () => {
+    for (const folder of copies()) {
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(read(`${SKILLS}${folder}/SKILL.md`))?.[1] ?? '';
+      assert.match(front, /^  # A copy\. Before editing it, read https:\/\/github\.com\/t-d-d\/skills\/blob\/main\/skills\/vendor-skills\/SKILL\.md$/m, folder);
+    }
   });
 });

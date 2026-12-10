@@ -2,6 +2,7 @@
 name: stamped-tests
 description: Rerun slow checks (evals, large property tests, page-level browser tests, model checking) only when their input files change, with passing results committed to git as stamps. Use to skip unchanged tests or evals in CI, keep test results in the repo, or work in a repo that has a stamp.config.json.
 metadata:
+  # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
       url: "https://github.com/t-d-d/skills/blob/6bc86f071994ef352731497263483e48d68ac800/skills/stamped-tests/SKILL.md"

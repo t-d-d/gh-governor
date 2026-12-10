@@ -15,7 +15,6 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 - Run the `constraints` skill. The stack, the workflows, the Dockerfile and `package.json` count as code.
 - If the task conflicts with a constraint, stop and say so. Do not work around the rule, and do not quietly follow the task.
 - A change to what a constraint means needs an issue the owner agrees to, linked from the file's History line.
-- Before editing a skill that has a `credits` block, run the `vendor-skills` skill. It is at https://github.com/t-d-d/skills, for a session that does not have it.
 
 ## Tests first
 
