@@ -21,8 +21,9 @@
  *
  *   - unresolved:     a cited constraint file that does not exist. A
  *                     `constraints/<name>.md` path, full or relative, is a
- *                     citation outside test/, where a test's paths are
- *                     fixtures; a bare
+ *                     citation outside test/ and outside a test file kept
+ *                     elsewhere (`*.test.ts`, `*.test.mjs`), where a
+ *                     test's paths are fixtures; a bare
  *                     hyphenated `<name>.md` is one everywhere, and resolves
  *                     to any tracked file of that name, as is any bare
  *                     `<name>.md` in a constraint file. Every `<name>.md` a
@@ -47,6 +48,8 @@ const UNBUILT = /not yet built|lands with/i;
 const isConstraint = (/** @type {string} */ path) =>
   /^docs\/constraints\/[^/]+\.md$/.test(path) && path !== 'docs/constraints/README.md';
 const isTest = (/** @type {string} */ path) => /^test\/.+\.test\.ts$/.test(path);
+/** A file whose constraint paths are fixtures: anything under test/, and a test file kept elsewhere, such as a copied skill's. */
+const holdsFixtures = (/** @type {string} */ path) => path.startsWith('test/') || /\.test\.[cm]?[jt]s$/.test(path);
 const basename = (/** @type {string} */ path) => path.slice(path.lastIndexOf('/') + 1);
 
 /**
@@ -107,7 +110,7 @@ export const checkConstraints = ({ files = trackedFiles(), read = (path) => read
         }
         continue;
       }
-      if (!isTest(path) && !path.startsWith('test/')) {
+      if (!holdsFixtures(path)) {
         for (const m of line.matchAll(/(?<![\w./-])(?:docs\/)?constraints\/([\w.-]+\.md)/g)) {
           if (!known.has(`docs/constraints/${m[1]}`)) add(path, 'unresolved', m[0]);
         }

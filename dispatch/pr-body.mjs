@@ -57,9 +57,10 @@ const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
  * The tickets a PR body names as owners, once each, in order: every number
  * in the `Green at` cells of the Verification section's tables, and the
  * number each Left for later line opens with. A table with no `Green at`
- * column (receipts) names no owner, nor does the "Beyond the ticket" table,
- * which gates nothing (the skill's test 5). A number elsewhere, a PR a row
- * builds on, is context, not an owner.
+ * column (receipts) names no owner, nor does the table labelled "Beyond
+ * the issue" or "Beyond the ticket", which gates nothing (the skill's
+ * test 5). A number elsewhere, a PR a row builds on, is context, not an
+ * owner.
  *
  * @param {string} body
  * @returns {{ verification: number[], later: number[] }}
@@ -73,7 +74,7 @@ export const namedOwners = (body) => {
   for (const line of sectionLines(body, /^verification\b/i)) {
     if (!line.trim().startsWith('|')) {
       column = null;
-      if (/beyond the ticket/i.test(line)) beyond = true;
+      if (/beyond the (?:issue|ticket)/i.test(line)) beyond = true;
       else if (HEADING.test(line)) beyond = false;
       continue;
     }

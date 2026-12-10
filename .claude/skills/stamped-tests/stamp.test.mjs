@@ -1,7 +1,7 @@
-import { test, describe } from 'node:test';
+import { after, test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,20 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'stamp.mjs');
 // Loaded lazily so a missing script fails each case with its own message.
 const lib = () => import(SCRIPT);
 
+// Every temporary folder a case makes, removed when the run ends.
+const temps = [];
+const tempDir = (prefix) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true });
+});
+
+// The machine's git config can turn on commit signing, and a signer that is
+// missing or refuses would fail every commit. Each repo here turns it off.
+const NO_SIGN = ['-c', 'commit.gpgsign=false'];
 
 const git = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8' });
@@ -35,8 +49,9 @@ const config = (repo, tasks) => write(repo, 'stamp.config.json', JSON.stringify(
 
 /** A repo with two source files and the given tasks, committed. */
 function makeRepo(tasks, files = {}) {
-  const repo = mkdtempSync(join(tmpdir(), 'stamped-'));
+  const repo = tempDir('stamped-');
   git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'commit.gpgsign', 'false');
   git(repo, 'config', 'user.name', 'someone');
   git(repo, 'config', 'user.email', 'someone@example.com');
   for (const [path, text] of Object.entries({ 'src/a.txt': 'a\n', 'src/b.txt': 'b\n', ...files })) write(repo, path, text);
@@ -152,7 +167,7 @@ describe("stamp.mjs: a task's own definition is part of its hash", () => {
     const source = readFileSync(SCRIPT, 'utf-8');
     const line = `export const FORMAT = ${FORMAT};`;
     assert.ok(source.includes(line), `the script has no line "${line}"`);
-    const raised = join(mkdtempSync(join(tmpdir(), 'stamped-script-')), 'stamp.mjs');
+    const raised = join(tempDir('stamped-script-'), 'stamp.mjs');
     writeFileSync(raised, source.replace(line, `export const FORMAT = ${FORMAT + 1};`));
     assert.equal(stamp(repo, ['check'], {}, raised).status, 1);
   });
@@ -250,8 +265,8 @@ describe('stamp.mjs: who wrote the stamp', () => {
     const repo = stamped();
     git(repo, 'add', '-A');
     commitAs(repo, 'stamp-bot');
-    const shallow = join(mkdtempSync(join(tmpdir(), 'stamped-shallow-')), 'clone');
-    git(tmpdir(), 'clone', '-q', '--depth', '1', `file://${repo}`, shallow);
+    const shallow = join(tempDir('stamped-shallow-'), 'clone');
+    git(tmpdir(), 'clone', '-q', ...NO_SIGN, '--depth', '1', `file://${repo}`, shallow);
     const r = stamp(shallow, ['check', '--require-author=stamp-bot']);
     assert.equal(r.status, 2);
     assert.match(r.out, /full history/);
@@ -401,7 +416,7 @@ describe('stamp.mjs: a traced run, end to end', async () => {
   });
 });
 
-// The example workflow runs the script in three jobs. Its steps are bash, so
+// The example workflow runs the script in four jobs. Its steps are bash, so
 // these cases run each one the way a GitHub runner does and assert what it
 // does. A repo that changes a step in its own copy of the workflow changes
 // the example here to match, so the step stays tested.
@@ -436,7 +451,7 @@ describe('the example workflow', () => {
       encoding: 'utf-8',
       cwd,
     });
-  const githubOutput = () => join(mkdtempSync(join(tmpdir(), 'stamped-out-')), 'output');
+  const githubOutput = () => join(tempDir('stamped-out-'), 'output');
 
   test('no script takes a ${{ }} expression, so each runs here as it runs there', () => {
     for (const name of ['Run stale tasks', 'Commit stamps', "Report the run's status"]) assert.doesNotMatch(step(name), /\$\{\{/);
@@ -456,8 +471,8 @@ describe('the example workflow', () => {
   describe('the commit step', () => {
     const cloneWithStamp = () => {
       const origin = makeRepo({ t: PASS });
-      const work = join(mkdtempSync(join(tmpdir(), 'stamped-work-')), 'clone');
-      git(tmpdir(), 'clone', '-q', `file://${origin}`, work);
+      const work = join(tempDir('stamped-work-'), 'clone');
+      git(tmpdir(), 'clone', '-q', ...NO_SIGN, `file://${origin}`, work);
       git(origin, 'checkout', '-q', '--detach');
       stamp(work, ['run', '--no-trace']);
       return { origin, work };
@@ -499,5 +514,38 @@ describe('the example workflow', () => {
     assert.match(text(), /node "\$STAMP" check --require-traced$/m);
     assert.match(text(), /node "\$STAMP" audit$/m);
     assert.match(text(), /fetch-depth: 0/);
+  });
+
+  /** Each job under `jobs:`, by name, as its lines, read without a YAML parser. */
+  const jobs = () => {
+    const out = {};
+    let name = null;
+    for (const l of text().split('\n').slice(text().split('\n').indexOf('jobs:') + 1)) {
+      const m = l.match(/^  ([\w-]+):$/);
+      if (m) out[(name = m[1])] = [];
+      else if (name) out[name].push(l);
+    }
+    return out;
+  };
+
+  // A stamp hashes its task's tools and env, so a job set up unlike the stamp
+  // job reads the stamp job's stamps as stale.
+  test('every job that runs the script sets up what the stamp job sets up', () => {
+    const setup = (lines) => lines.filter((l) => /ADJUST: setup/.test(l) || /^\s+- uses: actions\/setup-/.test(l)).join('\n');
+    const all = jobs();
+    assert.deepEqual(Object.keys(all), ['stamp', 'fork', 'gate', 'audit']);
+    const want = setup(all.stamp);
+    assert.match(want, /setup-node/);
+    for (const [name, lines] of Object.entries(all)) assert.equal(setup(lines), want, `the ${name} job's setup differs from the stamp job's`);
+    for (const [name, lines] of Object.entries(all)) assert.doesNotMatch(lines.join('\n'), /^ {4}env:/m, `the ${name} job has an env the other jobs do not see`);
+  });
+
+  test("a fork's pull request is checked read-only, so a stale stamp fails before main", () => {
+    const fork = jobs().fork.join('\n');
+    assert.match(fork, /head\.repo\.full_name != github\.repository/);
+    assert.match(jobs().stamp.join('\n'), /head\.repo\.full_name == github\.repository/);
+    assert.match(fork, /contents: read/);
+    assert.match(fork, /node "\$STAMP" check --require-traced$/m);
+    assert.doesNotMatch(fork, /secrets\.|git push/);
   });
 });
