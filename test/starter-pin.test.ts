@@ -24,6 +24,7 @@
  * newer one fetches.
  */
 
+import './helpers/git-env.ts';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

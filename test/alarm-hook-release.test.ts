@@ -11,6 +11,7 @@
  * in a temporary folder standing in for GitHub.
  */
 
+import './helpers/git-env.ts';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

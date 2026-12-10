@@ -8,6 +8,7 @@
  * test depends on this repo's history.
  */
 
+import './helpers/git-env.ts';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -15,9 +16,6 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, stat
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
-
-// A git hook sets these, and with them a `git -C <temporary repo>` below would write to this repo instead.
-for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[name];
 
 const EVAL = join(REPO_ROOT, 'evals/setup');
 const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tests/stamp.mjs');
