@@ -25,16 +25,21 @@ Order: catch up, check, review, push. A check only counts against the merged tre
 
 ## 3. Review the diff
 
-Run the `code-review` skill at `high --fix`, and tell it to review
-`git diff origin/main...HEAD`. Without that range the skill reviews only
-the commits since the last push, or compares against a local `main` that
-step 1 did not update.
+The session that wrote the code does not review it. Start one sub-agent
+with a fresh context, give it no part of this conversation, and have it
+run the `code-review` skill at `high` over `git diff origin/main...HEAD`
+and report its findings back to you, changing no file. Without that
+range the skill reviews only the commits since the last push, or
+compares against a local `main` that step 1 did not update. This holds
+whatever the skill would do at that level: if it would run its review
+angles inline in the session that calls it, that session is the
+sub-agent, not yours. If you cannot start a sub-agent, stop and say so:
+do not review your own diff and push.
 
-At high effort the skill also reports findings it is unsure of, and
-`--fix` applies them all to the working tree before you judge them. It
-reads neither the issue nor `docs/constraints/`. Judge each finding
-against both, then read `git diff` and revert every fix you dismiss or
-file.
+When it reports, run `git status` and revert any change it left in the
+working tree. At high effort the skill also reports findings it is
+unsure of. It reads neither the issue nor `docs/constraints/`. Judge
+each finding against both, and make the fixes you keep yourself.
 
 If the skill is not available, start two sub-agents with a fresh context
 over the same range, one for correctness and one for conventions and test
@@ -53,7 +58,7 @@ Every finding ends one of three ways:
   nobody reads it as declined. A finding that exists only in a pull
   request body is lost at merge.
 
-If the review changed code, commit the fixes and run `npm run gate`
+If you fixed code, commit the fixes and run `npm run gate`
 again.
 
 ## 4. Push
