@@ -20,7 +20,6 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 
 - Write the failing test first. Watch it fail for the reason you expect, then write the code.
 - Tests are `test/**/*.test.ts`, run by `node --test`. They touch memory, temporary folders, and node, python3 and git run on them. No test reaches the network or AWS.
-- A skill copied from another repo keeps its script's test beside the script, and `npm test` runs it too. That test also runs bash, and strace where it can trace.
 - A fitness function's describe name starts `fitness:` and names its constraint file.
 - A test's fixture repo is `acme/factory` (test/fixtures/factory/), shaped like a served repo with every feature on.
 - Never weaken or delete a test to get the gate green.
