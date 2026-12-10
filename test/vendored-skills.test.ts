@@ -39,8 +39,15 @@ describe('a skill copied from another repo', () => {
     for (const folder of ['stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
   });
 
-  test('a copy says where it came from in its credits alone, with no UPSTREAM.md beside it', () => {
-    for (const folder of copies()) assert.ok(!filesOf(folder).includes('UPSTREAM.md'), folder);
+  test('no skill says where it came from in an UPSTREAM.md, which names no commit: its credits do', () => {
+    for (const folder of readdirSync(new URL(SKILLS, root))) {
+      const found = filesOf(folder).filter((file) => /(^|\/)upstream\.md$/i.test(file));
+      assert.deepEqual(found, [], folder);
+    }
+  });
+
+  test('unslop keeps the licence its author gave it', () => {
+    assert.match(read(`${SKILLS}unslop/LICENSE`), /MIT License/);
   });
 
   test('credits its upstream first, in a list, with the url pinned to a full commit id', () => {
