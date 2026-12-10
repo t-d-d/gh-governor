@@ -66,7 +66,7 @@ describe('a skill copied from another repo', () => {
   test('says in its front matter what to read before editing it', () => {
     for (const folder of copies()) {
       const front = /^---\n([\s\S]*?)\n---\n/.exec(read(`${SKILLS}${folder}/SKILL.md`))?.[1] ?? '';
-      assert.match(front, /^  # A copy\. Before editing it, read https:\/\/github\.com\/t-d-d\/skills\/blob\/main\/skills\/vendor-skills\/SKILL\.md$/m, folder);
+      assert.match(front, /^ {2}# A copy\. Before editing it, read https:\/\/github\.com\/t-d-d\/skills\/blob\/main\/skills\/vendor-skills\/SKILL\.md$/m, folder);
     }
   });
 });
