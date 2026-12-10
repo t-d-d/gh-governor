@@ -143,4 +143,5 @@ State these limits to the user when setting the tier up, because they decide wha
 
 - **Script:** `.claude/skills/stamped-tests/stamp.mjs`.
 - **Test:** `npm test` runs `stamp.test.mjs`, and so `npm run gate` does. Alone: `node --test .claude/skills/stamped-tests/stamp.test.mjs`.
-- **Workflow:** none. No task is stamped here yet, so the repo has no `stamp.config.json` and no workflow runs the script. Pull requests here merge with a merge commit, so a gate on main can keep `--require-author`.
+- **Tasks:** `setup-eval`, the setup eval's report. `evals/setup/README.md` says how a report is recorded and checked.
+- **Workflow:** none. The eval's sessions start under the owner's login, so the session that records a report writes its stamp, and no gate reads it. Pull requests here merge with a merge commit, so a gate on main can keep `--require-author`.

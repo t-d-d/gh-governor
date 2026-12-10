@@ -27,7 +27,7 @@
     "checker",
     "scripts",
     "eslint-rules",
-    "evals/setup/fingerprint.mjs"
+    "evals/setup/check-report.mjs"
   ],
   "exclude": [
     "node_modules",
