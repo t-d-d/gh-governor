@@ -35,8 +35,12 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('stamped-tests is one', () => {
-    assert.ok(copies().includes('stamped-tests'), `the copies are: ${copies().join(', ') || 'none'}`);
+  test('stamped-tests and unslop are two', () => {
+    for (const folder of ['stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
+  });
+
+  test('a copy says where it came from in its credits alone, with no UPSTREAM.md beside it', () => {
+    for (const folder of copies()) assert.ok(!filesOf(folder).includes('UPSTREAM.md'), folder);
   });
 
   test('credits its upstream first, in a list, with the url pinned to a full commit id', () => {
