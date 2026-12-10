@@ -12,7 +12,9 @@
  * - no check fails in two or more runs of a case;
  * - no input of the task has changed since the commit the runs read. The
  *   sessions under test read this repo from GitHub at that commit, so a
- *   report says nothing about an input that changed after it.
+ *   report says nothing about an input that changed after it;
+ * - each input of the task matches a file, and is written in a form git and
+ *   the stamp read alike.
  *
  * Run it from anywhere in this repo: `node evals/setup/check-report.mjs`. It
  * names each fault on stderr and exits 1.
@@ -47,7 +49,7 @@ if (top.status !== 0) stop(['this folder is in no git repo']);
 const root = top.stdout.trim();
 
 /** @param {string[]} args */
-const git = (args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+const git = (args) => spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8' });
 
 /**
  * @param {string} path
@@ -69,14 +71,17 @@ const { cases, checks } = readJson(CASES);
 const inputs = readJson(CONFIG).tasks?.[TASK]?.inputs;
 if (!Array.isArray(inputs)) stop([`${CONFIG} has no ${TASK} task with inputs`]);
 
+if (report === null || typeof report !== 'object' || Array.isArray(report)) stop([`${REPORT} is not an object`]);
+
 /** @type {string[]} */
 const faults = [];
 if (typeof report.finished !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(report.finished)) faults.push('finished is not a date, as in 2026-12-10');
 const commitOk = typeof report.commit === 'string' && /^[0-9a-f]{40}$/.test(report.commit);
 if (!commitOk) faults.push('commit is not a full commit id, 40 hex digits');
 /** @type {Array<{ case?: unknown, model?: unknown, effort?: unknown, checks?: Record<string, unknown> }>} */
-const runs = Array.isArray(report.runs) ? report.runs : [];
+const runs = (Array.isArray(report.runs) ? report.runs : []).filter((/** @type {unknown} */ run) => run !== null && typeof run === 'object');
 if (!Array.isArray(report.runs)) faults.push('runs is not a list');
+else if (runs.length < report.runs.length) faults.push('a run is not an object');
 
 const caseNames = new Set(cases.map((c) => c.name));
 const checkNames = new Set(checks.map((c) => c.name));
@@ -109,7 +114,25 @@ for (const { name } of cases) {
   }
 }
 
-if (commitOk) {
+// git and the stamp each match the inputs with a matcher of their own. They agree on the forms below, so an input
+// in another form fails here. So does one that matches no file: it would guard nothing, and nobody would see.
+/** @type {string[]} */
+const inputFaults = [];
+for (const input of inputs) {
+  const glob = input.replace(/^!/, '');
+  const named = `input ${JSON.stringify(input)}`;
+  const plain = glob.split('/').every((part) => /^[\w.*-]+$/.test(part) && part !== '.' && part !== '..' && (part === '**' || !part.includes('**')));
+  if (!plain) {
+    inputFaults.push(`${named} is in a form git and the stamp read differently: write a path from the repo's root, with * inside a name and ** as a whole name`);
+  } else if (!input.startsWith('!')) {
+    const files = git(['ls-files', '--', `:(glob)${glob}`]).stdout.split('\n').filter(Boolean);
+    if (files.length === 0) inputFaults.push(`${named} matches no file, so it guards nothing`);
+    else if (!glob.includes('*') && files[0] !== glob) inputFaults.push(`${named} names a folder: write ${glob}/**`);
+  }
+}
+faults.push(...inputFaults);
+
+if (commitOk && inputFaults.length === 0) {
   if (git(['cat-file', '-e', `${report.commit}^{commit}`]).status !== 0) {
     faults.push(`commit ${report.commit} is not in this clone. A shallow clone lacks it: git fetch --unshallow`);
   } else {
@@ -120,7 +143,12 @@ if (commitOk) {
       if (out.status !== 0) stop([`git ${args[0]} failed: ${out.stderr.trim()}`]);
       return out.stdout.split('\n').filter(Boolean);
     };
-    const changed = new Set([...lines(['diff', '--name-only', report.commit]), ...lines(['ls-files', '--others', '--exclude-standard'])]);
+    // diff-index reads no file outside the inputs, where `git diff` refreshes the whole index and may read any
+    // tracked file, which a traced stamp run reports as an undeclared read. It names a file that was only
+    // touched, so each one's content is compared with the commit's.
+    const same = (/** @type {string} */ path) => existsSync(join(root, path))
+      && git(['rev-parse', '--verify', '-q', `${report.commit}:${path}`]).stdout === git(['hash-object', '--', path]).stdout;
+    const changed = new Set([...lines(['diff-index', '--name-only', report.commit]).filter((path) => !same(path)), ...lines(['ls-files', '--others', '--exclude-standard'])]);
     for (const path of [...changed].sort()) faults.push(`${path} changed since the runs read ${report.commit.slice(0, 12)}, so the report does not cover it`);
   }
 }

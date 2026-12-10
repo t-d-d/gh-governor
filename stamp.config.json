@@ -19,7 +19,9 @@
       "covered": [
         "stamp.config.json",
         ".gitignore",
-        "**/.gitignore"
+        "**/.gitignore",
+        ".gitattributes",
+        "**/.gitattributes"
       ]
     }
   }

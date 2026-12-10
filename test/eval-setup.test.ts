@@ -11,10 +11,13 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
+
+// A git hook sets these, and with them a `git -C <temporary repo>` below would write to this repo instead.
+for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[name];
 
 const EVAL = join(REPO_ROOT, 'evals/setup');
 const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tests/stamp.mjs');
@@ -193,12 +196,24 @@ function evalRepo(): string {
   cpSync(EVAL, join(dir, 'evals/setup'), { recursive: true });
   rmSync(join(dir, 'evals/setup/report.json'), { force: true });
   cpSync(join(REPO_ROOT, 'stamp.config.json'), join(dir, 'stamp.config.json'));
-  for (const [path, text] of Object.entries({ 'README.md': '# readme\n', 'examples/setup.md': 'directions\n', 'checker/config-check.mjs': '// check\n', 'dispatch/other.mjs': 'not an input\n' })) {
+  for (const path of [...task().inputs.map(sample), 'examples/setup.md', 'dispatch/other.mjs']) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
+    writeFileSync(join(dir, path), `${path}\n`, { flag: 'a' });
   }
   commit(dir);
   return dir;
+}
+
+/** A file an input names: the input itself, or a file in the folder it ends with. */
+const sample = (input: string) => input.replace(/\*\*$/, 'sample.md');
+
+/** Rewrites the task's inputs in a fixture repo, and commits. */
+function setInputs(dir: string, change: (inputs: string[]) => string[]) {
+  const path = join(dir, 'stamp.config.json');
+  const config = JSON.parse(readFileSync(path, 'utf8'));
+  config.tasks[TASK].inputs = change(config.tasks[TASK].inputs);
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+  commit(dir);
 }
 
 function commit(dir: string) {
@@ -223,7 +238,7 @@ function passing(commitId: string): Report {
 }
 
 const write = (dir: string, report: unknown) => writeFileSync(join(dir, 'evals/setup/report.json'), `${JSON.stringify(report, null, 2)}\n`);
-const check = (dir: string, env: NodeJS.ProcessEnv = process.env) => spawnSync(process.execPath, [join(dir, 'evals/setup/check-report.mjs')], { cwd: dir, encoding: 'utf8', env });
+const check = (dir: string, cwd = dir) => spawnSync(process.execPath, [join(dir, 'evals/setup/check-report.mjs')], { cwd, encoding: 'utf8' });
 const runsOf = (report: Report, name: string) => report.runs.filter((r) => r.case === name);
 
 /** Runs `change` on a passing report in a fresh repo, and returns what the check said. */
@@ -282,7 +297,10 @@ describe('evals/setup/check-report.mjs', () => {
     assert.match(check2.stderr, /made-up/);
     const model = checked((report) => { report.runs[0]!.model = ''; });
     assert.equal(model.status, 1);
-    assert.match(model.stderr, /model/);
+    assert.match(model.stderr, /no model/);
+    const effort = checked((report) => { report.runs[0]!.effort = ''; });
+    assert.equal(effort.status, 1);
+    assert.match(effort.stderr, /no effort/);
   });
 
   test('a missing report, one that is not JSON, and one with no date or no full commit id each fail with a plain message', () => {
@@ -300,6 +318,13 @@ describe('evals/setup/check-report.mjs', () => {
       assert.match(check(dir).stderr, /commit/);
       write(dir, { ...passing(head(dir)), finished: 'yesterday' });
       assert.match(check(dir).stderr, /finished/);
+      for (const shape of [null, [], 'a report', { ...passing(head(dir)), runs: [null] }]) {
+        write(dir, shape);
+        const out = check(dir);
+        assert.equal(out.status, 1, JSON.stringify(shape));
+        assert.match(out.stderr, /^check-report: /);
+        assert.doesNotMatch(out.stderr, /TypeError|\n\s+at /, JSON.stringify(shape));
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -319,11 +344,93 @@ describe('evals/setup/check-report.mjs', () => {
     }
   });
 
+  test('every input of the task counts: a change to a file under each one fails the report', () => {
+    for (const path of task().inputs.map(sample)) {
+      const out = checked((report, dir) => { writeFileSync(join(dir, path), 'changed\n'); return report; });
+      assert.equal(out.status, 1, path);
+      assert.ok(out.stderr.includes(`${path} changed`), `${path}: ${out.stderr}`);
+    }
+  });
+
+  test('a changed file with a name outside ASCII is named as it is spelt', () => {
+    const out = checked((report, dir) => { writeFileSync(join(dir, 'examples/café.md'), 'new\n'); return report; });
+    assert.equal(out.status, 1);
+    assert.ok(out.stderr.includes('examples/café.md changed'), out.stderr);
+  });
+
+  test('it gives the same answer from a subfolder', () => {
+    const dir = evalRepo();
+    try {
+      write(dir, passing(head(dir)));
+      const holds = check(dir, join(dir, 'evals/setup'));
+      assert.equal(holds.status, 0, holds.stderr);
+      writeFileSync(join(dir, 'README.md'), 'changed\n');
+      const stale = check(dir, join(dir, 'evals/setup'));
+      assert.equal(stale.status, 1);
+      assert.match(stale.stderr, /README\.md changed/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('an input that matches no file fails the report, naming the input', () => {
+    const dir = evalRepo();
+    try {
+      setInputs(dir, (inputs) => [...inputs, 'docs/gone.md', 'none/**']);
+      write(dir, passing(head(dir)));
+      const out = check(dir);
+      assert.equal(out.status, 1);
+      assert.match(out.stderr, /docs\/gone\.md.*matches no file/);
+      assert.match(out.stderr, /none\/\*\*.*matches no file/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('an input written in a form git and the stamp read differently fails the report', () => {
+    for (const input of ['examples', 'examples/', './README.md', 'examples/[s]etup.md', 'examples/**.md', 'examples\\setup.md']) {
+      const dir = evalRepo();
+      try {
+        setInputs(dir, (inputs) => [...inputs, input]);
+        write(dir, passing(head(dir)));
+        const out = check(dir);
+        assert.equal(out.status, 1, input);
+        assert.ok(out.stderr.includes(`input ${JSON.stringify(input)}`), `${input}: ${out.stderr}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('an input that starts with ! takes its files out of the inputs', () => {
+    const dir = evalRepo();
+    try {
+      mkdirSync(join(dir, 'examples/skip'));
+      writeFileSync(join(dir, 'examples/skip/note.md'), 'one\n');
+      setInputs(dir, (inputs) => [...inputs, '!examples/skip/**']);
+      write(dir, passing(head(dir)));
+      writeFileSync(join(dir, 'examples/skip/note.md'), 'two\n');
+      const out = check(dir);
+      assert.equal(out.status, 0, out.stderr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a change outside the inputs, to the report or to the check itself leaves the report holding', () => {
     const out = checked((report, dir) => {
       writeFileSync(join(dir, 'dispatch/other.mjs'), 'changed\n');
       writeFileSync(join(dir, 'evals/setup/check-report.mjs'), `${readFileSync(join(dir, 'evals/setup/check-report.mjs'), 'utf8')}\n// a later edit\n`);
       commit(dir);
+      return report;
+    });
+    assert.equal(out.status, 0, out.stderr);
+  });
+
+  test('an input that was touched and not changed leaves the report holding', () => {
+    const out = checked((report, dir) => {
+      const later = new Date(Date.now() + 5000);
+      utimesSync(join(dir, 'examples/setup.md'), later, later);
       return report;
     });
     assert.equal(out.status, 0, out.stderr);
@@ -399,6 +506,24 @@ describe('the setup-eval stamp', () => {
       const again = stamp(dir, 'run', TASK);
       assert.notEqual(again.status, 0, 'and the old report cannot be stamped again');
       assert.match(again.stdout + again.stderr, /FAILED\s+setup-eval/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('neither a .gitattributes file nor an input that was only touched blocks the stamp, with an edited file outside the inputs beside them', () => {
+    const dir = evalRepo();
+    try {
+      writeFileSync(join(dir, '.gitattributes'), '*.md text\n');
+      commit(dir);
+      write(dir, passing(head(dir)));
+      // A file touched since the index was written makes git read it again, and its attributes with it.
+      const later = new Date(Date.now() + 5000);
+      utimesSync(join(dir, 'README.md'), later, later);
+      writeFileSync(join(dir, 'dispatch/other.mjs'), 'edited, and not committed\n');
+      const ran = stamp(dir, 'run', TASK);
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+      assert.match(ran.stdout, /STAMPED\s+setup-eval/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

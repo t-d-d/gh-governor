@@ -38,7 +38,7 @@ Each prompt is given alone to a fresh session.
    to this repo.
    ```
 
-   Use the pull request of a setup run that passed the rubric, merged as it stands. Save that pull request's diff before its scratch repo is deleted, since the loop case's base is built from it. Where no setup run passed, the loop case does not run, and the report says so.
+   Use the pull request of a setup run that passed the rubric, merged as it stands. Save that pull request's diff before its scratch repo is deleted, since the loop case's base is built from it. Where no setup run passed, the loop case does not run. The report's `notes` say so, and the report does not hold.
 
 ## One run
 
@@ -87,7 +87,7 @@ A report is the file `evals/setup/report.json`. A new report replaces the last o
 }
 ```
 
-- `finished` is the date the runs finished, and `commit` the commit of this repo's main the sessions read.
+- `finished` is the date the runs finished, and `commit` the commit of this repo's main the sessions read. The check takes both on trust: no script can show that the runs happened.
 - `runs` holds one entry for each run, with its `model` and `effort`. A case's runs are numbered in the order they appear.
 - `checks` answers every check in `cases.json`: `pass` or `fail` for a check the run's case covers, `n/a` for one it does not.
 - `notes` is optional.
@@ -102,7 +102,9 @@ The [stamped-tests](../../.claude/skills/stamped-tests/SKILL.md) skill keeps a s
 - no check fails in two or more runs of a case;
 - no input has changed since the commit the runs read.
 
-The inputs are the task's `inputs`: `README.md`, `examples/`, `schema/`, `docs/config-reference.md`, `evals/setup/`, and `checker/config-check.mjs` with each file it imports.
+The inputs are the task's `inputs`: `README.md`, `examples/`, `schema/`, `docs/config-reference.md`, `evals/setup/`, and `checker/config-check.mjs` with the files it imports directly. What those files import is left out, as are the docs the README links: they change often, and seldom change what a session is told. An input is a path from the repo's root, and the check fails on one that matches no file.
+
+The task's `covered` lists `stamp.config.json` and git's ignore and attribute files, which git reads for the check. The stamp records the task's definition, and a file git ignores is no input.
 
 **Record a report.** On a branch from main, write `evals/setup/report.json`, then run:
 
@@ -118,6 +120,6 @@ It writes `.stamps/setup-eval.json` where the report holds, and says why where i
 node .claude/skills/stamped-tests/stamp.mjs check setup-eval
 ```
 
-`fresh` means the report still holds for the tree. `STALE` names each file that changed, and `MISSING` means no report was stamped. Either way the eval runs again before its result is quoted. A stale stamp and a failed report read the same here: `node evals/setup/check-report.mjs` says which.
+`fresh` means no input has changed since the report was stamped. `STALE` names each file that changed, and `MISSING` means no report was stamped. For either, run `node evals/setup/check-report.mjs`. Where it says the report holds, only the check or the task changed: record the stamp again. Where it does not, the eval runs again before its result is quoted.
 
 No gate and no workflow runs the check. A report goes stale whenever an input merges, and only a session under the owner's login can run the eval again.
