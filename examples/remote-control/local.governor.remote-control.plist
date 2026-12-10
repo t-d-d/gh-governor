@@ -7,13 +7,17 @@
 
   Replace /Users/you with your home folder, governor-clone with the clone kept
   for governor, and the CLI's path with the output of `command -v claude`.
-  launchd does not expand ~ or $HOME.
+  Put that path's folder in PATH too, and node's folder if the CLI was
+  installed with npm, or launchd cannot start it. launchd does not expand ~
+  or $HOME.
 
   Install:
     cp local.governor.remote-control.plist ~/Library/LaunchAgents/
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.governor.remote-control.plist
   Remove:
     launchctl bootout gui/$(id -u)/local.governor.remote-control
+  To change the installed file, remove it, edit it, and install it again: a
+  second bootstrap of a loaded job fails.
 -->
 <plist version="1.0">
 <dict>

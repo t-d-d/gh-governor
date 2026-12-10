@@ -3,7 +3,9 @@
 # your user manager: at login, or at boot once `loginctl enable-linger` is on.
 #
 # Replace governor-clone with the clone kept for governor, and the CLI's path
-# with the output of `command -v claude`. %h is your home folder.
+# with the output of `command -v claude`. Put that path's folder in PATH too,
+# and node's folder if the CLI was installed with npm, or the unit cannot start
+# it. %h is your home folder.
 #
 # Install:
 #   mkdir -p ~/.config/systemd/user
@@ -11,10 +13,17 @@
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now governor-remote-control
 #   sudo loginctl enable-linger "$USER"
+# After an edit to the installed file:
+#   systemctl --user daemon-reload
+#   systemctl --user restart governor-remote-control
+# Remove:
+#   systemctl --user disable --now governor-remote-control
+#   rm ~/.config/systemd/user/governor-remote-control.service
 
 [Unit]
 Description=Claude Code Remote Control server for governor
-After=network-online.target
+# A user unit cannot wait for the system's network. A start before the network
+# is up fails, and the unit starts it again a minute later.
 # Never give up restarting it.
 StartLimitIntervalSec=0
 

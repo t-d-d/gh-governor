@@ -86,7 +86,7 @@ describe('examples/remote-control/', () => {
       const text = read(file);
       assert.ok(!text.includes('--no-create-session-in-dir'), `${file} keeps the folder's environment name`);
       assert.ok(!/\b(env|session)_\w/.test(text), `${file} holds no environment or session id`);
-      assert.ok(!/\w+:\w+:[0-9a-f]{4}\b/.test(text), `${file} names no environment`);
+      assert.ok(!/[\w.-]+:[\w.-]+:[0-9a-f]{4}\b/.test(text), `${file} names no environment`);
     }
   });
 });
