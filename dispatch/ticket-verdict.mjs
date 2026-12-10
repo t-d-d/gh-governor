@@ -10,7 +10,9 @@
  * The checks run in one order: the ticket is open and its labels read
  * ready; its own `Blocked until:` line does not hold it, readable or not;
  * no open blocker holds it by its dependency summary; no failed-launch
- * record holds it (`failedLaunchesOf`, dispatch/pickup.mjs); its author is
+ * record holds it (`failedLaunchesOf`, dispatch/pickup.mjs); it carries no
+ * label of a pickup `byLabel` entry the repo's read dropped, since its
+ * environment did not resolve (dispatch/repos.mjs); its author is
  * one the repo's `trust.task` lists (`authorPicked`); no open blocker holds
  * it by its `blocked_by` rows, read only where it has no summary; and its
  * ready labels count under the repo's `trust.start` (`judgeReady`). The
@@ -27,7 +29,8 @@ import { authorPicked, ticketStatus } from '../scripts/lib/ready-work.mjs';
 import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { judgeReady } from './start.mjs';
 import { START, startOf } from './trust.mjs';
-import { byOf, failedReason } from './pickup.mjs';
+import { DROPPED_REASON, PICKUP_ROUTE_DROPPED, byOf, failedReason } from './pickup.mjs';
+import { carriedName } from './webhook/label-names.mjs';
 import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
 import { reportUnreadable } from './waits.mjs';
 
@@ -35,20 +38,24 @@ import { reportUnreadable } from './waits.mjs';
  * A served repo's rules for starting its tickets: its labels, whose
  * tickets pickup starts (`by`, `byOf`; `PICKUP_BY` where unset), who may
  * ready one (`start`, `startOf`; `START` where unset), and the tickets its
- * failed-launch records hold, each with the time its record holds until.
+ * failed-launch records hold, each with the time its record holds until,
+ * and the labels of its dropped pickup `byLabel` entries.
  *
- * @typedef {{ labels: import('../scripts/lib/ready-work.mjs').Labels, by?: readonly string[] | undefined, start?: readonly string[] | undefined, failed?: ReadonlyMap<number, string> | undefined }} Rules
+ * @typedef {{ labels: import('../scripts/lib/ready-work.mjs').Labels, by?: readonly string[] | undefined, start?: readonly string[] | undefined, failed?: ReadonlyMap<number, string> | undefined, dropped?: readonly string[] | undefined }} Rules
  */
 
 /**
  * A served repo's rules, from its config file, with its failed-launch
  * records where the path read them.
  *
- * @param {{ labels: import('../scripts/lib/ready-work.mjs').Labels } & import('./trust.mjs').TrustConfig} config
+ * @param {{ labels: import('../scripts/lib/ready-work.mjs').Labels, pickup?: { dropped?: ReadonlyArray<{ labels: readonly string[] }> } | undefined } & import('./trust.mjs').TrustConfig} config
  * @param {ReadonlyMap<number, string>} [failed]
  * @returns {Rules}
  */
-export const rulesOf = (config, failed) => ({ labels: config.labels, by: byOf(config), start: startOf(config), ...(failed === undefined ? {} : { failed }) });
+export const rulesOf = (config, failed) => {
+  const dropped = (config.pickup?.dropped ?? []).flatMap((d) => d.labels);
+  return { labels: config.labels, by: byOf(config), start: startOf(config), ...(failed === undefined ? {} : { failed }), ...(dropped.length === 0 ? {} : { dropped }) };
+};
 
 /**
  * @typedef {{ verdict: 'start' }
@@ -58,6 +65,7 @@ export const rulesOf = (config, failed) => ({ labels: config.labels, by: byOf(co
  *   | { verdict: 'hold', why: 'unreadable', value: string }
  *   | { verdict: 'hold', why: 'blocker', open: number }
  *   | { verdict: 'hold', why: 'failed', until: string }
+ *   | { verdict: 'hold', why: 'dropped', labels: string[] }
  *   | { verdict: 'refuse', why: 'stranger', stranger: import('../scripts/lib/dispatch-router.mjs').Stranger }
  *   | { verdict: 'refuse', why: 'outsider', outsider: import('../scripts/lib/dispatch-router.mjs').Outsider }
  *   | { verdict: 'refuse', why: 'unstarted', unstarted: import('./start.mjs').Unstarted }
@@ -82,7 +90,7 @@ export const rulesOf = (config, failed) => ({ labels: config.labels, by: byOf(co
  * @param {string} [repo] For the stranger's record.
  * @returns {Verdict | null}
  */
-export const rowVerdict = (ticket, { labels, by, failed }, now, repo = '') => {
+export const rowVerdict = (ticket, { labels, by, failed, dropped }, now, repo = '') => {
   const status = ticketStatus(ticket, { labels, now });
   if (!status.open) return { verdict: 'refuse', why: 'closed' };
   if (status.labels !== 'ready') return { verdict: 'refuse', why: 'labels', labels: status.labels };
@@ -92,6 +100,10 @@ export const rowVerdict = (ticket, { labels, by, failed }, now, repo = '') => {
   if (status.holds.includes('blocker')) return { verdict: 'hold', why: 'blocker', open: ticket.openBlockers ?? 0 };
   const until = failed?.get(ticket.number);
   if (until !== undefined) return { verdict: 'hold', why: 'failed', until };
+  // Whoever added the label, as for an excluded label: a hold only keeps a
+  // session from starting, and the entry's environment is unknown.
+  const held = [...new Set((dropped ?? []).flatMap((l) => carriedName(ticket.labels ?? [], l) ?? []))];
+  if (held.length > 0) return { verdict: 'hold', why: 'dropped', labels: held };
   if (!authorPicked(ticket, by)) {
     return { verdict: 'refuse', why: 'stranger', stranger: { repo, issue: ticket.number, association: ticket.association ?? 'NONE', ...(ticket.author === undefined ? {} : { author: ticket.author }) } };
   }
@@ -140,13 +152,14 @@ export const ticketVerdict = async (args) => rowVerdict(args.ticket, args.rules,
  *
  * @param {Verdict} verdict
  */
-export const saysOwn = (verdict) => verdict.verdict !== 'start' && (verdict.why === 'failed' || verdict.why === 'stranger' || verdict.why === 'outsider' || verdict.why === 'unstarted' || verdict.why === 'unlooked');
+export const saysOwn = (verdict) => verdict.verdict !== 'start' && (verdict.why === 'failed' || verdict.why === 'dropped' || verdict.why === 'stranger' || verdict.why === 'outsider' || verdict.why === 'unstarted' || verdict.why === 'unlooked');
 
 /**
  * Say a verdict where it calls for it: governor's one comment on the
  * ticket, and the log. A start, a closed or unready ticket, a blocker and
  * a date still to come say nothing here. An unreadable line gets its one
- * comment (`reportUnreadable`). A failed launch is logged at info. A
+ * comment (`reportUnreadable`). A failed launch is logged at info, and a
+ * dropped entry's label at warn on its own event. A
  * stranger's ticket is logged at info and, where a person readied it, gets
  * the `trust.task` refusal (`reportUntasked`). Ready labels no one with a
  * say added get the uncounted comment at warn (`reportUncounted`), and a
@@ -174,6 +187,9 @@ export const sayVerdict = async ({ verdict, reader, repo, issue, rules, event, l
       return;
     case 'failed':
       log(event, { level: 'info', repo, issue, outcome: 'skipped', reason: failedReason(verdict.until) });
+      return;
+    case 'dropped':
+      log(PICKUP_ROUTE_DROPPED, { level: 'warn', repo, issue, labels: verdict.labels, reason: DROPPED_REASON });
       return;
     case 'stranger':
       log(event, { level: 'info', repo, issue, outcome: 'skipped', reason: strangerReason(verdict.stranger) });

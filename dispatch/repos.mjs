@@ -9,9 +9,14 @@
  * token mint that fails refuses the turn. A contents read that fails refuses
  * that repo's part of the turn, and is never taken for a missing file. No
  * file is `not served`, at info, or at warn naming the file to add where
- * the repo still has the older `.github/dispatch.json`. A file that fails its schema, or names an
- * environment no one environment in the login's list has, is an alarmed
- * `dispatch-config-invalid` naming the repo and the fault. An environment
+ * the repo still has the older `.github/dispatch.json`. A file that fails its schema, or whose own
+ * `runsOn.environment` no one environment in the login's list has, is an
+ * alarmed `dispatch-config-invalid` naming the repo and the fault, and the
+ * repo is not served. A pickup `byLabel` entry whose environment does not
+ * resolve logs the same alarmed line naming the entry, and only that entry
+ * is dropped: the repo is served with the rest of its file, and the
+ * entry's labels go in `pickup.dropped`, where pickup holds a ready ticket
+ * carrying one, unclaimed, until the entry resolves (dispatch/pickup.mjs). An environment
  * list read that fails refuses the repo's part as a failed contents read does.
  * So does a prompt file's read; a prompt file that is
  * missing or empty is `dispatch-config-invalid`, naming the key and path.
@@ -21,7 +26,9 @@
  * then resolved as a name or ID is. The parameter is read only for a file
  * that gives an alias. An alias it does not map for the repo, an alias with
  * no parameter, or a parameter not in its shape is `dispatch-config-invalid`,
- * and no fault shows what an alias maps to. A read of the parameter that
+ * and is an environment that does not resolve: the repo is unserved for the
+ * file's own, and the entry dropped for an entry's. No fault shows what an
+ * alias maps to. A read of the parameter that
  * fails refuses the repo's part as a failed contents read does.
  */
 
@@ -109,10 +116,12 @@ const judge = async ({ token: mint, config, environments, environmentAliases, lo
   // rule where its environment is a bridge (`pickupRun`,
   // dispatch/pickup.mjs), and only the list gives an environment's kind.
   const routes = read.config.pickup?.byLabel ?? [];
-  const named = [{ path: 'environment', environment: read.config.environment }, ...routes.flatMap((r, i) => (r.environment === undefined ? [] : [{ path: `pickup.byLabel.${i}.runsOn.environment`, environment: r.environment }]))];
+  const named = [{ path: 'environment', environment: read.config.environment, entry: -1 }, ...routes.flatMap((r, i) => (r.environment === undefined ? [] : [{ path: `pickup.byLabel.${i}.runsOn.environment`, environment: r.environment, entry: i }]))];
   if (named.length === 1 && !namesEnvironment(read.config.environment)) return { served: { repo, token, config: read.config } };
   /** @type {import('../scripts/lib/environment-aliases.mjs').AliasMap} */
   let aliases = {};
+  /** Why the parameter maps no alias, where its text is not a map. @type {string | null} */
+  let aliasFault = null;
   if (named.some(({ environment }) => aliasOf(environment) !== null)) {
     let text;
     try {
@@ -123,54 +132,65 @@ const judge = async ({ token: mint, config, environments, environmentAliases, lo
     }
     const map = aliasMapOf(text);
     if ('fault' in map) {
-      log(CONFIG_INVALID, { level: 'error', repo, fault: map.fault });
-      return { notServed: true };
-    }
-    aliases = map.map;
+      // Only the file's own alias needs the map to serve the repo: an
+      // entry's alias that cannot be read is dropped below.
+      if (aliasOf(read.config.environment) !== null) {
+        log(CONFIG_INVALID, { level: 'error', repo, fault: map.fault });
+        return { notServed: true };
+      }
+      aliasFault = map.fault;
+    } else aliases = map.map;
   }
-  /** @type {unknown} */
-  let listed;
-  /** @type {string[]} */
-  const ids = [];
-  /** @type {boolean[]} */
-  const bridges = [];
+  /** Each entry's environment, by the entry's index, with whether it is a bridge. @type {Map<number, { id: string, bridge: boolean }>} */
+  const resolvedRoutes = new Map();
+  /** The entries whose environment does not resolve, each by its index, with its path. @type {Map<number, string>} */
+  const dropped = new Map();
+  /** @type {string} */
+  let environment = read.config.environment;
   try {
-    listed = await environments();
-    for (const [at, { path, environment }] of named.entries()) {
-      const alias = aliasOf(environment);
-      const mapped = alias === null ? environment : mappedAlias(aliases, repo, alias);
-      if (mapped === undefined) {
-        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: the environment alias "${environment}" is not mapped for ${repo} in ${ENVIRONMENT_ALIASES}` });
-        return { notServed: true };
+    const listed = await environments();
+    for (const { path, environment: given, entry } of named) {
+      const alias = aliasOf(given);
+      const mapped = alias === null || aliasFault !== null ? given : mappedAlias(aliases, repo, alias);
+      // An alias's fault names the alias alone: what it maps to is the
+      // name the repo's file keeps out of sight.
+      /** @type {{ id: string } | { fault: string }} */
+      let resolved;
+      if (alias !== null && aliasFault !== null) resolved = { fault: `the environment alias "${given}" cannot be mapped: ${aliasFault}` };
+      else if (mapped === undefined) resolved = { fault: `the environment alias "${given}" is not mapped for ${repo} in ${ENVIRONMENT_ALIASES}` };
+      else {
+        const found = environmentFrom(mapped, listed);
+        resolved = 'fault' in found && alias !== null ? { fault: `the environment alias "${given}" names no one cloud environment in the login's list` } : found;
       }
-      const resolved = environmentFrom(mapped, listed);
       if ('fault' in resolved) {
-        // An alias's fault names the alias alone: what it maps to is the
-        // name the repo's file keeps out of sight.
-        const fault = alias === null ? resolved.fault : `the environment alias "${environment}" names no one cloud environment in the login's list`;
-        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${fault}` });
-        return { notServed: true };
+        log(CONFIG_INVALID, { level: 'error', repo, fault: `${path}: ${resolved.fault}`, ...(entry < 0 ? {} : { reason: 'the entry is dropped and the repo served with the rest of its file: a ready ticket carrying its labels waits, unclaimed, until it resolves' }) });
+        // The file's own environment is where every session starts: without
+        // it the repo is unserved. An entry's names one kind of ticket's.
+        if (entry < 0) return { notServed: true };
+        dropped.set(entry, path);
+        continue;
       }
-      ids.push(resolved.id);
-      if (at > 0) bridges.push(isBridge(resolved.id, listed));
+      if (entry < 0) environment = resolved.id;
+      else resolvedRoutes.set(entry, { id: resolved.id, bridge: isBridge(resolved.id, listed) });
     }
   } catch (error) {
     log('dispatch-environments-unread', { level: 'error', repo, error: messageOf(error) });
     return { unread: messageOf(error), what: `the login's cloud environment list for ${repo}` };
   }
-  const [environment = read.config.environment, ...routed] = ids;
   /** @type {import('./repo-config.mjs').RepoConfig} */
   const resolvedConfig = { ...read.config, environment };
   if (read.config.pickup?.byLabel !== undefined) {
-    let at = 0;
+    const kept = read.config.pickup.byLabel.flatMap((r, i) => {
+      if (dropped.has(i)) return [];
+      const route = resolvedRoutes.get(i);
+      if (route === undefined) return [r];
+      return [{ ...r, environment: route.id, ...(route.bridge ? { bridge: /** @type {const} */ (true) } : {}) }];
+    });
+    const { byLabel: _, ...rest } = read.config.pickup;
     resolvedConfig.pickup = {
-      ...read.config.pickup,
-      byLabel: read.config.pickup.byLabel.map((r) => {
-        if (r.environment === undefined) return r;
-        const bridge = bridges[at];
-        const id = routed[at++] ?? r.environment;
-        return { ...r, environment: id, ...(bridge === true ? { bridge: /** @type {const} */ (true) } : {}) };
-      }),
+      ...rest,
+      ...(kept.length === 0 ? {} : { byLabel: kept }),
+      ...(dropped.size === 0 ? {} : { dropped: [...dropped].map(([i, path]) => ({ labels: routes[i]?.labels ?? [], path })) }),
     };
   }
   return { served: { repo, token, config: resolvedConfig } };

@@ -66,6 +66,20 @@ export const PICKUP_FAILED_HOLD_MS = HOUR_MS;
  */
 export const PICKUP_ROUTE_UNCOUNTED = 'dispatch-pickup-route-uncounted';
 
+/**
+ * The log event for a ready ticket carrying the label of a `byLabel` entry
+ * whose environment did not resolve this turn (`dropped`, set by
+ * dispatch/repos.mjs). Its verdict holds it (`rowVerdict`,
+ * dispatch/ticket-verdict.mjs): nothing starts for it, it is not claimed
+ * and takes no place under the cap, so the next sweep tries again, and it
+ * starts once the entry resolves. The entry itself pages through
+ * `dispatch-config-invalid`, so this is warn.
+ */
+export const PICKUP_ROUTE_DROPPED = 'dispatch-pickup-route-dropped';
+
+/** Why pickup skipped a ticket carrying a dropped entry's label. */
+export const DROPPED_REASON = 'it carries the label of a pickup byLabel entry whose environment does not resolve, so nothing starts for it and it is not claimed: the next sweep tries again, and it starts on the entry\'s environment once the entry resolves';
+
 /** The log event for a failed-launch record that could not be put. */
 export const PICKUP_FAILED_UNRECORDED = 'dispatch-pickup-failed-unrecorded';
 

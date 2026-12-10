@@ -116,12 +116,32 @@ describe('an entry naming its environment', () => {
     assert.equal(served?.config.environment, 'env_01ASK');
   });
 
-  test('a name matching nothing makes the file invalid, naming the entry', async () => {
+  test('a name matching nothing drops that entry and serves the repo with the rest of its file, naming the entry at error', async () => {
     const logged: Array<Record<string, unknown>> = [];
-    const served = await repoServed(reads(file({ pickup: { byLabel: [{ labels: ['needs: mac'], runsOn: { environment: 'nowhere' } }] } }), logged));
+    const served = await repoServed(reads(file({ pickup: { byLabel: [HARD, { labels: ['needs: mac'], runsOn: { environment: 'nowhere' } }, { labels: ['needs: cloud'], runsOn: { environment: 'acme' } }] } }), logged));
+    assert.ok(served, JSON.stringify(logged));
+    assert.equal(served.config.environment, 'env_01ASK');
+    assert.deepEqual(served.config.pickup?.byLabel, [
+      { labels: ['size: hard'], model: 'claude-fable-5-2', effort: 'high' },
+      { labels: ['needs: cloud'], environment: 'env_01FACTORY' },
+    ]);
+    assert.deepEqual(served.config.pickup?.dropped, [{ labels: ['needs: mac'], path: 'pickup.byLabel.1.runsOn.environment' }]);
+    const invalid = logged.filter((l) => l.event === 'dispatch-config-invalid');
+    assert.equal(invalid.length, 1);
+    assert.equal(invalid[0]!.level, 'error');
+    assert.match(String(invalid[0]!.fault), /^pickup\.byLabel\.1\.runsOn\.environment: no cloud environment is named "nowhere"/);
+  });
+
+  test('a bridge entry after a dropped one keeps its bridge mark', async () => {
+    const served = await repoServed(reads(file({ pickup: { byLabel: [{ labels: ['needs: gone'], runsOn: { environment: 'nowhere' } }, { labels: ['needs: mac'], runsOn: { environment: 'my-mac' } }] } })));
+    assert.deepEqual(served?.config.pickup?.byLabel, [{ labels: ['needs: mac'], environment: 'env_01MAC', bridge: true }]);
+  });
+
+  test('a file whose own environment matches nothing is still unserved', async () => {
+    const logged: Array<Record<string, unknown>> = [];
+    const served = await repoServed(reads(file({ runsOn: { environment: 'nowhere' }, pickup: { byLabel: [MAC] } }), logged));
     assert.equal(served, null);
-    const invalid = logged.find((l) => l.event === 'dispatch-config-invalid');
-    assert.match(String(invalid?.fault), /^pickup\.byLabel\.0\.runsOn\.environment: no cloud environment is named "nowhere"/);
+    assert.match(String(logged.find((l) => l.event === 'dispatch-config-invalid')?.fault), /^environment: no cloud environment is named "nowhere"/);
   });
 });
 

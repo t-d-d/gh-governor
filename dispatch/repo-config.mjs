@@ -1111,7 +1111,8 @@ export const configSchema = fileSchema.transform(toConfig)
  * @typedef {{ file: string }} PromptFile
  * @typedef {{ issue: number }} Heartbeat
  * @typedef {{ labels: string[], environment?: string, bridge?: true } & RunSetting} PickupRoute One `byLabel` entry of pickup: its labels, and the keys its `runsOn` names. `bridge` is set by the repo's read (dispatch/repos.mjs), never by the file, where the login's environment list gives the entry's environment `kind: bridge`.
- * @typedef {{ sweepHours?: number, byLabel?: PickupRoute[] }} Pickup
+ * @typedef {{ labels: string[], path: string }} DroppedRoute A `byLabel` entry whose environment did not resolve this turn: its labels, and the file's path to its environment. Set by the repo's read (dispatch/repos.mjs), never by the file.
+ * @typedef {{ sweepHours?: number, byLabel?: PickupRoute[], dropped?: DroppedRoute[] }} Pickup
  * @typedef {{ start?: string[], auto?: string[], task?: string[], relay?: string[], review?: string[] }} Trust
  * @typedef {{ model?: string, effort?: string }} RunSetting The model and effort one place sets, each only where it sets one.
  * @typedef {{ model: string, effort?: string }} Run The model a session or a review's run uses, and its effort where one is set.
