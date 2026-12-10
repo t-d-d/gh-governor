@@ -1,0 +1,44 @@
+# A systemd user unit that keeps governor's Remote Control server running on
+# Linux (docs/serving-from-a-machine.md). It runs as your user. It starts with
+# your user manager: at login, or at boot once `loginctl enable-linger` is on.
+#
+# Replace governor-clone with the clone kept for governor, and the CLI's path
+# with the output of `command -v claude`. Put that path's folder in PATH too,
+# and node's folder if the CLI was installed with npm, or the unit cannot start
+# it. %h is your home folder.
+#
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp governor-remote-control.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now governor-remote-control
+#   sudo loginctl enable-linger "$USER"
+# After an edit to the installed file:
+#   systemctl --user daemon-reload
+#   systemctl --user restart governor-remote-control
+# Remove:
+#   systemctl --user disable --now governor-remote-control
+#   rm ~/.config/systemd/user/governor-remote-control.service
+
+[Unit]
+Description=Claude Code Remote Control server for governor
+# A user unit cannot wait for the system's network. A start before the network
+# is up fails, and the unit starts it again a minute later.
+# Never give up restarting it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/governor-clone
+# The server needs git, and the sessions it starts need the tools you use in a
+# terminal.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/claude remote-control --spawn worktree
+# Start it again whenever it exits, after a minute.
+Restart=always
+RestartSec=60
+StandardOutput=append:%h/governor-remote-control.log
+StandardError=append:%h/governor-remote-control.log
+
+[Install]
+WantedBy=default.target
