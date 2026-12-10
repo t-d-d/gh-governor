@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
-      url: "https://github.com/t-d-d/skills/blob/1baf68e73f7ec1f395cecbc610d0e65a0f7fe543/skills/stamped-tests/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/2d1ea7df36b634069bc9fe3decffbfd76a6514c8/skills/stamped-tests/SKILL.md"
 ---
 
 # Stamped tests

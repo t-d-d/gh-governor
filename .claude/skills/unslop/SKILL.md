@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: unslop
-      url: "https://github.com/t-d-d/skills/blob/1baf68e73f7ec1f395cecbc610d0e65a0f7fe543/skills/unslop/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/2d1ea7df36b634069bc9fe3decffbfd76a6514c8/skills/unslop/SKILL.md"
     - skill: unslop
       url: "https://github.com/cursor/plugins/blob/70b2dc8b4b85c8d5648624ca40d692c421fff32f/pstack/skills/unslop/SKILL.md"
 ---

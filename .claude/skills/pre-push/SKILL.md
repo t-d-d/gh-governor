@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: pre-push
-      url: "https://github.com/t-d-d/skills/blob/1baf68e73f7ec1f395cecbc610d0e65a0f7fe543/skills/pre-push/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/2d1ea7df36b634069bc9fe3decffbfd76a6514c8/skills/pre-push/SKILL.md"
 ---
 
 # Pre-push
@@ -128,6 +128,13 @@ Never push to main.
   each file with its `Relevance:` line, which names the paths it covers.
   A diff that changes what a rule means links the issue where the owner
   agreed the change, and updates the file's History line.
-- **Pull request check:** `gate`.
+- **Pull request check:** `gate`. It runs on a draft too. Governor's own
+  check comes only once the pull request is ready, so do not wait for
+  it.
 - **Who merges:** The owner, or governor's review for the two kinds of
   pull request `CLAUDE.md` names.
+- **More:** No run starts on a branch here, so step 5 has none to wait
+  for: raise the pull request straight after the push. A draft gets no
+  review and no conflict message from governor, so never end a turn with
+  the pull request in draft. `github-tooling` gives the calls that set
+  draft and ready.
