@@ -107,7 +107,7 @@ describe('examples/setup.md', () => {
     const first = credits[0] as { skill?: unknown; url?: unknown };
     assert.equal(typeof first.skill, 'string', 'names the example');
     assert.match(String(first.url), /^https:\/\/github\.com\/t-d-d\/gh-governor\/blob\/<commit>\/examples\//, 'pinned to a commit');
-    assert.match(credit, /credits already there/, 'keeps a copy\'s existing credits below the new one');
+    assert.match(credit, /put the new one above them and leave them as they are/, 'keeps a copy\'s existing credits below the new one');
     assert.match(credit, /prompt\.md/, 'says a prompt file\'s copy gets front matter for it');
     for (const job of ['## Add one loop', '## Add one skill']) {
       assert.ok(between(text(), job, '\n## ').includes('"Credit a copy"'), `${job} points at it`);
@@ -120,7 +120,7 @@ describe('examples/setup.md', () => {
     assert.match(update, /move the pin/i);
     // A fork's own clone would take the fork's main: the copy's url says which repo is upstream.
     assert.match(update, /clone of the repo the first credit's `url` names/, 'reads upstream from the first credit\'s url');
-    assert.match(update, /first credit/, 'follows the first credit only');
+    assert.match(update, /Follow the first credit only/, 'follows the first credit only');
     assert.match(update, /`credits` is a mapping[^.]*list/, 'turns a copy credited before the list form into a list');
   });
 
