@@ -24,8 +24,17 @@ spends the one claude.ai login.
 - The config file is `.github/governor.json`, read from the default branch
   only, never from a PR head or another branch. No file means not served,
   logged at info. A file that fails its schema skips the repo with an
-  alarmed `dispatch-config-invalid` error. A read that fails refuses the
+  alarmed `dispatch-config-invalid` error, and so does a file whose own
+  `runsOn.environment` does not resolve. A read that fails refuses the
   repo's part of the turn, and is never taken for a missing file.
+- A pickup `byLabel` entry whose environment does not resolve, a name or
+  ID the login's list lacks or an alias the operator's parameter does not
+  map, is dropped, not the repo: the repo is served with the rest of its
+  file, and the entry logs the alarmed `dispatch-config-invalid` naming it,
+  an alias by the alias alone. A ready ticket carrying a dropped entry's
+  label is held by its verdict (ticket-readiness.md): it starts nothing,
+  is not claimed and takes no place under the cap, logged at warn, so the
+  next sweep tries it again and it starts once the entry resolves.
 - The file holds no secret: a served repo may be public.
 - Every fire names its repo, and nothing falls back to a default repo. The
   one exception is the bare schedule fire, which lists the App's
@@ -43,7 +52,9 @@ spends the one claude.ai login.
 - The owner gate: `routeEvent` in dispatch/webhook/route.mjs refuses an
   unlisted owner before routing; `handle` answers it 2xx.
 - Which repos are served: `servedRepos` and `repoServed` in dispatch/repos.mjs,
-  over `readConfig` in dispatch/repo-config.mjs. `DispatchConfigInvalidAlarm`
+  over `readConfig` in dispatch/repo-config.mjs. A dropped entry's ticket
+  held: `rowVerdict` in dispatch/ticket-verdict.mjs, and `a ready ticket
+  carrying a dropped entry's label` in test/launch-plan.test.ts. `DispatchConfigInvalidAlarm`
   in infra/governor.cfn.yml pages on an invalid file.
 - The receiver's fallback: a ready label queues a selection fire where the
   item lists it or cannot say (`fitness: a label queues a selection fire ...`
@@ -52,6 +63,10 @@ spends the one claude.ai login.
 
 ## Do not
 
+- Do not start a dropped entry's ticket in the file's own environment: a
+  ticket meant for a machine would run in the cloud. Do not claim it
+  either: the claim would keep the sweep from trying it once the entry
+  resolves.
 - Do not default a fire's repo: a stale or default repo acts on, and spends
   the login for, a repo the fire was not for.
 - Do not judge another repo's ticket in the turn of the repo whose issue
@@ -71,4 +86,4 @@ spends the one claude.ai login.
   the internet, and a token there reaches every installation.
 
 Judgment: that a new per-repo table record keys on its repo, and that a config file holds no secret, no check sees: a key is a string no schema reads, and a secret has no shape the schema can refuse.
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Extracted into this repo, October 2026. A turn may queue a fire naming another repo, and a blocker's close is handled in each blocked ticket's own repo, since #72. The receiver judges a label against the repo's ready labels in its hook-table item since #180. The config file is `.github/governor.json` since #525.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Extracted into this repo, October 2026. A turn may queue a fire naming another repo, and a blocker's close is handled in each blocked ticket's own repo, since #72. The receiver judges a label against the repo's ready labels in its hook-table item since #180. The config file is `.github/governor.json` since #525. A pickup `byLabel` entry whose environment does not resolve drops that entry, not the repo, since https://github.com/t-d-d/gh-governor/issues/1110, which the owner agreed to.

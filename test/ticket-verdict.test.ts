@@ -6,7 +6,8 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { rowVerdict, ticketVerdict, sayVerdict, type Verdict } from '../dispatch/ticket-verdict.mjs';
+import { rowVerdict, rulesOf, ticketVerdict, sayVerdict, saysOwn, type Verdict } from '../dispatch/ticket-verdict.mjs';
+import { PICKUP_ROUTE_DROPPED } from '../dispatch/pickup.mjs';
 import { WAIT_UNREADABLE_MARKER } from '../dispatch/waits.mjs';
 
 const REPO = 'acme/factory';
@@ -76,6 +77,19 @@ describe('fitness: one module decides whether a ticket may start (ticket-readine
     assert.deepEqual(await verdictOf(row(), readerOf().reader, { failed: new Map([[7, UNTIL]]) }), { verdict: 'hold', why: 'failed', until: UNTIL });
   });
 
+  test('a label of a dropped byLabel entry holds it, in any case, whoever added it, and nothing more is read', async () => {
+    const { reader, asked } = readerOf();
+    assert.deepEqual(await verdictOf(row({ labels: [...READY, 'Needs: Mac'], openBlockers: undefined }), reader, { dropped: ['needs: mac'] }), { verdict: 'hold', why: 'dropped', labels: ['Needs: Mac'] });
+    assert.deepEqual(asked, []);
+    assert.deepEqual(await verdictOf(row(), readerOf().reader, { dropped: ['needs: mac'] }), { verdict: 'start' });
+  });
+
+  test('rulesOf gives the labels of the file\'s dropped entries', () => {
+    const rules = rulesOf({ labels: LABELS, pickup: { dropped: [{ labels: ['needs: mac', 'needs: gpu'] }] } });
+    assert.deepEqual(rules.dropped, ['needs: mac', 'needs: gpu']);
+    assert.equal(rulesOf({ labels: LABELS }).dropped, undefined);
+  });
+
   test('an author trust.task leaves out is refused, and nothing more is read', async () => {
     const { reader, asked } = readerOf();
     assert.deepEqual(await verdictOf(row({ association: 'NONE', author: 'someone', openBlockers: undefined }), reader), { verdict: 'refuse', why: 'stranger', stranger: { repo: REPO, issue: 7, association: 'NONE', author: 'someone' } });
@@ -107,6 +121,17 @@ describe('fitness: one module decides whether a ticket may start (ticket-readine
 });
 
 describe('sayVerdict posts the one refusal comment and logs', () => {
+  test('a dropped entry\'s hold is logged at warn on its own event, with no comment', async () => {
+    const logged: Array<Record<string, unknown>> = [];
+    const verdict: Verdict = { verdict: 'hold', why: 'dropped', labels: ['needs: mac'] };
+    assert.ok(saysOwn(verdict));
+    await sayVerdict({ verdict, reader: {} as never, repo: REPO, issue: 7, rules: { labels: LABELS }, event: 'dispatch-pickup', log: (event, context = {}) => { logged.push({ event, ...context }); } });
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0]!.event, PICKUP_ROUTE_DROPPED);
+    assert.equal(logged[0]!.level, 'warn');
+    assert.deepEqual(logged[0]!.labels, ['needs: mac']);
+  });
+
   const said = async (verdict: Verdict) => {
     const lines: Array<[string, Record<string, unknown> | undefined]> = [];
     const posted: string[] = [];

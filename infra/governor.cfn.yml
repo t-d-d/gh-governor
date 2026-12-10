@@ -622,9 +622,11 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlertsTopic]
 
-  # A served repo's config file that fails its schema (dispatch/repos.mjs,
-  # dispatch/repo-config.mjs) leaves the repo unserved until it is fixed: no
-  # dispatch, no archiving. Each turn that reads it logs
+  # A served repo's config file that fails its schema, or whose own
+  # environment does not resolve (dispatch/repos.mjs,
+  # dispatch/repo-config.mjs), leaves the repo unserved until it is fixed: no
+  # dispatch, no archiving. A pickup byLabel entry whose environment does not
+  # resolve drops only that entry, and pages the same way. Each turn that reads it logs
   # `dispatch-config-invalid` naming the repo and the fault. A repo with no
   # file logs `dispatch-not-served` at info and pages nobody.
   DispatchConfigInvalidFilter:
@@ -641,7 +643,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: governor-config-invalid
-      AlarmDescription: '[tripwire] A served repo''s .github/governor.json fails its schema, or names an environment governor cannot resolve, so the dispatcher skips the repo: no pickup, no messages, no archiving. Read /governor for the dispatch-config-invalid line; it names the repo and the fault. Fix the file on the repo''s default branch (dispatch/repo-config.mjs holds the schema), or, where the fault names an environment alias, map it with scripts/environment-alias.mjs; the next fire serves the repo again.'
+      AlarmDescription: '[tripwire] A served repo''s .github/governor.json fails its schema, or names an environment governor cannot resolve. Where the file fails or its own runsOn.environment does not resolve, the dispatcher skips the repo: no pickup, no messages, no archiving. Where a pickup byLabel entry''s does not, only that entry is dropped, and its tickets wait unclaimed. Read /governor for the dispatch-config-invalid line; it names the repo and the fault. Fix the file on the repo''s default branch (dispatch/repo-config.mjs holds the schema), or, where the fault names an environment alias, map it with scripts/environment-alias.mjs; the next fire serves the repo again.'
       Namespace: governor
       MetricName: ConfigInvalid
       Statistic: Sum
