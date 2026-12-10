@@ -8,7 +8,7 @@
 
 Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#without-governor), to copy or to ignore.
 
-Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code cloud session (Claude Code running on Anthropic's machines, not yours) on your own subscription, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
+Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code session on your own subscription, in the cloud or on your own machine, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Others can collaborate on the tickets, a product manager for example, but every session runs on that one developer's Claude login.
 
@@ -54,6 +54,8 @@ sequenceDiagram
     S->>G: "Signing off."
     G->>S: Archive the session
 ```
+
+**A ticket can run on your own machine.** Most tickets build in the cloud. One that needs a phone simulator, a signed-in cloud console or a private network can run on a computer you keep for it, through Claude Code's Remote Control. A label of its own sends the ticket there, and governor relays to that session as it does to a cloud one. [Serving tickets from a machine](docs/serving-from-a-machine.md) has the steps.
 
 ### One file defines the factory
 
@@ -258,7 +260,6 @@ What comes next, each one work I know how to do:
 - **Where the usage goes.** How much of your plan each stage uses: building a ticket, each review, each loop ([the PRD](https://github.com/t-d-d/gh-governor/issues/1082)).
 - **A code review recorded on every pull request.** A reviewer outside the author's session, with a model and effort of its own, writes its findings on the pull request ([#740](https://github.com/t-d-d/gh-governor/issues/740)).
 - **A second provider.** `runsOn` gains a `provider` key. The second provider runs on an Anthropic API key, which the monthly API credits in a Max or Ultra plan can pay for.
-- **Tickets built on your own machine.** For a ticket that needs a simulator, or credentials only your computer holds. [Serving tickets from a machine](docs/serving-from-a-machine.md) has the steps, and what is left is one real ticket end to end ([#980](https://github.com/t-d-d/gh-governor/issues/980)).
 - **The factory's own figures in the retro.** Time from pickup to merge, reviews failed, main gone red after a merge and tickets left stuck, so a change to the factory can be judged by what it did to them.
 - **Smaller things.** More loops to copy, one core every repo gets ([#709](https://github.com/t-d-d/gh-governor/issues/709)), and approvals a person gives by saying so in a session ([#846](https://github.com/t-d-d/gh-governor/issues/846)).
 
