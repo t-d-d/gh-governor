@@ -42,7 +42,7 @@ import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
 import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
-import { ALIAS_RULE, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
+import { ALIAS_RULE, BRIDGE_KIND, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
 
 /** Where the file lives, on the repo's default branch. */
 export const CONFIG_PATH = '.github/governor.json';
@@ -1416,9 +1416,6 @@ export const namesEnvironment = (/** @type {string} */ environment) => !ENVIRONM
 const environmentList = z.object({
   environments: z.array(z.object({ environment_id: z.string().regex(ENVIRONMENT_ID), name: z.string(), kind: z.string().optional() })),
 });
-
-/** The `kind` the login's environment list gives a Remote Control bridge, a session on someone's own machine. */
-export const BRIDGE_KIND = 'bridge';
 
 /**
  * Whether the environment `id` is judged a Remote Control bridge: the

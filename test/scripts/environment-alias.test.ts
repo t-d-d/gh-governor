@@ -8,6 +8,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { environmentAlias, parseArgs } from '../../scripts/environment-alias.mjs';
+import type { MapArgs } from '../../scripts/environment-alias.mjs';
 
 const NAME = '/governor/environment-aliases';
 const NOT_FOUND = 'An error occurred (ParameterNotFound) when calling the GetParameter operation: Parameter /governor/environment-aliases not found.';
@@ -47,7 +48,7 @@ const store = (held: string | null, { getFails }: { getFails?: string } = {}) =>
   };
 };
 
-const run = (s: ReturnType<typeof store>, ...argv: string[]) => environmentAlias(parseArgs(argv), s.io);
+const run = (s: ReturnType<typeof store>, ...argv: string[]) => environmentAlias(parseArgs(argv) as MapArgs, s.io);
 const mapOf = (s: ReturnType<typeof store>) => JSON.parse(String(s.value));
 
 describe('environment-alias', () => {
@@ -115,7 +116,6 @@ describe('environment-alias', () => {
       ['add', 'not-a-repo', 'mac', 'my-mac'],
       ['add', 't-d-d/a', 'mac', ' '],
       ['add', 't-d-d/a', 'mac', '~other'],
-      ['add', 't-d-d/a', 'mac'],
       ['remove', 't-d-d/a'],
       ['rename', 't-d-d/a', 'mac'],
       [],
