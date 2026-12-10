@@ -1,27 +1,33 @@
 ---
 name: pre-push
-description: "Catch up to origin/main, run the gate on the merged tree, review the diff with code-review, then push and raise or update the pull request. Run before every push."
+description: "Catch up to origin/main, run the repo's checks on the merged tree, have the diff reviewed with code-review, then push and raise or update the pull request. Run before every push."
+metadata:
+  # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
+  credits:
+    - skill: pre-push
+      url: "https://github.com/t-d-d/skills/blob/a7058451b9729f59c3e5dc3793d52bccf6e58401/skills/pre-push/SKILL.md"
 ---
 
 # Pre-push
 
-Order: catch up, check, review, push. A check only counts against the merged tree.
+Order: catch up, check, review, push. A check only counts against the
+merged tree. § Running it here names this repo's checks, its written
+rules and who merges.
 
 ## 1. Catch up
 
 `git fetch origin main`, merge it in, and resolve conflicts until
 `git diff --check` is clean.
 
-## 2. Run the gate on the merged tree
+## 2. Run the checks on the merged tree
 
-- `npm run gate` if you touched code. For a docs-only change, skip it.
-- Re-read each constraint file whose `Relevance:` line matches a path in
-  your diff (`git diff --name-only origin/main...HEAD`). Confirm the diff
-  keeps every rule in it.
-- If the diff changes what a rule in `docs/constraints/` means, the pull
-  request must link the issue where the owner agreed the change, and
-  update the file's History line. A rule's meaning does not change
-  without one. A change of wording only needs none.
+- The repo's check command if you touched code. For a docs-only change,
+  skip it.
+- Where the repo has written rules, re-read each one that matches a path
+  in your diff (`git diff --name-only origin/main...HEAD`). Confirm the
+  diff keeps every rule in it.
+- If the diff changes what a rule means, the pull request carries what
+  that takes in this repo. A change of wording only needs nothing.
 
 ## 3. Review the diff
 
@@ -38,13 +44,27 @@ do not review your own diff and push.
 
 When it reports, run `git status` and revert any change it left in the
 working tree. At high effort the skill also reports findings it is
-unsure of. It reads neither the issue nor `docs/constraints/`. Judge
-each finding against both, and make the fixes you keep yourself.
+unsure of. It reads neither the issue nor the repo's written rules.
+Judge each finding against both, and make the fixes you keep yourself.
 
 If the skill is not available, start two sub-agents with a fresh context
 over the same range, one for correctness and one for conventions and test
-quality. Give both the issue text and the constraint files from step 2.
+quality. Give both the issue text and the written rules from step 2.
 Judge their findings and apply the ones you fix yourself.
+
+The review does not make two checks. Make them yourself over the same
+diff:
+
+- A comment the diff adds that states an invariant, such as "keep in
+  sync with" or "must match", describes a check nothing runs. Replace it
+  with a test, a type or a lint rule that fails when the two sides
+  drift, or have the comment say why no check can see it.
+- A change to a field another reader shares, such as a stored attribute,
+  a wire or log field, or a pattern another tool matches, is checked
+  against the field's other readers and writers. Search for the name it
+  has on the wire, in every language the repo holds: a search for the
+  code's own identifier stops at those boundaries. A reader it breaks is
+  fixed here or filed.
 
 Every finding ends one of three ways:
 
@@ -58,8 +78,7 @@ Every finding ends one of three ways:
   nobody reads it as declined. A finding that exists only in a pull
   request body is lost at merge.
 
-If you fixed code, commit the fixes and run `npm run gate`
-again.
+If you fixed code, commit the fixes and run the check command again.
 
 ## 4. Push
 
@@ -71,6 +90,18 @@ touches, go back to step 1. Then push the branch. Never push to main.
 - Ready for review, not draft.
 - Title and body: the `pr-description` skill. On an existing pull request,
   run it again over the final diff.
-- Confirm the pull request is mergeable, then wait for the `gate` check.
-  If it is red, fix it and push again. Finish only on a green gate.
-- Do not merge it. The owner merges.
+- Confirm the pull request is mergeable. Where a check runs on the pull
+  request, wait for it. If it is red, fix it and push again. Finish only
+  when it is green.
+- Do not merge it.
+
+## Running it here
+
+- **Checks:** `npm run gate`.
+- **Written rules:** `docs/constraints/`. The `constraints` skill lists
+  each file with its `Relevance:` line, which names the paths it covers.
+  A diff that changes what a rule means links the issue where the owner
+  agreed the change, and updates the file's History line.
+- **Pull request check:** `gate`.
+- **Who merges:** The owner, or governor's review for the two kinds of
+  pull request `CLAUDE.md` names.

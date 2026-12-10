@@ -35,8 +35,8 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('fetch-ticket, pr-description, stamped-tests and unslop are copies', () => {
-    for (const folder of ['fetch-ticket', 'pr-description', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
+  test('constraints, fetch-ticket, pr-description, pre-push, stamped-tests and unslop are copies', () => {
+    for (const folder of ['constraints', 'fetch-ticket', 'pr-description', 'pre-push', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
   });
 
   test('no skill says where it came from in an UPSTREAM.md, which names no commit: its credits do', () => {
@@ -82,6 +82,31 @@ describe('a skill copied from another repo', () => {
     for (const value of ['.github/pull_request_template.md', 'The owner', 'governor\'s review', 'this public repo', 'design records', '`type: prd`', 'docs/constraints/', 'npm run gate', 'scripts/conformance.mjs', 'https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html']) {
       assert.ok(closing.includes(value), value);
     }
+  });
+
+  /** A copy's closing section, which is the part this repo writes, with each line wrap read as a space. */
+  const closingOf = (folder: string) => {
+    const parts = read(`${SKILLS}${folder}/SKILL.md`).split('\n## Running it here\n');
+    assert.equal(parts.length, 2, `${folder}: one "Running it here" section`);
+    const closing = parts[1] ?? '';
+    assert.doesNotMatch(closing, /Replace each line/, `${folder}: upstream's placeholder lines are filled in`);
+    return closing.replace(/\s+/g, ' ');
+  };
+
+  test('constraints says in "Running it here" what counts as code and what a change to a rule takes', () => {
+    const closing = closingOf('constraints');
+    for (const value of ['**Code:**', 'the workflows', 'the Dockerfile', '`package.json`', '**Changing a constraint:**', 'an issue the owner agrees to', 'History line']) assert.ok(closing.includes(value), value);
+  });
+
+  test('constraints builds its index from the repo root, wherever the session starts', () => {
+    const text = read(`${SKILLS}constraints/SKILL.md`);
+    assert.match(text, /^!`cd \$\{CLAUDE_SKILL_DIR\}\/\.\.\/\.\.\/\.\. && grep /m);
+    assert.ok(existsSync(new URL(`${SKILLS}constraints/../../../docs/constraints/README.md`, root)), 'three folders up from the skill is the repo root');
+  });
+
+  test('pre-push says in "Running it here" what a push in this repo runs and waits for', () => {
+    const closing = closingOf('pre-push');
+    for (const value of ['**Checks:** `npm run gate`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`', '**Who merges:**', 'The owner', 'governor\'s review']) assert.ok(closing.includes(value), value);
   });
 
   test('says in its front matter what to read before editing it', () => {
