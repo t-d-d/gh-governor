@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { aliasCommand, parseArgs } from '../../scripts/environment-alias.mjs';
+import { aliasCommand, parseArgs, pick } from '../../scripts/environment-alias.mjs';
 
 const ALIASES = '/governor/environment-aliases';
 const LOGIN = '/governor/claude-login';
@@ -127,6 +127,26 @@ describe('environment-alias bridges', () => {
     assert.deepEqual(term.input.raw, [true, false]);
   });
 
+  test('a picked name the list holds more than once is refused, since governor cannot resolve it, and nothing is written', async () => {
+    const list = { environments: [...LIST.environments, { environment_id: 'env_01DUP', name: 'acme-mini:factory:3c3c', kind: 'anthropic_cloud' }] };
+    const term = terminal([DOWN, DOWN, RETURN]);
+    const w = world({ list, term });
+    await assert.rejects(run(w, 'add', 'acme/factory', 'mac'), /more than one environment named acme-mini:factory:3c3c/);
+    assert.equal(w.puts.length, 0);
+  });
+
+  test('a name wider than the terminal is cut to fit one row, so the redraw lands where it began', async () => {
+    const wide = 'w'.repeat(100);
+    const term = terminal([DOWN, RETURN]);
+    Object.assign(term.output, { columns: 40 });
+    const w = world({ list: { environments: [{ environment_id: 'env_01WIDE', name: wide, kind: 'bridge' }, LIST.environments[1]] }, term });
+    await run(w, 'add', 'acme/factory', 'mac');
+    const rows = term.written.join('').split('\n').map((row) => row.replaceAll('\x1b[2A\x1b[J', '')).filter((row) => /^[> ] /.test(row));
+    assert.ok(rows.length >= 4, 'the choices were drawn and redrawn');
+    for (const row of rows) assert.ok(row.length < 40, row);
+    assert.equal(JSON.parse(String(w.value))['acme/factory'].mac, 'acme-mac:factory:1a1a');
+  });
+
   test('add with no environment and no terminal names the missing argument, reads nothing and writes nothing', async () => {
     const w = world();
     await assert.rejects(run(w, 'add', 'acme/factory', 'mac'), /<environment>/);
@@ -150,6 +170,32 @@ describe('environment-alias bridges', () => {
       assert.equal(w.fetches.length, 0, argv.join(' '));
       assert.equal(w.puts.length, 0, argv.join(' '));
     }
+  });
+
+  test('a stored token within a minute of its expiry stops before any request, as the dispatcher treats it', async () => {
+    const w = world({ login: loginText(NOW + 30_000) });
+    await assert.rejects(run(w, 'bridges'), /access token has expired/);
+    assert.equal(w.fetches.length, 0);
+  });
+
+  test('the picker reads several keys sent in one chunk, and Return sent as \\r\\n picks once', async () => {
+    const term = terminal([`${DOWN}${DOWN}\r\n`]);
+    assert.equal(await pick(['a', 'b', 'c'], term as never), 'c');
+    assert.deepEqual(term.input.raw, [true, false]);
+  });
+
+  test('the picker stops on Ctrl-D', async () => {
+    const term = terminal(['\x04']);
+    assert.equal(await pick(['a', 'b'], term as never), null);
+    assert.deepEqual(term.input.raw, [true, false]);
+  });
+
+  test('the picker shows a name with control characters without them', async () => {
+    const term = terminal([RETURN]);
+    assert.equal(await pick(['ok\x1b[2Jname'], term as never), 'ok\x1b[2Jname');
+    const shown = term.written.join('');
+    assert.ok(shown.includes('ok[2Jname'), shown);
+    assert.ok(!shown.includes('\x1b[2J'), 'no control character reaches the terminal');
   });
 
   test('a stored value that is not a login stops before any request', async () => {

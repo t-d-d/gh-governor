@@ -1417,7 +1417,6 @@ const environmentList = z.object({
   environments: z.array(z.object({ environment_id: z.string().regex(ENVIRONMENT_ID), name: z.string(), kind: z.string().optional() })),
 });
 
-
 /**
  * Whether the environment `id` is judged a Remote Control bridge: the
  * login's list gives it `kind: bridge`, or does not hold it at all. A

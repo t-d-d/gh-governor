@@ -94,7 +94,7 @@ export const parseArgs = (argv) => {
 /**
  * @typedef {object} Terminal
  * @property {{ setRawMode: (on: boolean) => unknown, resume: () => unknown, pause: () => unknown, on: (event: 'data', listener: (chunk: Buffer | string) => void) => unknown, off: (event: 'data', listener: (chunk: Buffer | string) => void) => unknown }} input
- * @property {{ write: (text: string) => unknown }} output
+ * @property {{ write: (text: string) => unknown, columns?: number | undefined }} output
  */
 
 /**
@@ -174,6 +174,12 @@ export const environmentAlias = (args, io) => {
 const LIST_TIMEOUT_MS = 10_000;
 
 /**
+ * A token this close to its expiry is taken as expired, as the dispatcher
+ * takes it (scripts/lib/session-signoff.mjs), so it never lapses mid-read.
+ */
+const EXPIRY_MARGIN_MS = 60_000;
+
+/**
  * The access token and organization of governor's stored login, read and
  * never written. A value that is not a login, or a token that has expired,
  * throws before any request.
@@ -189,18 +195,20 @@ const storedToken = (args, io) => {
   const parsed = parseLogin(stored.credentials);
   if (!parsed.ok) throw new Error(`${name} is not a login: ${parsed.reason}`);
   const { accessToken, expiresAt } = parsed.login.claudeAiOauth;
-  if (typeof expiresAt === 'number' && expiresAt <= io.now()) {
-    throw new Error(`the access token has expired in ${name} (${new Date(expiresAt).toISOString()}). This script never refreshes governor's login; its next turn that runs the CLI does. Run this again after that.`);
+  if (typeof expiresAt === 'number' && expiresAt - EXPIRY_MARGIN_MS <= io.now()) {
+    throw new Error(`the access token has expired in ${name}, or expires within a minute (${new Date(expiresAt).toISOString()}). This script never refreshes governor's login; its next turn that runs the CLI does. Run this again after that.`);
   }
   return { token: accessToken, organization: stored.account?.organizationUuid ?? null };
 };
 
 /**
  * The login's bridges, each by ID and name, in the order the list gives them.
+ * `shared` marks a name the list holds more than once, bridge or not, which
+ * governor refuses to resolve (dispatch/repo-config.mjs).
  *
  * @param {Args} args
  * @param {BridgeIo} io
- * @returns {Promise<Array<{ id: string, name: string }>>}
+ * @returns {Promise<Array<{ id: string, name: string, shared: boolean }>>}
  */
 const loginBridges = async (args, io) => {
   const { token, organization } = storedToken(args, io);
@@ -209,10 +217,11 @@ const loginBridges = async (args, io) => {
   const listed = /** @type {{ environments?: unknown }} */ (await response.json());
   const entries = listed && typeof listed === 'object' ? listed.environments : undefined;
   if (!Array.isArray(entries)) throw new Error('the login\'s environment list holds no `environments` array');
-  return entries.flatMap((entry) => {
-    const { environment_id: id, name, kind } = /** @type {Record<string, unknown>} */ (entry ?? {});
-    return kind === BRIDGE_KIND && typeof id === 'string' && typeof name === 'string' ? [{ id, name }] : [];
-  });
+  const fields = entries.map((entry) => /** @type {Record<string, unknown>} */ (entry ?? {}));
+  return fields.flatMap(({ environment_id: id, name, kind }) =>
+    kind === BRIDGE_KIND && typeof id === 'string' && typeof name === 'string'
+      ? [{ id, name, shared: fields.filter((other) => other.name === name).length > 1 }]
+      : []);
 };
 
 /**
@@ -225,12 +234,34 @@ const mappingsOf = (map, bridge) => Object.entries(map).flatMap(([repo, aliases]
   Object.entries(aliases).filter(([, environment]) => environment === bridge.name || environment === bridge.id).map(([alias]) => `${repo} ~${alias}`));
 
 /** The keys the picker reads, as a terminal in raw mode sends them. */
-const KEYS = Object.freeze({ up: ['\x1b[A', '\x1bOA'], down: ['\x1b[B', '\x1bOB'], pick: ['\r', '\n'], quit: ['\x1b', '\x03', 'q'] });
+const KEYS = Object.freeze({ up: ['\x1b[A', '\x1bOA'], down: ['\x1b[B', '\x1bOB'], pick: ['\r\n', '\r', '\n'], quit: ['\x1b', '\x03', '\x04', 'q'] });
+
+/** The keys that take more than one character, longest first, so `\r\n` is one Return. */
+const SEQUENCES = [...KEYS.up, ...KEYS.down, '\r\n'];
+
+/**
+ * The keys in one chunk of input: a held arrow key or fast typing sends
+ * several at once.
+ *
+ * @param {string} text
+ */
+const keysOf = (text) => {
+  /** @type {string[]} */
+  const keys = [];
+  for (let i = 0; i < text.length;) {
+    const key = SEQUENCES.find((sequence) => text.startsWith(sequence, i)) ?? text.charAt(i);
+    keys.push(key);
+    i += key.length;
+  }
+  return keys;
+};
 
 /**
  * Offer `choices` in the terminal, one a line with a marker on the current
- * one, moved with the arrow keys. Return picks it; Escape, `q` or Ctrl-C
- * picks none. Raw mode is turned off again either way.
+ * one, moved with the arrow keys. Return picks it; Escape, `q`, Ctrl-C or
+ * Ctrl-D picks none. Raw mode is turned off again either way. A choice is
+ * shown without its control characters, since it comes from claude.ai's
+ * list, and cut to the terminal's width, and returned as it is.
  *
  * @param {string[]} choices
  * @param {Terminal} terminal
@@ -238,8 +269,14 @@ const KEYS = Object.freeze({ up: ['\x1b[A', '\x1bOA'], down: ['\x1b[B', '\x1bOB'
  */
 export const pick = (choices, { input, output }) => new Promise((resolve) => {
   let at = 0;
+  // One row a choice, or the redraw's move up lands below where it began.
+  const width = Math.max((output.columns ?? Infinity) - 3, 1);
+  const shown = choices.map((c) => {
+    const plain = c.replace(/\p{Cc}/gu, '');
+    return plain.length > width ? `${plain.slice(0, width - 1)}…` : plain;
+  });
   const draw = (/** @type {boolean} */ again) => {
-    output.write(`${again ? `\x1b[${choices.length}A\x1b[J` : ''}${choices.map((c, i) => `${i === at ? '> ' : '  '}${c}`).join('\n')}\n`);
+    output.write(`${again ? `\x1b[${choices.length}A\x1b[J` : ''}${shown.map((c, i) => `${i === at ? '> ' : '  '}${c}`).join('\n')}\n`);
   };
   /** @param {string | null} chosen */
   const done = (chosen) => {
@@ -250,13 +287,16 @@ export const pick = (choices, { input, output }) => new Promise((resolve) => {
   };
   /** @param {Buffer | string} chunk */
   const onData = (chunk) => {
-    const key = String(chunk);
-    if (KEYS.up.includes(key)) at = (at + choices.length - 1) % choices.length;
-    else if (KEYS.down.includes(key)) at = (at + 1) % choices.length;
-    else if (KEYS.pick.includes(key)) return done(choices[at] ?? null);
-    else if (KEYS.quit.includes(key)) return done(null);
-    else return undefined;
-    return draw(true);
+    let moved = false;
+    for (const key of keysOf(String(chunk))) {
+      if (KEYS.up.includes(key)) at = (at + choices.length - 1) % choices.length;
+      else if (KEYS.down.includes(key)) at = (at + 1) % choices.length;
+      else if (KEYS.pick.includes(key)) return done(choices[at] ?? null);
+      else if (KEYS.quit.includes(key)) return done(null);
+      else continue;
+      moved = true;
+    }
+    return moved ? draw(true) : undefined;
   };
   output.write('Pick the bridge with the arrow keys and Return, or Escape to stop:\n');
   draw(false);
@@ -296,6 +336,9 @@ export const aliasCommand = async (args, io) => {
   if (unmapped.length === 0) throw new Error('The login has no unmapped bridge to offer: nothing was written. `bridges` shows what maps each one.');
   const chosen = await pick(unmapped.map((bridge) => bridge.name), io.terminal);
   if (chosen === null) throw new Error('No bridge was picked: nothing was written.');
+  if (unmapped.find((bridge) => bridge.name === chosen)?.shared) {
+    throw new Error(`The login's list holds more than one environment named ${chosen}, so governor cannot resolve that name: nothing was written. Stop the server that is no longer used, or give add the environment's ID.`);
+  }
   environmentAlias({ ...args, environment: chosen }, io);
 };
 
