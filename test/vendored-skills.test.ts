@@ -1,0 +1,65 @@
+/**
+ * A skill copied from another repo (`.claude/skills/<name>/`, with a
+ * `credits` block in its `SKILL.md`). The copy is kept the same as its
+ * upstream but for the sections the repo owns, so a later session can update
+ * it from a diff. Three things in this repo have to know a copy is there: the
+ * test command runs a copied script's test, lint leaves the folder alone, and
+ * `CLAUDE.md` tells a session what to run before editing one.
+ */
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import yaml from 'js-yaml';
+import eslintConfig from '../eslint.config.js';
+
+const root = new URL('../', import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+const SKILLS = '.claude/skills/';
+
+type Credit = { skill?: unknown; url?: unknown };
+
+/** A skill's `metadata.credits`, or undefined where its front matter has none. */
+const creditsOf = (folder: string): unknown => {
+  const path = `${SKILLS}${folder}/SKILL.md`;
+  if (!existsSync(new URL(path, root))) return undefined;
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(read(path))?.[1] ?? '';
+  return (yaml.load(front) as { metadata?: { credits?: unknown } } | undefined)?.metadata?.credits;
+};
+
+const copies = () => readdirSync(new URL(SKILLS, root)).filter((folder) => creditsOf(folder) !== undefined);
+const filesOf = (folder: string) => readdirSync(new URL(`${SKILLS}${folder}/`, root));
+
+describe('a skill copied from another repo', () => {
+  test('stamped-tests is one', () => {
+    assert.ok(copies().includes('stamped-tests'), `the copies are: ${copies().join(', ') || 'none'}`);
+  });
+
+  test('credits its upstream first, in a list, with the url pinned to a full commit id', () => {
+    for (const folder of copies()) {
+      const credits = creditsOf(folder);
+      assert.ok(Array.isArray(credits) && credits.length > 0, `${folder}: credits is a list`);
+      const first = credits[0] as Credit;
+      assert.equal(typeof first.skill, 'string', `${folder}: the first credit names the skill`);
+      assert.match(String(first.url), /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/.+\/SKILL\.md$/, `${folder}: pinned to a commit`);
+    }
+  });
+
+  test('the test command runs each copied script\'s test', () => {
+    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test;
+    const tests = copies().flatMap((folder) => filesOf(folder).filter((file) => file.endsWith('.test.mjs')).map((file) => `${SKILLS}${folder}/${file}`));
+    assert.ok(tests.includes(`${SKILLS}stamped-tests/stamp.test.mjs`), 'stamped-tests has its test');
+    for (const path of tests) assert.ok(command.split(/\s+/).includes(path), `npm test runs ${path}`);
+  });
+
+  test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {
+    const ignores = (eslintConfig as { ignores?: string[] }[]).flatMap((entry) => (Object.keys(entry).length === 1 ? entry.ignores ?? [] : []));
+    const withScript = copies().filter((folder) => filesOf(folder).some((file) => file.endsWith('.mjs')));
+    assert.ok(withScript.includes('stamped-tests'), 'stamped-tests has its script');
+    for (const folder of withScript) assert.ok(ignores.includes(`${SKILLS}${folder}/**`), `eslint ignores ${SKILLS}${folder}/**`);
+  });
+
+  test('CLAUDE.md names the skill to run before editing one', () => {
+    assert.match(read('CLAUDE.md'), /Before editing a skill that has a `credits` block, run the `vendor-skills` skill\./);
+  });
+});

@@ -15,11 +15,13 @@ Governor starts Claude Code cloud sessions for GitHub repos that install its App
 - Run the `constraints` skill. The stack, the workflows, the Dockerfile and `package.json` count as code.
 - If the task conflicts with a constraint, stop and say so. Do not work around the rule, and do not quietly follow the task.
 - A change to what a constraint means needs an issue the owner agrees to, linked from the file's History line.
+- Before editing a skill that has a `credits` block, run the `vendor-skills` skill. It is at https://github.com/t-d-d/skills, for a session that does not have it.
 
 ## Tests first
 
 - Write the failing test first. Watch it fail for the reason you expect, then write the code.
 - Tests are `test/**/*.test.ts`, run by `node --test`. They touch memory, temporary folders, and node, python3 and git run on them. No test reaches the network or AWS.
+- A skill copied from another repo keeps its script's test beside the script, and `npm test` runs it too. That test also runs bash, and strace where it can trace.
 - A fitness function's describe name starts `fitness:` and names its constraint file.
 - A test's fixture repo is `acme/factory` (test/fixtures/factory/), shaped like a served repo with every feature on.
 - Never weaken or delete a test to get the gate green.
