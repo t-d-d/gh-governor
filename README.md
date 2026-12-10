@@ -8,7 +8,7 @@
 
 Coding agents can write a pull request. The work around one is still manual: picking the next ticket, starting the agent, passing on review comments, telling it CI went red or the deploy shipped. Governor does that work, as a team lead does for a team. It is not a bundle of skills that tells agents how to build, and it hard-codes no process. It runs on GitHub's own issues, labels and pull requests, and on the CI, rules and skills your repo already has. The loops and skills in this repo are [one worked example](#without-governor), to copy or to ignore.
 
-Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code session on your own subscription, by default in the cloud on Anthropic's machines, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
+Governor watches each of your repos that installs its GitHub App. A ticket's label, a schedule or a webhook starts a Claude Code session on your own subscription, in the cloud or on your own machine, and governor relays everything that happens to its change, from review comments to the deploy, back to the session that wrote it.
 
 **Who it is for.** One developer with their own repos and a Claude Pro or Max plan. Others can collaborate on the tickets, a product manager for example, but every session runs on that one developer's Claude login.
 
