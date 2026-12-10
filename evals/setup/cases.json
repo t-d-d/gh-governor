@@ -24,5 +24,44 @@
       "prompt": "Add the retro loop from\nhttps://github.com/t-d-d/gh-governor/tree/main/examples/loops/retro\nto this repo.",
       "base": "seed with a setup run's pull request merged"
     }
+  ],
+  "checks": [
+    {
+      "name": "one-pull-request"
+    },
+    {
+      "name": "config-check"
+    },
+    {
+      "name": "pickup-labels"
+    },
+    {
+      "name": "environment-marked",
+      "cases": [
+        "setup",
+        "bare",
+        "loose"
+      ]
+    },
+    {
+      "name": "asks-environment",
+      "cases": [
+        "setup",
+        "bare",
+        "loose"
+      ]
+    },
+    {
+      "name": "new-labels",
+      "cases": [
+        "bare"
+      ]
+    },
+    {
+      "name": "loop-skill",
+      "cases": [
+        "loop"
+      ]
+    }
   ]
 }
