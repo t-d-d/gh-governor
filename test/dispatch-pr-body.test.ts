@@ -134,6 +134,19 @@ describe('the PR body\'s grammar', () => {
     assert.deepEqual(namedOwners(body('More criteria')).verification, [4, 40], 'any other line gates as before');
   });
 
+  test('namedOwners takes the label only as a line of its own, so prose that uses the words leaves every table gating', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const above = ['## Verification', 'Checks beyond the issue\'s criteria are in the second table.', ...table('#4')].join('\n');
+    assert.deepEqual(namedOwners(above).verification, [4], 'a sentence above the first table');
+    const between = ['## Verification', ...table('#4'), '', 'Not checked: the phone, which is beyond the issue\'s reach.', '', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(between).verification, [4, 40], 'a sentence between two tables');
+    const comment = ['## Verification', '<!-- A check beyond the issue goes in a second table labelled "Beyond the issue". -->', ...table('#4')].join('\n');
+    assert.deepEqual(namedOwners(comment).verification, [4], 'a template comment left in the body');
+    for (const label of ['### Beyond the issue', '**Beyond the issue**', '*Beyond the ticket*', 'Beyond the issue:', '**Beyond the issue:**', '  beyond the issue  ']) {
+      assert.deepEqual(namedOwners(['## Verification', ...table('#4'), '', label, ...table('#40')].join('\n')).verification, [4], label);
+    }
+  });
+
   test('lastReview is the newest comment of the dispatcher\'s App carrying a marker, its text without it', () => {
     const thread: Thread[] = [
       { id: 1, body: marked('Old.', MOVED), created_at: 'a', ours: true },

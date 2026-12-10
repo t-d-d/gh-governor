@@ -22,8 +22,8 @@
  *   - unresolved:     a cited constraint file that does not exist. A
  *                     `constraints/<name>.md` path, full or relative, is a
  *                     citation outside test/ and outside a test file kept
- *                     elsewhere (`*.test.ts`, `*.test.mjs`), where a
- *                     test's paths are fixtures; a bare
+ *                     elsewhere (a `.test.` script, such as `x.test.ts` or
+ *                     `x.test.mjs`), where a test's paths are fixtures; a bare
  *                     hyphenated `<name>.md` is one everywhere, and resolves
  *                     to any tracked file of that name, as is any bare
  *                     `<name>.md` in a constraint file. Every `<name>.md` a
