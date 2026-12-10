@@ -55,6 +55,8 @@ sequenceDiagram
     G->>S: Archive the session
 ```
 
+**A ticket can run on your own machine.** Most tickets build in the cloud. One that needs a phone simulator, a signed-in cloud console or a private network can run on a computer you keep for it, through Claude Code's Remote Control. A label of its own sends the ticket there, and governor relays to that session as it does to a cloud one. [Serving tickets from a machine](docs/serving-from-a-machine.md) has the steps.
+
 ### One file defines the factory
 
 `.github/governor.json` holds a repo's policy, one section per feature: which tickets an agent may take, what a review checks, which paths wait for a person, which loops run and when, and whose words governor acts on. The smallest working file turns on the build loop:
@@ -258,7 +260,6 @@ What comes next, each one work I know how to do:
 - **Where the usage goes.** How much of your plan each stage uses: building a ticket, each review, each loop ([the PRD](https://github.com/t-d-d/gh-governor/issues/1082)).
 - **A code review recorded on every pull request.** A reviewer outside the author's session, with a model and effort of its own, writes its findings on the pull request ([#740](https://github.com/t-d-d/gh-governor/issues/740)).
 - **A second provider.** `runsOn` gains a `provider` key. The second provider runs on an Anthropic API key, which the monthly API credits in a Max or Ultra plan can pay for.
-- **Tickets built on your own machine.** For a ticket that needs a simulator, or credentials only your computer holds. [Serving tickets from a machine](docs/serving-from-a-machine.md) has the steps, and what is left is one real ticket end to end ([#980](https://github.com/t-d-d/gh-governor/issues/980)).
 - **The factory's own figures in the retro.** Time from pickup to merge, reviews failed, main gone red after a merge and tickets left stuck, so a change to the factory can be judged by what it did to them.
 - **Smaller things.** More loops to copy, one core every repo gets ([#709](https://github.com/t-d-d/gh-governor/issues/709)), and approvals a person gives by saying so in a session ([#846](https://github.com/t-d-d/gh-governor/issues/846)).
 
