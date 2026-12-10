@@ -277,9 +277,16 @@ describe('examples/loops/', () => {
     const entry = entryOf('ticket-ready-review') as { issueReviews: { reviews: Record<string, Json> } };
     assert.deepEqual(Object.keys(entry), ['issueReviews']);
     assert.deepEqual(Object.keys(entry.issueReviews.reviews), ['mode']);
-    const own = (JSON.parse(read('.github/governor.json')) as { issueReviews: { reviews: { mode: Json } } }).issueReviews.reviews.mode;
+    const file = JSON.parse(read('.github/governor.json')) as { pickup: { byLabel?: { labels: string[] }[] }; issueReviews: { reviews: { mode: Json } } };
+    const own = file.issueReviews.reviews.mode;
     const mode = entry.issueReviews.reviews.mode as Json;
-    assert.deepEqual(mode.when, own.when);
+    // This repo's own pickup routes, such as a label that sends a ticket to
+    // the operator's machine, are not the kit's, so the example skips no
+    // ticket for them. Every other exclusion is this repo's.
+    const routes = new Set((file.pickup.byLabel ?? []).flatMap((r) => r.labels.map((label) => label.toLowerCase())));
+    const ownWhen = own.when as { exclude?: string[] };
+    const kitWhen = ownWhen.exclude === undefined ? ownWhen : { ...ownWhen, exclude: ownWhen.exclude.filter((label) => !routes.has(label.toLowerCase())) };
+    assert.deepEqual(mode.when, kitWhen);
     assert.deepEqual(mode.conclusions, own.conclusions);
     assert.deepEqual(mode.prompt, { file: PROMPT_LOOPS['ticket-ready-review'] });
     const ready = (starter.pickup as { ready: string[] }).ready;
