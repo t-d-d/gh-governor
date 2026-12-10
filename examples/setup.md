@@ -61,20 +61,20 @@ Each folder under `examples/skills/` is one skill a session runs, whether or not
 
 ## Credit a copy
 
-Each file copied from `examples/` names its example, pinned to the commit it was copied from, so a later session can update it. Add this block to the copy's front matter. A copy of a `prompt.md` has none, so open it with the block between two `---` lines. `git ls-remote https://github.com/t-d-d/gh-governor main` prints the commit. Governor drops a prompt file's front matter and Claude Code drops a skill's, so the block costs nothing at run time.
+Each file copied from `examples/` names its example, pinned to the commit it was copied from, so a later session can update it. Add this block to the copy's front matter. A copy of a `prompt.md` has none, so open it with the block between two `---` lines. Where the copy has credits already there, put the new one above them and leave them as they are: the first credit names what the copy was copied from, and any below it say where that came from. `git ls-remote https://github.com/t-d-d/gh-governor main` prints the commit. Governor drops a prompt file's front matter and Claude Code drops a skill's, so the block costs nothing at run time.
 
 ```yaml
 metadata:
   credits:
-    skill: <the example's folder>
-    url: "https://github.com/t-d-d/gh-governor/blob/<commit>/examples/<path to the file>"
+    - skill: <the example's folder>
+      url: "https://github.com/t-d-d/gh-governor/blob/<commit>/examples/<path to the file>"
 ```
 
 ## Update a copy
 
-1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy.
-2. **Read what changed upstream.** In a clone of the repo the copy's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved.
+1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy. A copy whose `credits` is a mapping holds one credit: make it a list with that one entry.
+2. **Read what changed upstream.** Follow the first credit only. In a clone of the repo the first credit's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved.
 3. **Apply them to the copy.** Keep its "Running it here" and every other line the repo changed. A diff of the example at `<commit>` against the copy shows those lines. Where both changed the same lines, merge them and say how in the pull request.
 4. **Read the example's README** again. A new line under "What it needs" or "Fitting it to a repo" may need another change, such as a key in `.github/governor.json`.
-5. **Move the pin.** Put the full id of the commit you updated to, which `git rev-parse main` prints in that clone, in `url`.
+5. **Move the pin.** Put the full id of the commit you updated to, which `git rev-parse main` prints in that clone, in the first credit's `url`.
 6. **Open a pull request** that lists each copy, the upstream changes it took, and any it left out and why.
