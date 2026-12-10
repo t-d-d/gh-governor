@@ -145,6 +145,9 @@ describe('the PR body\'s grammar', () => {
     for (const label of ['### Beyond the issue', '**Beyond the issue**', '*Beyond the ticket*', 'Beyond the issue:', '**Beyond the issue:**', '  beyond the issue  ']) {
       assert.deepEqual(namedOwners(['## Verification', ...table('#4'), '', label, ...table('#40')].join('\n')).verification, [4], label);
     }
+    for (const label of ['**Beyond the issue (#12)**', '### Beyond the issue: checks this adds', `Beyond the issue${'*'.repeat(50000)}x`]) {
+      assert.deepEqual(namedOwners(['## Verification', ...table('#4'), '', label, ...table('#40')].join('\n')).verification, [4, 40], `other words on the label's line: ${label.slice(0, 40)}`);
+    }
   });
 
   test('lastReview is the newest comment of the dispatcher\'s App carrying a marker, its text without it', () => {

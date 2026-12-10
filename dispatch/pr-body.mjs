@@ -52,17 +52,18 @@ const cells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').s
 
 const SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 /** The second table's label, alone on its line: a heading, bold or plain, with or without a closing colon. Prose that uses the words is no label. */
-const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*[:.]?[*_]*\s*$/i;
+const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?\s*$/i;
 const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
 
 /**
  * The tickets a PR body names as owners, once each, in order: every number
  * in the `Green at` cells of the Verification section's tables, and the
  * number each Left for later line opens with. A table with no `Green at`
- * column (receipts) names no owner, nor does the table under a line that
+ * column (receipts) names no owner, nor does any table after a line that
  * is the label "Beyond the issue" or "Beyond the ticket" and nothing else,
- * which gates nothing (the skill's test 5). A number elsewhere, a PR a row
- * builds on, is context, not an owner.
+ * up to the next heading: those gate nothing (the skill's test 5). A label
+ * with other words on its line is no label, so its table gates. A number
+ * elsewhere, a PR a row builds on, is context, not an owner.
  *
  * @param {string} body
  * @returns {{ verification: number[], later: number[] }}
