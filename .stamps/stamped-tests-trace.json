@@ -1,21 +1,17 @@
 {
   "task": "stamped-tests-trace",
   "format": 8,
-  "inputHash": "a02bd7248d2815ed9bdfe8233a81a3a76a2f15e18057ccde9da8636078f2a75a",
+  "inputHash": "abdb968024fd2e8ddd82cce7004911855263e99fff93d616f9b498da22baf2db",
   "traced": false,
   "untraceable": true,
   "runner": "local",
   "passedAt": "2026-12-11",
-  "seconds": 7,
-  "run": "node --test .claude/skills/stamped-tests/trace.property.test.mjs",
-  "tools": {
-    "node --version": "v22.23.5",
-    "strace -V": "strace -- version 6.8\nCopyright (c) 1991-2024 The strace developers <https://strace.io>.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\nOptional features enabled: stack-trace=libunwind stack-demangle m32-mpers mx32-mpers",
-    "git --version": "git version 2.43.0"
-  },
+  "seconds": 5,
+  "run": "strace -f -qq -e trace=execve -o /dev/null true && node --test .claude/skills/stamped-tests/trace.property.test.mjs",
+  "tools": {},
   "result": null,
   "files": {
-    ".claude/skills/stamped-tests/SKILL.md": "59d881e62d86",
+    ".claude/skills/stamped-tests/SKILL.md": "a6b769c26c35",
     ".claude/skills/stamped-tests/assets/github-workflow.yml": "047a02ceb186",
     ".claude/skills/stamped-tests/references/task-types.md": "822182d59439",
     ".claude/skills/stamped-tests/stamp.mjs": "633fffcc8973",
