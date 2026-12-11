@@ -11,7 +11,9 @@
  *                    `owner/name` path, which its GitHub URL holds too,
  *                    in any case;
  *   - account:       a twelve-digit AWS account id, AWS's documented
- *                    example 123456789012 aside;
+ *                    example 123456789012 aside. Twelve digits inside an
+ *                    unbroken run of 32 or more hex characters, in either
+ *                    case, are a hash or a commit id, not an account;
  *   - claude-id:     a claude.ai environment or session id (`env_`,
  *                    `session_` or `cse_` and twenty or more letters and
  *                    digits; a fake in a test is shorter);
@@ -72,11 +74,26 @@ const NOT_BARE = new RegExp(
  */
 const OWN_LINK = '(?<![A-Za-z0-9_./:-])https://github\\.com/t-d-d/gh-governor';
 
-/** @type {Array<{ kind: string, pattern: RegExp, allow?: (match: string) => boolean, inDoc?: RegExp }>} */
+/**
+ * Whether the match at `index` in `line` sits inside an unbroken run of 32
+ * or more hex characters. A sha256 hash or a commit id holds a run of
+ * twelve digits by chance; a run that long is never an account id. A
+ * shorter run is refused, so an id beside a few hex letters is still caught.
+ */
+const HEX = /[0-9A-Fa-f]/;
+const inLongHex = (/** @type {string} */ match, /** @type {string} */ line, /** @type {number} */ index) => {
+  let start = index;
+  let end = index + match.length;
+  while (start > 0 && HEX.test(line[start - 1] ?? '')) start -= 1;
+  while (end < line.length && HEX.test(line[end] ?? '')) end += 1;
+  return end - start >= 32;
+};
+
+/** @type {Array<{ kind: string, pattern: RegExp, allow?: (match: string, line: string, index: number) => boolean, inDoc?: RegExp }>} */
 const RULES = [
   { kind: 'name', pattern: new RegExp(OLD_HOME.source, 'gi'), inDoc: NOT_BARE },
   { kind: 'repo', pattern: new RegExp(`[A-Za-z0-9_.-]+/${OLD_HOME.source}(?![A-Za-z0-9_-])`, 'gi') },
-  { kind: 'account', pattern: /(?<![0-9])[0-9]{12}(?![0-9])/g, allow: (match) => match === '123456789012' },
+  { kind: 'account', pattern: /(?<![0-9])[0-9]{12}(?![0-9])/g, allow: (match, line, index) => match === '123456789012' || inLongHex(match, line, index) },
   { kind: 'claude-id', pattern: /\b(?:env|session|cse)_[A-Za-z0-9]{20,}/g },
   { kind: 'installation', pattern: /installations?\b[^\n]{0,40}?(?<![0-9])[0-9]{7,}(?![0-9])/gi },
   { kind: 'issue-number', pattern: new RegExp(`#[0-9]{4,}(?![0-9A-Za-z])|(?<!${OWN_LINK})\\/(?:issues|pull)\\/[0-9]{4,}(?![0-9])`, 'g') },
@@ -102,7 +119,7 @@ export const scanText = (path, text) => {
   text.split('\n').forEach((content, index) => {
     for (const { kind, pattern, allow } of rules) {
       for (const match of content.matchAll(pattern)) {
-        if (allow?.(match[0])) continue;
+        if (allow?.(match[0], content, match.index ?? 0)) continue;
         findings.push({ path, line: index + 1, kind, text: match[0] });
       }
     }
