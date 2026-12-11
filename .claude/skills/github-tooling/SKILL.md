@@ -43,6 +43,7 @@ repository's owner and name and `access: push`, then `git fetch origin`.
 | `gh issue view <n>` | `gh api repos/{owner}/{repo}/issues/<n>` |
 | `gh issue list --label X` | `gh api "repos/{owner}/{repo}/issues?labels=X&state=open"` |
 | `gh issue create` | `gh api repos/{owner}/{repo}/issues -f title=... -f body=... -f "labels[]=..."` |
+| `gh issue edit <n>` | `gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f title=... -F body=@<file>` |
 | `gh issue comment <n>` | `gh api repos/{owner}/{repo}/issues/<n>/comments -f body=...` |
 | `gh pr view <n>` | `gh api repos/{owner}/{repo}/pulls/<n>` |
 | `gh pr create` | `gh api repos/{owner}/{repo}/pulls -f title=... -f head=<branch> -f base=main -f body=...` |
