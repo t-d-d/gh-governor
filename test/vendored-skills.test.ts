@@ -2,15 +2,16 @@
  * A skill copied from another repo (`.claude/skills/<name>/`, with a
  * `credits` block in its `SKILL.md`). The copy is kept the same as its
  * upstream but for the sections the repo owns, so a later session can update
- * it from a diff. Two things in this repo have to know a copy is there: the
- * test command runs a copied script's test, and lint leaves the folder alone.
+ * it from a diff. Three things in this repo have to know a copy is there: the
+ * test command runs a copied script's test, lint leaves the folder alone, and
+ * a stamped task runs the one copied test that needs strace.
  * The copy itself tells a session what to read before editing it, beside its
  * credits, where a session opening the file to edit it meets the line.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,11 +65,32 @@ describe('a skill copied from another repo', () => {
     }
   });
 
-  test('the test command runs each copied script\'s test', () => {
-    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test;
+  const PROPERTY = `${SKILLS}stamped-tests/trace.property.test.mjs`;
+
+  test('the test command runs each copied script\'s test, but for the property test, which a stamped task runs', () => {
+    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/);
     const tests = copies().flatMap((folder) => filesOf(folder).filter(isTest).map((file) => `${SKILLS}${folder}/${file}`));
     assert.ok(tests.includes(`${SKILLS}stamped-tests/stamp.test.mjs`), 'stamped-tests has its test');
-    for (const path of tests) assert.ok(command.split(/\s+/).includes(path), `npm test runs ${path}`);
+    assert.ok(tests.includes(PROPERTY), 'stamped-tests has its property test');
+    for (const path of tests) assert.equal(command.includes(path), path !== PROPERTY, `npm test runs ${path}, unless it is the property test`);
+  });
+
+  test('a task runs the property test, and its stamp is of the copy and the task as they stand', () => {
+    const task = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, unknown> }).tasks['stamped-tests-trace'];
+    // Upstream's task, less its tools, since no workflow writes the stamp and a runner's versions
+    // differ from a session's. Its first command fails where strace cannot trace: the file would
+    // skip every case there and pass. Its env names the variable that points the file at another script.
+    assert.deepEqual(task, { run: `strace -f -qq -e trace=execve -o /dev/null true && node --test ${PROPERTY}`, inputs: [`${SKILLS}stamped-tests/**`], env: ['STAMP_PROPERTY_CASES', 'STAMP_PROPERTY_SEED', 'STAMP_PROPERTY_SCRIPT'], untraceable: true });
+    const stamp = JSON.parse(read('.stamps/stamped-tests-trace.json')) as { traced: boolean; untraceable?: boolean };
+    assert.deepEqual([stamp.traced, stamp.untraceable], [false, true], 'the stamp says no trace stood behind it, as the task asks');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
+    const check = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tests/stamp.mjs`, root)), 'check', 'stamped-tests-trace'], { cwd: fileURLToPath(root), env, encoding: 'utf8' });
+    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace\` on Linux and commit the stamp\n${check.stdout}${check.stderr}`);
+  });
+
+  test('the stamped-tests closing section says who runs the property test', () => {
+    const closing = (read(`${SKILLS}stamped-tests/SKILL.md`).split('\n## Running it here\n')[1] ?? '').replace(/\s+/g, ' ');
+    for (const value of ['`trace.property.test.mjs` needs strace, so a task runs it and `npm test` does not', '`stamped-tests-trace`, the script\'s property test', 'After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux, and commit `.stamps/stamped-tests-trace.json` in the same pull request', 'The task is the one upstream\'s README gives, with three changes', '`npm test` runs `check` on `stamped-tests-trace`, so a change to this folder or to the task with no new stamp fails the gate']) assert.ok(closing.includes(value), value);
   });
 
   test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {
