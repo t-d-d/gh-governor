@@ -19,7 +19,7 @@ When a pull request is opened or marked ready for review, when its body is edite
 ## What it needs
 
 - `prReview` on in `.github/governor.json`, which holds this entry. The entry sets `"enabled": true`, since the starter kit's files keep the review off.
-- A pull request template, so each description has the parts the checklist reads. Governor reads three of them in code: the `Closes #N` lines at the top of the body, a table under a `Verification` heading whose `Green at` column names any issue that owns a criterion, and a list under a `Left for later` heading whose lines each open with an issue number.
+- A pull request template, so each description has the parts the checklist reads. Governor reads four of them in code: the `Closes #N` lines at the top of the body, a table under a `Verification` heading whose `Green at` column names any issue that owns a criterion, a second table directly under a line that says "Beyond the issue", for checks a pull request adds for its own reasons, whose rows answer no criterion and whose `Green at` column names any issue that will run a check, and a list under a `Left for later` heading whose lines each open with an issue number. Governor fails test 5 or 6 in code where one of those numbers is not an open issue, or is a ticket the pull request closes. A pull request that closes no issue has no table, and says so. The example checklist's test 5 says both.
 - Loop: [ticket-workflow](../ticket-workflow/README.md), for the claim label test 1 reads on each ticket a pull request closes.
 
 ## Fitting it to a repo

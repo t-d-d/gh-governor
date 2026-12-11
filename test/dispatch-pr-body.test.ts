@@ -123,15 +123,95 @@ describe('the PR body\'s grammar', () => {
       '|---|---|',
       '| y | #12 |',
     ].join('\n');
-    // Beyond the ticket gates nothing (the skill's test 5), and a table with no Green at column names no owner.
-    assert.deepEqual(namedOwners(body), { verification: [4, 15], later: [7, 9, 10] });
-    assert.deepEqual(namedOwners('Closes #1'), { verification: [], later: [] });
+    // A second table's Green at numbers are owners of no criterion, kept apart, and a table with no Green at column names no owner.
+    assert.deepEqual(namedOwners(body), { verification: [4, 15], beyond: [5, 14], later: [7, 9, 10] });
+    assert.deepEqual(namedOwners('Closes #1'), { verification: [], beyond: [], later: [] });
   });
 
   test('namedOwners leaves out the second table under either label a pr-description skill gives it', () => {
     const body = (label: string) => ['## Verification', '| Criterion | Answered by | Green at |', '|---|---|---|', '| a | nothing | #4 |', '', label, '| Check | Answered by | Green at |', '|---|---|---|', '| a log sweep | the weekly sweep | #40 |'].join('\n');
-    for (const label of ['Beyond the issue', '**Beyond the issue**', 'Beyond the ticket']) assert.deepEqual(namedOwners(body(label)).verification, [4], label);
+    for (const label of ['Beyond the issue', '**Beyond the issue**', 'Beyond the ticket']) {
+      assert.deepEqual(namedOwners(body(label)).verification, [4], label);
+      assert.deepEqual(namedOwners(body(label)).beyond, [40], label);
+    }
     assert.deepEqual(namedOwners(body('More criteria')).verification, [4, 40], 'any other line gates as before');
+    assert.deepEqual(namedOwners(body('More criteria')).beyond, []);
+  });
+
+  test('namedOwners takes the label to cover the one table under it: a table after the second table names owners of criteria again', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const body = ['## Verification', ...table('#4'), '', 'Beyond the issue', '', ...table('#40'), '', ...table('#50')].join('\n');
+    assert.deepEqual(namedOwners(body), { verification: [4, 50], beyond: [40], later: [] });
+    const receipts = ['## Verification', ...table('#4'), '', 'Beyond the issue', '| Receipt | Seen in |', '|---|---|', '| a scrape | #13 |', '', ...table('#50')].join('\n');
+    assert.deepEqual(namedOwners(receipts), { verification: [4, 50], beyond: [], later: [] }, 'a second table with no Green at column names none, and still ends the label');
+  });
+
+  test('namedOwners reads no label inside an HTML comment or a code fence, so every table under it names owners of criteria', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const quiet = [
+      ['<!--', 'Beyond the issue', '-->'],
+      ['<!-- a note', 'Beyond the issue', 'ends here -->'],
+      ['```', 'Beyond the issue', '```'],
+      ['~~~md', '**Beyond the issue**', '~~~'],
+      ['````', '```', 'Beyond the issue', '````'],
+    ];
+    for (const lines of quiet) {
+      const body = ['## Verification', ...table('#4'), '', ...lines, ...table('#40')].join('\n');
+      assert.deepEqual(namedOwners(body), { verification: [4, 40], beyond: [], later: [] }, lines.join(' / '));
+    }
+    const after = ['## Verification', ...table('#4'), '', '<!--', 'a note', '-->', 'Beyond the issue', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(after).beyond, [40], 'a label after the comment closes is a label');
+    const fenced = ['## Verification', ...table('#4'), '', '```', 'x', '```', 'Beyond the issue', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(fenced).beyond, [40], 'a label after the fence closes is a label');
+    const span = ['## Verification', ...table('#4'), '', 'The marker starts `<!--` and ends the body.', '', 'Beyond the issue', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(span).beyond, [40], 'a comment opener in a code span opens no comment');
+  });
+
+  test('namedOwners reads no table, heading or Left for later line inside an HTML comment or a code fence', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const commented = ['## Verification', ...table('#4'), '', 'Beyond the issue', '<!--', ...table('#123'), '-->', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(commented), { verification: [4], beyond: [40], later: [] }, 'a commented table is no table, and the label waits for the real one');
+    const fencedTable = ['## Verification', ...table('#4'), '', '```md', ...table('#123'), '```'].join('\n');
+    assert.deepEqual(namedOwners(fencedTable).verification, [4], 'a fenced example table names no owner');
+    const shell = ['## Verification', '```bash', '# run the sweep', 'npm run sweep', '```', ...table('#12'), '## Left for later', '<!--', '- #7 an example line', '-->', '- #9 the real one'].join('\n');
+    assert.deepEqual(namedOwners(shell), { verification: [12], beyond: [], later: [9] }, 'a fenced # line ends no section, and a commented line owns nothing');
+  });
+
+  test('namedOwners reads the rest of a line a comment shares, and opens no comment or fence that a code span holds', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const trailing = ['## Verification <!-- one row per criterion -->', ...table('#4'), '| b | x | #5 | <!-- n -->', '| c | x | #6 |', '## Left for later <!-- issues -->', '- #7 x <!-- why -->'].join('\n');
+    assert.deepEqual(namedOwners(trailing), { verification: [4, 5, 6], beyond: [], later: [7] }, 'a comment that closes on its line hides only itself');
+    const spans = [
+      'The marker starts ``<!-- governor`` here.',
+      'A fence is written ```js` x ``` inline.',
+      '```js` x',
+    ];
+    for (const line of spans) {
+      const body = ['## Verification', line, ...table('#4'), '## Left for later', '- #7 x'].join('\n');
+      assert.deepEqual(namedOwners(body), { verification: [4], beyond: [], later: [7] }, line);
+    }
+    // A comment spans lines only where a line opens with it; any other opener hides text only to a closer on its line.
+    const bare = ['## Verification', 'The marker starts <!-- governor and ends there.', ...table('#4'), '| b | x | #5 <!-- a |', '| c | x | #6 --> |', '## Left for later', '- #7 x'].join('\n');
+    assert.deepEqual(namedOwners(bare), { verification: [4, 5, 6], beyond: [], later: [7] }, 'an opener mid-line with no closer on its line hides nothing');
+  });
+
+  test('namedOwners finds a fence inside a list item, and a line indented past the fence closes nothing', () => {
+    const listed = ['## Left for later', '1. #7 x', '    ```', '    - #8 example', '    ```', '- #9 z'].join('\n');
+    assert.deepEqual(namedOwners(listed).later, [7, 9]);
+    const deep = ['## Left for later', '```', '- #8 example', '    ```', '- #10 still code', '```', '- #9 z'].join('\n');
+    assert.deepEqual(namedOwners(deep).later, [9]);
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    assert.deepEqual(namedOwners(['## Verification', ...table('#4'), '', '## Beyond the issue ##', ...table('#40')].join('\n')).beyond, [40], 'a heading label may close with its own run of #');
+  });
+
+  test('namedOwners reads the label as a heading at any level without leaving the Verification section, and takes only the table directly under it', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    for (const label of ['## Beyond the issue', '# Beyond the ticket', '### Beyond the issue']) {
+      const body = ['## Verification', ...table('#4'), '', label, '', ...table('#40'), '## Left for later', '- #7 x'].join('\n');
+      assert.deepEqual(namedOwners(body), { verification: [4], beyond: [40], later: [7] }, label);
+    }
+    const prose = ['## Verification', ...table('#4'), '', 'Beyond the issue', 'Nothing beyond the issue this time.', '', ...table('#40')].join('\n');
+    assert.deepEqual(namedOwners(prose), { verification: [4, 40], beyond: [], later: [] }, 'prose between the label and a table ends the label');
   });
 
   test('namedOwners takes the label only as a line of its own, so prose that uses the words leaves every table gating', () => {

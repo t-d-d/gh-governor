@@ -35,7 +35,10 @@ before the model reads anything, and the model answers tests 2 to 6.
 5. **It answers every acceptance criterion of every ticket it closes.**
    Each criterion is met by a named test or check, or left with the reason
    test 4 asks for. A criterion only the owner can check after the merge
-   may say so.
+   may say so. A second table under a line that says "Beyond the issue"
+   answers no criterion: each row whose check runs after the merge names
+   the open issue that will run it. A pull request that closes no issue has no table, and passes
+   this test when it says so.
 
 6. **It leaves no loose end.** Anything it found and did not do is an
    issue it names, or it says there is none.
