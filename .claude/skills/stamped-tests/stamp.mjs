@@ -10,7 +10,8 @@
 //                                  --strict refuses --no-trace.
 //   audit  [task...]               Rerun fresh tasks and write nothing. Fail if a stamp says
 //                                  pass and the rerun fails, or a task's stamp is stale or
-//                                  missing, so it could not be audited.
+//                                  missing, so it could not be audited. A result that differs
+//                                  from the stamped one is printed and does not fail.
 //   list                           Show each task's state.
 //
 // Config: stamp.config.json at the repo root. Stamps: .stamps/<task>.json, committed.
@@ -27,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 // it makes every stamp stale. Raise it only when a change here alters what a stamp vouches
 // for: which files are hashed, how, or what the trace accepts. A release that changes none
 // of those leaves it alone, and existing stamps stay fresh.
-export const FORMAT = 2;
+export const FORMAT = 4;
 
 const RUNNER = process.env.STAMP_RUNNER || 'local';
 const ALWAYS_IGNORED = (f) => f === '.git' || f.startsWith('.git/') || f === '.stamps' || f.startsWith('.stamps/');
@@ -69,12 +70,23 @@ export function matcher(patterns = []) {
 
 // ---------- config, snapshot, stamps ----------
 
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 function loadTasks(root) {
   const file = path.join(root, 'stamp.config.json');
   if (!fs.existsSync(file)) die(`no stamp.config.json at ${root}`);
-  const tasks = JSON.parse(fs.readFileSync(file, 'utf8')).tasks ?? {};
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    die(`${file} is not valid JSON: ${e.message}`);
+  }
+  if (!isObject(config)) die(`${file} must hold an object`);
+  const tasks = config.tasks ?? {};
+  if (!isObject(tasks)) die(`"tasks" in ${file} must be an object`);
   for (const [name, t] of Object.entries(tasks)) {
     if (!/^[\w.-]+$/.test(name)) die(`task name "${name}" must match [A-Za-z0-9_.-]+`);
+    if (!isObject(t)) die(`task "${name}" must be an object`);
     if (typeof t.run !== 'string') die(`task "${name}" needs a "run" command`);
     if (!Array.isArray(t.inputs) || t.inputs.length === 0) die(`task "${name}" needs "inputs" globs`);
     for (const key of ['inputs', 'covered', 'env', 'tools']) {
@@ -83,6 +95,7 @@ function loadTasks(root) {
         die(`task "${name}": "${key}" must be a list of strings`);
       }
     }
+    if (t.result !== undefined && typeof t.result !== 'string') die(`task "${name}": "result" must be a path`);
   }
   return tasks;
 }
@@ -93,19 +106,34 @@ const repoFiles = (root) =>
     .split('\0')
     .filter(Boolean);
 
+// A symlink is hashed by where it points, whatever it points at, so repointing it is drift.
+// When it reaches a regular file, that file's bytes are in the hash too, as they were before
+// links were hashed this way.
+function hashLink(abs) {
+  const h = createHash('sha256').update(`symlink\0${fs.readlinkSync(abs)}\0`);
+  try {
+    if (fs.statSync(abs).isFile()) h.update(fs.readFileSync(abs));
+  } catch {
+    // dangling: the link's text is all there is
+  }
+  return h.digest('hex');
+}
+
 /** The task's inputs as they stand: a hash per file, each tool's output, and one hash over all of it. */
 export function snapshot(root, task, env = process.env) {
   const match = matcher(task.inputs);
   const files = {};
   for (const f of repoFiles(root).sort()) {
     if (ALWAYS_IGNORED(f) || !match(f)) continue;
+    const abs = path.join(root, f);
     let st;
     try {
-      st = fs.statSync(path.join(root, f));
+      st = fs.lstatSync(abs);
     } catch {
       continue; // tracked, and deleted in the working tree
     }
-    if (st.isFile()) files[f] = sha(fs.readFileSync(path.join(root, f)));
+    if (st.isFile()) files[f] = sha(fs.readFileSync(abs));
+    else if (st.isSymbolicLink()) files[f] = hashLink(abs);
   }
   const envHashes = {};
   for (const name of task.env ?? []) envHashes[name] = env[name] === undefined ? null : sha(env[name]);
@@ -220,6 +248,15 @@ function splitArgs(args) {
       i += str.length - 1;
       continue;
     }
+    // The path strace -y prints after a descriptor is taken whole: a bracket or a comma in a
+    // folder's name is not syntax. strace escapes a '>' in the name, so the next one ends it.
+    if (c === '<' && /^(?:AT_FDCWD|-?\d+)$/.test(cur.trim())) {
+      const end = args.indexOf('>', i);
+      const fd = end < 0 ? args.slice(i) : args.slice(i, end + 1);
+      cur += fd;
+      i += fd.length - 1;
+      continue;
+    }
     if ('[{(<'.includes(c)) depth++;
     else if (']})>'.includes(c)) depth--;
     else if (c === ',' && depth === 0) {
@@ -243,8 +280,38 @@ function splitArgs(args) {
  * not, so `existed` says which paths were there before the run. Without it, every one was.
  *
  * A file renamed, linked or symlinked is followed: a read of the new name is a read of the
- * old one, so a file the task wrote and renamed is still its own output.
+ * old one, so a file the task wrote and renamed is still its own output. A file moved away
+ * and back is the file it was. An O_TMPFILE open reads nothing.
+ *
+ * A symlink inside the repo is followed too, as the files stand when the log is read. A read
+ * through it is a read of the link and of the file it reaches, whether the link is the file
+ * itself or a folder on the way. When the link leads out of the repo, only the link is a read.
  */
+export function resolveLinks(root, rel) {
+  const links = [];
+  let parts = rel.split('/');
+  let done = [];
+  for (let hops = 0; parts.length > 0; ) {
+    const cur = [...done, parts[0]].join('/');
+    let text = null;
+    try {
+      if (fs.lstatSync(path.join(root, cur)).isSymbolicLink()) text = fs.readlinkSync(path.join(root, cur));
+    } catch {
+      // absent: the rest of the path is taken as written
+    }
+    if (text === null || ++hops > 40) {
+      done.push(parts.shift());
+      continue;
+    }
+    links.push(cur);
+    const abs = path.posix.resolve(root, ...done, text, ...parts.slice(1));
+    if (abs !== root && !abs.startsWith(`${root}/`)) return { path: null, links };
+    parts = abs === root ? [] : abs.slice(root.length + 1).split('/');
+    done = [];
+  }
+  return { path: done.join('/'), links };
+}
+
 export function parseTrace(text, root, { existed = () => true } = {}) {
   const cwd = new Map();
   const pending = new Map();
@@ -264,9 +331,23 @@ export function parseTrace(text, root, { existed = () => true } = {}) {
     for (let hops = 0; aliases.has(rel) && hops < 40; hops++) rel = aliases.get(rel);
     return rel;
   };
+  const add = (f) => {
+    if (!writes.has(f) && !ALWAYS_IGNORED(f)) reads.add(f);
+  };
   const read = (rel) => {
     const t = target(rel);
-    if (t !== null && !writes.has(t) && !ALWAYS_IGNORED(t)) reads.add(t);
+    if (t === null) return;
+    const r = resolveLinks(root, t);
+    for (const l of r.links) add(l);
+    if (r.path === null) external++;
+    else if (r.path !== '') add(r.path);
+  };
+  // Where a write or a probe lands, through any symlink on the way.
+  const real = (rel) => resolveLinks(root, rel).path;
+  const probe = (rel) => {
+    const at = real(rel);
+    if (at === null) external++;
+    else if (at !== '' && !ALWAYS_IGNORED(at)) probes.add(at);
   };
 
   for (const raw of text.split('\n')) {
@@ -320,8 +401,13 @@ export function parseTrace(text, root, { existed = () => true } = {}) {
         ? path.posix.resolve(path.posix.dirname(toAbs), from)
         : path.posix.resolve(dirOf(fromDir), from);
       const fromRel = toRel(fromAbs);
-      aliases.set(toRelPath, fromRel === null ? null : target(fromRel));
-      writes.add(toRelPath);
+      const held = fromRel === null ? null : target(fromRel);
+      // A file moved away and back holds what it held before, so a read of it is still a read.
+      if (held === toRelPath) aliases.delete(toRelPath);
+      else {
+        aliases.set(toRelPath, held);
+        writes.add(toRelPath);
+      }
       continue;
     }
 
@@ -347,18 +433,22 @@ export function parseTrace(text, root, { existed = () => true } = {}) {
     } else if (OPEN.has(sys)) {
       const flags = sys === 'creat' ? 'O_WRONLY|O_CREAT|O_TRUNC' : argText;
       const has = (f) => new RegExp(`\\bO_${f}\\b`).test(flags);
+      // O_TMPFILE names a folder and makes an unnamed file in it: a write that reads nothing.
+      if (has('TMPFILE')) continue;
       const writeIntent = ['WRONLY', 'RDWR', 'CREAT', 'TRUNC', 'APPEND'].some(has);
       if (ok) {
         if (has('DIRECTORY')) continue;
         const readIntent = !has('WRONLY') && !has('TRUNC') && !(has('CREAT') && has('EXCL'));
         // A read-write open with O_CREAT reads what was there only if something was.
-        if (readIntent && (!has('CREAT') || writes.has(target(rel)) || existed(rel))) read(rel);
+        const at = real(rel);
+        if (readIntent && (!has('CREAT') || writes.has(target(rel)) || writes.has(at) || existed(at ?? rel))) read(rel);
         if (writeIntent) {
           writes.add(rel);
+          if (at !== null && at !== rel) writes.add(at);
           if (has('TRUNC')) aliases.delete(rel);
         }
-      } else if (errno === 'ENOENT' && !writeIntent) probes.add(rel);
-    } else if (errno === 'ENOENT') probes.add(rel);
+      } else if (errno === 'ENOENT' && !writeIntent) probe(rel);
+    } else if (errno === 'ENOENT') probe(rel);
   }
   for (const w of writes) probes.delete(w);
   return { reads, writes, probes, external };
@@ -590,7 +680,7 @@ function cli(root, argv) {
   };
   const [cmd, ...rest] = argv;
   const commands = { check, run, audit, list };
-  if (!commands[cmd]) {
+  if (!Object.hasOwn(commands, cmd)) {
     console.error('usage: stamp.mjs <check|run|audit|list> [task...] [--force] [--no-trace] [--strict] [--require-traced] [--require-author=<name or email>]');
     return 2;
   }
@@ -606,7 +696,7 @@ function cli(root, argv) {
   }
   const names = rest.filter((a) => !a.startsWith('--'));
   const all = loadTasks(root);
-  const selected = names.length === 0 ? Object.entries(all) : names.map((n) => (all[n] ? [n, all[n]] : die(`unknown task "${n}"`)));
+  const selected = names.length === 0 ? Object.entries(all) : names.map((n) => (Object.hasOwn(all, n) ? [n, all[n]] : die(`unknown task "${n}"`)));
   return commands[cmd](selected, flags);
 }
 

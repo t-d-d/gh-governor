@@ -1,7 +1,7 @@
 import { after, test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,24 @@ const stampOf = (repo, task) => JSON.parse(readFileSync(join(repo, '.stamps', `$
 const hasStamp = (repo, task) => existsSync(join(repo, '.stamps', `${task}.json`));
 
 const PASS = { run: 'cat src/a.txt', inputs: ['src/**'] };
+
+/**
+ * The repo from issue #36: web/ serves files from shared/ through tracked symlinks, one to a
+ * folder and one to a file. shared2/ holds other text for a link to be repointed at.
+ */
+function makeLinkedRepo(task) {
+  const repo = makeRepo(
+    { t: task },
+    { 'shared/fonts/a.txt': 'font\n', 'shared/app.js': 'app\n', 'shared2/fonts/a.txt': 'other font\n' },
+  );
+  mkdirSync(join(repo, 'web'));
+  symlinkSync('../shared/fonts', join(repo, 'web/fonts'));
+  symlinkSync('../shared/app.js', join(repo, 'web/app.js'));
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'links');
+  return repo;
+}
+const LINKED = { run: 'cat web/fonts/a.txt web/app.js > /dev/null', inputs: ['shared/**', 'web/**'] };
 
 describe('stamp.mjs: fresh, stale and missing', () => {
   test('a task never stamped is missing, and check exits 1', () => {
@@ -173,6 +191,33 @@ describe("stamp.mjs: a task's own definition is part of its hash", () => {
   });
 });
 
+describe('stamp.mjs: symlinks', () => {
+  test('a symlink to a folder is hashed by where it points, so repointing it makes the stamp stale', () => {
+    const repo = makeLinkedRepo(LINKED);
+    assert.equal(stamp(repo, ['run', '--no-trace']).status, 0);
+    assert.ok('web/fonts' in stampOf(repo, 't').files, 'the folder link is in the manifest');
+    assert.equal(stamp(repo, ['check']).status, 0);
+
+    rmSync(join(repo, 'web/fonts'));
+    symlinkSync('../shared2/fonts', join(repo, 'web/fonts'));
+    const r = stamp(repo, ['check']);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /changed\s+web\/fonts/);
+  });
+
+  test('a symlink to a file is stale when repointed, and when the file it reaches changes', () => {
+    const repo = makeLinkedRepo({ ...LINKED, inputs: ['web/**'] });
+    assert.equal(stamp(repo, ['run', '--no-trace']).status, 0);
+    write(repo, 'shared/app.js', 'changed\n');
+    assert.equal(stamp(repo, ['check']).status, 1);
+    write(repo, 'shared/app.js', 'app\n');
+    assert.equal(stamp(repo, ['check']).status, 0);
+    rmSync(join(repo, 'web/app.js'));
+    symlinkSync('../shared2/fonts/a.txt', join(repo, 'web/app.js'));
+    assert.equal(stamp(repo, ['check']).status, 1);
+  });
+});
+
 describe('stamp.mjs: when a stamp is not written', () => {
   test('a task that exits non-zero gets no stamp, and run exits 1', () => {
     const repo = makeRepo({ t: { run: 'exit 3', inputs: ['src/**'] } });
@@ -230,6 +275,17 @@ describe('stamp.mjs: audit', () => {
     assert.equal(stale.status, 1, stale.out);
     assert.match(stale.out, /STALE\s+t/);
   });
+
+  test('prints a result that differs from the stamped one, and still passes', () => {
+    const repo = makeRepo({ t: { run: 'cat src/a.txt', inputs: ['src/**'], result: 'out.txt' } });
+    write(repo, '.gitignore', 'out.txt\n');
+    write(repo, 'out.txt', 'one\n');
+    stamp(repo, ['run', '--no-trace']);
+    write(repo, 'out.txt', 'two\n');
+    const r = stamp(repo, ['audit']);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /agree\s+t\s+the result differs: stamped "one"\s+now\s+"two"/);
+  });
 });
 
 describe('stamp.mjs: flags and config the script does not take', () => {
@@ -275,6 +331,60 @@ describe('stamp.mjs: flags and config the script does not take', () => {
       const r = stamp(repo, ['list']);
       assert.equal(r.status, 2, r.out);
       assert.match(r.out, new RegExp(`"${key}"`));
+    });
+  }
+});
+
+describe('stamp.mjs: a config or a command that would crash', () => {
+  test('a task that is not an object exits 2 and names the task', () => {
+    for (const t of [null, 'x', ['cat src/a.txt']]) {
+      const r = stamp(makeRepo({ t }), ['check']);
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, /task "t" must be an object/);
+      assert.doesNotMatch(r.out, /\n\s+at /);
+    }
+  });
+
+  test('a "tasks" or a config that is not an object exits 2', () => {
+    for (const text of ['{"tasks": []}', '{"tasks": "t"}', 'null', '[]']) {
+      const repo = makeRepo({ t: PASS });
+      write(repo, 'stamp.config.json', text);
+      const r = stamp(repo, ['check']);
+      assert.equal(r.status, 2, `${text}: ${r.out}`);
+      assert.match(r.out, /stamp\.config\.json/);
+      assert.doesNotMatch(r.out, /\n\s+at /);
+    }
+  });
+
+  test('a config that is not JSON exits 2 and names the file and the fault', () => {
+    const repo = makeRepo({ t: PASS });
+    write(repo, 'stamp.config.json', '{"tasks": {"t": {"run": "true", "inputs": ["src/**"]},}}\n');
+    const r = stamp(repo, ['check']);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /stamp\.config\.json is not valid JSON: \S/);
+    assert.doesNotMatch(r.out, /\n\s+at /);
+  });
+
+  test('a "result" that is not a path exits 2 and names the key', () => {
+    const r = stamp(makeRepo({ t: { ...PASS, result: 1 } }), ['check']);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /"result"/);
+  });
+
+  for (const cmd of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    test(`a command named "${cmd}" prints the usage and exits 2`, () => {
+      const r = stamp(makeRepo({ t: PASS }), [cmd]);
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, /^usage: stamp\.mjs/m);
+      assert.doesNotMatch(r.out, /\n\s+at /);
+    });
+  }
+
+  for (const name of ['constructor', 'toString']) {
+    test(`a task named "${name}" that the config lacks is an unknown task`, () => {
+      const r = stamp(makeRepo({ t: PASS }), ['check', name]);
+      assert.equal(r.status, 2, r.out);
+      assert.match(r.out, new RegExp(`unknown task "${name}"`));
     });
   }
 });
@@ -487,6 +597,72 @@ describe('stamp.mjs: the trace parser', () => {
     assert.deepEqual([...t.reads].sort(), ['src/a.txt', 'src/b.txt', 'src/c.txt']);
     assert.ok(['out/a', 'out/b', 'out/c', 'out/d', 'out/e'].every((f) => t.writes.has(f)));
   });
+
+  test('a file moved away and back, then read, is a read', async () => {
+    const t = await parse(
+      `100 rename("config.json", "config.json.bak") = 0`,
+      `100 rename("config.json.bak", "config.json") = 0`,
+      open(100, 'config.json'),
+      `100 renameat2(AT_FDCWD<${ROOT}>, "a.cfg", AT_FDCWD<${ROOT}>, "x", 0) = 0`,
+      `100 renameat2(AT_FDCWD<${ROOT}>, "x", AT_FDCWD<${ROOT}>, "y", 0) = 0`,
+      `100 renameat2(AT_FDCWD<${ROOT}>, "y", AT_FDCWD<${ROOT}>, "a.cfg", 0) = 0`,
+      open(100, 'a.cfg'),
+    );
+    assert.deepEqual([...t.reads].sort(), ['a.cfg', 'config.json']);
+  });
+
+  test('an O_TMPFILE open of a folder reads nothing', async () => {
+    const t = await parse(
+      open(100, 'tmp', 'O_RDWR|O_EXCL|O_NOFOLLOW|O_CLOEXEC|O_TMPFILE, 0600', `7<${ROOT}/tmp/#719>(deleted)`),
+      open(100, 'gone', 'O_RDWR|O_CLOEXEC|O_TMPFILE, 0600', ENOENT),
+    );
+    assert.deepEqual([...t.reads], []);
+    assert.deepEqual([...t.probes], []);
+  });
+
+  test("a bracket or a comma in a descriptor's folder name does not split the arguments", async () => {
+    const t = await parse(
+      `100 openat(3<${ROOT}/odd(dir>, "f.txt", O_RDONLY|O_CLOEXEC) = 4<${ROOT}/odd(dir/f.txt>`,
+      `100 openat(3<${ROOT}/x]y>, "g.txt", O_RDONLY) = 4`,
+      `100 openat(3<${ROOT}/a,b{>, "h.txt", O_RDONLY) = 4`,
+      `100 openat(3<${ROOT}/a\\76b>, "i.txt", O_RDONLY) = 4`,
+    );
+    assert.deepEqual([...t.reads].sort(), ['a,b{/h.txt', 'a>b/i.txt', 'odd(dir/f.txt', 'x]y/g.txt']);
+  });
+});
+
+describe('stamp.mjs: the trace parser follows symlinks on disk', () => {
+  test('a read through a symlinked folder or file is a read of the link and of the file it reaches', async () => {
+    const { parseTrace } = await lib();
+    const root = realpathSync(makeLinkedRepo(LINKED));
+    symlinkSync('/etc', join(root, 'web/etc'));
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "web/fonts/a.txt", O_RDONLY) = 3`,
+        `100 openat(AT_FDCWD<${root}/web>, "app.js", O_RDONLY) = 3`,
+        `100 openat(AT_FDCWD<${root}>, "web/etc/hostname", O_RDONLY) = 3`,
+        `100 openat(AT_FDCWD<${root}>, "web/fonts/b.txt", O_RDONLY) = -1 ENOENT (No such file or directory)`,
+      ].join('\n'),
+      root,
+    );
+    assert.deepEqual([...t.reads].sort(), ['shared/app.js', 'shared/fonts/a.txt', 'web/app.js', 'web/etc', 'web/fonts']);
+    assert.deepEqual([...t.probes], ['shared/fonts/b.txt']);
+    assert.equal(t.external, 1, 'a link out of the repo reaches a file outside it, which is not a read');
+  });
+
+  test('a write through a symlinked folder is a write of the file it reaches, and reading it back is no read', async () => {
+    const { parseTrace } = await lib();
+    const root = realpathSync(makeLinkedRepo(LINKED));
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "web/fonts/new.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3`,
+        `100 openat(AT_FDCWD<${root}>, "shared/fonts/new.txt", O_RDONLY) = 3`,
+      ].join('\n'),
+      root,
+    );
+    assert.ok(t.writes.has('shared/fonts/new.txt'));
+    assert.deepEqual([...t.reads], []);
+  });
 });
 
 describe('stamp.mjs: the coverage check', () => {
@@ -565,6 +741,43 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { '.gitignore': 'out/\n' });
     const r = stamp(repo, ['run']);
     assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  const noPython = skip || (spawnSync('python3', ['-c', '']).status === 0 ? false : 'python3 is absent');
+
+  test('a file moved away and back, then read, is a read, and blocks the stamp', { skip }, () => {
+    const run = 'cat src/a.txt; mv config.json config.json.bak; mv config.json.bak config.json; cat config.json';
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { 'config.json': '{}\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+config\.json\n/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a task that makes an O_TMPFILE file in a folder is stamped', { skip: noPython }, () => {
+    const run = `python3 -c "import tempfile; tempfile.TemporaryFile(dir='tmp')" && cat src/a.txt`;
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { 'tmp/.keep': '' });
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  test('a read through a descriptor for a folder with a bracket in its name is a read', { skip: noPython }, () => {
+    const run = `python3 -c "import os; d=os.open('odd(dir', os.O_RDONLY); os.read(os.open('f.txt', os.O_RDONLY, dir_fd=d), 9)"; cat src/a.txt`;
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { 'odd(dir/f.txt': 'f\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[\s\S]*odd\(dir\/f\.txt/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a read through tracked symlinks needs no "covered" entry, and the files they reach count as read', { skip }, () => {
+    const repo = makeLinkedRepo(LINKED);
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /NOT DECLARED/);
+    assert.doesNotMatch(r.out, /shared\/(fonts\/a\.txt|app\.js)/, 'neither is reported as never read');
     assert.equal(stampOf(repo, 't').traced, true);
   });
 
