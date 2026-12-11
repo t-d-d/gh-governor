@@ -89,7 +89,7 @@ describe('a skill copied from another repo', () => {
 
   test('the stamped-tests closing section says who runs the property test', () => {
     const closing = (read(`${SKILLS}stamped-tests/SKILL.md`).split('\n## Running it here\n')[1] ?? '').replace(/\s+/g, ' ');
-    for (const value of ['`trace.property.test.mjs` needs strace, so a task runs it and `npm test` does not', '`stamped-tests-trace`, the script\'s property test', 'After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux, and commit `.stamps/stamped-tests-trace.json` in the same pull request', 'The task is the one upstream\'s README gives, less its `tools`', '`npm test` runs `check` on `stamped-tests-trace`, so a change to this folder or to the task with no new stamp fails the gate']) assert.ok(closing.includes(value), value);
+    for (const value of ['`trace.property.test.mjs` needs strace, so a task runs it and `npm test` does not', '`stamped-tests-trace`, the script\'s property test', 'After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux with strace and python3, and commit `.stamps/stamped-tests-trace.json` in the same pull request', 'The task is the one upstream\'s README gives, less its `tools`', '`npm test` runs `check` on `stamped-tests-trace`, so a change to this folder or to the task with no new stamp fails the gate']) assert.ok(closing.includes(value), value);
   });
 
   test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {
