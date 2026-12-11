@@ -112,7 +112,7 @@ describe('a skill copied from another repo', () => {
 
   test('pre-push says in "Running it here" what a push in this repo runs and waits for', () => {
     const closing = closingOf('pre-push');
-    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**Draft and ready:** `github-tooling` gives the two calls', 'A draft gets no review and no conflict message from governor, so set it ready before the turn ends', '**More:** No run starts on a branch here']) assert.ok(closing.includes(value), value);
+    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**Draft and ready:** `github-tooling` gives the two calls', 'A draft gets no review and no conflict message from governor, so set a pull request you set to draft back to ready before the turn ends', '**More:** No run starts on a branch here']) assert.ok(closing.includes(value), value);
   });
 
   test('github-tooling gives the calls that pre-push\'s draft step needs', () => {
