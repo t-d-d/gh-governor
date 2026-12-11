@@ -12,7 +12,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,9 +125,10 @@ describe('a skill copied from another repo', () => {
     for (const value of ['**Code:** config, the stack', 'the workflows', 'the Dockerfile', '`package.json`', '`.claude/rules/constraints.md`', '**Changing a constraint:**', 'an issue the owner agrees to', 'History line']) assert.ok(closing.includes(value), value);
   });
 
-  test('constraints builds its index from the repo root, wherever the session starts', () => {
+  test('constraints builds its index from the repo root, wherever the session starts', (t) => {
     const command = /^!`(.+)`$/m.exec(read(`${SKILLS}constraints/SKILL.md`))?.[1] ?? '';
     const elsewhere = mkdtempSync(join(tmpdir(), 'index-'));
+    t.after(() => rmSync(elsewhere, { recursive: true, force: true }));
     const out = execFileSync('bash', ['-c', command], { cwd: elsewhere, env: { PATH: process.env.PATH, CLAUDE_SKILL_DIR: fileURLToPath(new URL(`${SKILLS}constraints`, root)) }, encoding: 'utf8' });
     const files = readdirSync(new URL('docs/constraints/', root)).filter((file) => file.endsWith('.md') && file !== 'README.md');
     assert.deepEqual(out.trim().split('\n').map((line) => line.split(':Relevance:')[0]), files.sort().map((file) => `docs/constraints/${file}`));

@@ -208,12 +208,13 @@ describe('clearTurnState', () => {
   // A long-lived task must not hand one turn's login, working directory or
   // origin remote to the next: the turn's directory keeps the first origin
   // it was given, so the next fire's message would run in another repo's.
-  test('clears what a turn leaves behind, so each fire starts as a fresh task did', async () => {
-    const { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } = await import('node:fs');
+  test('clears what a turn leaves behind, so each fire starts as a fresh task did', async (t) => {
+    const { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, rmSync } = await import('node:fs');
     const { join } = await import('node:path');
     const { tmpdir } = await import('node:os');
     const { clearTurnState } = await import('../dispatch/real-deps.mjs');
     const root = mkdtempSync(join(tmpdir(), 'governor-lane-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const home = join(root, 'home');
     const work = join(root, 'work', 'repo');
     mkdirSync(join(home, '.claude', 'projects'), { recursive: true });
