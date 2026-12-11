@@ -630,6 +630,28 @@ describe('stamp.mjs: the trace parser', () => {
     assert.deepEqual([...restored.reads], ['config.json']);
   });
 
+  test('a rename that swaps two files leaves each name holding the other file', async () => {
+    const swap = `100 renameat2(AT_FDCWD<${ROOT}>, "a.txt", AT_FDCWD<${ROOT}>, "b.txt", RENAME_EXCHANGE) = 0`;
+    const once = await parse(swap, open(100, 'a.txt'));
+    assert.deepEqual([...once.reads], ['b.txt']);
+    const other = await parse(swap, open(100, 'b.txt'));
+    assert.deepEqual([...other.reads], ['a.txt']);
+    const back = await parse(swap, swap, open(100, 'a.txt'));
+    assert.deepEqual([...back.reads], ['a.txt']);
+  });
+
+  test('a folder removed, probed and made again is no probe', async () => {
+    const t = await parse(
+      `100 unlinkat(AT_FDCWD<${ROOT}>, "tmp/cfg", AT_REMOVEDIR) = 0`,
+      `100 newfstatat(AT_FDCWD<${ROOT}>, "tmp/cfg", 0x7ffc1, 0) = ${ENOENT}`,
+      `100 mkdir("tmp/cfg", 0777) = 0`,
+      `100 newfstatat(AT_FDCWD<${ROOT}>, "tmp/d2", 0x7ffc1, 0) = ${ENOENT}`,
+      `100 mkdirat(AT_FDCWD<${ROOT}>, "tmp/d2", 0777) = 0`,
+    );
+    assert.deepEqual([...t.probes], []);
+    assert.deepEqual([...t.writes].sort(), ['tmp/cfg', 'tmp/d2']);
+  });
+
   test('an O_TMPFILE open of a folder reads nothing', async () => {
     const t = await parse(
       open(100, 'tmp', 'O_RDWR|O_EXCL|O_NOFOLLOW|O_CLOEXEC|O_TMPFILE, 0600', `7<${ROOT}/tmp/#719>(deleted)`),
@@ -896,6 +918,131 @@ describe('stamp.mjs: the trace parser acts on names the task removes or renames'
     assert.deepEqual([...t.reads], []);
   });
 
+  test('a link made in a folder the task removed and made again is followed', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'packages/pkg/index.js': 'i\n', '.gitignore': 'tmp/\n' });
+    mkdirSync(join(root, 'tmp'));
+    symlinkSync('../packages/pkg', join(root, 'tmp/pkg'));
+    const t = parseTrace(
+      [
+        `100 unlinkat(AT_FDCWD<${root}>, "tmp", AT_REMOVEDIR) = 0`,
+        `101 mkdir("tmp", 0777) = 0`,
+        `102 symlinkat("../packages/pkg", AT_FDCWD<${root}>, "tmp/pkg") = 0`,
+        `103 openat(AT_FDCWD<${root}>, "tmp/pkg/index.js", O_RDONLY) = 3<${root}/packages/pkg/index.js>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['packages/pkg/index.js']);
+  });
+
+  test('a link made in a folder made where the task renamed one away is followed', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'dist/keep': 'd\n' });
+    renameSync(join(root, 'dist'), join(root, 'dist.old'));
+    mkdirSync(join(root, 'dist'));
+    symlinkSync('../src', join(root, 'dist/src'));
+    const t = parseTrace(
+      [
+        `100 renameat2(AT_FDCWD<${root}>, "dist", AT_FDCWD<${root}>, "dist.old", RENAME_NOREPLACE) = 0`,
+        `101 mkdir("dist", 0777) = 0`,
+        `102 symlinkat("../src", AT_FDCWD<${root}>, "dist/src") = 0`,
+        `103 openat(AT_FDCWD<${root}>, "dist/src/a.txt", O_RDONLY) = 3<${root}/src/a.txt>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['src/a.txt']);
+  });
+
+  test('a link made where the task removed a folder is not followed by a read before', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'shared/x': 'x\n', '.gitignore': 'build/\n' });
+    mkdirSync(join(root, 'build'));
+    symlinkSync('../shared', join(root, 'build/out'));
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "build/out/x", O_RDONLY) = 3<${root}/build/out/x>`,
+        `101 unlinkat(AT_FDCWD<${root}/build/out>, "x", 0) = 0`,
+        `101 unlinkat(AT_FDCWD<${root}>, "build/out", AT_REMOVEDIR) = 0`,
+        `102 symlinkat("../shared", AT_FDCWD<${root}>, "build/out") = 0`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['build/out/x']);
+  });
+
+  test('a tracked file the task removes and git writes back is read as the tracked file', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt();
+    const t = parseTrace(
+      [
+        `100 unlinkat(AT_FDCWD<${root}>, "gen.txt", 0) = 0`,
+        `101 execve("/usr/bin/git", ["git", "checkout", "-q", "--", "gen.txt"], 0x5 /* 9 vars */) = 0`,
+        `101 openat(AT_FDCWD<${root}>, "gen.txt", O_WRONLY|O_CREAT|O_EXCL, 0666) = 4<${root}/gen.txt>`,
+        `102 openat(AT_FDCWD<${root}>, "gen.txt", O_RDONLY) = 3<${root}/gen.txt>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['gen.txt']);
+  });
+
+  test('a read under a folder renamed onto one the task removed reads what was under the renamed one', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'out/x': 'o\n', 'staging/x': 's\n' });
+    rmSync(join(root, 'out'), { recursive: true });
+    renameSync(join(root, 'staging'), join(root, 'out'));
+    const t = parseTrace(
+      [
+        `100 unlinkat(AT_FDCWD<${root}/out>, "x", 0) = 0`,
+        `100 unlinkat(AT_FDCWD<${root}>, "out", AT_REMOVEDIR) = 0`,
+        `101 renameat2(AT_FDCWD<${root}>, "staging", AT_FDCWD<${root}>, "out", RENAME_NOREPLACE) = 0`,
+        `102 openat(AT_FDCWD<${root}>, "out/x", O_RDONLY) = 3<${root}/out/x>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['staging/x']);
+  });
+
+  test('a read under two folders the task swapped reads what was under the other one', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'out/x': 'o\n', 'staging/x': 's\n' });
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "out/y", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<${root}/out/y>`,
+        `101 renameat2(AT_FDCWD<${root}>, "out", AT_FDCWD<${root}>, "staging", RENAME_EXCHANGE) = 0`,
+        `102 openat(AT_FDCWD<${root}>, "out/x", O_RDONLY) = 3<${root}/out/x>`,
+        `103 openat(AT_FDCWD<${root}>, "staging/y", O_RDONLY) = 3<${root}/staging/y>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.deepEqual([...t.reads], ['staging/x']);
+  });
+
+  test('a write in a folder the task made, before a link takes its name, is not a write through the link', async () => {
+    const { parseTrace } = await lib();
+    const root = repoAt({ 'shared/a': 'a\n' });
+    symlinkSync('shared', join(root, 'scratch'));
+    const t = parseTrace(
+      [
+        `100 mkdir("scratch", 0777) = 0`,
+        `101 openat(AT_FDCWD<${root}>, "scratch/a", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<${root}/scratch/a>`,
+        `102 unlinkat(AT_FDCWD<${root}/scratch>, "a", 0) = 0`,
+        `102 unlinkat(AT_FDCWD<${root}>, "scratch", AT_REMOVEDIR) = 0`,
+        `103 symlinkat("shared", AT_FDCWD<${root}>, "scratch") = 0`,
+        `104 openat(AT_FDCWD<${root}>, "shared/a", O_RDONLY) = 3<${root}/shared/a>`,
+      ].join('\n'),
+      root,
+      tracked(root),
+    );
+    assert.ok(!t.writes.has('shared/a'));
+    assert.deepEqual([...t.reads], ['shared/a']);
+  });
+
   test('a stat through a link that leaves the repo is no read of the link, and an open through it is', async () => {
     const { parseTrace } = await lib();
     const root = repoAt();
@@ -997,6 +1144,24 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     assert.ok(!hasStamp(repo, 't'));
   });
 
+  test('a read after a rename that swaps two files is a read of the other file, and blocks the stamp', { skip: noPython }, () => {
+    const swap = `import ctypes; l=ctypes.CDLL(None, use_errno=True); assert l.renameat2(-100, b'a.txt', -100, b'b.txt', 2) == 0`;
+    const run = `python3 -c "${swap}" && cat a.txt keep.txt`;
+    const repo = makeRepo({ t: { run, inputs: ['keep.txt'] } }, { 'keep.txt': 'k\n', 'a.txt': 'a\n', 'b.txt': 'b\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+b\.txt\n/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('an ignored folder removed, probed and made again is no probe under --strict', { skip }, () => {
+    const run = 'rm -rf tmp/cfg && (test -e tmp/cfg || mkdir tmp/cfg) && cat keep.txt';
+    const repo = makeRepo({ t: { run, inputs: ['keep.txt'] } }, { 'keep.txt': 'k\n', '.gitignore': 'tmp/\n', 'tmp/cfg/x': 'x\n' });
+    const r = stamp(repo, ['run', '--strict']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
   test('a task that makes an O_TMPFILE file in a folder is stamped', { skip: noPython }, () => {
     const run = `python3 -c "import tempfile; tempfile.TemporaryFile(dir='tmp')" && cat src/a.txt`;
     const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { 'tmp/.keep': '' });
@@ -1088,9 +1253,23 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     assert.ok(!hasStamp(repo, 't'));
   });
 
-  // The repo #51 reports its faults in.
-  const faultRepo = (run, inputs = ['keep.txt'], files = {}) =>
-    makeLinkedRepo({ run, inputs }, { 'default.json': '{}\n', 'gen.txt': 'g\n', 'shared/x': 'x\n', 'keep.txt': 'k\n', ...files });
+  // A repo with the files the reviews of the trace parser ran their faults in.
+  const faultRepo = (run, inputs = ['keep.txt'], files = {}, covered) =>
+    makeLinkedRepo(
+      { run, inputs, ...(covered && { covered }) },
+      {
+        'default.json': '{}\n',
+        'gen.txt': 'g\n',
+        'shared/x': 'x\n',
+        'shared/a': 'a\n',
+        'keep.txt': 'k\n',
+        'out/x': 'o\n',
+        'staging/x': 's\n',
+        'packages/pkg/index.js': 'i\n',
+        'dist/keep': 'd\n',
+        ...files,
+      },
+    );
   const undeclared = (out) => (out.match(/READ BUT NOT DECLARED[^\n]*\n((?:\s{6}\S.*\n)*)/)?.[1] ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
   test('a link the task makes, removes and replaces with a file does not hide a read of its old target', { skip }, () => {
@@ -1139,6 +1318,54 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     const r = stamp(repo, ['run', '--strict']);
     assert.equal(r.status, 0, r.out);
     assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  test('a read through a link made in a folder the task removed and made again blocks the stamp', { skip }, () => {
+    const run = 'rm -rf tmp && mkdir tmp && ln -s ../packages/pkg tmp/pkg && cat tmp/pkg/index.js';
+    const repo = faultRepo(run, ['keep.txt'], { '.gitignore': 'tmp/\n' }, ['tmp/**']);
+    mkdirSync(join(repo, 'tmp'));
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.deepEqual(undeclared(blocked.out), ['packages/pkg/index.js']);
+  });
+
+  test('a read through a link made in a folder made where the task renamed one away blocks the stamp', { skip }, () => {
+    const run = 'mv dist dist.old && mkdir dist && ln -s ../src dist/src && cat dist/src/a.txt';
+    const repo = faultRepo(run, ['keep.txt'], {}, ['dist/**', 'dist.old/**']);
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.deepEqual(undeclared(blocked.out), ['src/a.txt']);
+  });
+
+  test('a read in a folder the task then removes and makes a link is stamped', { skip }, () => {
+    const run = 'cat build/out/x && rm -rf build/out && ln -s ../shared build/out';
+    const repo = faultRepo(run, ['keep.txt'], { '.gitignore': 'build/\n' }, ['build/**']);
+    write(repo, 'build/out/x', 'x\n');
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  test('a read of a tracked file the task removes and git puts back blocks the stamp', { skip }, () => {
+    const repo = faultRepo('rm gen.txt && git checkout -q -- gen.txt && cat gen.txt');
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.ok(undeclared(blocked.out).includes('gen.txt'), blocked.out);
+  });
+
+  test('a read under a folder renamed onto one the task removed blocks the stamp, and names the renamed file', { skip }, () => {
+    const repo = faultRepo('rm -rf out && mv staging out && cat out/x');
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.deepEqual(undeclared(blocked.out), ['staging/x']);
+  });
+
+  test('a read of a file after a link takes the name of a folder the task wrote in blocks the stamp', { skip }, () => {
+    const run = 'mkdir scratch && echo x > scratch/a && rm -rf scratch && ln -s shared scratch && cat shared/a';
+    const repo = faultRepo(run, ['keep.txt'], {}, ['scratch', 'scratch/**']);
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.deepEqual(undeclared(blocked.out), ['shared/a']);
   });
 
   test('a traced run replaces a fresh untraced stamp', { skip }, () => {
