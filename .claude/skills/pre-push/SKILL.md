@@ -157,7 +157,8 @@ stops on a run it cannot make green.
   it.
 - **Draft and ready:** `github-tooling` gives the two calls, since
   `gh pr ready` is refused in a cloud session. A draft gets no review
-  and no conflict message from governor.
+  and no conflict message from governor, so set it ready before the
+  turn ends.
 - **Who merges:** The owner, or governor's review for the two kinds of
   pull request `CLAUDE.md` names.
 - **More:** No run starts on a branch here, so step 5 has no run of
