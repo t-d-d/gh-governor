@@ -16,7 +16,8 @@
  * So is the state of every ticket the PR names: each it
  * closes claimed with the repo's claim label and closed by no other open
  * PR, and each owner in the Verification table (test 5) and Left for later
- * (test 6) an open issue. So is a required status check red on the head
+ * (test 6) an open issue, and each issue the second table names (test 5)
+ * open too. So is a required status check red on the head
  * (test 8): a check the settings cannot express is the repo's CI. The one
  * path test 7 leaves to the model is a file the repo quotes
  * (`review.quote`) that the PR modifies and no ticket it closes decided:
@@ -65,6 +66,7 @@ import { cliResult, usageLimit } from './cli-answer.mjs';
  *   labels: { ready: string[], claim: string, claimRemoves: string[], exclude: string[] },
  * }} Rules The repo's settings the code decides tests 1 and 7 from: its `review` section's lists and its config file's labels.
  * @typedef {TicketRow | { number: number, missing: true }} ClosedTicket A ticket the body closes, or a number no issue answers to.
+ * @typedef {{ verification: ClosedTicket[], beyond: ClosedTicket[], later: ClosedTicket[] }} Owners The tickets `namedOwners` read, as read: the Verification table's owners, the second table's, and Left for later's.
  */
 
 /**
@@ -122,7 +124,7 @@ You conclude one of three:
 Where the checklist below says which conclusion fits a pull request, its word decides, even for one that meets every test. A checklist that names none of the three, written for an older answer, maps onto them: every test met is \`success\`, a first failed test an edit to the description can meet is \`failure\`, and one no edit can meet is \`neutral\`.`;
 
 /** What both system-prompt suffixes say the dispatcher checked. */
-const CHECKED = 'governor checked every ticket it closes, if any, and the human-only list before asking you, and this PR meets both. It also checked that every ticket the Verification table or Left for later names as an owner is an open issue, and that no required status check is red.';
+const CHECKED = 'governor checked every ticket it closes, if any, and the human-only list before asking you, and this PR meets both. It also checked that every ticket the Verification table or Left for later names as an owner is an open issue, that every issue the second table under the label "Beyond the issue" names in its `Green at` column is open, and that no required status check is red.';
 
 /** What follows the skill in the model's system prompt. */
 export const DECIDED_IN_CODE = `Tests 1 and 7 are already decided: ${CHECKED} Answer tests 2 to 6; a failed test you name is one of them.`;
@@ -470,13 +472,16 @@ const ticketFailure = (failures) => {
  * issue, or null. A criterion or a loose end owned by a closed ticket is
  * owned by nothing, and so is one owned by the ticket the PR closes, which
  * the merge closes; an edit naming the ticket that owns it now meets it.
+ * A check in the second table is held the same way: its row schedules
+ * nothing unless the issue it names is open, and the reason names that
+ * table, so the author knows which row to fix.
  *
- * @param {{ verification: ClosedTicket[], later: ClosedTicket[] }} owners
+ * @param {Owners} owners
  * @param {number[]} closing The tickets the PR closes.
  * @returns {Answer | null}
  */
-const ownerFailure = ({ verification, later }, closing) => {
-  for (const [test, where, tickets] of /** @type {const} */ ([[5, 'the Verification table', verification], [6, 'Left for later', later]])) {
+const ownerFailure = ({ verification, beyond, later }, closing) => {
+  for (const [test, where, tickets] of /** @type {const} */ ([[5, 'the Verification table', verification], [5, 'the second table, "Beyond the issue",', beyond], [6, 'Left for later', later]])) {
     for (const t of tickets) {
       const n = `#${t.number}`;
       const state = 'missing' in t ? 'is no issue in this repository' : t.pull ? 'is a pull request, not a ticket' : t.state !== 'open' ? `is ${t.state}` : closing.includes(t.number) ? 'is a ticket this PR closes, which the merge closes' : null;
@@ -595,7 +600,7 @@ export const checksFailure = (red, ci = null) => {
  *   tickets: ClosedTicket[],
  *   rules: Rules,
  *   others?: Array<{ number: number, closes: number[] }>,
- *   owners?: { verification: ClosedTicket[], later: ClosedTicket[] },
+ *   owners?: Owners,
  *   prose?: Array<{ number: number, text: string }>,
  *   foreign?: Array<{ repo: string, number: number, text: string }>,
  *   red?: RequiredCheck[],
@@ -604,7 +609,7 @@ export const checksFailure = (red, ci = null) => {
  * }} facts `tickets`: the body's closing tickets, in its order. `others`: the other open PRs and the tickets each closes. `owners`: the tickets `namedOwners` read, as read. `prose`: the body's `proseClosings`. `foreign`: its `foreignClosings`. `red`: the required checks red on the head. `redCi`: the CI workflow's file, where its latest run at the head ended red. `unattended`: governor started the session the body names.
  * @returns {Answer | null}
  */
-export const decideInCode = ({ files, tickets, rules, others = [], owners = { verification: [], later: [] }, prose = [], foreign = [], red = [], redCi = null, unattended = false }) => {
+export const decideInCode = ({ files, tickets, rules, others = [], owners = { verification: [], beyond: [], later: [] }, prose = [], foreign = [], red = [], redCi = null, unattended = false }) => {
   const failures = ticketFailures(tickets, others, rules);
   const ticket = ticketFailure([...failures, ...referenceFailure(prose, foreign)]);
   // Each ticket that passes test 1 on its own decides its quoted files,
@@ -786,7 +791,7 @@ export { usageLimit };
  *   files: FileRow[],
  *   tickets: ClosedTicket[],
  *   others: Array<{ number: number, closes: number[] }>,
- *   owners: { verification: ClosedTicket[], later: ClosedTicket[] },
+ *   owners: Owners,
  *   prose: Array<{ number: number, text: string }>,
  *   foreign: Array<{ repo: string, number: number, text: string }>,
  *   red?: RequiredCheck[],

@@ -105,6 +105,20 @@ test('this repo\'s review merges only what governor\'s checklist concludes succe
   for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) assert.match(checklist, new RegExp(`^${n}\\. `, 'm'), `the checklist numbers test ${n}`);
 });
 
+test('this repo\'s checklist and the pr-review loop\'s README say how the review reads a second Verification table and a body with no table', () => {
+  const checklist = own('.claude/skills/pr-review/SKILL.md');
+  const five = /^5\. [\s\S]*?(?=^6\. )/m.exec(checklist)?.[0] ?? '';
+  // The pr-description skill gives a second table, labelled "Beyond the issue", and no table to a PR that closes no issue.
+  assert.match(five, /"Beyond the issue"/);
+  assert.match(five, /answers no\s+criterion/);
+  assert.match(five, /not\s+work the tickets did not ask for/);
+  assert.match(five, /`Green at`[\s\S]*open\s+issue that will run/);
+  assert.match(five, /closes no\s+issue has no table/);
+  const readme = own('examples/loops/pr-review/README.md');
+  assert.match(readme, /"Beyond the issue"/);
+  assert.match(readme, /closes no issue has no table/);
+});
+
 test('this repo\'s mode issue review readies a ticket only on a success, skips a ticket a person holds, and reads its checklist from a file here', async () => {
   // A success readies a ticket with no person reading it, so the review's
   // labels are held to pickup's.

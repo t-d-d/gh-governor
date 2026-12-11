@@ -425,7 +425,7 @@ const constraintTexts = async (reader, pull, paths) => {
 /**
  * A PR's facts for the checklist, read from GitHub: its changed files, the
  * tickets its top lines close, the other open PRs closing any of them, the
- * owners its Verification table and Left for later name, its prose
+ * owners its Verification tables and Left for later name, its prose
  * closings, and its closings of another repo's issue. The quoted files'
  * texts are read only if the checklist asks for them, and so is whether
  * governor started the session the body names: a body naming none is no
@@ -459,11 +459,12 @@ export const readFacts = async (reader, pull, started) => {
   const repo = repoOf(pull.html_url);
   const closing = closingTickets(pull.body, repo);
   const named = namedOwners(pull.body);
-  const [files, tickets, open, verification, later] = await Promise.all([
+  const [files, tickets, open, verification, beyond, later] = await Promise.all([
     reader.pullFiles(pull.number),
     Promise.all(closing.map(read)),
     closing.length > 0 ? reader.openPulls() : [],
     Promise.all(named.verification.map(read)),
+    Promise.all(named.beyond.map(read)),
     Promise.all(named.later.map(read)),
   ]);
   const others = open
@@ -471,7 +472,7 @@ export const readFacts = async (reader, pull, started) => {
     .map((p) => ({ number: p.number, closes: closedBy(p.body ?? '', repo) }))
     .filter((p) => p.closes.some((n) => closing.includes(n)));
   return {
-    pull, files, tickets, others, owners: { verification, later }, prose: proseClosings(pull.body, repo), foreign: foreignClosings(pull.body, repo),
+    pull, files, tickets, others, owners: { verification, beyond, later }, prose: proseClosings(pull.body, repo), foreign: foreignClosings(pull.body, repo),
     constraintTexts: (paths) => constraintTexts(reader, pull, paths),
     unattended: async () => {
       const session = sessionNamedIn(pull.body);

@@ -857,9 +857,29 @@ describe('the state of the tickets a PR names', () => {
     assert.match(h.text, /#754[\s\S]*\(test 5\)/);
   });
 
+  const BEYOND = (owner: string) => VERIFIED('#859').replace('\n\n## Left for later', `\n\nBeyond the issue\n\n| Check | Answered by | Green at |\n|---|---|---|\n| A log sweep | the weekly sweep | ${owner} |\n\n## Left for later`);
+
+  test('a second table naming a closed, missing or pull-request number, or a ticket the PR closes, fails test 5 naming the second table, and an edit meets it', async () => {
+    for (const [owner, row] of [['#870', { state: 'closed' }], ['#870', null], ['#870', { pull: true }], ['#748', undefined]] as const) {
+      const h = await ask({ body: BEYOND(owner), tickets: row === undefined ? {} : { 870: row } });
+      assert.deepEqual(h.judged, [], `${owner} ${JSON.stringify(row)}`);
+      const reason = h.text;
+      assert.match(reason, edit, reason);
+      assert.match(reason, /the second table, "Beyond the issue",[\s\S]*\(test 5\)/, reason);
+      assert.match(reason, new RegExp(`${owner}[\\s\\S]*\\(test 5\\)`), reason);
+    }
+  });
+
+  test('a second table naming open issues is no owner of a criterion: a complete first table passes test 5 in code', async () => {
+    const h = await ask({ body: BEYOND('#870') });
+    assert.equal(h.judged.length, 1);
+    assert.equal(h.answer.conclusion, 'success');
+  });
+
   test('the model is told the owners were checked', async () => {
     const h = await ask();
     assert.match(h.judged[0]!.system, /Left for later/);
+    assert.match(h.judged[0]!.system, /Beyond the issue/);
   });
 });
 
@@ -1258,7 +1278,7 @@ describe('the human-only list', () => {
   test('decideInCode leaves a PR passing both to the model', () => {
     const ticket = { number: 748, title: 't', body: '', state: 'open', labels: ['mode: afk', 'workflow: under development'], pull: false, association: 'MEMBER' };
     assert.equal(decideInCode({ files: FILES, tickets: [ticket], rules: FACTORY_RULES }), null);
-    assert.equal(decideInCode({ files: FILES, tickets: [ticket], rules: FACTORY_RULES, others: [], owners: { verification: [{ ...ticket, number: 859 }], later: [] } }), null);
+    assert.equal(decideInCode({ files: FILES, tickets: [ticket], rules: FACTORY_RULES, others: [], owners: { verification: [{ ...ticket, number: 859 }], beyond: [], later: [] } }), null);
     assert.equal(decideInCode({ files: FILES, tickets: [], rules: FACTORY_RULES }), null, 'a PR needs no ticket');
   });
 });

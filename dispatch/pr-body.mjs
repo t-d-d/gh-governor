@@ -1,7 +1,7 @@
 /**
  * The PR body's grammar, as the dispatcher reads it: the tickets a body
  * closes (its top `Closes #N` lines, and any closing reference below them),
- * the owners its Verification table and Left for later name, and the marker
+ * the owners its Verification tables and Left for later name, and the marker
  * and digest a PR review's comment ends with.
  *
  * Pure and config-free: the review (dispatch/review.mjs), the conflict
@@ -55,45 +55,106 @@ const SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?\s*$/i;
 const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
 
+/** A code fence's opening or closing line: its run of backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Whether each line is quiet, that is inside an HTML comment or a code
+ * fence, or a line that opens or closes one. A quiet line is never the
+ * label, however its comment or fence spans the lines.
+ *
+ * @param {string[]} lines
+ * @returns {boolean[]}
+ */
+const quietLines = (lines) => {
+  let comment = false;
+  /** @type {string | null} The open fence's run, null outside one. */
+  let fence = null;
+  return lines.map((line) => {
+    if (fence !== null) {
+      const close = FENCE.exec(line);
+      if (close && close[1]?.[0] === fence[0] && (close[1]?.length ?? 0) >= fence.length && line.trim() === close[1]) fence = null;
+      return true;
+    }
+    if (!comment) {
+      const open = FENCE.exec(line);
+      if (open) { fence = /** @type {string} */ (open[1]); return true; }
+    }
+    let quiet = comment;
+    let rest = line;
+    for (;;) {
+      if (comment) {
+        const end = rest.indexOf('-->');
+        if (end === -1) break;
+        comment = false;
+        rest = rest.slice(end + 3);
+      } else {
+        const begin = rest.indexOf('<!--');
+        if (begin === -1) break;
+        comment = true;
+        quiet = true;
+        rest = rest.slice(begin + 4);
+      }
+    }
+    return quiet;
+  });
+};
+
 /**
  * The tickets a PR body names as owners, once each, in order: every number
  * in the `Green at` cells of the Verification section's tables, and the
  * number each Left for later line opens with. A table with no `Green at`
- * column (receipts) names no owner, nor does any table after a line that
- * is the label "Beyond the issue" or "Beyond the ticket" and nothing else,
- * up to the next heading: those gate nothing (the skill's test 5). A label
- * with other words on its line is no label, so its table gates. A number
- * elsewhere, a PR a row builds on, is context, not an owner.
+ * column (receipts) names no owner.
+ *
+ * The table directly under a line that is the label "Beyond the issue" or
+ * "Beyond the ticket" and nothing else is the second table: checks the PR
+ * adds for its own reasons, each row naming the issue that will run it.
+ * Its numbers are `beyond`, owners of no criterion, and the review checks
+ * each is open as it checks the first table's. The label covers that one
+ * table: a table after it names owners of criteria again, and so does any
+ * table after a heading. A label with other words on its line is no label,
+ * nor is one inside an HTML comment or a code fence. A number elsewhere, a
+ * PR a row builds on, is context, not an owner.
  *
  * @param {string} body
- * @returns {{ verification: number[], later: number[] }}
+ * @returns {{ verification: number[], beyond: number[], later: number[] }}
  */
 export const namedOwners = (body) => {
   /** @type {number[]} */
   const verification = [];
+  /** @type {number[]} */
+  const beyond = [];
   /** @type {number | null} The owner column of the table being read, -1 for none; null between tables. */
   let column = null;
-  let beyond = false;
-  for (const line of sectionLines(body, /^verification\b/i)) {
+  /** Whether a label waits for its table. */
+  let label = false;
+  /** Whether the table being read is the second table. */
+  let second = false;
+  const lines = sectionLines(body, /^verification\b/i);
+  const quiet = quietLines(lines);
+  for (const [i, line] of lines.entries()) {
     if (!line.trim().startsWith('|')) {
       column = null;
-      if (BEYOND.test(line)) beyond = true;
-      else if (HEADING.test(line)) beyond = false;
+      second = false;
+      if (!quiet[i] && BEYOND.test(line)) label = true;
+      else if (HEADING.test(line)) label = false;
       continue;
     }
     const row = cells(line);
     if (column === null) {
-      column = beyond ? -1 : row.findIndex((c) => /green at/i.test(c));
+      second = label;
+      label = false;
+      column = row.findIndex((c) => /green at/i.test(c));
       continue;
     }
     if (column === -1 || SEPARATOR.test(line.trim())) continue;
-    verification.push(...numbersIn(row[column] ?? ''));
+    (second ? beyond : verification).push(...numbersIn(row[column] ?? ''));
   }
   const later = sectionLines(body, /^left for later\b/i).flatMap((line) => {
     const found = LIST_OWNER.exec(line);
     return found ? [Number(found[1])] : [];
   });
-  return { verification: [...new Set(verification)], later: [...new Set(later)] };
+  return { verification: [...new Set(verification)], beyond: [...new Set(beyond)], later: [...new Set(later)] };
 };
 
 const MARKER = /<!-- governor:pr-review [0-9a-f]{40} [0-9a-f]{64}(?: [0-9a-f]{64})? -->/;
