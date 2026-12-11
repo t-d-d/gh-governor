@@ -16,7 +16,7 @@ const leftBehind = (file: string, name: string): string[] => {
   const scratch = mkdtempSync(join(tmpdir(), 'temp-cleanup-'));
   try {
     const { NODE_TEST_CONTEXT: _runner, ...env } = process.env;
-    const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=${name}`, file], { cwd: REPO_ROOT, env: { ...env, TMPDIR: scratch }, encoding: 'utf8' });
+    const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=${name}`, file], { cwd: REPO_ROOT, env: { ...env, TMPDIR: scratch }, encoding: 'utf8', timeout: 30_000 });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(run.stdout, /# pass [1-9]/, 'the test ran');
     return readdirSync(scratch);
