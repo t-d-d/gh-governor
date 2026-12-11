@@ -190,6 +190,18 @@ describe('the PR body\'s grammar', () => {
       const body = ['## Verification', line, ...table('#4'), '## Left for later', '- #7 x'].join('\n');
       assert.deepEqual(namedOwners(body), { verification: [4], beyond: [], later: [7] }, line);
     }
+    // A comment spans lines only where a line opens with it; any other opener hides text only to a closer on its line.
+    const bare = ['## Verification', 'The marker starts <!-- governor and ends there.', ...table('#4'), '| b | x | #5 <!-- a |', '| c | x | #6 --> |', '## Left for later', '- #7 x'].join('\n');
+    assert.deepEqual(namedOwners(bare), { verification: [4, 5, 6], beyond: [], later: [7] }, 'an opener mid-line with no closer on its line hides nothing');
+  });
+
+  test('namedOwners finds a fence inside a list item, and a line indented past the fence closes nothing', () => {
+    const listed = ['## Left for later', '1. #7 x', '    ```', '    - #8 example', '    ```', '- #9 z'].join('\n');
+    assert.deepEqual(namedOwners(listed).later, [7, 9]);
+    const deep = ['## Left for later', '```', '- #8 example', '    ```', '- #10 still code', '```', '- #9 z'].join('\n');
+    assert.deepEqual(namedOwners(deep).later, [9]);
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    assert.deepEqual(namedOwners(['## Verification', ...table('#4'), '', '## Beyond the issue ##', ...table('#40')].join('\n')).beyond, [40], 'a heading label may close with its own run of #');
   });
 
   test('namedOwners reads the label as a heading at any level without leaving the Verification section, and takes only the table directly under it', () => {

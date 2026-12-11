@@ -112,7 +112,7 @@ test('this repo\'s checklist and the pr-review loop\'s README say how the review
   assert.match(five, /"Beyond the issue"/);
   assert.match(five, /answers no\s+criterion/);
   assert.match(five, /not\s+work the tickets did not ask for/);
-  assert.match(five, /`Green at`[\s\S]*open\s+issue that will run/);
+  assert.match(five, /`Green at`[\s\S]*open\s+issue\s+that\s+will\s+run/);
   assert.match(five, /closes no\s+issue has no table/);
   const readme = own('examples/loops/pr-review/README.md');
   assert.match(readme, /"Beyond the issue"/);

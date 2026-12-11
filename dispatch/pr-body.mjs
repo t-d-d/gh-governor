@@ -21,58 +21,68 @@ import { CLOSING, withoutQuietComments } from './webhook/closing.mjs';
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 
 /**
- * A code fence's opening line: a run of three or more backticks with no
- * backtick after it on the line (one after it makes an inline code span),
- * or of tildes.
+ * A code fence's opening line: its indent, then a run of three or more
+ * backticks with no backtick after it on the line (one after it makes an
+ * inline code span), or of tildes. Any indent opens one, as a fence inside
+ * a list item is indented with the item.
  */
-const FENCE = /^ {0,3}(?:(`{3,})(?!.*`)|(~{3,}))/;
+const FENCE = /^([ \t]*)(?:(`{3,})(?!.*`)|(~{3,}))/;
+/** A line that could close a fence: its indent, and a run alone on the line. */
+const FENCE_CLOSE = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
+/** A line an HTML comment opens, which hides every line down to the one its `-->` is on. */
+const COMMENT_BLOCK = /^ {0,3}<!--/;
 
 /** An inline code span: a run of backticks, then text, then a run of the same length. */
 const CODE_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+/** An inline HTML comment, closed on its line. */
+const INLINE_COMMENT = /<!--[\s\S]*?-->/g;
 
 /**
- * Each line as a reader sees it: a line inside a code fence, or one that
- * opens or closes it, is empty, and so is the text of an HTML comment,
- * however many lines it spans. The rest of a line a comment shares stays.
- * A comment opener inside a code span opens no comment.
+ * Each line as a reader sees it, as GitHub shows it: a line inside a code
+ * fence, or one that opens or closes it, is empty. So is every line of a
+ * comment that opens a line, down to the line its `-->` is on. A comment
+ * elsewhere hides its own text only, when `-->` closes it on its line; an
+ * opener with no closer there is text. A comment opener inside a code
+ * span opens no comment.
  *
  * @param {string[]} lines
  * @returns {string[]}
  */
 const visibleLines = (lines) => {
   let comment = false;
-  /** @type {string | null} The open fence's run, null outside one. */
+  /** @type {{ run: string, indent: number } | null} The open fence, null outside one. */
   let fence = null;
   return lines.map((line) => {
     if (fence !== null) {
-      const run = /** @type {string} */ (fence);
-      const trimmed = line.trim();
-      if (trimmed.length >= run.length && trimmed === run[0]?.repeat(trimmed.length)) fence = null;
+      const close = FENCE_CLOSE.exec(line);
+      const run = close?.[2] ?? '';
+      // A closer may sit at most three columns deeper than its opener.
+      if (close && run[0] === fence.run[0] && run.length >= fence.run.length && (close[1] ?? '').length <= fence.indent + 3) fence = null;
       return '';
     }
-    if (!comment) {
-      const open = FENCE.exec(line);
-      if (open) { fence = /** @type {string} */ (open[1] ?? open[2]); return ''; }
+    if (comment) {
+      if (line.includes('-->')) comment = false;
+      return '';
+    }
+    const open = FENCE.exec(line);
+    if (open) {
+      fence = { run: /** @type {string} */ (open[2] ?? open[3]), indent: (open[1] ?? '').length };
+      return '';
+    }
+    if (COMMENT_BLOCK.test(line)) {
+      comment = !line.slice(line.indexOf('<!--') + 4).includes('-->');
+      return '';
     }
     // Code spans masked to spaces of the same length, so a comment's
     // place in the mask is its place in the line.
     const masked = line.replace(CODE_SPAN, (m) => ' '.repeat(m.length));
     let kept = '';
     let at = 0;
-    for (;;) {
-      if (comment) {
-        const end = masked.indexOf('-->', at);
-        if (end === -1) return kept;
-        comment = false;
-        at = end + 3;
-      } else {
-        const begin = masked.indexOf('<!--', at);
-        if (begin === -1) return kept + line.slice(at);
-        kept += line.slice(at, begin);
-        comment = true;
-        at = begin + 4;
-      }
+    for (const m of masked.matchAll(INLINE_COMMENT)) {
+      kept += line.slice(at, m.index);
+      at = (m.index ?? 0) + m[0].length;
     }
+    return kept + line.slice(at);
   });
 };
 
@@ -110,8 +120,8 @@ const numbersIn = (text) => [...text.matchAll(/#(\d+)\b/g)].map((m) => Number(m[
 const cells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
 
 const SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-/** The second table's label, alone on its line: a heading, bold or plain, with or without a closing colon. Prose that uses the words is no label. */
-const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?\s*$/i;
+/** The second table's label, alone on its line: a heading (its closing run of # included), bold or plain, with or without a closing colon. Prose that uses the words is no label. */
+const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?(?:\s+#+)?\s*$/i;
 const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
 
 /**
