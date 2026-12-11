@@ -20,48 +20,14 @@ import { CLOSING, withoutQuietComments } from './webhook/closing.mjs';
 /** A Markdown heading: its level and text. */
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 
-/**
- * The lines of each section whose heading matches, down to the next
- * heading at its level or above.
- *
- * @param {string} body
- * @param {RegExp} title
- * @returns {string[]}
- */
-const sectionLines = (body, title) => {
-  /** @type {string[]} */
-  const lines = [];
-  let level = 0;
-  for (const line of body.split('\n')) {
-    const heading = HEADING.exec(line);
-    if (heading) {
-      const depth = /** @type {string} */ (heading[1]).length;
-      if (title.test(/** @type {string} */ (heading[2]))) { level = depth; continue; }
-      if (level > 0 && depth <= level) level = 0;
-    }
-    if (level > 0) lines.push(line);
-  }
-  return lines;
-};
-
-/** @param {string} text @returns {number[]} */
-const numbersIn = (text) => [...text.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
-
-/** @param {string} row */
-const cells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
-
-const SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-/** The second table's label, alone on its line: a heading, bold or plain, with or without a closing colon. Prose that uses the words is no label. */
-const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?\s*$/i;
-const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
-
 /** A code fence's opening or closing line: its run of backticks or tildes. */
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
  * Whether each line is quiet, that is inside an HTML comment or a code
- * fence, or a line that opens or closes one. A quiet line is never the
- * label, however its comment or fence spans the lines.
+ * fence, or a line that opens or closes one. A quiet line is read as
+ * nothing: no heading, no label and no table row, however its comment or
+ * fence spans the lines.
  *
  * @param {string[]} lines
  * @returns {boolean[]}
@@ -81,7 +47,8 @@ const quietLines = (lines) => {
       if (open) { fence = /** @type {string} */ (open[1]); return true; }
     }
     let quiet = comment;
-    let rest = line;
+    // A comment opener in a code span opens no comment.
+    let rest = comment ? line : line.replace(/`[^`]*`/g, '');
     for (;;) {
       if (comment) {
         const end = rest.indexOf('-->');
@@ -101,6 +68,46 @@ const quietLines = (lines) => {
 };
 
 /**
+ * The lines of each section whose heading matches, down to the next
+ * heading at its level or above, each with whether it is quiet
+ * (`quietLines`). A quiet line is never a heading, and a heading `stays`
+ * matches ends no section: it is a line within it.
+ *
+ * @param {string} body
+ * @param {RegExp} title
+ * @param {RegExp} [stays]
+ * @returns {Array<{ text: string, quiet: boolean }>}
+ */
+const sectionLines = (body, title, stays) => {
+  /** @type {Array<{ text: string, quiet: boolean }>} */
+  const lines = [];
+  let level = 0;
+  const all = body.split('\n');
+  const quiet = quietLines(all);
+  for (const [i, text] of all.entries()) {
+    const heading = quiet[i] || stays?.test(text) ? null : HEADING.exec(text);
+    if (heading) {
+      const depth = /** @type {string} */ (heading[1]).length;
+      if (title.test(/** @type {string} */ (heading[2]))) { level = depth; continue; }
+      if (level > 0 && depth <= level) level = 0;
+    }
+    if (level > 0) lines.push({ text, quiet: quiet[i] ?? false });
+  }
+  return lines;
+};
+
+/** @param {string} text @returns {number[]} */
+const numbersIn = (text) => [...text.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
+
+/** @param {string} row */
+const cells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
+
+const SEPARATOR = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** The second table's label, alone on its line: a heading, bold or plain, with or without a closing colon. Prose that uses the words is no label. */
+const BEYOND = /^\s*(?:#+\s*)?[*_]*beyond the (?:issue|ticket)[*_]*(?:[:.][*_]*)?\s*$/i;
+const LIST_OWNER = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_`]*#(\d+)\b/;
+
+/**
  * The tickets a PR body names as owners, once each, in order: every number
  * in the `Green at` cells of the Verification section's tables, and the
  * number each Left for later line opens with. A table with no `Green at`
@@ -111,10 +118,13 @@ const quietLines = (lines) => {
  * adds for its own reasons, each row naming the issue that will run it.
  * Its numbers are `beyond`, owners of no criterion, and the review checks
  * each is open as it checks the first table's. The label covers that one
- * table: a table after it names owners of criteria again, and so does any
- * table after a heading. A label with other words on its line is no label,
- * nor is one inside an HTML comment or a code fence. A number elsewhere, a
- * PR a row builds on, is context, not an owner.
+ * table, with only blank lines between them: a table after it names owners
+ * of criteria again, and a line of prose between ends the label. A label
+ * written as a heading, at any level, stays within the Verification
+ * section. A label with other words on its line is no label. A line inside
+ * an HTML comment or a code fence is no label, no table row and no
+ * heading, and a Left for later line there owns nothing. A number
+ * elsewhere, a PR a row builds on, is context, not an owner.
  *
  * @param {string} body
  * @returns {{ verification: number[], beyond: number[], later: number[] }}
@@ -130,14 +140,13 @@ export const namedOwners = (body) => {
   let label = false;
   /** Whether the table being read is the second table. */
   let second = false;
-  const lines = sectionLines(body, /^verification\b/i);
-  const quiet = quietLines(lines);
-  for (const [i, line] of lines.entries()) {
-    if (!line.trim().startsWith('|')) {
+  for (const { text: line, quiet } of sectionLines(body, /^verification\b/i, BEYOND)) {
+    if (quiet || !line.trim().startsWith('|')) {
       column = null;
       second = false;
-      if (!quiet[i] && BEYOND.test(line)) label = true;
-      else if (HEADING.test(line)) label = false;
+      if (quiet || line.trim() === '') continue;
+      // The label covers the table directly under it: any other line between them ends it.
+      label = BEYOND.test(line);
       continue;
     }
     const row = cells(line);
@@ -150,8 +159,8 @@ export const namedOwners = (body) => {
     if (column === -1 || SEPARATOR.test(line.trim())) continue;
     (second ? beyond : verification).push(...numbersIn(row[column] ?? ''));
   }
-  const later = sectionLines(body, /^left for later\b/i).flatMap((line) => {
-    const found = LIST_OWNER.exec(line);
+  const later = sectionLines(body, /^left for later\b/i).flatMap(({ text, quiet }) => {
+    const found = quiet ? null : LIST_OWNER.exec(text);
     return found ? [Number(found[1])] : [];
   });
   return { verification: [...new Set(verification)], beyond: [...new Set(beyond)], later: [...new Set(later)] };

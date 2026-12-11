@@ -865,7 +865,8 @@ describe('the state of the tickets a PR names', () => {
       assert.deepEqual(h.judged, [], `${owner} ${JSON.stringify(row)}`);
       const reason = h.text;
       assert.match(reason, edit, reason);
-      assert.match(reason, /the second table, "Beyond the issue",[\s\S]*\(test 5\)/, reason);
+      assert.match(reason, /the second table names #\d+[\s\S]*name the open issue that will run its check[\s\S]*\(test 5\)/, reason);
+      assert.doesNotMatch(reason, /as an owner/, reason);
       assert.match(reason, new RegExp(`${owner}[\\s\\S]*\\(test 5\\)`), reason);
     }
   });

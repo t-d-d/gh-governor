@@ -481,11 +481,17 @@ const ticketFailure = (failures) => {
  * @returns {Answer | null}
  */
 const ownerFailure = ({ verification, beyond, later }, closing) => {
-  for (const [test, where, tickets] of /** @type {const} */ ([[5, 'the Verification table', verification], [5, 'the second table, "Beyond the issue",', beyond], [6, 'Left for later', later]])) {
+  const owner = 'as an owner, and';
+  const owns = 'name the open ticket that owns it';
+  for (const [test, where, as, fix, tickets] of /** @type {const} */ ([
+    [5, 'the Verification table', owner, owns, verification],
+    [5, 'the second table', 'to run a check, and', 'name the open issue that will run its check', beyond],
+    [6, 'Left for later', owner, owns, later],
+  ])) {
     for (const t of tickets) {
       const n = `#${t.number}`;
       const state = 'missing' in t ? 'is no issue in this repository' : t.pull ? 'is a pull request, not a ticket' : t.state !== 'open' ? `is ${t.state}` : closing.includes(t.number) ? 'is a ticket this PR closes, which the merge closes' : null;
-      if (state) return { conclusion: 'failure', test, reason: `${where} names ${n} as an owner, and ${n} ${state}; name the open ticket that owns it` };
+      if (state) return { conclusion: 'failure', test, reason: `${where} names ${n} ${as} ${n} ${state}; ${fix}` };
     }
   }
   return null;
