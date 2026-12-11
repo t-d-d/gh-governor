@@ -24,13 +24,17 @@
 //
 // A failing case is cut down by dropping steps one at a time, then printed with its seed and
 // the command that reruns it: `node trace.property.test.mjs --case '<steps>'`, which keeps the
-// scratch repo and prints where it is.
+// scratch repo and prints where it is. The command names STAMP_PROPERTY_SCRIPT where it was
+// set. A shorter case that cannot be run is not kept, and the report counts such cases and
+// prints what the first said. A case that cannot be run at all is reported as it is.
 //
 // Run plainly, it takes a fixed list of seeds, so a pass means the same each time. Set
 // STAMP_PROPERTY_CASES, STAMP_PROPERTY_SEED or both to run that many seeds from that one in
-// its place, and STAMP_PROPERTY_SCRIPT to test another copy of stamp.mjs. It needs Node, git and strace, and
-// skips where strace cannot trace. A step that swaps two names needs python3, and a case with
-// one skips without it.
+// its place, and STAMP_PROPERTY_SCRIPT to test another copy of stamp.mjs. It needs Node, git
+// and strace, and skips where strace cannot trace. A step that swaps two names needs python3
+// with ctypes and a libc with renameat2, and a case with one skips where a trial swap in a
+// scratch folder fails. Set STAMP_PROPERTY_NO_SKIP=1, as its stamped task does, and where a
+// case would skip the run fails instead and says why, since a stamp says the cases passed.
 //
 // strace cannot trace a process that is traced already, so this file cannot run inside a
 // traced `stamp.mjs run`. There it fails, so that it never passes having checked nothing. Its
@@ -250,6 +254,27 @@ export const show = (s) => {
 
 // ---------- the driver, which runs as the task ----------
 
+// Swaps two names in one step, as no Node call can. It needs python3 with ctypes, and a libc
+// with renameat2. 2 is RENAME_EXCHANGE.
+const SWAP = 'import ctypes,os,sys;l=ctypes.CDLL(None,use_errno=True);l.renameat2(-100,os.fsencode(sys.argv[1]),-100,os.fsencode(sys.argv[2]),2)';
+
+/** Whether SWAP swaps two names here: it swaps two files in a scratch folder and reads them back. */
+function canSwap() {
+  let dir;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-swap-'));
+    const [a, b] = ['a', 'b'].map((n) => path.join(dir, n));
+    fs.writeFileSync(a, 'a');
+    fs.writeFileSync(b, 'b');
+    if (spawnSync('python3', ['-I', '-c', SWAP, a, b], { stdio: 'ignore', timeout: 10000 }).status !== 0) return false;
+    return fs.readFileSync(a, 'utf8') === 'b' && fs.readFileSync(b, 'utf8') === 'a';
+  } catch {
+    return false;
+  } finally {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function driver(scriptFile) {
   const { steps, repo, out, originals, result } = JSON.parse(fs.readFileSync(scriptFile, 'utf8'));
   const inodes = new Map(Object.entries(originals).map(([ino, name]) => [Number(ino), name]));
@@ -282,7 +307,9 @@ function driver(scriptFile) {
   };
   let logical = '';
   // A repo name as the step spells it: relative to the folder the task changed to, by name.
-  const spell = (p) => path.posix.relative(logical, p) || '.';
+  // Both names are resolved from the repo, so path.relative never asks for the working folder,
+  // which git may have removed.
+  const spell = (p) => path.posix.relative(path.posix.resolve(repo, logical), path.posix.resolve(repo, p)) || '.';
   // Walks `p` from the folder the process is in, as the kernel does, with lstat alone. Records
   // each tracked link it crosses and each name it finds absent. Returns the path it reaches.
   const walk = (p, followLast, into, hops = { n: 0 }, from = cwd()) => {
@@ -394,8 +421,7 @@ function driver(scriptFile) {
       const at = [s.a, s.b].map((n) => walk(spell(n), false, crossed));
       if (escaped) continue;
       for (const a of at) if (a) touch(a);
-      const code = 'import ctypes,os,sys;l=ctypes.CDLL(None,use_errno=True);l.renameat2(-100,os.fsencode(sys.argv[1]),-100,os.fsencode(sys.argv[2]),2)';
-      quiet(() => execFileSync('python3', ['-I', '-c', code, spell(s.a), spell(s.b)], { stdio: 'ignore' }));
+      quiet(() => execFileSync('python3', ['-I', '-c', SWAP, spell(s.a), spell(s.b)], { stdio: 'ignore' }));
     } else if (s.op === 'symlink') {
       walk(spell(s.p), false, crossed);
       if (escaped) continue;
@@ -488,6 +514,50 @@ function exec(file, args, options) {
   });
 }
 
+/** The task README.md gives under "Running the property test", and its name. */
+function readmeTask() {
+  const readme = fs.readFileSync(path.join(HERE, 'README.md'), 'utf8');
+  const block = readme.split('## Running the property test')[1]?.match(/```json\n([\s\S]*?)```/)?.[1];
+  if (!block) throw new Error('README.md gives the task in a json block under "Running the property test"');
+  const tasks = JSON.parse(block);
+  return { tasks, name: Object.keys(tasks)[0] };
+}
+
+const withoutKey = ({ untraceable, ...task }) => task;
+
+/**
+ * A repo under `base` with a copy of the skill at `.claude/skills/stamped-tests/`, as the
+ * vendor-skills procedure makes one: the skill's folder without its README. The copy's
+ * stamp.mjs is the one under test.
+ */
+function copyRepo(base, tasks) {
+  const repo = path.join(base, 'repo');
+  const skill = path.join(repo, '.claude/skills/stamped-tests');
+  fs.mkdirSync(path.join(skill, 'assets'), { recursive: true });
+  for (const f of ['stamp.mjs', 'stamp.test.mjs', 'trace.property.test.mjs', 'SKILL.md', 'assets/github-workflow.yml']) {
+    fs.copyFileSync(path.join(HERE, f), path.join(skill, f));
+  }
+  fs.copyFileSync(SCRIPT, path.join(skill, 'stamp.mjs'));
+  const configure = (t) => fs.writeFileSync(path.join(repo, 'stamp.config.json'), JSON.stringify({ tasks: t }, null, 2));
+  configure(tasks);
+  git(repo, ['init', '-q', '-b', 'main']);
+  git(repo, ['add', '-A']);
+  git(repo, ['-c', 'commit.gpgsign=false', '-c', 'user.name=someone', '-c', 'user.email=someone@example.com', 'commit', '-q', '-m', 'start']);
+  return { repo, skill, configure };
+}
+
+/** A folder under `base` holding node and the named tools from PATH, and nothing else, to be a whole PATH. */
+function toolDir(base, names) {
+  const bin = path.join(base, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  for (const n of names) {
+    const found = (process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, n)).find((f) => fs.existsSync(f));
+    if (found) fs.symlinkSync(found, path.join(bin, n));
+  }
+  return bin;
+}
+
 /** The script of the workflow step with this name, `run: <command>` or `run: |`, read without a YAML parser. */
 function workflowStep(text, name) {
   const lines = text.split('\n');
@@ -511,7 +581,7 @@ function workflowStep(text, name) {
 }
 
 /** Runs `steps` as a task in a new scratch repo. Returns what was wrong, or null, and the run's output. */
-export async function runCase(steps, { keep = false } = {}) {
+export async function runCase(steps, { keep = false, script = SCRIPT } = {}) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
   const handles = [];
   try {
@@ -525,7 +595,7 @@ export async function runCase(steps, { keep = false } = {}) {
       originals[fs.statSync(path.join(repo, f)).ino] = f;
     }
     fs.writeFileSync(scriptFile, JSON.stringify({ steps, repo, out: path.join(base, 'out'), originals, result }));
-    const { out } = await exec(process.execPath, [SCRIPT, 'run'], { cwd: repo, env: { PATH: process.env.PATH ?? '', HOME: base } });
+    const { out } = await exec(process.execPath, [script, 'run'], { cwd: repo, env: { PATH: process.env.PATH ?? '', HOME: base } });
     if (!fs.existsSync(result) || /^(?:FAILED|UNSTABLE)\b/m.test(out)) throw new Error(`the driver did not finish:\n${out}`);
     const truth = JSON.parse(fs.readFileSync(result, 'utf8'));
     const undeclared = listed(out, /^ {4}READ BUT NOT DECLARED/);
@@ -546,22 +616,33 @@ export async function runCase(steps, { keep = false } = {}) {
     const extraProbes = ranGit ? [] : probed.filter((f) => !truth.probes.includes(f));
     if (extraProbes.length) faults.push(`exact: listed as probed and not looked for: ${extraProbes.join(', ')}`);
     return { fault: faults.length ? faults.join('; ') : null, out, base: keep ? base : null };
+  } catch (e) {
+    if (keep) e.message += `\nscratch folder: ${base}`;
+    throw e;
   } finally {
     for (const h of handles) fs.closeSync(h);
     if (!keep) fs.rmSync(base, { recursive: true, force: true });
   }
 }
 
-/** Drops steps one at a time, keeping each drop after which the case still fails. */
-export async function shrink(steps, fault) {
+/**
+ * Drops steps one at a time, keeping each drop after which the case still fails. A shorter case
+ * that cannot be run is not kept, so the case that failed is still the one reported.
+ */
+export async function shrink(steps, fault, script = SCRIPT) {
   let cur = steps;
   let last = fault;
+  const unrun = { count: 0, first: null };
   for (let changed = true; changed; ) {
     changed = false;
     for (let i = 0; i < cur.length; i++) {
       const fewer = cur.filter((_, j) => j !== i);
-      const r = await runCase(fewer);
-      if (r.fault) {
+      const r = await runCase(fewer, { script }).catch((e) => {
+        unrun.count++;
+        unrun.first ??= e.message;
+        return null;
+      });
+      if (r?.fault) {
         cur = fewer;
         last = r.fault;
         changed = true;
@@ -569,11 +650,40 @@ export async function shrink(steps, fault) {
       }
     }
   }
-  return { steps: cur, fault: last };
+  return { steps: cur, fault: last, unrun };
 }
 
-export const report = (seed, steps, fault) =>
-  [`seed ${seed}: ${fault}`, 'cut down to:', ...steps.map((s, i) => `  ${i + 1}. ${show(s)}`), `to rerun it: ${process.env.STAMP_PROPERTY_SCRIPT ? `STAMP_PROPERTY_SCRIPT=${SCRIPT} ` : ''}node ${SELF} --case '${JSON.stringify(steps)}'`].join('\n');
+// A word for the shell, in single quotes.
+export const quote = (w) => `'${w.replaceAll("'", "'\\''")}'`;
+
+// The report of a failing case. `unrun` counts the shorter cases that could not be run while
+// cutting it down, and holds what the first of them said.
+export const report = (seed, steps, fault, script = SCRIPT, unrun = { count: 0, first: null }) =>
+  [
+    `seed ${seed}: ${fault}`,
+    ...(unrun.count
+      ? [
+          `${unrun.count} shorter case${unrun.count === 1 ? '' : 's'} could not be run, so ${unrun.count === 1 ? 'it was' : 'they were'} not kept. The first said:`,
+          ...unrun.first.trimEnd().split('\n').map((l) => `    ${l}`),
+        ]
+      : []),
+    'cut down to:',
+    ...steps.map((s, i) => `  ${i + 1}. ${show(s)}`),
+    `to rerun it: ${script === path.join(HERE, 'stamp.mjs') ? '' : `STAMP_PROPERTY_SCRIPT=${quote(script)} `}node ${quote(SELF)} --case ${quote(JSON.stringify(steps))}`,
+  ].join('\n');
+
+/** Runs one seed's case against `script`. Returns the report of what was wrong, cut down, or null. */
+export async function check(seed, steps, script = SCRIPT) {
+  let r;
+  try {
+    r = await runCase(steps, { script });
+  } catch (e) {
+    return report(seed, steps, `the case could not be run: ${e.message}`, script);
+  }
+  if (!r.fault) return null;
+  const small = await shrink(steps, r.fault, script);
+  return report(seed, small.steps, small.fault, script, small.unrun);
+}
 
 // ---------- the cases ----------
 
@@ -705,8 +815,11 @@ async function cases() {
     tracer = Number(fs.readFileSync('/proc/self/status', 'utf8').match(/^TracerPid:\s*(\d+)/m)?.[1] ?? 0);
   } catch {}
   const skip = !tracer && !lib.straceAvailable() ? 'strace is absent or cannot trace here' : false;
-  const noPython = spawnSync('python3', ['-c', '']).status === 0 ? false : 'python3 is absent, and the case swaps two names';
+  const noPython = canSwap() ? false : 'python3 is absent or cannot swap two names, and the case swaps two names';
   const skipFor = (steps) => skip || (steps.some((s) => s.op === 'swap') && noPython);
+  // The stamped task in the README sets STAMP_PROPERTY_NO_SKIP, since a stamp says the cases
+  // passed. There a case that would skip fails the run instead. `npm test` leaves it unset.
+  const noSkip = process.env.STAMP_PROPERTY_NO_SKIP === '1';
 
   // The three groups run side by side, and so do the cases in each.
   describe('trace.property', { concurrency: true }, () => {
@@ -715,13 +828,22 @@ async function cases() {
         assert.equal(tracer, 0, 'this file runs strace, which cannot trace a traced process: give its stamped task "untraceable": true');
       });
 
-      for (const seed of seeds()) {
-        const steps = generate(seed);
+      const runs = seeds().map((seed) => ({ seed, steps: generate(seed) }));
+      if (noSkip) {
+        test('skips no case, as STAMP_PROPERTY_NO_SKIP asks', () => {
+          const why = [
+            tracer && 'a tracer is tracing this file',
+            skip,
+            [...runs, ...KNOWN].some((r) => r.steps.some((s) => s.op === 'swap')) && noPython,
+          ].filter(Boolean);
+          assert.deepEqual(why, [], `STAMP_PROPERTY_NO_SKIP is set, so a case that would skip fails the run: ${why.join('; ')}`);
+        });
+      }
+
+      for (const { seed, steps } of runs) {
         test(`seed ${seed}: ${steps.length} steps`, { skip: tracer ? 'traced' : skipFor(steps) }, async () => {
-          const r = await runCase(steps);
-          if (!r.fault) return;
-          const small = await shrink(steps, r.fault);
-          assert.fail(report(seed, small.steps, small.fault));
+          const failure = await check(seed, steps);
+          if (failure) assert.fail(failure);
         });
       }
     });
@@ -732,29 +854,95 @@ async function cases() {
     // that run skips this case too rather than start it again.
     describe('trace.property: the task in the README', () => {
       const noReadme = fs.existsSync(path.join(HERE, 'README.md')) ? false : "it checks this repo's README, and a copy has none";
+      const traced = tracer ? 'traced' : false;
+
+      // The task with one of this file's needs taken away: a run that would skip a case writes
+      // no stamp, and says why. None needs strace to work, so each runs where `npm test` skips
+      // the cases. Where strace works, the python3 ones run the known faults under it.
+      const withoutNeeds = async (bin, extraEnv, why) => {
+        const { tasks, name } = readmeTask();
+        const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
+        try {
+          const { repo, skill } = copyRepo(base, tasks);
+          const r = await exec(process.execPath, [path.join(skill, 'stamp.mjs'), 'run', name], {
+            cwd: repo,
+            env: { PATH: bin(base), HOME: base, ...extraEnv },
+          });
+          assert.equal(r.status, 1, r.out);
+          assert.match(r.out, new RegExp(`STAMP_PROPERTY_NO_SKIP is set, so a case that would skip fails the run: .*${why}`));
+          assert.ok(!fs.existsSync(path.join(repo, '.stamps', `${name}.json`)), `a run that would skip a case writes no stamp:\n${r.out}`);
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      };
+
+      test('writes no stamp where strace answers -V and cannot trace', { skip: noReadme || traced }, () =>
+        withoutNeeds(
+          (base) => {
+            const bin = toolDir(base, ['git', 'sh']);
+            fs.writeFileSync(
+              path.join(bin, 'strace'),
+              '#!/bin/sh\n[ "$1" = -V ] && { echo "strace -- version 6.0"; exit 0; }\necho "strace: ptrace(PTRACE_TRACEME, ...): Operation not permitted" >&2\nexit 1\n',
+              { mode: 0o755 },
+            );
+            return bin;
+          },
+          {},
+          'strace is absent or cannot trace here',
+        ));
+
+      // Seed 4 has a step that swaps two names.
+      test('writes no stamp where python3 is absent', { skip: noReadme || traced }, () =>
+        withoutNeeds((base) => toolDir(base, ['git', 'sh', 'true', 'strace']), { STAMP_PROPERTY_SEED: '4', STAMP_PROPERTY_CASES: '1' }, 'python3 is absent'));
+
+      // A python3 that starts and runs nothing else, as one without ctypes or on a libc with no
+      // renameat2 would. The swap cannot run there, so a case with one skips under the test
+      // command, and the task fails rather than stamp it.
+      const startsOnly = (base) => {
+        const bin = toolDir(base, ['git', 'sh', 'true', 'strace']);
+        fs.writeFileSync(path.join(bin, 'python3'), '#!/bin/sh\n[ "$1" = -c ] && [ "$2" = "" ] && exit 0\nexit 1\n', { mode: 0o755 });
+        return bin;
+      };
+      const cannotSwap = 'python3 is absent or cannot swap two names';
+      test('skips a swap case where python3 starts and cannot swap, and writes no stamp for it', { skip: noReadme || traced }, async () => {
+        const { tasks } = readmeTask();
+        const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
+        try {
+          const { repo, skill } = copyRepo(base, tasks);
+          const r = await exec(process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern=^seed 4:', path.join(skill, 'trace.property.test.mjs')], {
+            cwd: repo,
+            env: { PATH: startsOnly(base), HOME: base, STAMP_PROPERTY_SEED: '4', STAMP_PROPERTY_CASES: '1' },
+          });
+          assert.equal(r.status, 0, r.out);
+          assert.match(r.out, new RegExp(`ok \\d+ - seed 4: \\d+ steps # SKIP ${skip || cannotSwap}`), r.out);
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+        await withoutNeeds(startsOnly, { STAMP_PROPERTY_SEED: '4', STAMP_PROPERTY_CASES: '1' }, cannotSwap);
+      });
+
+      // The variable points the file at another stamp.mjs, so a stamp written with it set is
+      // that script's, and must not read fresh for this one.
+      test('a stamp written with STAMP_PROPERTY_SCRIPT set reads stale with it unset', { skip: noReadme }, async () => {
+        const { tasks, name } = readmeTask();
+        const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
+        try {
+          const { repo } = copyRepo(base, tasks);
+          const lib = await import(pathToFileURL(SCRIPT).href);
+          const env = { PATH: process.env.PATH ?? '' };
+          const other = lib.snapshot(repo, tasks[name], { ...env, STAMP_PROPERTY_SCRIPT: path.join(base, 'other/stamp.mjs') });
+          assert.notEqual(lib.snapshot(repo, tasks[name], env).inputHash, other.inputHash, 'the task\'s "env" names STAMP_PROPERTY_SCRIPT');
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      });
+
       test("passes the example workflow's run and check steps on a few cases, and fails a traced run without its key", { skip: noReadme || (tracer ? 'traced' : skip) }, async () => {
-        const readme = fs.readFileSync(path.join(HERE, 'README.md'), 'utf8');
-        const block = readme.split('## Running the property test')[1]?.match(/```json\n([\s\S]*?)```/)?.[1];
-        assert.ok(block, 'README.md gives the task in a json block under "Running the property test"');
-        const tasks = JSON.parse(block);
-        const [name] = Object.keys(tasks);
+        const { tasks, name } = readmeTask();
         assert.equal(tasks[name].untraceable, true, 'the README gives the task "untraceable": true');
         const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
         try {
-          const repo = path.join(base, 'repo');
-          const skill = path.join(repo, '.claude/skills/stamped-tests');
-          // A copy as the procedure makes one: the skill's folder without its README.
-          fs.mkdirSync(path.join(skill, 'assets'), { recursive: true });
-          for (const f of ['stamp.mjs', 'stamp.test.mjs', 'trace.property.test.mjs', 'SKILL.md', 'assets/github-workflow.yml']) {
-            fs.copyFileSync(path.join(HERE, f), path.join(skill, f));
-          }
-          fs.copyFileSync(SCRIPT, path.join(skill, 'stamp.mjs'));
-          const configure = (t) => fs.writeFileSync(path.join(repo, 'stamp.config.json'), JSON.stringify({ tasks: t }, null, 2));
-          const { untraceable, ...withoutKey } = tasks[name];
-          configure({ [name]: withoutKey });
-          git(repo, ['init', '-q', '-b', 'main']);
-          git(repo, ['add', '-A']);
-          git(repo, ['-c', 'commit.gpgsign=false', '-c', 'user.name=someone', '-c', 'user.email=someone@example.com', 'commit', '-q', '-m', 'start']);
+          const { repo, skill, configure } = copyRepo(base, { [name]: withoutKey(tasks[name]) });
           const env = { PATH: process.env.PATH ?? '', HOME: base, STAMP_PROPERTY_CASES: '2' };
 
           // Without the key the task runs under a trace, and the file fails there.
@@ -781,6 +969,74 @@ async function cases() {
           assert.match(check.out, /UNTRACEABLE/);
         } finally {
           fs.rmSync(base, { recursive: true, force: true });
+        }
+      });
+    });
+
+    describe('trace.property: the driver and the report', { concurrency: true }, () => {
+      // Git puts a file back where the task made a folder and changed into it, so the folder the
+      // driver is in is gone. Spelling the next step's path must not ask for it.
+      test('the driver runs on when git replaces the folder it is in', { skip: tracer ? 'traced' : skip }, async () => {
+        const steps = [
+          { op: 'rm', p: 'a.txt' },
+          { op: 'mkdir', p: 'a.txt' },
+          { op: 'cd', p: 'a.txt' },
+          { op: 'restore', p: 'a.txt' },
+          { op: 'read', p: 'b.txt' },
+        ];
+        const r = await runCase(steps);
+        assert.equal(r.fault, null, r.fault && report('none', steps, r.fault));
+      });
+
+      // A planted copy of stamp.mjs stamps a task that read files, which is a fault, and fails
+      // to run a case with no read in it. Cutting the case down reaches one it cannot run, and
+      // the report must still come out.
+      test('a case whose shorter form cannot be run is still reported', { skip: tracer ? 'traced' : false }, async () => {
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-property-')));
+        try {
+          const planted = path.join(dir, 'stamp.mjs');
+          fs.writeFileSync(
+            planted,
+            [
+              "import { execSync } from 'node:child_process';",
+              "import fs from 'node:fs';",
+              "const { run } = JSON.parse(fs.readFileSync('stamp.config.json', 'utf8')).tasks.t;",
+              "execSync(run, { stdio: 'ignore' });",
+              "const { steps } = JSON.parse(fs.readFileSync('../script.json', 'utf8'));",
+              "console.log(steps.some((s) => s.op === 'read') ? 'STAMPED  t' : 'FAILED  t (planted)');",
+              '',
+            ].join('\n'),
+          );
+          const steps = [
+            { op: 'read', p: 'a.txt' },
+            { op: 'read', p: 'b.txt' },
+          ];
+          const failure = await check('planted', steps, planted);
+          assert.ok(failure, 'the planted fault is found');
+          const kept = [{ op: 'read', p: 'b.txt' }];
+          assert.match(failure, /^seed planted: sound: /);
+          assert.ok(failure.includes(`cut down to:\n  1. ${show(kept[0])}\n`), failure);
+          assert.ok(failure.includes('1 shorter case could not be run, so it was not kept. The first said:\n    the driver did not finish:\n    FAILED  t (planted)'), failure);
+          assert.ok(failure.endsWith(`to rerun it: STAMP_PROPERTY_SCRIPT=${quote(planted)} node ${quote(SELF)} --case '${JSON.stringify(kept)}'`), failure);
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
+      // A case that cannot be run at all is a failure too, and is reported with its steps.
+      test('a case that cannot be run is reported with the command to rerun it', { skip: tracer ? 'traced' : false }, async () => {
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "stamp property 'x' ")));
+        try {
+          const planted = path.join(dir, 'stamp.mjs');
+          fs.writeFileSync(planted, "console.log('FAILED  t (planted)');\n");
+          const steps = [{ op: 'read', p: 'a.txt' }];
+          const failure = await check('planted', steps, planted);
+          assert.match(failure ?? '', /^seed planted: the case could not be run: the driver did not finish:\nFAILED {2}t \(planted\)/);
+          assert.ok(failure.includes(`cut down to:\n  1. ${show(steps[0])}\n`), failure);
+          assert.ok(planted.includes("'"), 'the folder name holds a quote');
+          assert.ok(failure.endsWith(`to rerun it: STAMP_PROPERTY_SCRIPT='${planted.replaceAll("'", "'\\''")}' node ${quote(SELF)} --case '${JSON.stringify(steps)}'`), failure);
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
         }
       });
     });
@@ -835,7 +1091,12 @@ async function cases() {
 
 if (process.argv[2] === '--driver') driver(process.argv[3]);
 else if (process.argv[2] === '--case') {
-  // Reruns one printed case, keeps its scratch folder, and prints the run.
-  const r = await runCase(JSON.parse(process.argv[3]), { keep: true });
-  console.log(`${r.out}\n${r.fault ?? 'no fault'}\nscratch folder: ${r.base}`);
+  // Reruns one printed case, keeps its scratch folder, and prints the run, or why it could not run.
+  try {
+    const r = await runCase(JSON.parse(process.argv[3]), { keep: true });
+    console.log(`${r.out}\n${r.fault ?? 'no fault'}\nscratch folder: ${r.base}`);
+  } catch (e) {
+    console.log(`the case could not be run: ${e.message}`);
+    process.exitCode = 1;
+  }
 } else await cases();
