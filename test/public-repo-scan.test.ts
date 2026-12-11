@@ -98,6 +98,48 @@ describe('scanText', () => {
     assert.deepEqual(kinds('expiresAt: 1790400000000'), [], 'a thirteen-digit epoch is no account');
   });
 
+  describe('a twelve-digit run inside a long hex string', () => {
+    // A fake id built from parts, so this file holds no twelve-digit run.
+    const id = ['4821', '0937', '5566'].join('');
+    const hex = (length: number) => 'abcdef'.repeat(20).slice(0, length);
+    const around = (left: number, right: number) => `${hex(left)}${id}${hex(right)}`;
+
+    test('passes a 64-character hash and a 40-character commit id, in lower and upper case', () => {
+      const hash = around(26, 26);
+      const commit = around(14, 14);
+      const shortest = around(10, 10);
+      assert.equal(shortest.length, 32);
+      assert.deepEqual(kinds(shortest), [], 'a run of exactly 32 passes');
+      assert.equal(hash.length, 64);
+      assert.equal(commit.length, 40);
+      for (const value of [hash, hash.toUpperCase(), commit, commit.toUpperCase()]) {
+        assert.deepEqual(kinds(`"inputHash": "${value}"`), [], value);
+        assert.deepEqual(kinds(`uses: actions/checkout@${value} # v4`), [], value);
+      }
+    });
+
+    test('refuses twelve digits inside a run of 31 hex characters, or beside a single hex letter', () => {
+      const short = around(10, 9);
+      assert.equal(short.length, 31);
+      assert.deepEqual(kinds(short), ['account']);
+      assert.deepEqual(kinds(short.toUpperCase()), ['account']);
+      assert.deepEqual(kinds(`a${id}`), ['account']);
+      assert.deepEqual(kinds(`${id}F`), ['account']);
+      assert.deepEqual(kinds(`b${id}c`), ['account']);
+    });
+
+    test('still refuses an id on its own, in an ARN, in a registry host and in a URL', () => {
+      assert.deepEqual(kinds(id), ['account']);
+      assert.deepEqual(kinds(`arn:aws:iam::${id}:role/deploy`), ['account']);
+      assert.deepEqual(kinds(`${id}.dkr.ecr.us-east-1.amazonaws.com/governor:latest`), ['account']);
+      assert.deepEqual(kinds(`https://${id}.signin.aws.amazon.com/console`), ['account']);
+    });
+
+    test('takes the hex run around the id, not one elsewhere on the line', () => {
+      assert.deepEqual(kinds(`${hex(40)} ${id}`), ['account']);
+    });
+  });
+
   test('refuses a claude.ai environment or session id, and passes a short fake', () => {
     assert.deepEqual(kinds(`env_${'01G8qtjDbkXH'}${'ByysyphAikoG'}`), ['claude-id']);
     assert.deepEqual(kinds(`https://claude.ai/code/session_${'0123Nq9iniLQ'}${'CthXv43hDTRp'}`), ['claude-id']);
