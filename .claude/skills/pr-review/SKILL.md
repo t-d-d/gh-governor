@@ -49,7 +49,8 @@ its sections.
    table, for checks the pull request adds for its own reasons. It answers no
    criterion, and it is not work the tickets did not ask for. Each row
    whose check runs after the merge names in `Green at` the open issue that
-   will run it. A check the pull request's own tests run says `merge`. A
+   will run it. A row whose check the pull request's own tests run says
+   `merge`, and passes. A
    table after it answers criteria again. Governor checks in code that every
    issue either table names in `Green at` is open and is not a ticket this
    pull request closes.

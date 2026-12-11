@@ -877,6 +877,12 @@ describe('the state of the tickets a PR names', () => {
     assert.equal(h.answer.conclusion, 'success');
   });
 
+  test('a second-table row green at `merge` names no issue, and passes test 5 in code', async () => {
+    const h = await ask({ body: BEYOND('merge') });
+    assert.equal(h.judged.length, 1);
+    assert.equal(h.answer.conclusion, 'success');
+  });
+
   test('the model is told the owners were checked', async () => {
     const h = await ask();
     assert.match(h.judged[0]!.system, /Left for later/);
