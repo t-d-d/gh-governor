@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
-      url: "https://github.com/t-d-d/skills/blob/181e1e6b7daa949433aa39775379c861341105ec/skills/stamped-tests/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/4d87efe0ce9a0f9cd0ff1652d37a4c0d6f55ac10/skills/stamped-tests/SKILL.md"
 ---
 
 # Stamped tests
@@ -48,6 +48,7 @@ Coverage is re-verified on every full run, and a full run happens exactly when t
 - `env`: variable names whose values affect the result. Values are hashed, never stored.
 - `tools`: commands whose output pins a version (`node --version`, `npx playwright --version`).
 - `result`: optional file the task writes (scores, counts). It is copied into the stamp so drift shows up in the git diff. Exclude it from `inputs`.
+- `untraceable`: `true` for a task that cannot run under a trace, because it runs strace or a debugger itself and Linux gives a process one tracer. See § A task that cannot be traced.
 
 Stamps live in `.stamps/<task>.json` and are committed. Each holds the input hash, whether the run was traced, the date, the result, and a per-file hash manifest so `check` can say which file changed.
 
@@ -63,7 +64,7 @@ stamp check --require-traced             # CI gate: also reject untraced stamps
 stamp check --require-author=stamp-bot   # main gate: CI must have committed the stamp (whole name or email)
 stamp run                                # run stale tasks under a trace, write stamps
 stamp run eval-summaries --force
-stamp run --strict                       # also fail on probes, and refuse to stamp untraced (so no --no-trace)
+stamp run --strict                       # also fail on probes, and refuse to stamp untraced (so no --no-trace), except an untraceable task
 stamp audit                              # rerun fresh tasks, fail if a stamp disagrees or is stale or missing
 stamp list
 ```
@@ -120,6 +121,16 @@ This is the main operational cost of keeping results in git, so explain it when 
 
 `strace` works on Linux, including most containers and cloud agent sessions. On macOS there is no practical equivalent without sudo and weakened system protection, so `run` there writes a stamp marked `"traced": false`. `check --require-traced` rejects those, and a later `run` on Linux re-executes them under a trace. So a Mac can do the cheap check and quick untraced iterations, and the stamp that main relies on comes from a traced run.
 
+## A task that cannot be traced
+
+Linux lets one tracer trace a process. A task that runs strace or a debugger itself fails under the trace `run` puts on it. Give such a task `"untraceable": true`, and only such a task.
+
+- `run` runs it with no trace on every platform, with and without `--strict`, and its stamp says `"untraceable": true` beside `"traced": false`.
+- `check --require-traced` takes that stamp, and `check` marks it `UNTRACEABLE` so a reader sees which stamps no trace stands behind. The key is part of the hash, so taking it out makes the stamp stale.
+- A task without the key is unchanged: a stamp written with `--no-trace` is still refused by `check --require-traced`.
+
+What it gives up: nothing checks the task's globs against what it reads, so a file the globs miss can change without making the stamp stale. Give such a task whole folders as `inputs`, not a guess at single files.
+
 Where the task's own tooling knows its dependency graph better than syscalls do, prefer that as a second source. Page tests are the main case: a dev server reads everything, so ask the bundler which modules a page imports. See `references/task-types.md`.
 
 ## What the trace cannot see
@@ -145,9 +156,12 @@ State these limits to the user when setting the tier up, because they decide wha
 
 `stamp.test.mjs`, beside the script, tests it and the example workflow's steps. It needs Node, git and bash, builds its repos in temporary folders, and reaches no network. Run it with `node --test` and the file's path. Write the failing case first, then change the script.
 
+`trace.property.test.mjs`, beside it too, makes scripts of file steps from seeds, runs each as a task under a real trace, and checks that every file the task read is reported and nothing else is. A fault it finds prints its seed and its steps cut down: copy them into `stamp.test.mjs` as a case. Its known faults are cases marked `todo`; a fix that turns one on takes the mark off. The skill's README says how a repo runs it behind a stamp.
+
 ## Running it here
 
 - **Script:** `.claude/skills/stamped-tests/stamp.mjs`.
-- **Test:** `npm test` runs `stamp.test.mjs`, and so `npm run gate` does. Alone: `node --test .claude/skills/stamped-tests/stamp.test.mjs`.
+- **Test:** `npm test` runs `stamp.test.mjs`, and so `npm run gate` does. Alone: `node --test .claude/skills/stamped-tests/stamp.test.mjs`. `trace.property.test.mjs` is slow, so a task runs it and `npm test` does not.
 - **Tasks:** `setup-eval`, the setup eval's report. `evals/setup/README.md` says how a report is recorded and checked.
-- **Workflow:** none. The eval's sessions start under the owner's login, so the session that records a report writes its stamp, and no gate reads it. Pull requests here merge with a merge commit, so a gate on main can keep `--require-author`.
+  `stamped-tests-trace`, the script's property test. After any change to this folder, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux with strace, and commit `.stamps/stamped-tests-trace.json` in the same pull request.
+- **Workflow:** none. The eval's sessions start under the owner's login, so the session that records a report writes its stamp, and no gate reads it. `npm test` reads the property test's stamp for the folder's files and the task alone: a stamp also hashes tool versions, and a runner's differ from a session's. Pull requests here merge with a merge commit, so a gate on main can keep `--require-author`.

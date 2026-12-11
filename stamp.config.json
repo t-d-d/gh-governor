@@ -23,6 +23,22 @@
         ".gitattributes",
         "**/.gitattributes"
       ]
+    },
+    "stamped-tests-trace": {
+      "run": "node --test .claude/skills/stamped-tests/trace.property.test.mjs",
+      "inputs": [
+        ".claude/skills/stamped-tests/**"
+      ],
+      "env": [
+        "STAMP_PROPERTY_CASES",
+        "STAMP_PROPERTY_SEED"
+      ],
+      "tools": [
+        "node --version",
+        "strace -V",
+        "git --version"
+      ],
+      "untraceable": true
     }
   }
 }
