@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tests
-      url: "https://github.com/t-d-d/skills/blob/4d87efe0ce9a0f9cd0ff1652d37a4c0d6f55ac10/skills/stamped-tests/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/a97494d126a9f9b2c1d9505560e36cc39ed80203/skills/stamped-tests/SKILL.md"
 ---
 
 # Stamped tests
@@ -163,5 +163,5 @@ State these limits to the user when setting the tier up, because they decide wha
 - **Script:** `.claude/skills/stamped-tests/stamp.mjs`.
 - **Test:** `npm test` runs `stamp.test.mjs`, and so `npm run gate` does. Alone: `node --test .claude/skills/stamped-tests/stamp.test.mjs`. `trace.property.test.mjs` needs strace, so a task runs it and `npm test` does not.
 - **Tasks:** `setup-eval`, the setup eval's report. `evals/setup/README.md` says how a report is recorded and checked.
-  `stamped-tests-trace`, the script's property test. After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux, and commit `.stamps/stamped-tests-trace.json` in the same pull request. The task is the one upstream's README gives, with three changes: no `tools`, since no workflow writes the stamp and a runner's versions differ from a session's; a first command that fails where strace cannot trace, since the file would skip every case and pass; and `STAMP_PROPERTY_SCRIPT` in `env`.
+  `stamped-tests-trace`, the script's property test. After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux, and commit `.stamps/stamped-tests-trace.json` in the same pull request. The task is the one upstream's README gives, less its `tools`, since no workflow writes the stamp and a runner's versions differ from a session's.
 - **Workflow:** none. The eval's sessions start under the owner's login, so the session that records a report writes its stamp, and no gate reads it. `npm test` runs `check` on `stamped-tests-trace`, so a change to this folder or to the task with no new stamp fails the gate. Pull requests here merge with a merge commit, so a gate on main can keep `--require-author`.

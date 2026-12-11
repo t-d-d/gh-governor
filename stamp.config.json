@@ -25,7 +25,7 @@
       ]
     },
     "stamped-tests-trace": {
-      "run": "strace -f -qq -e trace=execve -o /dev/null true && node --test .claude/skills/stamped-tests/trace.property.test.mjs",
+      "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tests/trace.property.test.mjs",
       "inputs": [
         ".claude/skills/stamped-tests/**"
       ],
