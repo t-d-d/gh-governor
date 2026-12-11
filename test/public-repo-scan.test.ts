@@ -107,6 +107,9 @@ describe('scanText', () => {
     test('passes a 64-character hash and a 40-character commit id, in lower and upper case', () => {
       const hash = around(26, 26);
       const commit = around(14, 14);
+      const shortest = around(10, 10);
+      assert.equal(shortest.length, 32);
+      assert.deepEqual(kinds(shortest), [], 'a run of exactly 32 passes');
       assert.equal(hash.length, 64);
       assert.equal(commit.length, 40);
       for (const value of [hash, hash.toUpperCase(), commit, commit.toUpperCase()]) {

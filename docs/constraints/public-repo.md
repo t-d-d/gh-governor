@@ -17,8 +17,8 @@ a reader at a ticket they cannot open, or at the wrong one here.
 - No file holds an AWS account id, a claude.ai environment or session id, or a GitHub App installation id. Tests use
   AWS's documented example account, 123456789012, and short fake ids: `env_01FACTORY`, `session_01OWNER`. The scan takes
   any run of exactly twelve digits for an account id, except inside an unbroken run of 32 or more hex characters in
-  either case, which is a hash or a commit id. A stamp's twelve-character per-file hash that is all digits, about once
-  in 280, is still refused: change the file it hashes, or wait for upstream to.
+  either case, which is a hash or a commit id. A shorter hex value that is all digits, about once in 280 for twelve
+  characters, is still refused, such as a stamp's per-file hash: change the file it hashes, or wait for upstream to.
 - No issue or pull request reference has four or more digits, except a
   full link to this repo's own issue or pull request:
   `https://github.com/t-d-d/gh-governor/issues/` or `/pull/` and the
