@@ -84,7 +84,7 @@ describe('a skill copied from another repo', () => {
     assert.deepEqual([stamp.traced, stamp.untraceable], [false, true], 'the stamp says no trace stood behind it, as the task asks');
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
     const check = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tests/stamp.mjs`, root)), 'check', 'stamped-tests-trace'], { cwd: fileURLToPath(root), env, encoding: 'utf8' });
-    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace\` on Linux and commit the stamp\n${check.stdout}${check.stderr}`);
+    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace\` on Linux with strace and python3 and commit the stamp\n${check.stdout}${check.stderr}`);
   });
 
   test('the stamped-tests closing section says who runs the property test', () => {
