@@ -174,9 +174,11 @@ draft, even when it stops on a run it cannot make green.
   it.
 - **Draft and ready:** `github-tooling` gives the two calls, since
   `gh pr ready` is refused in a cloud session. A draft gets no review
-  and no conflict message from governor, so do step 4's Ready before
-  the turn ends. Report a draft you left alone in a comment on the pull
-  request, since nobody reads an unattended session's reply.
+  and no conflict message from governor, so set ready, before the turn
+  ends, a pull request you set to draft, as step 4 says. Report a draft
+  you left alone once, in a comment on the pull request, which the
+  `gh issue comment` call there posts: nobody reads an unattended
+  session's reply.
 - **Who merges:** The owner, or governor's review for the two kinds of
   pull request `CLAUDE.md` names.
 - **More:** No run starts on a branch here, so step 5 has no run of
