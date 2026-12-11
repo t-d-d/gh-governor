@@ -115,11 +115,12 @@ describe('a skill copied from another repo', () => {
     for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**Draft and ready:** `github-tooling` gives the two calls', 'A draft gets no review and no conflict message from governor, so set it ready before the turn ends', '**More:** No run starts on a branch here']) assert.ok(closing.includes(value), value);
   });
 
-  test('github-tooling gives the calls that pre-push\'s draft step needs', () => {
+  test('github-tooling gives the calls that pre-push needs on an open pull request, and the edit call for an issue', () => {
     assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /\*\*Draft:\*\* if the pull request is already open and ready, set it to draft\./, 'upstream still has the step');
     assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /where the pull request check runs on a draft, once that check is green too/, 'upstream still waits for a check that runs on a draft');
+    assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /On an existing pull request, run it again over the final diff\./, 'upstream still rewrites an open pull request\'s description');
     const tooling = read(`${SKILLS}github-tooling/SKILL.md`);
-    for (const row of ['| `gh pr ready <n> --undo` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/convert_to_draft` |', '| `gh pr ready <n>` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/ready_for_review` |']) assert.ok(tooling.split('\n').includes(row), row);
+    for (const row of ['| `gh pr ready <n> --undo` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/convert_to_draft` |', '| `gh pr ready <n>` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/ready_for_review` |', '| `gh pr edit <n>` | `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f title=... -F body=@<file>` |', '| `gh issue edit <n>` | `gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f title=... -F body=@<file>` |']) assert.ok(tooling.split('\n').includes(row), row);
     assert.ok(closingOf('pre-push').includes('**Draft and ready:** `github-tooling` gives the two calls'), 'the closing section points there');
   });
 
