@@ -86,6 +86,7 @@ describe('a skill copied from another repo', () => {
     for (const value of ['.github/pull_request_template.md', 'The owner', 'governor\'s review', 'this public repo', 'design records', '`type: prd`', 'docs/constraints/', 'npm run gate', 'scripts/conformance.mjs', 'https://raw.githack.com/t-d-d/gh-governor/<branch>/docs/pages/<page>.html']) {
       assert.ok(closing.includes(value), value);
     }
+    assert.ok(closing.replace(/\s+/g, ' ').includes('`pre-push` sends a session here: step 4 for an open pull request, step 5 for a new one'), 'both steps of pre-push that send a session here are named');
   });
 
   /** A copy's closing section, which is the part this repo writes, with each line wrap read as a space. */
@@ -112,12 +113,13 @@ describe('a skill copied from another repo', () => {
 
   test('pre-push says in "Running it here" what a push in this repo runs and waits for', () => {
     const closing = closingOf('pre-push');
-    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**Draft and ready:** `github-tooling` gives the two calls', 'A draft gets no review and no conflict message from governor, so set a pull request you set to draft back to ready before the turn ends', '**More:** No run starts on a branch here']) assert.ok(closing.includes(value), value);
+    for (const value of ['**Checks:** `npm run gate`', 'A docs-only change still runs `npm run scan`', '**Written rules:**', '`docs/constraints/`', 'The `constraints` skill', 'History line', '**Pull request check:** `gate`. It runs on a draft too', 'Governor\'s own check comes only once the pull request is ready', '**Who merges:** The owner, or governor\'s review', '**Draft and ready:** `github-tooling` gives the two calls', 'A draft gets no review and no conflict message from governor, so set a pull request you set to draft, in this run of step 4 or an earlier one, back to ready before the turn ends', '**More:** No run starts on a branch here']) assert.ok(closing.includes(value), value);
   });
 
   test('github-tooling gives the calls that pre-push\'s draft step needs', () => {
     assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /\*\*Draft:\*\* if the pull request is already open and ready, set it to draft\./, 'upstream still has the step');
     assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /where the pull request check runs on a draft, once that check is green too/, 'upstream still waits for a check that runs on a draft');
+    assert.match((read(`${SKILLS}pre-push/SKILL.md`).split('\n## Running it here\n')[0] ?? '').replace(/\s+/g, ' '), /if you set the pull request to draft in this step, set it back to ready/, 'upstream still sets back to ready only a pull request this step set to draft');
     const tooling = read(`${SKILLS}github-tooling/SKILL.md`);
     for (const row of ['| `gh pr ready <n> --undo` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/convert_to_draft` |', '| `gh pr ready <n>` | `gh api -X POST repos/{owner}/{repo}/pulls/<n>/ccr/ready_for_review` |']) assert.ok(tooling.split('\n').includes(row), row);
     assert.ok(closingOf('pre-push').includes('**Draft and ready:** `github-tooling` gives the two calls'), 'the closing section points there');

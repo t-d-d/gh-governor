@@ -213,7 +213,8 @@ A step's *Outcome*, from a pull request that changes only tests:
 - **Template:** `.github/pull_request_template.md`.
 - **Readers:** The owner merges, or governor's review does where it may.
   The review reads the body and sees no diff. Anyone can read
-  this public repo afterwards. `pre-push` step 5 sends a session here.
+  this public repo afterwards. `pre-push` sends a session here: step 4
+  for an open pull request, step 5 for a new one.
 - **Records:** the design records are PRDs, which are issues labelled
   `type: prd`, and decisions, which live in issues. The written rules are
   the constraint files in `docs/constraints/`.
