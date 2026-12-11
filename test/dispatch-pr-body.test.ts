@@ -177,6 +177,21 @@ describe('the PR body\'s grammar', () => {
     assert.deepEqual(namedOwners(shell), { verification: [12], beyond: [], later: [9] }, 'a fenced # line ends no section, and a commented line owns nothing');
   });
 
+  test('namedOwners reads the rest of a line a comment shares, and opens no comment or fence that a code span holds', () => {
+    const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
+    const trailing = ['## Verification <!-- one row per criterion -->', ...table('#4'), '| b | x | #5 | <!-- n -->', '| c | x | #6 |', '## Left for later <!-- issues -->', '- #7 x <!-- why -->'].join('\n');
+    assert.deepEqual(namedOwners(trailing), { verification: [4, 5, 6], beyond: [], later: [7] }, 'a comment that closes on its line hides only itself');
+    const spans = [
+      'The marker starts ``<!-- governor`` here.',
+      'A fence is written ```js` x ``` inline.',
+      '```js` x',
+    ];
+    for (const line of spans) {
+      const body = ['## Verification', line, ...table('#4'), '## Left for later', '- #7 x'].join('\n');
+      assert.deepEqual(namedOwners(body), { verification: [4], beyond: [], later: [7] }, line);
+    }
+  });
+
   test('namedOwners reads the label as a heading at any level without leaving the Verification section, and takes only the table directly under it', () => {
     const table = (owner: string) => ['| Criterion | Answered by | Green at |', '|---|---|---|', `| a | nothing | ${owner} |`];
     for (const label of ['## Beyond the issue', '# Beyond the ticket', '### Beyond the issue']) {

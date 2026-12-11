@@ -124,7 +124,7 @@ You conclude one of three:
 Where the checklist below says which conclusion fits a pull request, its word decides, even for one that meets every test. A checklist that names none of the three, written for an older answer, maps onto them: every test met is \`success\`, a first failed test an edit to the description can meet is \`failure\`, and one no edit can meet is \`neutral\`.`;
 
 /** What both system-prompt suffixes say the dispatcher checked. */
-const CHECKED = 'governor checked every ticket it closes, if any, and the human-only list before asking you, and this PR meets both. It also checked that every ticket the Verification table or Left for later names as an owner is an open issue, that every issue the second table under the label "Beyond the issue" names in its `Green at` column is open, and that no required status check is red.';
+const CHECKED = 'governor checked every ticket it closes, if any, and the human-only list before asking you, and this PR meets both. It also checked that every ticket the Verification table or Left for later names as an owner is an open issue, that every issue the second table, under the label "Beyond the issue" or "Beyond the ticket", names in its `Green at` column is open, and that no required status check is red.';
 
 /** What follows the skill in the model's system prompt. */
 export const DECIDED_IN_CODE = `Tests 1 and 7 are already decided: ${CHECKED} Answer tests 2 to 6; a failed test you name is one of them.`;
