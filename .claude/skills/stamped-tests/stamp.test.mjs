@@ -77,15 +77,15 @@ const hasStamp = (repo, task) => existsSync(join(repo, '.stamps', `${task}.json`
 const PASS = { run: 'cat src/a.txt', inputs: ['src/**'] };
 
 /**
- * The repo from issue #36: web/ serves files from shared/ through tracked symlinks, one to a
- * folder and one to a file. shared2/ holds other text for a link to be repointed at.
+ * A repo where web/ serves files from shared/ through tracked symlinks, one to a folder and
+ * one to a file. shared2/ holds other text for a link to be repointed at.
  */
-function makeLinkedRepo(task) {
+function makeLinkedRepo(task, files = {}) {
   const repo = makeRepo(
     { t: task },
-    { 'shared/fonts/a.txt': 'font\n', 'shared/app.js': 'app\n', 'shared2/fonts/a.txt': 'other font\n' },
+    { 'shared/fonts/a.txt': 'font\n', 'shared/app.js': 'app\n', 'shared2/fonts/a.txt': 'other font\n', ...files },
   );
-  mkdirSync(join(repo, 'web'));
+  mkdirSync(join(repo, 'web'), { recursive: true });
   symlinkSync('../shared/fonts', join(repo, 'web/fonts'));
   symlinkSync('../shared/app.js', join(repo, 'web/app.js'));
   git(repo, 'add', '-A');
@@ -611,6 +611,25 @@ describe('stamp.mjs: the trace parser', () => {
     assert.deepEqual([...t.reads].sort(), ['a.cfg', 'config.json']);
   });
 
+  test("a stand-in written under a moved file's name does not hide the read after the move back", async () => {
+    const t = await parse(
+      `100 renameat2(AT_FDCWD<${ROOT}>, "config.json", AT_FDCWD<${ROOT}>, "config.json.bak", RENAME_NOREPLACE) = 0`,
+      open(100, 'config.json', 'O_WRONLY|O_CREAT|O_TRUNC, 0666'),
+      `100 renameat2(AT_FDCWD<${ROOT}>, "config.json.bak", AT_FDCWD<${ROOT}>, "config.json", 0) = 0`,
+      open(100, 'config.json'),
+    );
+    assert.deepEqual([...t.reads], ['config.json']);
+  });
+
+  test('a read of a fixture swapped in is a read of the fixture, and a read after it is restored is a read of the file put back', async () => {
+    const mv = (from, to) => `100 renameat2(AT_FDCWD<${ROOT}>, "${from}", AT_FDCWD<${ROOT}>, "${to}", 0) = 0`;
+    const swapIn = [mv('config.json', 'config.json.bak'), mv('config.test.json', 'config.json')];
+    const swapped = await parse(...swapIn, open(100, 'config.json'));
+    assert.deepEqual([...swapped.reads], ['config.test.json']);
+    const restored = await parse(...swapIn, mv('config.json', 'config.test.json'), mv('config.json.bak', 'config.json'), open(100, 'config.json'));
+    assert.deepEqual([...restored.reads], ['config.json']);
+  });
+
   test('an O_TMPFILE open of a folder reads nothing', async () => {
     const t = await parse(
       open(100, 'tmp', 'O_RDWR|O_EXCL|O_NOFOLLOW|O_CLOEXEC|O_TMPFILE, 0600', `7<${ROOT}/tmp/#719>(deleted)`),
@@ -650,6 +669,43 @@ describe('stamp.mjs: the trace parser follows symlinks on disk', () => {
     assert.equal(t.external, 1, 'a link out of the repo reaches a file outside it, which is not a read');
   });
 
+  test('a chdir, an open of a folder and a readlink that cross a linked folder each read the link', async () => {
+    const { parseTrace } = await lib();
+    const root = realpathSync(makeLinkedRepo(LINKED));
+    const crossings = {
+      chdir: [`100 chdir("${root}/web/fonts") = 0`, `100 openat(AT_FDCWD<${root}/shared/fonts>, "a.txt", O_RDONLY) = 3`],
+      folder: [`100 openat(AT_FDCWD<${root}>, "web/fonts", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3`],
+      readlink: [`100 readlink("${root}/web/fonts", "../shared/fonts", 4096) = 15`],
+      readlinkat: [`100 readlinkat(AT_FDCWD<${root}/web>, "fonts", "../shared/fonts", 4096) = 15`],
+    };
+    for (const [name, lines] of Object.entries(crossings)) {
+      const t = parseTrace(lines.join('\n'), root);
+      assert.ok(t.reads.has('web/fonts'), `${name}: ${[...t.reads]}`);
+    }
+  });
+
+  test('a `..` after a linked folder leads out of the folder the link reaches', async () => {
+    const { parseTrace } = await lib();
+    const root = realpathSync(makeLinkedRepo(LINKED, { 'shared/a.txt': 's\n', 'web/a.txt': 'w\n' }));
+    const t = parseTrace(`100 openat(AT_FDCWD<${root}>, "web/fonts/../a.txt", O_RDONLY) = 3`, root);
+    assert.deepEqual([...t.reads].sort(), ['shared/a.txt', 'web/fonts']);
+  });
+
+  test('a file written and renamed through a linked folder is its own output under its real path', async () => {
+    const { parseTrace } = await lib();
+    const root = realpathSync(makeLinkedRepo(LINKED));
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "web/fonts/t.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3`,
+        `100 renameat2(AT_FDCWD<${root}>, "web/fonts/t.tmp", AT_FDCWD<${root}>, "web/fonts/gen.txt", RENAME_NOREPLACE) = 0`,
+        `100 openat(AT_FDCWD<${root}>, "shared/fonts/gen.txt", O_RDONLY) = 3`,
+      ].join('\n'),
+      root,
+    );
+    assert.deepEqual([...t.reads], []);
+    assert.ok(t.writes.has('shared/fonts/gen.txt'));
+  });
+
   test('a write through a symlinked folder is a write of the file it reaches, and reading it back is no read', async () => {
     const { parseTrace } = await lib();
     const root = realpathSync(makeLinkedRepo(LINKED));
@@ -662,6 +718,76 @@ describe('stamp.mjs: the trace parser follows symlinks on disk', () => {
     );
     assert.ok(t.writes.has('shared/fonts/new.txt'));
     assert.deepEqual([...t.reads], []);
+  });
+});
+
+describe('stamp.mjs: the trace parser reads links as they stood at each call', () => {
+  /** A repo holding config.json and shared/a.txt, with `links` made after the commit, as a task would. */
+  const repoWith = (links = {}, dirs = []) => {
+    const root = realpathSync(makeRepo({ t: PASS }, { 'config.json': '{}\n', 'shared/a.txt': 'a\n' }));
+    for (const d of dirs) mkdirSync(join(root, d), { recursive: true });
+    for (const [at, to] of Object.entries(links)) symlinkSync(to, join(root, at));
+    return root;
+  };
+  const before = (...files) => ({ existed: (f) => files.includes(f) });
+
+  test('a write to a path the task later makes a link to a repo file is a write of that path, not of the file', async () => {
+    const { parseTrace } = await lib();
+    const root = repoWith({ 'config.local': 'config.json' });
+    const t = parseTrace(
+      [
+        `100 openat(AT_FDCWD<${root}>, "config.local", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3<${root}/config.local>`,
+        `101 unlinkat(AT_FDCWD<${root}>, "config.local", 0) = 0`,
+        `102 symlinkat("config.json", AT_FDCWD<${root}>, "config.local") = 0`,
+        `103 openat(AT_FDCWD<${root}>, "config.json", O_RDONLY) = 3<${root}/config.json>`,
+      ].join('\n'),
+      root,
+      before('config.json', 'shared/a.txt'),
+    );
+    assert.ok(!t.writes.has('config.json'));
+    assert.deepEqual([...t.reads], ['config.json']);
+  });
+
+  test('a read through a tracked link to a folder reaches a hard link the task made there', async () => {
+    const { parseTrace } = await lib();
+    const root = repoWith({ o: 'out' }, ['out']);
+    const t = parseTrace(
+      [
+        `100 linkat(AT_FDCWD<${root}>, "config.json", AT_FDCWD<${root}>, "out/b.txt", 0) = 0`,
+        `101 openat(AT_FDCWD<${root}>, "o/b.txt", O_RDONLY) = 3<${root}/out/b.txt>`,
+      ].join('\n'),
+      root,
+      before('config.json', 'shared/a.txt', 'o'),
+    );
+    assert.deepEqual([...t.reads].sort(), ['config.json', 'o']);
+  });
+
+  test('a path probed while absent and then made a link by the task is no probe', async () => {
+    const { parseTrace } = await lib();
+    const root = repoWith({ 'build/src': '../shared' }, ['build']);
+    const t = parseTrace(
+      [
+        `100 newfstatat(AT_FDCWD<${root}>, "build/src", 0x7ffc1, 0) = -1 ENOENT (No such file or directory)`,
+        `101 symlinkat("../shared", AT_FDCWD<${root}>, "build/src") = 0`,
+      ].join('\n'),
+      root,
+      before('config.json', 'shared/a.txt'),
+    );
+    assert.deepEqual([...t.probes], []);
+  });
+
+  test('a path whose name holds a flag is read by its flags argument alone', async () => {
+    const { parseTrace } = await lib();
+    const t = parseTrace(
+      [
+        '100 openat(AT_FDCWD</repo>, "docs/O_TMPFILE.md", O_RDONLY) = 3',
+        '100 open("/repo/docs/O_WRONLY.md", O_RDONLY) = 3',
+        '100 openat2(AT_FDCWD</repo>, "docs/O_TRUNC.md", {flags=O_RDONLY|O_CLOEXEC, mode=0, resolve=0}, 24) = 3',
+      ].join('\n'),
+      '/repo',
+    );
+    assert.deepEqual([...t.reads].sort(), ['docs/O_TMPFILE.md', 'docs/O_TRUNC.md', 'docs/O_WRONLY.md']);
+    assert.deepEqual([...t.writes], []);
   });
 });
 
@@ -781,6 +907,71 @@ describe('stamp.mjs: a traced run, end to end', async () => {
     assert.equal(stampOf(repo, 't').traced, true);
   });
 
+  test('a link crossed by cd is a read of the link, and blocks a stamp that leaves it out', { skip }, () => {
+    const repo = makeLinkedRepo({ run: 'cd web/fonts && cat a.txt', inputs: ['shared/**'] });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+web\/fonts\n/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a stand-in written while a file is moved away does not hide the read after the move back', { skip }, () => {
+    const run = 'cat src/a.txt; mv config.json config.json.bak; echo tmp > config.json; mv config.json.bak config.json; cat config.json';
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'] } }, { 'config.json': '{}\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+config\.json\n/);
+  });
+
+  test('a file written by temp file and rename through a linked folder, then read by its real path, is stamped', { skip }, () => {
+    const run = 'echo x > web/fonts/t.tmp; mv web/fonts/t.tmp web/fonts/gen.txt; cat shared/fonts/gen.txt';
+    const repo = makeLinkedRepo({ run, inputs: ['shared/**', '!shared/fonts/gen.txt'] }, { '.gitignore': 'shared/fonts/gen.txt\n' });
+    const r = stamp(repo, ['run']);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  // A repo holding config.json and shared/a.txt.
+  const configRepo = (run, inputs = ['shared/**'], files = {}) =>
+    makeRepo({ t: { run, inputs } }, { 'config.json': '{}\n', 'shared/a.txt': 'a\n', ...files });
+
+  test('a read of a file the task later links to from a path it wrote blocks the stamp', { skip }, () => {
+    const repo = configRepo('echo x > config.local; rm config.local; ln -s config.json config.local; cat config.json');
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+config\.json\n/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a read through a tracked link to a folder of a hard link the task made there blocks the stamp', { skip }, () => {
+    const repo = configRepo('ln config.json out/b.txt; cat o/b.txt', ['shared/**', 'o'], { 'out/.keep': '' });
+    symlinkSync('out', join(repo, 'o'));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'link');
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+config\.json\n/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
+  test('a path probed while absent and then made a link by the task does not refuse a strict stamp', { skip }, () => {
+    const repo = configRepo('cat config.json; test -e build/src || ln -s ../shared build/src', ['config.json'], {
+      'build/.keep': '',
+    });
+    const r = stamp(repo, ['run', '--strict']);
+    assert.equal(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /PROBED/);
+    assert.equal(stampOf(repo, 't').traced, true);
+  });
+
+  test('a read of a file whose name holds O_TMPFILE blocks the stamp', { skip }, () => {
+    const repo = configRepo('cat docs/O_TMPFILE.md', ['shared/**'], { 'docs/O_TMPFILE.md': 'd\n' });
+    const blocked = stamp(repo, ['run']);
+    assert.equal(blocked.status, 1, blocked.out);
+    assert.match(blocked.out, /READ BUT NOT DECLARED[^\n]*\n\s+docs\/O_TMPFILE\.md/);
+    assert.ok(!hasStamp(repo, 't'));
+  });
+
   test('a traced run replaces a fresh untraced stamp', { skip }, () => {
     const repo = makeRepo({ t: PASS });
     stamp(repo, ['run', '--no-trace']);
@@ -830,14 +1021,24 @@ describe('the example workflow', () => {
     for (const name of ['Run stale tasks', 'Commit stamps', "Report the run's status"]) assert.doesNotMatch(step(name), /\$\{\{/);
   });
 
-  test('the run step runs as the ci runner and records the exit status without failing', () => {
+  // The step runs `run --strict`, which needs strace. Where strace cannot
+  // trace, it refuses with 2 before any task runs, so only the refusal is
+  // checked there; the stamps are checked only where strace traces.
+  test('the run step runs as the ci runner and records the exit status without failing', async () => {
     assert.match(text(), /^env:\n(?:  .*\n)*  STAMP_RUNNER: ci$/m);
+    const { straceAvailable } = await lib();
     const repo = makeRepo({ t: PASS, bad: { run: 'false', inputs: ['src/**'] } });
     const out = githubOutput();
     const r = runStep('Run stale tasks', { STAMP: SCRIPT, STAMP_RUNNER: 'ci', GITHUB_OUTPUT: out, HOME: repo }, repo);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(readFileSync(out, 'utf-8'), 'status=1\n');
-    assert.equal(stampOf(repo, 't').runner, 'ci');
+    if (straceAvailable()) {
+      assert.equal(readFileSync(out, 'utf-8'), 'status=1\n');
+      assert.equal(stampOf(repo, 't').runner, 'ci');
+    } else {
+      assert.equal(readFileSync(out, 'utf-8'), 'status=2\n');
+      assert.match(r.stderr, /strace is unavailable.*--strict refuses/);
+      assert.ok(!hasStamp(repo, 't'));
+    }
     assert.ok(!hasStamp(repo, 'bad'));
   });
 
