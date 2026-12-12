@@ -1,21 +1,21 @@
 {
   "task": "stamped-tests-trace",
-  "format": 8,
-  "inputHash": "19001f91336c59736acea1dedd58b83e4e69f84cc0c647f27fd94a4aa4ee72ad",
+  "format": 9,
+  "inputHash": "c7f27aa4f66eaedfcf51ca9a88f2d9dc908990aaab5d4853cffdf3d1cde61819",
   "traced": false,
   "untraceable": true,
   "runner": "local",
-  "passedAt": "2026-12-11",
-  "seconds": 8,
+  "passedAt": "2026-12-12",
+  "seconds": 5,
   "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tests/trace.property.test.mjs",
   "tools": {},
   "result": null,
   "files": {
-    ".claude/skills/stamped-tests/SKILL.md": "101e5610ce1e",
-    ".claude/skills/stamped-tests/assets/github-workflow.yml": "047a02ceb186",
-    ".claude/skills/stamped-tests/references/task-types.md": "822182d59439",
-    ".claude/skills/stamped-tests/stamp.mjs": "633fffcc8973",
-    ".claude/skills/stamped-tests/stamp.test.mjs": "081243eabc0e",
-    ".claude/skills/stamped-tests/trace.property.test.mjs": "db0ebf45a1c6"
+    ".claude/skills/stamped-tests/SKILL.md": "93df72c06408",
+    ".claude/skills/stamped-tests/assets/github-workflow.yml": "4a88810e3f42",
+    ".claude/skills/stamped-tests/references/task-types.md": "ecb1336e0fb0",
+    ".claude/skills/stamped-tests/stamp.mjs": "7d8f4bb307a2",
+    ".claude/skills/stamped-tests/stamp.test.mjs": "ca8c9d95166c",
+    ".claude/skills/stamped-tests/trace.property.test.mjs": "cc9db05c1c41"
   }
 }
