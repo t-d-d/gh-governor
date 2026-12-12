@@ -69,9 +69,10 @@ describe('a skill copied from another repo', () => {
   const PROPERTY = `${SKILLS}stamped-tasks/trace.property.test.mjs`;
 
   test('the test command runs each copied script\'s test, but for the property test, which a stamped task runs', () => {
-    // A word of the command names a file, or a set of them with `*` for part of a file's name.
-    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/).map((word) => word.replace(/^'(.*)'$/, '$1'));
-    const takes = (word: string, path: string) => new RegExp(`^${word.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`).test(path);
+    // A word of the command names a file, or a set of them: `*` stands for part of a name and `**` for any folders.
+    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/).map((word) => word.replace(/^(['"])(.*)\1$/, '$2'));
+    const part = (text: string) => (text === '**/' ? '(?:.*/)?' : text === '**' ? '.*' : text === '*' ? '[^/]*' : text.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
+    const takes = (word: string, path: string) => new RegExp(`^${word.split(/(\*\*\/|\*\*|\*)/).map(part).join('')}$`).test(path);
     const tests = copies().flatMap((folder) => filesOf(folder).filter(isTest).map((file) => `${SKILLS}${folder}/${file}`));
     for (const file of ['ci', 'config', 'core', 'parser', 'traced', 'traced-2']) assert.ok(tests.includes(`${SKILLS}stamped-tasks/stamp.${file}.test.mjs`), `stamped-tasks has stamp.${file}.test.mjs`);
     assert.ok(tests.includes(PROPERTY), 'stamped-tasks has its property test');
@@ -82,6 +83,7 @@ describe('a skill copied from another repo', () => {
     const old = ['stamped', 'tests'].join('-');
     const found = spawnSync('git', ['grep', '-l', '-I', '-e', old], { cwd: fileURLToPath(root), encoding: 'utf8' });
     assert.equal(found.stdout, '', `these files name ${old}, and the skill is now stamped-tasks`);
+    assert.equal(found.status, 1, `git grep ran and found nothing: ${found.stderr}`);
     assert.equal(existsSync(new URL(`${SKILLS}${old}`, root)), false, `${SKILLS}${old} is gone`);
   });
 
