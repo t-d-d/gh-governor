@@ -2,12 +2,14 @@
 #
 # Four jobs:
 #   stamp  pull requests and manual runs: run stale tasks under a trace, and
-#          commit the stamps to the same branch.
+#          commit the stamps to the same branch, with the outputs of each
+#          task that got one.
 #   fork   pull requests from a fork: check every stamp, read-only.
 #   gate   pushes to main: every stamp must be fresh, traced and committed by
 #          stamp-bot.
 #   audit  nightly: rerun every task, and fail if a stamp no longer
-#          reproduces, or reads stale or missing here.
+#          reproduces, an output comes out different, or a stamp reads stale
+#          or missing here.
 #
 # A stamp's hash covers the output of its task's `tools` and the values of its
 # `env`, so every job must set up the same tools and the same variables, or a
@@ -17,7 +19,7 @@
 # step. Change the setup in one job and change it in all four.
 #
 # Each job runs the repo's own copy of stamp.mjs, the one a session runs.
-# stamp.test.mjs runs the named steps below, from the skill's copy of this
+# stamp.ci.test.mjs runs the named steps below, from the skill's copy of this
 # file (assets/github-workflow.yml). Change a step in both files.
 #
 # A manual run, from a laptop that cannot trace (macOS):
@@ -38,9 +40,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  STAMP: .claude/skills/stamped-tests/stamp.mjs   # ADJUST: where the repo keeps the script
-  # A named runner reruns a stamp another runner wrote, so a stamp from a
-  # laptop is replaced by a traced one the first time its branch gets here.
+  STAMP: .claude/skills/stamped-tasks/stamp.mjs   # ADJUST: where the repo keeps the script
+  # STAMP_RUNNER only tells the script that it runs in CI. A fresh stamp
+  # another runner wrote, such as one from a laptop, it handles as the task's
+  # "ci" key says: trust skips the task, confirm (the default) runs it again
+  # and fails where an output differs from the stamped one, and rebuild runs
+  # it again and commits the outputs the rerun wrote. A missing or stale stamp
+  # is run and committed whatever the key says. A repo with a trust task drops
+  # --require-author from the gate job, since the author commits that stamp.
   STAMP_RUNNER: ci
   # ADJUST: each variable a task names in `env`, set here so every job hashes
   # the same value. Keep secrets out of a task's `env`: a fork's job gets none.
@@ -91,13 +98,17 @@ jobs:
         if: always()
         run: |
           [ -d .stamps ] || exit 0
-          git add -A -- .stamps
-          if git diff --cached --quiet -- .stamps; then
+          # The stamps, and the outputs of each fresh task, which its stamp holds the hashes of.
+          paths=$(mktemp)
+          printf '.stamps\0' > "$paths"
+          node "$STAMP" outputs --nul >> "$paths"
+          git --literal-pathspecs add -A --pathspec-from-file="$paths" --pathspec-file-nul
+          if xargs -0 git --literal-pathspecs diff --cached --quiet -- < "$paths"; then
             echo "No stamp changed."
             exit 0
           fi
-          git -c user.name=stamp-bot -c user.email=stamp-bot@users.noreply.github.com \
-            commit -q -m "stamp: update stamps" -- .stamps
+          git --literal-pathspecs -c user.name=stamp-bot -c user.email=stamp-bot@users.noreply.github.com \
+            commit -q -m "stamp: update stamps" --pathspec-from-file="$paths" --pathspec-file-nul
           git push -q
       - name: Report the run's status
         env:
@@ -113,7 +124,10 @@ jobs:
     # stale stamp fails here and not on main. Its author makes the stamps on
     # Linux, where the run is traced. Where the gate keeps --require-author, a
     # fork's new stamp still fails on main: a maintainer pushes its commits to
-    # a branch here, and the stamp job restamps them as stamp-bot.
+    # a branch here, and the stamp job restamps them as stamp-bot. It does
+    # that for a task whose "ci" is rebuild, and for one whose "ci" is confirm
+    # where the outputs come out the same. A trust task's stamp keeps its
+    # author, and a gate that takes trust tasks has no --require-author.
     if: >-
       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
