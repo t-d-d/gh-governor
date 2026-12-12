@@ -96,7 +96,7 @@ A report names no scratch repo or organisation, and holds no id of a session und
 
 ## The stamp
 
-The [stamped-tests](../../.claude/skills/stamped-tests/SKILL.md) skill keeps a slow check's result in git and says when it no longer describes the tree. The eval is its `setup-eval` task, in `stamp.config.json`. The task does not run the eval, which needs the owner's login. It runs `node evals/setup/check-report.mjs`, which exits 0 only where the report holds:
+The [stamped-tasks](../../.claude/skills/stamped-tasks/SKILL.md) skill keeps a slow check's result in git and says when it no longer describes the tree. The eval is its `setup-eval` task, in `stamp.config.json`. The task does not run the eval, which needs the owner's login. It runs `node evals/setup/check-report.mjs`, which exits 0 only where the report holds:
 
 - each case has three runs or more, and each run answers every check;
 - no check fails in two or more runs of a case;
@@ -109,7 +109,7 @@ The task's `covered` lists `stamp.config.json` and git's ignore and attribute fi
 **Record a report.** On a branch from main, write `evals/setup/report.json`, then run:
 
 ```bash
-node .claude/skills/stamped-tests/stamp.mjs run setup-eval
+node .claude/skills/stamped-tasks/stamp.mjs run setup-eval
 ```
 
 It writes `.stamps/setup-eval.json` where the report holds, and says why where it does not. Commit the report and the stamp in one pull request. A report that does not hold is committed without a stamp, so the record shows what failed.
@@ -117,7 +117,7 @@ It writes `.stamps/setup-eval.json` where the report holds, and says why where i
 **Check a report.** Before reusing a report, or after a change to an input:
 
 ```bash
-node .claude/skills/stamped-tests/stamp.mjs check setup-eval
+node .claude/skills/stamped-tasks/stamp.mjs check setup-eval
 ```
 
 `fresh` means no input has changed since the report was stamped. `STALE` names each file that changed, and `MISSING` means no report was stamped. For either, run `node evals/setup/check-report.mjs`. Where it says the report holds, only the check or the task changed: record the stamp again. Where it does not, the eval runs again before its result is quoted.

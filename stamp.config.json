@@ -24,10 +24,10 @@
         "**/.gitattributes"
       ]
     },
-    "stamped-tests-trace": {
-      "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tests/trace.property.test.mjs",
+    "stamped-tasks-trace": {
+      "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tasks/trace.property.test.mjs",
       "inputs": [
-        ".claude/skills/stamped-tests/**"
+        ".claude/skills/stamped-tasks/**"
       ],
       "env": [
         "STAMP_PROPERTY_CASES",

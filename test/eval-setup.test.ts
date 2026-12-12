@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
 
 const EVAL = join(REPO_ROOT, 'evals/setup');
-const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tests/stamp.mjs');
+const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tasks/stamp.mjs');
 const TASK = 'setup-eval';
 
 type Case = { name: string, prompt: string, base: string, labels?: string[] };
@@ -541,8 +541,8 @@ describe('the setup-eval stamp', () => {
     }
   });
 
-  test('the stamped-tests skill names the task, where no workflow runs it', () => {
-    const closing = readFileSync(join(REPO_ROOT, '.claude/skills/stamped-tests/SKILL.md'), 'utf8').split('\n## Running it here\n')[1] ?? '';
+  test('the stamped-tasks skill names the task, where no workflow runs it', () => {
+    const closing = readFileSync(join(REPO_ROOT, '.claude/skills/stamped-tasks/SKILL.md'), 'utf8').split('\n## Running it here\n')[1] ?? '';
     assert.ok(closing.includes('`setup-eval`'), 'the task');
     assert.ok(closing.includes('evals/setup/README.md'), 'where its directions are');
     assert.doesNotMatch(closing, /No task is stamped here yet/);

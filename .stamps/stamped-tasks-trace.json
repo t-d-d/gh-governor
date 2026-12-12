@@ -1,0 +1,28 @@
+{
+  "task": "stamped-tasks-trace",
+  "format": 10,
+  "inputHash": "7fdbfdb6b5874774594ae8d313ccb755c4236242502c03f9eef2dcacc2c286e4",
+  "traced": false,
+  "untraceable": true,
+  "runner": "local",
+  "passedAt": "2026-12-12",
+  "seconds": 4,
+  "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tasks/trace.property.test.mjs",
+  "tools": {},
+  "result": null,
+  "files": {
+    ".claude/skills/stamped-tasks/SKILL.md": "0cd51226d7b5",
+    ".claude/skills/stamped-tasks/assets/github-workflow.yml": "a0731deebf17",
+    ".claude/skills/stamped-tasks/count-steps.mjs": "5aeaed7ec980",
+    ".claude/skills/stamped-tasks/references/task-types.md": "6b92d0932a9b",
+    ".claude/skills/stamped-tasks/stamp.ci.test.mjs": "605a7a5d05c1",
+    ".claude/skills/stamped-tasks/stamp.config.test.mjs": "ba86841c1b31",
+    ".claude/skills/stamped-tasks/stamp.core.test.mjs": "5b690253e8f4",
+    ".claude/skills/stamped-tasks/stamp.helpers.mjs": "4ff8be19dce0",
+    ".claude/skills/stamped-tasks/stamp.mjs": "1139c82f2470",
+    ".claude/skills/stamped-tasks/stamp.parser.test.mjs": "796d2b04d260",
+    ".claude/skills/stamped-tasks/stamp.traced-2.test.mjs": "e13b3bed1229",
+    ".claude/skills/stamped-tasks/stamp.traced.test.mjs": "1c6cc0339183",
+    ".claude/skills/stamped-tasks/trace.property.test.mjs": "714360127b51"
+  }
+}
