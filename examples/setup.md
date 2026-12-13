@@ -1,8 +1,6 @@
 # Setting a repo up for governor
 
-Directions for an agent working in the repo being set up. Each path below that starts `examples/` or `docs/` is in https://github.com/t-d-d/gh-governor: read it there. Where this file and [docs/config-reference.md](../docs/config-reference.md) differ, the reference wins.
-
-There are four jobs. Do the one the person asked for.
+Directions for an agent working in the repo being set up. Each path below that starts `examples/` or `docs/` is in https://github.com/t-d-d/gh-governor: read it there. Where this file and [docs/config-reference.md](../docs/config-reference.md) differ, the reference wins. There are four jobs. Do the one the person asked for.
 
 ## Set a repo up
 
@@ -61,10 +59,11 @@ Each folder under `examples/skills/` is one skill a session runs, whether or not
 
 ## Credit a copy
 
-Each file copied from `examples/` names its example, pinned to the commit it was copied from, so a later session can update it. Add this block to the copy's front matter. A copy of a `prompt.md` has none, so open it with the block between two `---` lines. Where the copy has credits already there, put the new one above them and leave them as they are: the first credit names what the copy was copied from, and any below it say where that came from. `git ls-remote https://github.com/t-d-d/gh-governor main` prints the commit. Governor drops a prompt file's front matter and Claude Code drops a skill's, so the block costs nothing at run time.
+Each file copied from `examples/` names its example, pinned to the commit it was copied from, so a later session can update it. Add this block to the copy's front matter. A copy of a `prompt.md` has none, so open it with the block between two `---` lines. Where the copy has credits already there, put the new one above them and leave them as they are: the first credit names what the copy was copied from, and any below it say where that came from. `git ls-remote https://github.com/t-d-d/gh-governor main` prints the commit. Governor drops a prompt file's front matter and Claude Code drops a skill's, so the block costs nothing at run time. On a copy of a governor example, keep the comment line above `credits:`: it tells a session that opens the copy that this file, and no other procedure, updates it. A copy whose first credit points into another repo takes the comment line that repo's `vendor-skills` skill gives instead, as "Add one skill" says.
 
 ```yaml
 metadata:
+  # A copy of a governor example. To update it, read https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md
   credits:
     - skill: <the example's folder>
       url: "https://github.com/t-d-d/gh-governor/blob/<commit>/examples/<path to the file>"
@@ -72,8 +71,8 @@ metadata:
 
 ## Update a copy
 
-1. **Find the copies.** Each holds `github.com/t-d-d/gh-governor/blob/` in its front matter, or `github.com/t-d-d/skills/blob/` for a skill that repo holds. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy. A copy whose `credits` is a mapping holds one credit: make it a list with that one entry.
-2. **Read what changed upstream.** Follow the first credit only. In a clone of the repo the first credit's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in the example since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved. The `fetch-ticket` skill moved to another repo. Take what changed here first: `git diff <commit> 205117de946221c157d9da6fb6c25011e6005aaf -- <path>`. Then pin the copy to where the skill [arrived there](https://github.com/t-d-d/skills/blob/74914344bdfca16c5e5adc407950b42864227078/skills/fetch-ticket/SKILL.md), which holds the same text, and update it from that repo.
+1. **Find the copies.** This file is the one procedure that updates a copy of a governor example, a copy whose first credit points into `examples/` in this repo, at `https://github.com/t-d-d/gh-governor/blob/`. Where a copy's first credit points into any other repo, that repo's `vendor-skills` skill updates it: leave it. Where a governor copy has no comment line above `credits:`, add the one "Credit a copy" gives. A copy with no `credits` block predates this section. Pin it to the last commit that changed its example before the repo added the copy. A copy whose `credits` is a mapping holds one credit: make it a list with that one entry.
+2. **Read what changed upstream.** Follow the first credit only, and diff only the file the first credit names, never the rest of its folder: a loop's `README.md`, `prompt.md` and `entry.json` go elsewhere in the repo or nowhere. In a clone of the repo the first credit's `url` names, with its history, `git diff <commit> main -- <path>` shows what changed in that file since that commit. Where it shows none, leave the copy. Where the path is gone from `main`, `git log --follow` finds where the example moved. The `fetch-ticket` skill moved to another repo. Take what changed here first: `git diff <commit> 205117de946221c157d9da6fb6c25011e6005aaf -- <path>`. Then pin the copy to where the skill [arrived there](https://github.com/t-d-d/skills/blob/74914344bdfca16c5e5adc407950b42864227078/skills/fetch-ticket/SKILL.md), which holds the same text. Swap its comment line for the one `vendor-skills` gives, and stop there for that copy: skip steps 3 to 5, keep that pin, and leave its later updates to that skill.
 3. **Apply them to the copy.** Keep its "Running it here" and every other line the repo changed. A diff of the example at `<commit>` against the copy shows those lines. Where both changed the same lines, merge them and say how in the pull request.
 4. **Read the example's README** again. A new line under "What it needs" or "Fitting it to a repo" may need another change, such as a key in `.github/governor.json`.
 5. **Move the pin.** Put the full id of the commit you updated to, which `git rev-parse main` prints in that clone, in the first credit's `url`.
