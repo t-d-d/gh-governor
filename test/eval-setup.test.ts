@@ -462,8 +462,8 @@ describe('the setup-eval stamp', () => {
   // No STAMP_ variable of the caller's, such as a signing key, reaches the script.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
   const stamp = (dir: string, ...args: string[]) => spawnSync(process.execPath, [STAMP, ...args], { cwd: dir, encoding: 'utf8', env });
-  /** What this machine lacks to enforce a task's globs, or null. */
-  const gap = async (): Promise<string | null> => ((await import(STAMP)) as { enforcementGap: () => string | null }).enforcementGap();
+  /** What this machine lacks to enforce a task's globs, or null, read with the environment the script runs with. */
+  const gap = async (): Promise<string | null> => ((await import(STAMP)) as { enforcementGap: (env: NodeJS.ProcessEnv) => string | null }).enforcementGap(env);
 
   test('the task runs the report check', () => {
     assert.equal(task().run, 'node evals/setup/check-report.mjs');

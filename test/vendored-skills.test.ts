@@ -87,7 +87,7 @@ describe('a skill copied from another repo', () => {
     const tasks = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, Record<string, unknown>> }).tasks;
     for (const [name, task] of Object.entries(tasks)) assert.ok(!('untraceable' in task), name);
     const list = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tasks/stamp.mjs`, root)), 'list'], { cwd: fileURLToPath(root), encoding: 'utf8' });
-    assert.notEqual(list.status, 2, `the copy reads stamp.config.json\n${list.stdout}${list.stderr}`);
+    assert.equal(list.status, 0, `the copy reads stamp.config.json\n${list.stdout}${list.stderr}`);
   });
 
   test('the stamped-tasks closing section names the script, its tests and the workflow there is not', () => {
