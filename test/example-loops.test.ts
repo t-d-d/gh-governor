@@ -368,10 +368,12 @@ describe('examples/loops/', () => {
     assert.deepEqual(periodic.when, { days: 7 });
     const prompt = String(periodic.prompt);
     assert.equal(typeof periodic.prompt, 'string', 'the prompt is text, so the entry stands alone');
-    assert.match(prompt, /"Update a copy" in the `vendor-skills` skill for every copy/);
+    const governorStep = prompt.indexOf('https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md');
+    const vendorStep = prompt.indexOf('"Update a copy" in the `vendor-skills` skill for every other copy');
+    assert.ok(governorStep >= 0 && vendorStep > governorStep, 'setup.md marks the governor copies before vendor-skills, which claims an unmarked copy, runs');
     assert.ok(prompt.includes('https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md'), 'links the skill for a session that lacks it');
-    assert.ok(prompt.includes('https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md'), 'links setup.md for a copy of a governor example');
-    assert.match(prompt, /An open pull request from an earlier run holds that run's updates/);
+    assert.match(prompt, /Where a pull request from an earlier run is still open, raise no second one/);
+    assert.match(prompt, /where you raise none, in an issue in this repo/, 'an unattended reply is read by nobody, so a change left for the owner goes in an issue');
     assert.match(prompt, /only where its first credit is a `t-d-d` repo/);
     assert.match(prompt, /`Signing off\.`/, 'says when to sign off');
     const readme = read(`${LOOPS}skills-sync/README.md`);
@@ -379,6 +381,7 @@ describe('examples/loops/', () => {
     assert.ok(readme.includes('(../../setup.md#update-a-copy)'), 'README links the procedure for a governor example');
     assert.match(readme, /`credits` block/, 'README says what counts as a copy');
     assert.match(readme, /`t-d-d`/, 'README says to put the repo\'s own upstream owner in its place');
+    assert.match(readme, /Leave the two links as they are/, 'README keeps the links to the procedures when the owner changes');
   });
 
   test('the README\'s table of loops to copy links every loop folder', () => {
