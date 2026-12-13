@@ -105,6 +105,7 @@ A factory is a set of loops. Each one is a prompt or a skill, which tells the ag
 | [Ticket verify](examples/loops/ticket-verify/) | Checks each closed ticket against what deployed, and files a ticket for what is unanswered. | Every 5 tickets closed, or weekly. | The PR review. |
 | [Cost review](examples/loops/cost-review/) | Reads last month's cloud bill, and files a ticket for each saving. | Monthly. | Read access to the bill. |
 | [Retro](examples/loops/retro/) | Reads the week's session transcripts, files a ticket for each defect, and proposes changes to the factory. | Weekly. | Session logs. |
+| [Skills sync](examples/loops/skills-sync/) | Updates the repo's copies of skills from other repos and of governor's examples, and sends a change made in a copy upstream. | Weekly. | A copied skill. |
 
 A loop is a folder you can read: a `README.md` that says what it does and needs, an `entry.json` to go in `governor.json`, and for most a `SKILL.md` or prompt the session follows. There is no installer. To add one, ask Claude Code in your repo:
 
