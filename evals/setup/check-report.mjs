@@ -144,7 +144,7 @@ if (commitOk && inputFaults.length === 0) {
       return out.stdout.split('\n').filter(Boolean);
     };
     // diff-index reads no file outside the inputs, where `git diff` refreshes the whole index and may read any
-    // tracked file, which a traced stamp run reports as an undeclared read. It names a file that was only
+    // tracked file, which an enforced stamp run refuses as an undeclared read. It names a file that was only
     // touched, so each one's content is compared with the commit's.
     const same = (/** @type {string} */ path) => existsSync(join(root, path))
       && git(['rev-parse', '--verify', '-q', `${report.commit}:${path}`]).stdout === git(['hash-object', '--', path]).stdout;
