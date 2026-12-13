@@ -68,10 +68,11 @@ describe('examples/skills/', () => {
     assert.match(section, /fetch-ticket[^\n]*git diff <commit> [0-9a-f]{40} -- <path>/);
   });
 
-  test('setup.md finds a copy credited to t-d-d/skills when it updates copies', () => {
+  test('setup.md finds a copy credited to this repo when it updates copies, and leaves one credited to t-d-d/skills to vendor-skills', () => {
     const step = read('examples/setup.md').split('## Update a copy')[1]?.split('\n2. ')[0] ?? '';
     assert.ok(step.includes('github.com/t-d-d/gh-governor/blob/'), 'a copy of an example here');
-    assert.ok(step.includes('github.com/t-d-d/skills/blob/'), 'a copy of a skill that repo holds');
+    assert.ok(!step.includes('github.com/t-d-d/skills/blob/'), 'claims no copy of a skill that repo holds');
+    assert.match(step, /any other repo[^.]*`vendor-skills`/, 'sends that copy to vendor-skills');
   });
 
   test('the ticket workflow\'s README links the fetch-ticket skill', () => {

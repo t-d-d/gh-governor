@@ -124,6 +124,38 @@ describe('examples/setup.md', () => {
     assert.match(update, /`credits` is a mapping[^.]*list/, 'turns a copy credited before the list form into a list');
   });
 
+  test('setup.md alone updates a copy of a governor example, and leaves a copy credited to another repo to that repo\'s vendor-skills', () => {
+    const body = text();
+    const credit = between(body, '## Credit a copy', '\n## ');
+    const block = /```yaml\n([\s\S]*?)```/.exec(credit)?.[1] ?? '';
+    const comment = '# A copy of a governor example. To update it, read https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md';
+    // A session that opens a copy reads this line, so it knows which procedure owns the copy before any other skill acts on it.
+    assert.match(block, new RegExp(`^metadata:\\n  ${comment.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\n  credits:`), 'the comment line sits just above credits');
+
+    const update = between(body, '## Update a copy', '\n## ');
+    const find = between(update, '1. **Find the copies.**', '\n2. ');
+    assert.doesNotMatch(find, /t-d-d\/skills\/blob/, 'claims no copy held in t-d-d/skills');
+    assert.match(find, /first credit points into[^.]*`examples\/`/, 'finds only copies whose first credit points into examples/');
+    assert.match(find, /first credit points into any other repo[^.]*`vendor-skills`[^.]*leave it/, 'leaves a copy credited to another repo to that repo\'s vendor-skills');
+    assert.match(find, /no comment line[^.]*add/i, 'adds the comment line where a governor copy lacks one');
+
+    // A loop's folder also holds README.md, prompt.md and entry.json, which go elsewhere or nowhere: the update diffs one file.
+    const diff = between(update, '2. **Read what changed upstream.**', '\n3. ');
+    assert.match(diff, /only the file the first credit names/, 'diffs only the file the first credit names');
+    assert.match(diff, /never the rest of its folder/, 'never the rest of the example\'s folder');
+
+    // vendor-skills lives in t-d-d/skills: setup.md names it only for a file held there.
+    for (const section of body.split(/\n(?=## )/)) {
+      if (!section.includes('vendor-skills')) continue;
+      assert.ok(['## Add one skill', '## Credit a copy', '## Update a copy'].some((name) => section.startsWith(name)), `names vendor-skills only for another repo's files: ${section.split('\n')[0]}`);
+    }
+    // A copy of a skill from another repo gets that repo's comment line, not this one, so the two sections agree.
+    assert.match(credit, /On a copy of a governor example, keep the comment line/, 'the comment line is for a governor copy');
+    assert.match(credit, /first credit points into another repo takes the comment line[^.]*`vendor-skills`/, 'another repo\'s copy takes vendor-skills\' line');
+    // An old fetch-ticket copy moves to t-d-d/skills in step 2, and the later steps would pin it to a commit of this repo.
+    assert.match(diff, /stop there for that copy: skip steps 3 to 5/, 'a copy moved to another repo stops at step 2');
+  });
+
   test('names no environment, account or session id', () => {
     const body = text();
     assert.doesNotMatch(body, /\benv_\w+/, 'an environment id');
