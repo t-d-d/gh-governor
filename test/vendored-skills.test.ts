@@ -2,10 +2,10 @@
  * A skill copied from another repo (`.claude/skills/<name>/`, with a
  * `credits` block in its `SKILL.md`). The copy is kept the same as its
  * upstream but for the sections the repo owns, so a later session can update
- * it from a diff. Three things in this repo have to know a copy is there: the
- * test command runs a copied script's test, lint leaves the folder alone, and
- * a stamped task runs the stamped-tasks copy's own tests, and a copy's own name is the only one anything
- * here uses for it.
+ * it from a diff. Three things in this repo have to know a copy is there. The
+ * test command runs a copied script's test, but for the stamped-tasks copy's
+ * own tests, which a stamped task runs. Lint leaves the folder alone. Nothing
+ * here names a copy by any name but its own.
  * The copy itself tells a session what to read before editing it, beside its
  * credits, where a session opening the file to edit it meets the line.
  */

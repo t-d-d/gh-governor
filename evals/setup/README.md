@@ -126,6 +126,6 @@ It writes `.stamps/setup-eval.json` only from an enforced run, and exits 1 on a 
 node .claude/skills/stamped-tasks/stamp.mjs check setup-eval
 ```
 
-`fresh` means no input has changed since the report was stamped. `fresh (here)` means the same of a pass this machine remembers that is not yet in `.stamps/`. `STALE` names each file that changed, and `MISSING` means no report was stamped. For either, run `node evals/setup/check-report.mjs`. Where it says the report holds, only the check or the task changed: record the stamp again. Where it does not, the eval runs again before its result is quoted.
+`fresh` means no input has changed since the report was stamped. `fresh (here)` means the same of a pass this machine remembers that is not yet in `.stamps/`. `STALE` names each file that changed, and `MISSING` means no report was stamped. For either, run `node evals/setup/check-report.mjs`. Where it says the report holds, only the check or the task changed: record the stamp again. Where it does not, the eval runs again before its result is quoted. `UNENFORCED` means the stamp in `.stamps/` came from a run that did not enforce the task's globs: run `run --write setup-eval` again on a machine that can enforce. Any other word means the stamp no longer stands, so run the check and record the stamp again.
 
 No gate and no workflow runs the check. A report goes stale whenever an input merges, and only a session under the owner's login can run the eval again.
