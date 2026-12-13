@@ -4,7 +4,8 @@
  * upstream but for the sections the repo owns, so a later session can update
  * it from a diff. Three things in this repo have to know a copy is there: the
  * test command runs a copied script's test, lint leaves the folder alone, and
- * a copy's own name is the only one anything here uses for it.
+ * a stamped task runs the stamped-tasks copy's own tests, and a copy's own name is the only one anything
+ * here uses for it.
  * The copy itself tells a session what to read before editing it, beside its
  * credits, where a session opening the file to edit it meets the line.
  */
@@ -66,13 +67,29 @@ describe('a skill copied from another repo', () => {
     }
   });
 
-  test('the test command runs each copied script\'s test', () => {
+  const SUITE = `${SKILLS}stamped-tasks/stamp*.test.mjs`;
+
+  test('the test command runs each copied script\'s test, but for the stamped-tasks suite, which a stamped task runs', () => {
     // A word of the command is a path or, in quotes, a glob node --test expands.
     const words = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/).map((word) => word.replace(/^'(.*)'$/, '$1'));
+    const runs = (path: string) => words.some((word) => word === path || matchesGlob(path, word));
     const tests = copies().flatMap((folder) => filesOf(folder).filter(isTest).map((file) => `${SKILLS}${folder}/${file}`));
-    const stamp = tests.filter((path) => path.startsWith(`${SKILLS}stamped-tasks/`));
-    assert.ok(stamp.length >= 10, `stamped-tasks has its tests: ${stamp.join(', ')}`);
-    for (const path of tests) assert.ok(words.some((word) => word === path || matchesGlob(path, word)), `npm test runs ${path}`);
+    const suite = tests.filter((path) => matchesGlob(path, SUITE));
+    assert.ok(suite.length >= 10, `stamped-tasks has its tests: ${suite.join(', ')}`);
+    for (const path of tests) assert.equal(runs(path), !suite.includes(path), `npm test runs ${path}, unless the suite's task does`);
+  });
+
+  test('a task runs the stamped-tasks suite, and its stamp is of the copy and the task as they stand', () => {
+    const task = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, unknown> }).tasks['stamped-tasks-tests'];
+    // Upstream's task, less its tools: no workflow here writes the stamp, and a session's Node and
+    // git differ from the runner's, so the stamp a session writes would read stale in the gate.
+    assert.deepEqual(task, { run: `node --test ${SUITE}`, inputs: [`${SKILLS}stamped-tasks/**`] });
+    const stamp = JSON.parse(read('.stamps/stamped-tasks-tests.json')) as { enforced?: boolean };
+    assert.equal(stamp.enforced, true, 'the stamp is from an enforced run');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
+    const check = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tasks/stamp.mjs`, root)), 'check', 'stamped-tasks-tests'], { cwd: fileURLToPath(root), env, encoding: 'utf8' });
+    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tasks/stamp.mjs run --write stamped-tasks-tests\` on Linux where it can enforce, and commit the stamp\n${check.stdout}${check.stderr}`);
+    assert.match(check.stdout, /^fresh\s+stamped-tasks-tests/m, 'fresh from .stamps, not only on this machine');
   });
 
   test('nothing names the skill the copy was before upstream renamed it, or its property test\'s task', () => {
@@ -92,7 +109,7 @@ describe('a skill copied from another repo', () => {
 
   test('the stamped-tasks closing section names the script, its tests and the workflow there is not', () => {
     const closing = closingOf('stamped-tasks');
-    for (const value of ['**Script:** `.claude/skills/stamped-tasks/stamp.mjs`', '`npm test` runs the `stamp*.test.mjs` files', '**Workflow:** none', '`stamp run --write`']) assert.ok(closing.includes(value), value);
+    for (const value of ['**Script:** `.claude/skills/stamped-tasks/stamp.mjs`', '**Test:** the stamped task `stamped-tasks-tests`', '`npm test` leaves the `stamp*.test.mjs` files out', '**Workflow:** none', '`stamp run --write`']) assert.ok(closing.includes(value), value);
   });
 
   test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {

@@ -23,6 +23,12 @@
         ".gitattributes",
         "**/.gitattributes"
       ]
+    },
+    "stamped-tasks-tests": {
+      "run": "node --test .claude/skills/stamped-tasks/stamp*.test.mjs",
+      "inputs": [
+        ".claude/skills/stamped-tasks/**"
+      ]
     }
   }
 }

@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tasks
-      url: "https://github.com/t-d-d/skills/blob/583772b91fca6e2585e6634060ae7c4c463cc7db/skills/stamped-tasks/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/d7abb0fe93cc074f42d567e4d08a22b4484b2180/skills/stamped-tasks/SKILL.md"
 ---
 
 # Stamped tasks
@@ -266,11 +266,11 @@ What enforcement stops, besides an undeclared read:
 
 ## Changing the script
 
-The `stamp*.test.mjs` files, beside the script, test it and the example workflow's steps. Each file's first lines say which part it tests, and `stamp.helpers.mjs` holds what they share. They need Node, git and bash, and the enforced cases need what § Enforcement needs Linux names and skip without it, build their repos in temporary folders, and reach no network. Run them with `node --test` and their paths. Write the failing case first, then change the script.
+The `stamp*.test.mjs` files, beside the script, test it and the example workflow's steps. Each file's first lines say which part it tests, and `stamp.helpers.mjs` holds what they share. They need Node, git and bash, and the enforced cases need what § Enforcement needs Linux names and skip without it, build their repos in temporary folders, and reach no network. Run them with `node --test` and their paths. A repo with a copy runs them as a stamped task, whose only input is the skill's folder, and leaves them out of its own test command, so they run only when the copy changes. In that enforced run, the cases that run strace or that the kernel refuses on purpose skip, since the run's strace would see their refusals, and `audit` runs them. Write the failing case first, then change the script.
 
 ## Running it here
 
 - **Script:** `.claude/skills/stamped-tasks/stamp.mjs`.
-- **Test:** `npm test` runs the `stamp*.test.mjs` files, and so `npm run gate` does. Alone: `node --test '.claude/skills/stamped-tasks/stamp*.test.mjs'`.
+- **Test:** the stamped task `stamped-tasks-tests`, which runs the `stamp*.test.mjs` files. `npm test` leaves the `stamp*.test.mjs` files out, and checks that the task's stamp is fresh, so a change to this folder with no new stamp fails the gate. After any change here, run `node .claude/skills/stamped-tasks/stamp.mjs run --write stamped-tasks-tests` on Linux where it can enforce, and commit `.stamps/stamped-tasks-tests.json` in the same pull request. The task is the one upstream's README gives, less its `tools`, since no workflow writes the stamp and a session's Node and git differ from the runner's.
 - **Tasks:** `setup-eval`, the setup eval's report. `evals/setup/README.md` says how a report is recorded and checked.
 - **Workflow:** none. The eval's sessions start under the owner's login, so the session that records a report writes its stamp with `stamp run --write`, on a machine that can enforce, and no gate reads it. The repo has no `STAMP_KEY`, so its stamps are not signed.
