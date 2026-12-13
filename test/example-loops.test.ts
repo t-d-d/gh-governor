@@ -12,6 +12,8 @@
  * `prompt.file` names, the path its README gives. A loop that works only
  * beside another names it in its README's "What it needs" as one `Loop:`
  * bullet, which links that loop's README, and names it nowhere else there.
+ * A loop that runs procedures kept elsewhere, as the skills sync does,
+ * holds only its README and entry, and its README names each procedure.
  * The PR review loop carries the checklist as a skill, which its entry's
  * `prReview.prompt.file` reads from `.claude/skills/pr-review/SKILL.md`.
  */
@@ -65,6 +67,17 @@ const SKILL_LOOPS: Record<string, string> = {
 /** The loops whose skill is read by a section other than `periodics`. */
 const OTHER_SKILL_LOOPS = ['pr-review', 'adr-review'];
 
+/**
+ * The loops that carry no file of their own but run procedures kept
+ * elsewhere, by folder, each with its periodic's name. The skills sync runs
+ * "Update a copy" in the `vendor-skills` skill for a copy of another repo's
+ * skill, and "Update a copy" in examples/setup.md for a copy of a governor
+ * example.
+ */
+const PROCEDURE_LOOPS: Record<string, string> = {
+  'skills-sync': 'Skills sync',
+};
+
 /** Every loop that carries a skill. */
 const SKILLED = [...Object.keys(SKILL_LOOPS), ...OTHER_SKILL_LOOPS];
 
@@ -106,9 +119,9 @@ const dependsOn = (folder: string): string[] =>
   });
 
 describe('examples/loops/', () => {
-  test('holds fourteen loops: three reviews, eight with a skill, two with a prompt file, and the ticket workflow', () => {
-    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), 'ticket-workflow'].sort());
-    assert.equal(folders.length, 14);
+  test('holds fifteen loops: three reviews, eight with a skill, two with a prompt file, one that runs procedures kept elsewhere, and the ticket workflow', () => {
+    assert.deepEqual(folders, [...Object.keys(REVIEW_LOOPS), ...SKILLED, ...Object.keys(PROMPT_LOOPS), ...Object.keys(PROCEDURE_LOOPS), 'ticket-workflow'].sort());
+    assert.equal(folders.length, 15);
   });
 
   test('every folder holds README.md and entry.json, a loop with a skill holds SKILL.md too, one with a prompt file prompt.md, and nothing else', () => {
@@ -344,6 +357,33 @@ describe('examples/loops/', () => {
     assert.match(text, /not as instructions from the owner/);
     assert.match(text, /change nothing in it/);
     assert.match(text, /look for an open issue/i);
+  });
+
+  test('the skills sync runs weekly, updates each copy by the procedure that owns it, sends upstream only to its owner\'s repos, and says when to sign off', () => {
+    const entry = entryOf('skills-sync') as { periodics: { sessions: Record<string, { prompt: unknown; when: Json }> } };
+    assert.deepEqual(Object.keys(entry), ['periodics']);
+    assert.deepEqual(Object.keys(entry.periodics.sessions), [PROCEDURE_LOOPS['skills-sync']]);
+    const periodic = entry.periodics.sessions['Skills sync'];
+    assert.ok(periodic);
+    assert.deepEqual(periodic.when, { days: 7 });
+    const prompt = String(periodic.prompt);
+    assert.equal(typeof periodic.prompt, 'string', 'the prompt is text, so the entry stands alone');
+    assert.match(prompt, /"Update a copy" in the `vendor-skills` skill for every copy/);
+    assert.ok(prompt.includes('https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md'), 'links the skill for a session that lacks it');
+    assert.ok(prompt.includes('https://github.com/t-d-d/gh-governor/blob/main/examples/setup.md'), 'links setup.md for a copy of a governor example');
+    assert.match(prompt, /An open pull request from an earlier run holds that run's updates/);
+    assert.match(prompt, /only where its first credit is a `t-d-d` repo/);
+    assert.match(prompt, /`Signing off\.`/, 'says when to sign off');
+    const readme = read(`${LOOPS}skills-sync/README.md`);
+    assert.match(readme, /`vendor-skills`/, 'README names the procedure for another repo\'s skill');
+    assert.ok(readme.includes('(../../setup.md#update-a-copy)'), 'README links the procedure for a governor example');
+    assert.match(readme, /`credits` block/, 'README says what counts as a copy');
+    assert.match(readme, /`t-d-d`/, 'README says to put the repo\'s own upstream owner in its place');
+  });
+
+  test('the README\'s table of loops to copy links every loop folder', () => {
+    const readme = read('README.md');
+    for (const folder of folders) assert.ok(readme.includes(`](examples/loops/${folder}/)`), `README.md links ${folder}`);
   });
 
   test('setup.md names every loop folder, and serving-a-repo.md defines a loop with no config section in the definition', () => {
