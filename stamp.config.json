@@ -24,17 +24,11 @@
         "**/.gitattributes"
       ]
     },
-    "stamped-tests-trace": {
-      "run": "STAMP_PROPERTY_NO_SKIP=1 node --test .claude/skills/stamped-tests/trace.property.test.mjs",
+    "stamped-tasks-tests": {
+      "run": "node --test .claude/skills/stamped-tasks/stamp*.test.mjs",
       "inputs": [
-        ".claude/skills/stamped-tests/**"
-      ],
-      "env": [
-        "STAMP_PROPERTY_CASES",
-        "STAMP_PROPERTY_SEED",
-        "STAMP_PROPERTY_SCRIPT"
-      ],
-      "untraceable": true
+        ".claude/skills/stamped-tasks/**"
+      ]
     }
   }
 }

@@ -30,7 +30,7 @@ export default [
   // The copied parser is kept unchanged (dispatch/webhook/vendor/README.md),
   // and names rules this config does not load. A skill copied from another
   // repo is kept the same as its upstream, script and test included.
-  { ignores: ["node_modules/**", "dispatch/node_modules/**", "dispatch/webhook/vendor/**", ".claude/skills/stamped-tests/**", ".claude/skills/constraints/**"] },
+  { ignores: ["node_modules/**", "dispatch/node_modules/**", "dispatch/webhook/vendor/**", ".claude/skills/stamped-tasks/**", ".claude/skills/constraints/**"] },
   {
     files: ["**/*.mjs", "**/*.js", "**/*.ts"],
     languageOptions: {

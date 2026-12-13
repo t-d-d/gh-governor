@@ -1,0 +1,44 @@
+{
+  "task": "stamped-tasks-tests",
+  "format": 12,
+  "inputHash": "7f99ebec40694064e14d02671769279c49f84183c503f1bd3de43c567fc9e3c9",
+  "enforced": true,
+  "passedAt": "2026-12-13",
+  "seconds": 32,
+  "run": "node --test .claude/skills/stamped-tasks/stamp*.test.mjs",
+  "tools": {},
+  "definition": {
+    "run": "node --test .claude/skills/stamped-tasks/stamp*.test.mjs",
+    "inputs": [
+      ".claude/skills/stamped-tasks/**"
+    ],
+    "covered": [],
+    "scratch": [],
+    "env": [],
+    "tools": [],
+    "result": null,
+    "outputs": []
+  },
+  "result": null,
+  "files": {
+    ".claude/skills/stamped-tasks/SKILL.md": "06e1b436148a",
+    ".claude/skills/stamped-tasks/assets/github-workflow.yml": "9582171e0f7a",
+    ".claude/skills/stamped-tasks/landlock.mjs": "53b9d70e345a",
+    ".claude/skills/stamped-tasks/landlock.py": "66553e6dd093",
+    ".claude/skills/stamped-tasks/references/task-types.md": "d7fc397e77fd",
+    ".claude/skills/stamped-tasks/refusals.mjs": "a8c03b77fa9f",
+    ".claude/skills/stamped-tasks/stamp.ci.test.mjs": "73f0229a261a",
+    ".claude/skills/stamped-tasks/stamp.config.test.mjs": "d12202d41f55",
+    ".claude/skills/stamped-tasks/stamp.core.test.mjs": "5d8c992bc255",
+    ".claude/skills/stamped-tasks/stamp.helpers.mjs": "0e2d3bcd7661",
+    ".claude/skills/stamped-tasks/stamp.judge.test.mjs": "383f899939a4",
+    ".claude/skills/stamped-tasks/stamp.landlock.test.mjs": "6ec451e302b1",
+    ".claude/skills/stamped-tasks/stamp.mjs": "8c987f4888f2",
+    ".claude/skills/stamped-tasks/stamp.plan.test.mjs": "03cfc692538f",
+    ".claude/skills/stamped-tasks/stamp.refusals.test.mjs": "29d9a3ba8382",
+    ".claude/skills/stamped-tasks/stamp.sign.test.mjs": "ff3d6214555c",
+    ".claude/skills/stamped-tasks/stamp.traced-2.test.mjs": "94295b8f92ff",
+    ".claude/skills/stamped-tasks/stamp.traced.test.mjs": "8c7cc21f36b8",
+    ".claude/skills/stamped-tasks/stamp.tree.test.mjs": "73a717c9832b"
+  }
+}

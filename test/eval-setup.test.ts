@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
 
 const EVAL = join(REPO_ROOT, 'evals/setup');
-const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tests/stamp.mjs');
+const STAMP = join(REPO_ROOT, '.claude/skills/stamped-tasks/stamp.mjs');
 const TASK = 'setup-eval';
 
 type Case = { name: string, prompt: string, base: string, labels?: string[] };
@@ -459,7 +459,11 @@ describe('evals/setup/check-report.mjs', () => {
 });
 
 describe('the setup-eval stamp', () => {
-  const stamp = (dir: string, ...args: string[]) => spawnSync(process.execPath, [STAMP, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, STAMP_RUNNER: '' } });
+  // No STAMP_ variable of the caller's, such as a signing key, reaches the script.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
+  const stamp = (dir: string, ...args: string[]) => spawnSync(process.execPath, [STAMP, ...args], { cwd: dir, encoding: 'utf8', env });
+  /** What this machine lacks to enforce a task's globs, or null, read with the environment the script runs with. */
+  const gap = async (): Promise<string | null> => ((await import(STAMP)) as { enforcementGap: (env: NodeJS.ProcessEnv) => string | null }).enforcementGap(env);
 
   test('the task runs the report check', () => {
     assert.equal(task().run, 'node evals/setup/check-report.mjs');
@@ -477,15 +481,18 @@ describe('the setup-eval stamp', () => {
     for (const input of inputs) assert.ok(!input.startsWith('!'), `${input}: the report is an input too, so an edit to it stales the stamp`);
   });
 
-  test('a report that holds is stamped, and the stamp goes stale when an input or the report changes', () => {
+  test('a report that holds is stamped on this machine, and the stamp goes stale when an input or the report changes', () => {
     const dir = evalRepo();
     try {
       write(dir, passing(head(dir)));
       const ran = stamp(dir, 'run', TASK);
       assert.equal(ran.status, 0, ran.stdout + ran.stderr);
       assert.match(ran.stdout, /STAMPED\s+setup-eval/);
-      assert.ok(statSync(join(dir, '.stamps/setup-eval.json')).isFile());
-      assert.equal(stamp(dir, 'check', TASK).status, 0, 'fresh');
+      assert.ok(statSync(join(dir, '.git/stamps/setup-eval.json')).isFile(), 'a plain run remembers the pass in the git folder');
+      assert.throws(() => statSync(join(dir, '.stamps/setup-eval.json')), 'and leaves .stamps alone');
+      const fresh = stamp(dir, 'check', TASK);
+      assert.equal(fresh.status, 0, 'fresh');
+      assert.match(fresh.stdout, /fresh \(here\)\s+setup-eval/);
 
       writeFileSync(join(dir, 'dispatch/other.mjs'), 'changed\n');
       assert.equal(stamp(dir, 'check', TASK).status, 0, 'a file outside the inputs leaves it fresh');
@@ -527,6 +534,29 @@ describe('the setup-eval stamp', () => {
     }
   });
 
+  test('run --write stamps a report that holds into .stamps, enforced with nothing refused, where this machine can enforce', async (t) => {
+    const lacks = await gap();
+    if (lacks) {
+      t.skip(`this machine cannot enforce: it lacks ${lacks}`);
+      return;
+    }
+    const dir = evalRepo();
+    try {
+      write(dir, passing(head(dir)));
+      const ran = stamp(dir, 'run', '--write', TASK);
+      assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+      assert.match(ran.stdout, /STAMPED\s+setup-eval\s+\(.*\benforced\b/);
+      assert.doesNotMatch(ran.stdout + ran.stderr, /REFUSED|refused/);
+      const written = JSON.parse(readFileSync(join(dir, '.stamps/setup-eval.json'), 'utf8')) as { enforced?: boolean };
+      assert.equal(written.enforced, true);
+      const fresh = stamp(dir, 'check', TASK);
+      assert.equal(fresh.status, 0, fresh.stdout);
+      assert.match(fresh.stdout, /^fresh\s+setup-eval/m);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a report that does not hold gets no stamp', () => {
     const dir = evalRepo();
     try {
@@ -536,13 +566,14 @@ describe('the setup-eval stamp', () => {
       const ran = stamp(dir, 'run', TASK);
       assert.notEqual(ran.status, 0);
       assert.throws(() => statSync(join(dir, '.stamps/setup-eval.json')));
+      assert.throws(() => statSync(join(dir, '.git/stamps/setup-eval.json')));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test('the stamped-tests skill names the task, where no workflow runs it', () => {
-    const closing = readFileSync(join(REPO_ROOT, '.claude/skills/stamped-tests/SKILL.md'), 'utf8').split('\n## Running it here\n')[1] ?? '';
+  test('the stamped-tasks skill names the task, where no workflow runs it', () => {
+    const closing = readFileSync(join(REPO_ROOT, '.claude/skills/stamped-tasks/SKILL.md'), 'utf8').split('\n## Running it here\n')[1] ?? '';
     assert.ok(closing.includes('`setup-eval`'), 'the task');
     assert.ok(closing.includes('evals/setup/README.md'), 'where its directions are');
     assert.doesNotMatch(closing, /No task is stamped here yet/);

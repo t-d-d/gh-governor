@@ -2,19 +2,21 @@
  * A skill copied from another repo (`.claude/skills/<name>/`, with a
  * `credits` block in its `SKILL.md`). The copy is kept the same as its
  * upstream but for the sections the repo owns, so a later session can update
- * it from a diff. Three things in this repo have to know a copy is there: the
- * test command runs a copied script's test, lint leaves the folder alone, and
- * a stamped task runs the one copied test that needs strace.
+ * it from a diff. Three things in this repo have to know a copy is there. The
+ * test command runs a copied script's test, but for the stamped-tasks copy's
+ * own tests, which a stamped task runs. Lint leaves the folder alone. Nothing
+ * here names a copy by any name but its own.
  * The copy itself tells a session what to read before editing it, beside its
  * credits, where a session opening the file to edit it meets the line.
  */
 
+import './helpers/git-env.ts';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import eslintConfig from '../eslint.config.js';
@@ -40,8 +42,8 @@ const isScript = (file: string) => /\.[cm]?[jt]s$/.test(file);
 const isTest = (file: string) => /\.test\.[cm]?[jt]s$/.test(file);
 
 describe('a skill copied from another repo', () => {
-  test('constraints, fetch-ticket, pr-description, pre-push, stamped-tests and unslop are copies', () => {
-    for (const folder of ['constraints', 'fetch-ticket', 'pr-description', 'pre-push', 'stamped-tests', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
+  test('constraints, fetch-ticket, pr-description, pre-push, stamped-tasks and unslop are copies', () => {
+    for (const folder of ['constraints', 'fetch-ticket', 'pr-description', 'pre-push', 'stamped-tasks', 'unslop']) assert.ok(copies().includes(folder), `${folder} is a copy: the copies are ${copies().join(', ') || 'none'}`);
   });
 
   test('no skill says where it came from in an UPSTREAM.md, which names no commit: its credits do', () => {
@@ -65,37 +67,55 @@ describe('a skill copied from another repo', () => {
     }
   });
 
-  const PROPERTY = `${SKILLS}stamped-tests/trace.property.test.mjs`;
+  const SUITE = `${SKILLS}stamped-tasks/stamp*.test.mjs`;
 
-  test('the test command runs each copied script\'s test, but for the property test, which a stamped task runs', () => {
-    const command = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/);
+  test('the test command runs each copied script\'s test, but for the stamped-tasks suite, which a stamped task runs', () => {
+    // A word of the command is a path or, in quotes, a glob node --test expands.
+    const words = (JSON.parse(read('package.json')) as { scripts: { test: string } }).scripts.test.split(/\s+/).map((word) => word.replace(/^'(.*)'$/, '$1'));
+    const runs = (path: string) => words.some((word) => word === path || matchesGlob(path, word));
     const tests = copies().flatMap((folder) => filesOf(folder).filter(isTest).map((file) => `${SKILLS}${folder}/${file}`));
-    assert.ok(tests.includes(`${SKILLS}stamped-tests/stamp.test.mjs`), 'stamped-tests has its test');
-    assert.ok(tests.includes(PROPERTY), 'stamped-tests has its property test');
-    for (const path of tests) assert.equal(command.includes(path), path !== PROPERTY, `npm test runs ${path}, unless it is the property test`);
+    const suite = tests.filter((path) => matchesGlob(path, SUITE));
+    assert.ok(suite.length >= 10, `stamped-tasks has its tests: ${suite.join(', ')}`);
+    for (const path of tests) assert.equal(runs(path), !suite.includes(path), `npm test runs ${path}, unless the suite's task does`);
   });
 
-  test('a task runs the property test, and its stamp is of the copy and the task as they stand', () => {
-    const task = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, unknown> }).tasks['stamped-tests-trace'];
-    // Upstream's task, less its tools, since no workflow writes the stamp and a runner's versions
-    // differ from a session's. Its run sets the variable that fails the file where it would skip a case.
-    assert.deepEqual(task, { run: `STAMP_PROPERTY_NO_SKIP=1 node --test ${PROPERTY}`, inputs: [`${SKILLS}stamped-tests/**`], env: ['STAMP_PROPERTY_CASES', 'STAMP_PROPERTY_SEED', 'STAMP_PROPERTY_SCRIPT'], untraceable: true });
-    const stamp = JSON.parse(read('.stamps/stamped-tests-trace.json')) as { traced: boolean; untraceable?: boolean };
-    assert.deepEqual([stamp.traced, stamp.untraceable], [false, true], 'the stamp says no trace stood behind it, as the task asks');
+  test('a task runs the stamped-tasks suite, and its stamp is of the copy and the task as they stand', () => {
+    const task = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, unknown> }).tasks['stamped-tasks-tests'];
+    // Upstream's task, less its tools: no workflow here writes the stamp, and a session's Node and
+    // git differ from the runner's, so the stamp a session writes would read stale in the gate.
+    assert.deepEqual(task, { run: `node --test ${SUITE}`, inputs: [`${SKILLS}stamped-tasks/**`] });
+    const stamp = JSON.parse(read('.stamps/stamped-tasks-tests.json')) as { enforced?: boolean };
+    assert.equal(stamp.enforced, true, 'the stamp is from an enforced run');
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STAMP_')));
-    const check = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tests/stamp.mjs`, root)), 'check', 'stamped-tests-trace'], { cwd: fileURLToPath(root), env, encoding: 'utf8' });
-    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace\` on Linux with strace and python3 and commit the stamp\n${check.stdout}${check.stderr}`);
+    const check = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tasks/stamp.mjs`, root)), 'check', 'stamped-tasks-tests'], { cwd: fileURLToPath(root), env, encoding: 'utf8' });
+    assert.equal(check.status, 0, `the copy or the task changed since the stamp: run \`node .claude/skills/stamped-tasks/stamp.mjs run --write stamped-tasks-tests\` on Linux where it can enforce, and commit the stamp\n${check.stdout}${check.stderr}`);
+    assert.match(check.stdout, /^fresh\s+stamped-tasks-tests/m, 'fresh from .stamps, not only on this machine');
   });
 
-  test('the stamped-tests closing section says who runs the property test', () => {
-    const closing = (read(`${SKILLS}stamped-tests/SKILL.md`).split('\n## Running it here\n')[1] ?? '').replace(/\s+/g, ' ');
-    for (const value of ['`trace.property.test.mjs` needs strace, so a task runs it and `npm test` does not', '`stamped-tests-trace`, the script\'s property test', 'After any change to this folder or to the task, run `node .claude/skills/stamped-tests/stamp.mjs run stamped-tests-trace` on Linux with strace and python3, and commit `.stamps/stamped-tests-trace.json` in the same pull request', 'The task is the one upstream\'s README gives, less its `tools`', '`npm test` runs `check` on `stamped-tests-trace`, so a change to this folder or to the task with no new stamp fails the gate']) assert.ok(closing.includes(value), value);
+  test('nothing names the skill the copy was before upstream renamed it, or its property test\'s task', () => {
+    const old = ['stamped', 'tests'].join('-');
+    const files = execFileSync('git', ['ls-files'], { cwd: fileURLToPath(root), encoding: 'utf8' }).split('\n').filter(Boolean);
+    assert.deepEqual(files.filter((file) => file.includes(old)), [], 'no tracked path names it');
+    const grep = spawnSync('git', ['grep', '-n', '-I', '-F', old], { cwd: fileURLToPath(root), encoding: 'utf8' });
+    assert.equal(grep.status, 1, `no tracked file names it, where git grep exits 1 for no match:\n${grep.stdout}${grep.stderr}`);
+  });
+
+  test('no stamped task keeps the untraceable key, which the copy refuses', () => {
+    const tasks = (JSON.parse(read('stamp.config.json')) as { tasks: Record<string, Record<string, unknown>> }).tasks;
+    for (const [name, task] of Object.entries(tasks)) assert.ok(!('untraceable' in task), name);
+    const list = spawnSync(process.execPath, [fileURLToPath(new URL(`${SKILLS}stamped-tasks/stamp.mjs`, root)), 'list'], { cwd: fileURLToPath(root), encoding: 'utf8' });
+    assert.equal(list.status, 0, `the copy reads stamp.config.json\n${list.stdout}${list.stderr}`);
+  });
+
+  test('the stamped-tasks closing section names the script, its tests and the workflow there is not', () => {
+    const closing = closingOf('stamped-tasks');
+    for (const value of ['**Script:** `.claude/skills/stamped-tasks/stamp.mjs`', '**Test:** the stamped task `stamped-tasks-tests`', '`npm test` leaves the `stamp*.test.mjs` files out', '**Workflow:** none', '`stamp run --write`']) assert.ok(closing.includes(value), value);
   });
 
   test('lint leaves a copy with a script alone, so it stays the same as upstream', () => {
     const ignores = (eslintConfig as { ignores?: string[] }[]).flatMap((entry) => (Object.keys(entry).length === 1 ? entry.ignores ?? [] : []));
     const withScript = copies().filter((folder) => filesOf(folder).some(isScript));
-    assert.ok(withScript.includes('stamped-tests'), 'stamped-tests has its script');
+    assert.ok(withScript.includes('stamped-tasks'), 'stamped-tasks has its script');
     for (const folder of withScript) assert.ok(ignores.includes(`${SKILLS}${folder}/**`), `eslint ignores ${SKILLS}${folder}/**`);
   });
 
