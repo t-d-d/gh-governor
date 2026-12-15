@@ -460,7 +460,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   launch: (launch: Launch, until: number) => Promise<{ outcome: LaunchOutcome, sessionUrl: string | null }>,
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
  *   sessions: (asking: string) => Promise<import('../scripts/lib/session-branch.mjs').FindOnBranch>,
- *   kindOf: (session: string) => Promise<string | null>,
+ *   kindOf: (session: string, until?: number) => Promise<string | null>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
@@ -492,7 +492,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   saying what it was `asking`. `kindOf`: the session's
  *   `environment_kind` as its own record in the sessions API gives it
  *   (`bridge` for a local session), or null where the record has none or
- *   the API no longer has the session. `launchTimeoutMs`: one launch budget; a
+ *   the API no longer has the session, read by `until`. `launchTimeoutMs`: one launch budget; a
  *   delivery's send and fallback share {@link DELIVER_LAUNCHES} of
  *   them.
  *
@@ -622,18 +622,18 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  * reads the kind from the sweep's own row instead (dispatch/turn.mjs).
  *
  * @param {Pick<DeliveryDeps, 'kindOf' | 'log' | 'rules'>} deps
- * @returns {(session: string) => Promise<string>} the line with the blank line before it, or ''
+ * @returns {(session: string, until?: number) => Promise<string>} the line with the blank line before it, or ''; `until` bounds the read, as it does the send
  */
 const ownLines = ({ kindOf, log, rules = false }) => {
   /** Each session's line, by its link. @type {Map<string, Promise<string>>} */
   const lines = new Map();
-  return (session) => {
+  return (session, until) => {
     const id = /^(?:cse|session)_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
     if (id === undefined) return Promise.resolve('');
     const link = `https://claude.ai/code/session_${id}`;
     let line = lines.get(link);
     if (line === undefined) {
-      lines.set(link, line = kindOf(link).then((kind) => (kind === 'bridge' ? `\n\n${ownLink(link, rules)}` : ''), (error) => {
+      lines.set(link, line = kindOf(link, until).then((kind) => (kind === 'bridge' ? `\n\n${ownLink(link, rules)}` : ''), (error) => {
         log('dispatch-session-kind', { level: 'warn', session, error: messageOf(error), reason: 'the message goes without the session\'s own link, which a local session is not told otherwise' });
         return '';
       }));
@@ -730,7 +730,7 @@ export const deliveries = (deps) => {
     const held = await counted(session, about);
     if (held !== null) return held;
     // Both reads at once: neither waits on the other before the send.
-    const [standing, own] = await Promise.all([about.standing ? standingFor(session, about).then((line) => `\n\n${line}`) : '', ownLineFor(session)]);
+    const [standing, own] = await Promise.all([about.standing ? standingFor(session, about).then((line) => `\n\n${line}`) : '', ownLineFor(session, until)]);
     const once = async () => readSend(await deps.send({ session, text: fromDispatcher(`${text}${standing}${own}`, about.source) }, until));
     const began = deps.now();
     const first = await once();

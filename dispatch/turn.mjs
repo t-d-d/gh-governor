@@ -1173,23 +1173,27 @@ const KIND_READ_MS = 5000;
  * A session's `environment_kind`, from its own record under the login's
  * token (`bridge` for a local session), or null where the record has none
  * or the API no longer has the session. The read is held to the turn's
- * clock and to KIND_READ_MS; one past either rejects, and the delivery
+ * clock, the delivery's `until` and KIND_READ_MS, though the token refresh
+ * before it is not; a read past any of them rejects, and the delivery
  * sends without the line. A local session's message ends
  * with its own link, which nothing else tells it (`ownLines`,
  * dispatch/deliveries.mjs).
  *
  * @param {TurnDeps} deps
  * @param {import('./turn-login.mjs').TurnLogin} login
- * @returns {(session: string) => Promise<string | null>}
+ * @returns {(session: string, until?: number) => Promise<string | null>}
  */
-const sessionKind = (deps, login) => {
-  const read = sessionRead(deps, login, 'read the kind of session a message goes to', 'the session a message goes to');
-  return async (session) => {
-    // On the turn's clock, capped: the line is a footnote, and a slow API
-    // must not cost the message its send or the turn its deadline.
-    const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (await clockOf(deps).within(() => read(session), 'the session kind read', { maxMs: KIND_READ_MS }));
-    return typeof record?.environment_kind === 'string' ? record.environment_kind : null;
-  };
+const sessionKind = (deps, login) => async (session, until) => {
+  const id = /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
+  if (id === undefined) throw new Error(`the session a message goes to is not a session link: ${session}`);
+  // The token first, outside the cap: the turn's one login refresh may run
+  // here, on its own clock, and its time is not the read's.
+  const token = await login.token('read the kind of session a message goes to');
+  // The read on the turn's clock, by the delivery's `until` and capped:
+  // the line is a footnote, and a slow API must not cost the message its
+  // send or the turn its deadline.
+  const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (sessionRecord(await clockOf(deps).within(() => deps.anthropic.sessions.get(`cse_${id}`, token), 'the session kind read', { maxMs: KIND_READ_MS, until })));
+  return typeof record?.environment_kind === 'string' ? record.environment_kind : null;
 };
 
 /**

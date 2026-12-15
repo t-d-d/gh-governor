@@ -81,7 +81,7 @@ const fakes = (over: {
   launch?: (l: Launch, until: number) => Promise<Started>;
   reader?: Record<string, unknown>;
   sessions?: (asking: string) => Promise<Find>;
-  kindOf?: (session: string) => Promise<string | null>;
+  kindOf?: (session: string, until?: number) => Promise<string | null>;
   rules?: boolean;
   now?: () => number;
   launchTimeoutMs?: number;
@@ -105,6 +105,7 @@ const fakes = (over: {
   const logged: Array<{ event: string; [key: string]: unknown }> = [];
   const slept: number[] = [];
   const kinds: string[] = [];
+  const kindUntils: Array<number | undefined> = [];
   let readers = 0;
   const reader = {
     comments: async () => [],
@@ -140,7 +141,7 @@ const fakes = (over: {
     },
     sessions: over.sessions ?? (async (asking: string) => { asked.push(asking); return async () => null; }),
     // A cloud session unless a test says otherwise: its message reads as it always has.
-    kindOf: async (session: string) => { kinds.push(session); return over.kindOf ? over.kindOf(session) : 'anthropic_cloud'; },
+    kindOf: async (session: string, until?: number) => { kinds.push(session); kindUntils.push(until); return over.kindOf ? over.kindOf(session, until) : 'anthropic_cloud'; },
     now: over.now ?? (() => NOW),
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     sleep: async (ms: number) => { slept.push(ms); },
@@ -153,7 +154,7 @@ const fakes = (over: {
   // Every send names its source; these tests relay GitHub activity unless one says otherwise.
   const deliver = (to: { session: string } | { pr: number; poster?: string }, text: string, options: Record<string, unknown> = {}) =>
     delivery.deliver(to, text, { source: GITHUB_SOURCE, kind: 'relay', ...options } as never) as Promise<Told>;
-  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, kinds, readers: () => readers };
+  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, kinds, kindUntils, readers: () => readers };
 };
 
 describe('deliver — a message into a session', () => {
@@ -308,6 +309,12 @@ describe('deliver — a local session is told its own link', () => {
     const f = fakes({ kindOf: bridge });
     await f.deliver({ session: 'session_01LOCAL' }, 'Your pull request was closed.', { closing: true });
     assert.equal(f.sent[0]!.text, fromDispatcher(`Your pull request was closed.\n\n${standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })}\n\n${OWN}`, GITHUB_SOURCE));
+  });
+
+  test('the kind read is held to the delivery\'s budget, as its send is', async () => {
+    const f = fakes({ kindOf: bridge });
+    await f.deliver({ session: 'session_01LOCAL' }, 'hi');
+    assert.deepEqual(f.kindUntils, [f.untils[0]], 'the read ends by the same time the send does');
   });
 
   test('each session\'s kind is read once a turn, however many messages it is sent', async () => {
