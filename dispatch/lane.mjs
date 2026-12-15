@@ -30,11 +30,15 @@ import { LANE, parseFire, upTo } from './webhook/fire.mjs';
 
 /**
  * How long the lane may stay empty after a turn before the task exits. A
- * longer grace catches more of a spread-out burst, such as a push and then
- * its workflow runs, at the price of idle task time: a minute of half a
- * vCPU costs far less than the cold start it saves.
+ * fire that arrives once the task has gone waits about 25 seconds for a new
+ * one to start. Over the seven days to 15 December 2026, 40% of fires found
+ * no task under a grace of a minute; replayed against 5 minutes, 15% would
+ * have. The longer grace keeps the task idle for about 45 hours a week where
+ * a minute kept it for 14: the 31 hours more cost under a dollar a week at
+ * its size. It also means a task idle when a deploy lands takes the fires
+ * of its whole grace on the image from before the deploy.
  */
-export const IDLE_GRACE_MS = 60 * 1000;
+export const IDLE_GRACE_MS = 5 * 60 * 1000;
 
 /** The longest long poll SQS takes. */
 export const RECEIVE_WAIT_SECONDS = 20;

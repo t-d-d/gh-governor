@@ -465,7 +465,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
   const STAGES = [
     ['poll', 'long-poll the lane'],
     ['turn', 'turn'],
-    ['idle', 'idle grace · 60 s'],
+    ['idle', 'idle grace · 5 min'],
     ['exit', 'exit'],
   ];
 
@@ -556,7 +556,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
           apply: (s) => { s.table.files = kept(11); } },
         { c: '#48 changed dispatch/turn.mjs, so it counts. Eight of the eleven match. Eight is short of ten, so the check starts nothing and the record stays where it was.', focus: ['check'],
           apply: (s) => { s.per.count = 8; verdict(s, 'not due · 8 of 10'); } },
-        { c: 'The turn ends. A merge that changed only docs/ would also have queued a P fire, and its check would have read seven. The lane stays empty for 60 seconds and the task exits.', focus: ['task'],
+        { c: 'The turn ends. A merge that changed only docs/ would also have queued a P fire, and its check would have read seven. The lane stays empty for 5 minutes and the task exits.', focus: ['task'],
           pre: (s) => { stage(s, 'idle'); }, apply: (s) => { noTask(s); s.per.caller = ''; s.receiver = 'idle'; } },
       ],
     },
@@ -616,11 +616,11 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
           pre: (s) => { take(s, 2); },
           moves: [...takeTwo('X2', 'P2'), ...readWindow('2 match', 1700), ...askSession('in a turn', 2500)],
           apply: (s) => { working(s, 'P2'); s.per.caller = 'periodics fire P2'; } },
-        { c: 'The lane is empty, so after 60 idle seconds the task exits. The held fire waits for the next check.', focus: ['task'],
+        { c: 'The lane is empty, so after 5 idle minutes the task exits. The held fire waits for the next check.', focus: ['task'],
           pre: (s) => { stage(s, 'idle'); }, apply: (s) => { noTask(s); s.per.caller = ''; s.receiver = 'idle'; } },
         { c: 'S1 finishes its turn. That does not run a check: the next merge or sweep does.', focus: ['session'],
           apply: (s) => { s.session = { busy: false, line: 'S1 · idle', sub: 'turn ended', sub2: '' }; } },
-        { c: 'A few minutes later another pull request merges. It changes only docs/. The receiver cannot see a merge\'s files, so it queues a conflicts fire and a periodics fire as before.', focus: ['recv', 'queue'],
+        { c: 'Ten minutes later another pull request merges. It changes only docs/. The receiver cannot see a merge\'s files, so it queues a conflicts fire and a periodics fire as before.', focus: ['recv', 'queue'],
           moves: [merge(), { e: 'e-send', k: 'fire', t: 'X3', d: 800 }, { e: 'e-send', k: 'fire', t: 'P3', d: 1100 }, answer(900)],
           apply: (s) => { s.queue.push('X3', 'P3'); s.receiver = '202, 2 queued'; } },
         { c: 'The task runs X3, then P3. The docs/ merge does not count, so the check still reads two. This time S1 is not in a turn, and nothing holds the fire.', focus: ['task', 'check', 'session'],

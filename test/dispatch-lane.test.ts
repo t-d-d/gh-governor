@@ -116,8 +116,8 @@ describe('work', () => {
     assert.deepEqual(turns.map((t) => t.messageId), ['m1', 'm2']);
   });
 
-  test('an idle grace of 20 to 60 seconds', () => {
-    assert.ok(IDLE_GRACE_MS >= 20_000 && IDLE_GRACE_MS <= 60_000, String(IDLE_GRACE_MS));
+  test('an idle grace of 4 to 6 minutes', () => {
+    assert.ok(IDLE_GRACE_MS >= 4 * 60_000 && IDLE_GRACE_MS <= 6 * 60_000, String(IDLE_GRACE_MS));
   });
 
   // A long burst would otherwise keep running the image the task started
