@@ -7464,7 +7464,7 @@ describe('run — a PR whose body names no session', () => {
   const PR = 4492;
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
   /** The list rows the CLI's `GET /v1/code/sessions` returns, and each session's own record. */
-  const sessionsApi = (rows: Array<Record<string, unknown>>, details: Record<string, Record<string, unknown>> = {}) => {
+  const sessionsApi = (rows: Array<Record<string, unknown>>, details: Record<string, Record<string, unknown>> = {}, events: Record<string, unknown[]> = {}) => {
     const asked: string[] = [];
     return {
       asked,
@@ -7474,6 +7474,11 @@ describe('run — a PR whose body names no session', () => {
           asked.push(`get ${id} ${token}`);
           // A session the API does not have is null, as realDeps reads a 404.
           return details[id] ?? null;
+        },
+        // One page of each session's events, newest first: the session's whole history.
+        events: async (id: string, token: string) => {
+          asked.push(`events ${id} ${token}`);
+          return { data: events[id] ?? [], next_cursor: null };
         },
       },
     };
@@ -7684,6 +7689,18 @@ describe('run — a PR whose body names no session', () => {
     await run(jobFire(DEV, SHA), deps as never);
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
     assert.match(messages[0]!.text, /Your change is deployed to `dev`/);
+  });
+
+  test('a local session working in a worktree, whose record names another branch, is found by the PR its events record raising, and named in the body', async () => {
+    const worktree = { ...local, external_metadata: { current_branches: { 'acme/factory': 'main' } } };
+    const raised = { event_id: 'e1', event_type: 'user', created_at: at(30), payload: { type: 'user', message: { role: 'user', content: [] }, tool_use_result: { gitOperation: { pr: { action: 'created', number: PR, url: `https://github.com/${REPO}/pull/${PR}` } } } } };
+    const api = sessionsApi([worktree], {}, { cse_01LOCAL: [raised] });
+    const edits: Array<{ pr: number; body: string }> = [];
+    const { deps, messages } = harness({ github: { repo: () => ({ reader: unnamedReader({ updatePull: async (pr: number, { body }: { body: string }) => { edits.push({ pr, body }); } }) }) }, anthropic: { sessions: api.sessions } });
+    await run(messageFire(remark().fires), deps as never);
+    assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
+    assert.ok(api.asked.some((a) => a.startsWith('events cse_01LOCAL')), api.asked.join(', '));
+    assert.ok(edits.some((e) => e.pr === PR && e.body.includes(LOCAL)), JSON.stringify(edits));
   });
 
   test('with no live session on its head branch, nobody is messaged and the turn succeeds', async () => {

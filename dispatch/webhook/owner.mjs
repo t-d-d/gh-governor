@@ -8,7 +8,8 @@
  * A PR's or an issue's owner is the session its body names (subscribe.mjs),
  * read only where the repo's `trust.relay` lets the body's author in
  * ({@link relayedBody}). A PR whose body names none is the live session's on
- * its head branch: the task looks that up ({@link ownerOf}), and the
+ * its head branch, or else the live local session's whose events record
+ * raising it: the task looks that up ({@link ownerOf}), and the
  * receiver, which holds no token, marks its fire for the task to.
  *
  * The owner hears of every event but labels, and on an issue but deploys
@@ -114,19 +115,25 @@ export const hears = (owner, event, { issue = false } = {}) => {
 
 /**
  * The owner of PR `row`: the session its body names (`linked`), or else
- * the live session on its head branch, as `onBranch` looks it up. A PR on a
- * fork has no head branch here (`''`), and nobody owns one that names
- * nobody. With no `onBranch`, nothing is looked up. A lookup that fails
- * fails the call, and never reads as nobody.
+ * the live session on its head branch, as `onBranch` looks it up, or else
+ * the live local session whose events record raising the PR, as `raised`
+ * looks it up: a local session working in a git worktree keeps naming the
+ * branch it started on. A PR on a fork has no head branch here (`''`), and
+ * nobody owns one that names nobody. With no `onBranch`, nothing is looked
+ * up, and with no `raised`, no events are read. A lookup that fails fails
+ * the call, and never reads as nobody.
  *
  * @param {Row & { head: string }} row
  * @param {readonly string[]} relay
  * @param {(branch: string) => Promise<string | null>} [onBranch]
+ * @param {() => Promise<string | null>} [raised]
  * @returns {Promise<{ session: string | null, branch: string, linked: boolean }>}
  */
-export const ownerOf = async (row, relay, onBranch) => {
+export const ownerOf = async (row, relay, onBranch, raised) => {
   const { head } = row;
   const named = ownerNamed(row, relay);
   if (named !== null) return { session: named, branch: head, linked: true };
-  return { session: head === '' || onBranch === undefined ? null : await onBranch(head), branch: head, linked: false };
+  if (head === '' || onBranch === undefined) return { session: null, branch: head, linked: false };
+  const held = await onBranch(head);
+  return { session: held ?? (raised === undefined ? null : await raised()), branch: head, linked: false };
 };

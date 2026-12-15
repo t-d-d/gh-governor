@@ -689,7 +689,13 @@ const turnOf = async (event, deps, built) => {
     let find = finders.get(token);
     // Only a fire naming its repo looks a session up by its branch.
     if (repo === undefined) throw new Error('the bare schedule fire names no repo to find a session in');
-    if (find === undefined) finders.set(token, find = branchFinder({ list: (after) => deps.anthropic.sessions.list(token, after), get: async (id) => sessionRecord(await deps.anthropic.sessions.get(id, token)) }, repo, { log: deps.log }));
+    if (find === undefined) {
+      finders.set(token, find = branchFinder({
+        list: (after) => deps.anthropic.sessions.list(token, after),
+        get: async (id) => sessionRecord(await deps.anthropic.sessions.get(id, token)),
+        events: (id, cursor) => deps.anthropic.sessions.events(id, token, cursor),
+      }, repo, { log: deps.log }));
+    }
     return find;
   };
   /** The turn's one launch budget, and every message send the turn makes, each under its limit and the turn's clock. */

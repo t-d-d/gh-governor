@@ -24,14 +24,21 @@
  */
 
 /**
- * @typedef {{ list: (after?: string) => Promise<unknown>, get: (id: string) => Promise<unknown> }} SessionsApi
+ * @typedef {{ list: (after?: string) => Promise<unknown>, get: (id: string) => Promise<unknown>, events?: (id: string, cursor?: string) => Promise<unknown> }} SessionsApi
  *   Each answer as the API returned it, parsed JSON; a session it does not
  *   have, null. Any other refusal throws, and so does the finder: a record
  *   it could not read is not a session holding no branch. `list` reads the
- *   page after the row `after`, or the first.
+ *   page after the row `after`, or the first. `events`: a page of one
+ *   session's events (`cse_…`), newest first, the newest or the one older
+ *   than the page whose `next_cursor` is `cursor`; without it, no events
+ *   are read.
  * @typedef {{ bridgeOnly?: boolean }} FindOptions
- * @typedef {(branch: string, options?: FindOptions) => Promise<string | null>} FindOnBranch
+ * @typedef {((branch: string, options?: FindOptions) => Promise<string | null>) & { raised?: (pr: number) => Promise<string | null> }} FindOnBranch
  *   The most recently updated live session's claude.ai/code link, or null.
+ *   `raised`: the most recently updated live local session in the repo
+ *   whose recent events record raising PR `pr` ({@link raisedIn}), or null.
+ * @typedef {FindOnBranch & { raised: (pr: number) => Promise<string | null> }} BranchFinder
+ *   A finder that can always be asked `raised`.
  */
 
 /**
@@ -41,6 +48,14 @@
  * left; past this, the log says the list was cut.
  */
 export const MAX_PAGES = 5;
+
+/**
+ * How many pages of a session's events `raised` reads, a hundred events a
+ * page, newest first. A session found this way has its link written into
+ * the PR's body, so it is looked for on the first event after the PR is
+ * raised, while the record is recent.
+ */
+export const RAISED_PAGES = 3;
 
 /** A session id as the API gives it (`cse_…`) or as a link names it (`session_…`). */
 const ID = /^(?:cse|session)_([A-Za-z0-9]{4,128})$/;
@@ -143,6 +158,68 @@ const pageOf = (answer) => {
 const linkOf = (id) => `https://claude.ai/code/session_${ID.exec(id)?.[1]}`;
 
 /**
+ * Whether a session's event records it raising PR `pr` in `repo`: the
+ * result of the tool call that ran `gh pr create` carries
+ * `payload.tool_use_result.gitOperation.pr`, with `action` `created`, the
+ * PR's `number` and its `url`. Not a documented field: read so from a
+ * Remote Control session's events on 2026-12-15. The record names no
+ * repository but by the URL, so a URL of another repository, or none, is
+ * not this PR.
+ *
+ * @param {any} event
+ * @param {string} repo lower-cased
+ * @param {number} pr
+ */
+export const raisedIn = (event, repo, pr) => {
+  const raised = event?.payload?.tool_use_result?.gitOperation?.pr;
+  return raised?.action === 'created' && raised.number === pr && typeof raised.url === 'string'
+    && raised.url.toLowerCase() === `https://github.com/${repo}/pull/${pr}`;
+};
+
+/**
+ * Whether session `id`'s newest events, up to RAISED_PAGES pages, record it
+ * raising PR `pr` ({@link raisedIn}). Paged as the sign-off sweep pages a
+ * reply: by `next_cursor`, a page with none or an empty page the start of
+ * the session. A read that fails, a page outside the schema, or a page that
+ * repeats an event or holds a newer one than the page before throws, with
+ * a reason that quotes no event.
+ *
+ * @param {NonNullable<SessionsApi['events']>} events
+ * @param {string} id `cse_…`
+ * @param {string} repo lower-cased
+ * @param {number} pr
+ * @returns {Promise<boolean>}
+ */
+const raisedBy = async (events, id, repo, pr) => {
+  /** @type {Set<string>} */
+  const seen = new Set();
+  let oldest = Infinity;
+  /** @type {string | undefined} */
+  let cursor;
+  for (let page = 1; page <= RAISED_PAGES; page += 1) {
+    const answer = /** @type {any} */ (await events(id, cursor));
+    const data = answer?.data;
+    const next = answer?.next_cursor;
+    if (!Array.isArray(data) || !data.every((e) => e !== null && typeof e === 'object') || (next !== undefined && next !== null && typeof next !== 'string')) {
+      throw new Error(`the events of ${id} are outside the schema`);
+    }
+    if (page > 1 && data.some((e) => typeof e.event_id === 'string' && seen.has(e.event_id))) throw new Error(`the events of ${id} are unreadable: page ${page} repeated events already read`);
+    for (const event of data) {
+      if (typeof event.event_id === 'string') seen.add(event.event_id);
+      const when = Date.parse(String(event.created_at ?? ''));
+      if (!Number.isNaN(when)) {
+        if (page > 1 && when > oldest) throw new Error(`the events of ${id} are unreadable: page ${page} holds events newer than the page before`);
+        oldest = Math.min(oldest, when);
+      }
+      if (raisedIn(event, repo, pr)) return true;
+    }
+    if (typeof next !== 'string' || next === '' || data.length === 0) return false;
+    cursor = next;
+  }
+  return false;
+};
+
+/**
  * Every row of the sessions list, up to MAX_PAGES pages, by id: a session
  * that moves up the list between two page reads is listed twice, and the
  * later read is the later word. A list that runs past the pages is logged.
@@ -222,7 +299,7 @@ export const sessionRow = async (list, id) => {
  * @param {SessionsApi} sessions
  * @param {string} repo `owner/name`: a branch of another repository is not this one's.
  * @param {{ log?: (event: string, context?: Record<string, unknown>) => void }} [options]
- * @returns {FindOnBranch}
+ * @returns {BranchFinder}
  */
 export const branchFinder = (sessions, repo, { log = () => {} } = {}) => {
   const want = repo.toLowerCase();
@@ -270,5 +347,25 @@ export const branchFinder = (sessions, repo, { log = () => {} } = {}) => {
     }
     return null;
   };
-  return find;
+  /**
+   * A local session working in a git worktree keeps naming the branch it
+   * started on (`current_branches`, reported once at its start), so no row
+   * names the PR's head branch. Its events record the PR it raised. Read
+   * are the live local sessions that may work in the repo: a row naming
+   * the repo, or naming no repository at all; the URL in the record
+   * decides. Newest first, one session's events at a time.
+   */
+  const raised = async (/** @type {number} */ pr) => {
+    const { events } = sessions;
+    if (events === undefined) return null;
+    for (const row of await rowsFor({ bridgeOnly: true })) {
+      const current = row?.external_metadata?.current_branches;
+      const keys = current !== null && typeof current === 'object' ? Object.keys(current).filter((key) => key !== '') : [];
+      const repos = [...reposOf(row), ...keys.map((key) => key.toLowerCase())];
+      if (repos.length > 0 && !repos.includes(want)) continue;
+      if (await raisedBy(events, `cse_${ID.exec(row.id)?.[1]}`, want, pr)) return linkOf(row.id);
+    }
+    return null;
+  };
+  return Object.assign(find, { raised });
 };
