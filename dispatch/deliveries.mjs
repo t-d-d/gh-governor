@@ -5,7 +5,8 @@
  *
  * A delivery sends the text, labelled as the dispatcher's
  * ({@link fromDispatcher}), with the session's standing under it
- * ({@link standingLine}); resends a failure that is not a refusal once; and
+ * ({@link standingLine}), and, to a local session, its own link last
+ * ({@link ownLink}); resends a failure that is not a refusal once; and
  * on a refusal (the CLI answers the session archived) launches the
  * fallback, posting nothing where it went. A takeover's starts on the PR's
  * head branch and the PR body is relinked to it, unless the takeover's PR
@@ -48,6 +49,7 @@ import { dispatchMarker } from './webhook/fire.mjs';
 import { tellBuilderChange } from './told.mjs';
 import { rolesOf } from './roles.mjs';
 import { noteKept } from './kept.mjs';
+import { ownLink } from './session-lines.mjs';
 
 /**
  * The event a spec session logs when its link could not be written into its
@@ -453,10 +455,12 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   relay: readonly string[],
  *   claim?: string,
  *   holding?: readonly string[],
+ *   rules?: boolean,
  *   send: (message: { session: string, text: string }, until: number) => Promise<LaunchResult>,
  *   launch: (launch: Launch, until: number) => Promise<{ outcome: LaunchOutcome, sessionUrl: string | null }>,
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
  *   sessions: (asking: string) => Promise<import('../scripts/lib/session-branch.mjs').FindOnBranch>,
+ *   kindOf: (session: string, until?: number) => Promise<string | null>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
@@ -475,6 +479,9 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   `holding`: where its file turns `sessionRules` on, its ready labels
  *   and claim label, the only labels by which an issue the session owns
  *   holds its sign-off ask; absent, every open row holds it, as before.
+ *   `rules`: whether its file turns `sessionRules` on, which names rule 1
+ *   in a local session's own-link line ({@link ownLink}); absent, the line
+ *   says where the link goes instead.
  *   `send`: the CLI's
  *   `-p --cloud <session>`, under what is left before `until`. `launch`: a
  *   session through the launcher, the same. `count`: raise the count of
@@ -482,7 +489,10 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   none) this clock hour, under the ceiling, by its `kind`; a refusal says
  *   the pair is at the ceiling. `sessions`: the sessions API's
  *   finder by branch, under the turn's login; a login it cannot use throws,
- *   saying what it was `asking`. `launchTimeoutMs`: one launch budget; a
+ *   saying what it was `asking`. `kindOf`: the session's
+ *   `environment_kind` as its own record in the sessions API gives it
+ *   (`bridge` for a local session), or null where the record has none or
+ *   the API no longer has the session, read by `until`. `launchTimeoutMs`: one launch budget; a
  *   delivery's send and fallback share {@link DELIVER_LAUNCHES} of
  *   them.
  *
@@ -603,6 +613,36 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  */
 
 /**
+ * What ends a message to a session, read once a turn per session: its own
+ * link where it is a local session, which nothing else tells it
+ * ({@link ownLink}), else nothing. A read that fails is logged and sends the
+ * message without the line: the message matters more than its footnote. The
+ * failure is kept for the turn, so a slow or failing sessions API costs one
+ * read per session, not one per send. The sign-off sweep's held message
+ * reads the kind from the sweep's own row instead (dispatch/turn.mjs).
+ *
+ * @param {Pick<DeliveryDeps, 'kindOf' | 'log' | 'rules'>} deps
+ * @returns {(session: string, until?: number) => Promise<string>} the line with the blank line before it, or ''; `until` bounds the read, as it does the send
+ */
+const ownLines = ({ kindOf, log, rules = false }) => {
+  /** Each session's line, by its link. @type {Map<string, Promise<string>>} */
+  const lines = new Map();
+  return (session, until) => {
+    const id = /^(?:cse|session)_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
+    if (id === undefined) return Promise.resolve('');
+    const link = `https://claude.ai/code/session_${id}`;
+    let line = lines.get(link);
+    if (line === undefined) {
+      lines.set(link, line = kindOf(link, until).then((kind) => (kind === 'bridge' ? `\n\n${ownLink(link, rules)}` : ''), (error) => {
+        log('dispatch-session-kind', { level: 'warn', session, error: messageOf(error), reason: 'the message goes without the session\'s own link, which a local session is not told otherwise' });
+        return '';
+      }));
+    }
+    return line;
+  };
+};
+
+/**
  * One turn's deliveries.
  *
  * @param {DeliveryDeps} deps
@@ -619,6 +659,8 @@ export const deliveries = (deps) => {
   let searchRefused = null;
   /** Whether a resend has failed this turn: `send` makes no more. */
   let resendFailed = false;
+  /** What ends a message to a session: its own link where it is a local one. */
+  const ownLineFor = ownLines(deps);
 
   /**
    * The session's standing: what else of its is open, from the open PRs and
@@ -687,8 +729,9 @@ export const deliveries = (deps) => {
   const send = async (session, text, about, until) => {
     const held = await counted(session, about);
     if (held !== null) return held;
-    const standing = about.standing ? `\n\n${await standingFor(session, about)}` : '';
-    const once = async () => readSend(await deps.send({ session, text: fromDispatcher(`${text}${standing}`, about.source) }, until));
+    // Both reads at once: neither waits on the other before the send.
+    const [standing, own] = await Promise.all([about.standing ? standingFor(session, about).then((line) => `\n\n${line}`) : '', ownLineFor(session, until)]);
+    const once = async () => readSend(await deps.send({ session, text: fromDispatcher(`${text}${standing}${own}`, about.source) }, until));
     const began = deps.now();
     const first = await once();
     // Budget allowing: the wait and another send as slow as the first. A

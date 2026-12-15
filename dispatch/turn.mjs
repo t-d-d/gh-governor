@@ -123,7 +123,7 @@ import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
 import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
 import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
-import { SIGN_POSTS } from './session-lines.mjs';
+import { SIGN_POSTS, ownLink } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } from './heartbeat.mjs';
@@ -433,13 +433,14 @@ const clocked = (deps, clock) => ({
  * turns `sessionRules` on. Ownership of an issue lapses at sign-off, so an
  * issue filed in passing, with none of them, does not hold it
  * (docs/constraints/session-signoff.md). With the switch off, nothing: every
- * open row holds the ask, as before.
+ * open row holds the ask, as before. `rules` says the switch is on, so a
+ * local session's own-link line names rule 1 (`ownLink`).
  *
  * @param {import('./repo-config.mjs').RepoConfig} config
- * @returns {{ holding?: string[] }}
+ * @returns {{ holding?: string[], rules?: true }}
  */
 const holdingOf = (config) => (turnsOn(config, 'sessionRules')
-  ? { holding: [...config.labels.ready, config.labels.claim].filter((label) => label !== '') }
+  ? { holding: [...config.labels.ready, config.labels.claim].filter((label) => label !== ''), rules: true }
   : {});
 
 /**
@@ -896,7 +897,7 @@ const heldBy = (deps, served, send, until) => {
       }
       return prs;
     },
-    onHeld: async (session, prs, repos) => {
+    onHeld: async (session, prs, repos, { kind }) => {
       if (!repos.some((repo) => configIn(served, repo)?.signOff?.heldMessage === true)) return {};
       if (deps.time.now() >= until) return { told: false, reason: 'no time left in the sweep' };
       if (!(await deps.state.table.recordHeld(session))) return { told: false, reason: 'told before' };
@@ -916,7 +917,11 @@ const heldBy = (deps, served, send, until) => {
       // A session that names more than one served repo hears each PR with
       // its repo, since a bare number reads as the repo it is working in.
       const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
-      const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages, qualified }) }, until));
+      // A local session hears its own link, from the kind its row gives, as
+      // every message to one ends (`ownLines`, dispatch/deliveries.mjs).
+      const rules = repos.some((repo) => { const config = configIn(served, repo); return config !== undefined && turnsOn(config, 'sessionRules'); });
+      const own = kind === 'bridge' ? `\n\n${ownLink(`https://claude.ai/code/${session}`, rules)}` : '';
+      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${own}` }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
@@ -1161,6 +1166,36 @@ const sessionRead = (deps, login, why, what) => async (session) => {
   return sessionRecord(await deps.anthropic.sessions.get(`cse_${id}`, await login.token(why)));
 };
 
+/** The longest a session kind read may take before its message goes without the own-link line. */
+const KIND_READ_MS = 5000;
+
+/**
+ * A session's `environment_kind`, from its own record under the login's
+ * token (`bridge` for a local session), or null where the record has none
+ * or the API no longer has the session. The read is held to the turn's
+ * clock, the delivery's `until` and KIND_READ_MS, though the token refresh
+ * before it is not; a read past any of them rejects, and the delivery
+ * sends without the line. A local session's message ends
+ * with its own link, which nothing else tells it (`ownLines`,
+ * dispatch/deliveries.mjs).
+ *
+ * @param {TurnDeps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
+ * @returns {(session: string, until?: number) => Promise<string | null>}
+ */
+const sessionKind = (deps, login) => async (session, until) => {
+  const id = /^session_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
+  if (id === undefined) throw new Error(`the session a message goes to is not a session link: ${session}`);
+  // The token first, outside the cap: the turn's one login refresh may run
+  // here, on its own clock, and its time is not the read's.
+  const token = await login.token('read the kind of session a message goes to');
+  // The read on the turn's clock, by the delivery's `until` and capped:
+  // the line is a footnote, and a slow API must not cost the message its
+  // send or the turn its deadline.
+  const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (sessionRecord(await clockOf(deps).within(() => deps.anthropic.sessions.get(`cse_${id}`, token), 'the session kind read', { maxMs: KIND_READ_MS, until })));
+  return typeof record?.environment_kind === 'string' ? record.environment_kind : null;
+};
+
 /**
  * A pickup session's state, for the release of a ticket it stopped on
  * without a PR (dispatch/stopped.mjs): its own record, read under the
@@ -1320,13 +1355,15 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * One repo's deliveries: its prompts, sign-off, reader and repo, with the
    * turn's send, launcher and sessions finder.
    *
-   * @param {Pick<import('./deliveries.mjs').DeliveryDeps, 'prompts' | 'signOff' | 'reader' | 'repo' | 'relay' | 'claim' | 'launch'>} own
+   * @param {Pick<import('./deliveries.mjs').DeliveryDeps, 'prompts' | 'signOff' | 'reader' | 'repo' | 'relay' | 'claim' | 'holding' | 'rules' | 'launch'>} own
    */
   const deliveriesOf = (own) => turnDeliveries({
     ...own,
     send: (message, until) => deps.cli.message(message, { until }),
     count: ({ session, subject, kind }) => deps.state.table.countMessage(session, subject, kind, deps.time.now(), deps.limits.messageCeiling),
     sessions: sessionsFinder,
+    // A local session's message ends with its own link (`ownLines`).
+    kindOf: sessionKind(deps, login),
     now: deps.time.now,
     log: deps.log,
     sleep: deps.time.sleep,

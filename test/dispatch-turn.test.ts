@@ -28,7 +28,7 @@ import { subscribeLine } from './helpers/subscribe-line.ts';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { promptFor, sessionName } from '../scripts/lib/dispatch-prompt.mjs';
 import { DISPATCH_MARKER, dispatchMarker, lastDispatch, parseFire, postWords } from '../dispatch/webhook/fire.mjs';
-import { EDIT_SPEC_OWNER, SIGN_POSTS, UNATTENDED, UNSIGNED } from '../dispatch/session-lines.mjs';
+import { EDIT_SPEC_OWNER, SIGN_POSTS, UNATTENDED, UNSIGNED, ownLink } from '../dispatch/session-lines.mjs';
 import { STOPPED_MARKER } from '../dispatch/stopped.mjs';
 import { LAUNCH_FAILED_MARKER } from '../dispatch/launch-failed.mjs';
 import { HELD_MARKER } from '../dispatch/held.mjs';
@@ -2108,6 +2108,59 @@ describe('run — the login\'s account', () => {
     launched.deps.cli.secret.get = async () => LOGIN;
     const result = turn(await run({ kind: 'dispatch', prompt: 'x' }, launched.deps as never));
     assert.equal(result.dispatched[0]?.outcome, 'dispatched');
+  });
+});
+
+/**
+ * A local session is not told its own link, so the turn reads each
+ * session's kind from its record and a message to a local one ends with
+ * its link (https://github.com/t-d-d/gh-governor/issues/1191).
+ */
+describe('run — a message to a local session', () => {
+  const recordOf = (kind: string) => {
+    const sessions = harness().deps.anthropic.sessions;
+    const read: string[] = [];
+    return { read, over: { anthropic: { sessions: { ...sessions, get: async (id: string) => { read.push(id); return { id, session_status: 'SESSION_STATUS_IDLE', environment_kind: kind }; } } } } };
+  };
+
+  test('ends with its link, read from its record under the login', async () => {
+    const local = recordOf('bridge');
+    const h = harness(local.over as never);
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
+    assert.deepEqual(local.read, ['cse_01LOCAL']);
+    assert.equal(h.messages.length, 1);
+    assert.ok(h.messages[0]!.text.endsWith("\n\nThis session's link is https://claude.ai/code/session_01LOCAL. Sign what you write on GitHub with it, as session rule 1 says."), h.messages[0]!.text);
+  });
+
+  test('the kind read runs on the turn\'s clock: with the turn\'s time spent it never starts', async () => {
+    const local = recordOf('bridge');
+    let clock = NOW;
+    const h = harness(local.over as never, { time: { now: () => clock } } as never);
+    // The turn's time runs out once its login is restored, before any send.
+    const useAccount = h.deps.cli.workspace.useAccount;
+    h.deps.cli.workspace.useAccount = (account: unknown) => { clock = NOW + latestStart(0) + 1; return useAccount(account); };
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
+    assert.deepEqual(local.read, [], 'no record is read past the turn\'s deadline');
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-session-kind' && /time is spent/.test(String(l.error))), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-session-kind')));
+  });
+
+  test('in a repo whose file leaves session rules off, it says where the link goes', async () => {
+    const local = recordOf('bridge');
+    const file = JSON.parse(factoryFile(CONFIG_PATH));
+    delete file.sessionRules;
+    const h = harness(local.over as never, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? JSON.stringify(file) : null) }) } } as never);
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
+    assert.equal(h.messages.length, 1, JSON.stringify(h.logged.slice(-5)));
+    assert.ok(h.messages[0]!.text.endsWith(`\n\nThis session's link is https://claude.ai/code/session_01LOCAL. ${SIGN_POSTS}`), h.messages[0]!.text);
+  });
+
+  test('a cloud session\'s message reads as it does today', async () => {
+    const cloud = recordOf('anthropic_cloud');
+    const h = harness(cloud.over as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.messages.length, 1);
+    assert.doesNotMatch(h.messages[0]!.text, /This session's link is/);
+    assert.ok(h.messages[0]!.text.endsWith('\n\nhi'), h.messages[0]!.text);
   });
 });
 
@@ -6825,6 +6878,22 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(h.archives, []);
   });
 
+  test('a held local session\'s message ends with its own link, as every message to a local session does', async () => {
+    const h = harness();
+    // The kind comes from the sweep's own row: no read beyond the sweep's.
+    h.rows.push({ ...sessionRow('cse_01OWNER'), environment_kind: 'bridge' });
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    naming(h, 'session_01OWNER', [{ number: 587, pull: true }]);
+    const reads: string[] = [];
+    const get = h.deps.anthropic.sessions.get;
+    h.deps.anthropic.sessions.get = async (id: string, token: string) => { reads.push(id); return get(id, token); };
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(reads, [], 'the held message reads no session record');
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
+    assert.match(h.messages[0]!.text, /not archived/);
+    assert.ok(h.messages[0]!.text.endsWith(`\n\n${ownLink('https://claude.ai/code/session_01OWNER', true)}`), h.messages[0]!.text);
+  });
+
   // A reader reads the repo's open list once (scripts/lib/github-app.mjs).
   // The sweep runs after the turn's own work and the replies wait, so it
   // reads a reader of its own: a PR opened meanwhile holds its session.
@@ -7650,7 +7719,8 @@ describe('run — a PR whose body names no session', () => {
     await run(messageFire(merged().fires), deps as never);
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
     assert.match(messages[0]!.text, /was merged/);
-    assert.ok(messages[0]!.text.endsWith(standingLine([], { repo: REPO, closing: false, prompts: FACTORY_PROMPTS })), 'a merge waits on its deploy: no sign-off ask');
+    // A local session's message ends with its own link, after the standing.
+    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: false, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL, true)}`), 'a merge waits on its deploy: no sign-off ask');
   });
 
   test('its close, with nothing else open, asks the session on its head branch to sign off', async () => {
@@ -7663,7 +7733,7 @@ describe('run — a PR whose body names no session', () => {
     });
     await run(messageFire(closed.fires), deps as never);
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
-    assert.ok(messages[0]!.text.endsWith(standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })), messages[0]!.text);
+    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL, true)}`), messages[0]!.text);
   });
 
   test('a post by the session found on the branch is its own, and it is not told of it', async () => {
