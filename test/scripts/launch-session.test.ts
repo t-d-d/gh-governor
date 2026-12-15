@@ -60,6 +60,8 @@ import {
   existsSync,
   chmodSync,
   rmSync,
+  openSync,
+  closeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,8 +158,11 @@ const MACOS_PTY_EOF_SHIM = [
  *
  * `stderr` is the launcher's own, captured rather than inherited so the
  * diagnostics it prints can be asserted on. Only fd 2 is piped: claude's
- * output goes to fd 1, which stays ignored so a streaming stub cannot fill a
- * buffer nobody reads.
+ * output goes to fd 1, which goes to a file, so a streaming stub cannot fill
+ * a buffer nobody reads. `stdout` is that file's text.
+ *
+ * `argv` leaves out `--debug-file` and its path, which is new on every run.
+ * `debugFile` is that path, or null where none was passed.
  *
  * `signal` and `ms` exist for the deadline tests. `execFileSync`'s own
  * `timeout` kills the launcher and reports the same shape as a non-zero exit,
@@ -212,6 +217,8 @@ const runLauncher = (
     let status: number | null = 0;
     let signal: string | null = null;
     let stderr = '';
+    const stdoutFile = join(dir, 'stdout');
+    const stdoutFd = openSync(stdoutFile, 'w');
     const started = Date.now();
     try {
       execFileSync('python3', [DISPATCHER, promptFile], {
@@ -224,7 +231,7 @@ const runLauncher = (
           // carry cannot pull a stray sitecustomize into the other runs.
           PYTHONPATH: ptyEofIsEmptyRead ? dir : '',
         },
-        stdio: ['ignore', 'ignore', 'pipe'],
+        stdio: ['ignore', stdoutFd, 'pipe'],
         timeout: harnessTimeoutMs,
       });
     } catch (err) {
@@ -238,10 +245,16 @@ const runLauncher = (
       status = failure.status ?? null;
       signal = failure.signal ?? null;
       stderr = failure.stderr?.toString() ?? '';
+    } finally {
+      closeSync(stdoutFd);
     }
     const launched = existsSync(recorded);
+    const fullArgv = launched ? readFileSync(recorded, 'utf8').split('\n').filter(Boolean) : null;
+    const debugAt = fullArgv ? fullArgv.indexOf('--debug-file') : -1;
     return {
-      argv: launched ? readFileSync(recorded, 'utf8').split('\n').filter(Boolean) : null,
+      argv: fullArgv && debugAt >= 0 ? fullArgv.filter((_, i) => i !== debugAt && i !== debugAt + 1) : fullArgv,
+      debugFile: debugAt >= 0 ? fullArgv![debugAt + 1] : null,
+      stdout: readFileSync(stdoutFile, 'utf8'),
       /** The child's `DISABLE_GROWTHBOOK` as the stub saw it; `unset` when absent. */
       childGrowthBook: launched ? readFileSync(recordedEnv, 'utf8').trim() : null,
       launched,
@@ -802,5 +815,90 @@ describe('launch-session.py deadline', () => {
     );
     assert.equal(signal, null);
     assert.equal(status, 0);
+  });
+});
+
+/**
+ * Why a create failed, when the CLI prints no reason.
+ *
+ * `claude --cloud` can exit with "Cloud session create failed:" and nothing
+ * after the colon. The request and the backend's answer are in the CLI's
+ * debug log, so the launcher asks for one in a file of its own and, on a
+ * launch that never confirmed, prints the status, the error type and the
+ * message it finds there. It prints those fields and nothing else: the log can
+ * hold request headers, and a header value must never reach governor's logs.
+ */
+describe('launch-session.py create failure reason', () => {
+  /** A token that must never be printed. */
+  const SECRET = 'sk-ant-oat01-NEVERPRINTME';
+
+  /** A stub body that writes a failed create to the debug file it is given, then runs `then`. */
+  const writesFailedCreate = (then: string) =>
+    [
+      'dbg=""; prev=""',
+      'for a in "$@"; do if [ "$prev" = "--debug-file" ]; then dbg="$a"; fi; prev="$a"; done',
+      '[ -n "$dbg" ] || exit 9',
+      `cat > "$dbg" <<'LOG'`,
+      '2026-12-15T17:45:01.000Z [DEBUG] Hooks: SessionStart:startup finished with status 0 (44ms)',
+      `2026-12-15T17:45:02.000Z [DEBUG] [teleport] POST /v1/code/sessions headers: {"Authorization":"Bearer ${SECRET}","anthropic-version":"2023-06-01"}`,
+      '2026-12-15T17:45:02.500Z [DEBUG] [teleport] phase: POST-response status=429',
+      `2026-12-15T17:45:02.501Z [ERROR] [teleport] Cloud session create failed: {"type":"error","error":{"type":"rate_limit_error","message":"Too many sessions for this account"},"request":{"headers":{"Authorization":"Bearer ${SECRET}"}}}`,
+      'LOG',
+      then,
+    ].join('\n');
+
+  test('passes a debug file to a --cloud CLI only', () => {
+    assert.ok(runLauncher(NO_ENV).debugFile, 'no --debug-file on a --cloud launch');
+    assert.equal(runLauncher(NO_ENV, undefined, REMOTE_HELP).debugFile, null);
+  });
+
+  test('prints the status, type and message of a failed create, and no header value', () => {
+    const { status, stdout, stderr, debugFile } = runLauncher(
+      NO_ENV,
+      writesFailedCreate('echo "Error: Cloud session create failed: "\nexit 1\n'),
+    );
+    assert.notEqual(status, 0);
+    assert.match(stdout, /429/, stdout);
+    assert.match(stdout, /rate_limit_error/, stdout);
+    assert.match(stdout, /Too many sessions for this account/, stdout);
+    assert.ok(!stdout.includes(SECRET) && !stderr.includes(SECRET), stdout);
+    assert.ok(!/Bearer/i.test(stdout), stdout);
+    assert.ok(debugFile && !existsSync(debugFile), `debug file left behind: ${debugFile}`);
+  });
+
+  test('prints an error line\'s own words, unless they name a credential', () => {
+    const body = [
+      'dbg=""; prev=""',
+      'for a in "$@"; do if [ "$prev" = "--debug-file" ]; then dbg="$a"; fi; prev="$a"; done',
+      `cat > "$dbg" <<'LOG'`,
+      '2026-12-15T17:45:03.000Z [ERROR] Remote session create failed (network): socket hang up',
+      `2026-12-15T17:45:03.100Z [ERROR] [teleport] create retried with Authorization: Bearer ${SECRET}`,
+      `2026-12-15T17:45:03.200Z [ERROR] [teleport] create failed for ${'a1'.repeat(24)}`,
+      'LOG',
+      'exit 1',
+    ].join('\n');
+    const { stdout } = runLauncher(NO_ENV, body);
+    assert.match(stdout, /Remote session create failed \(network\): socket hang up/, stdout);
+    assert.ok(!stdout.includes(SECRET) && !/Bearer/i.test(stdout), stdout);
+    assert.ok(!stdout.includes('a1'.repeat(24)), stdout);
+  });
+
+  test('prints the reason on an unconfirmed launch too', () => {
+    const { status, stdout } = runLauncher(
+      { ...NO_ENV, DISPATCH_CONFIRM_TIMEOUT: '0.5' },
+      writesFailedCreate('sleep 30\n'),
+    );
+    assert.equal(status, UNCONFIRMED);
+    assert.match(stdout, /Too many sessions for this account/, stdout);
+  });
+
+  test('leaves a confirmed launch\'s output as it was, and removes the debug file', () => {
+    const { status, stdout, debugFile } = runLauncher(
+      NO_ENV,
+      writesFailedCreate('echo "Resume with: claude --resume abc123"\nsleep 30\n'),
+    );
+    assert.equal(status, 0);
+    assert.equal(stdout.replace(/\r/g, ''), 'Resume with: claude --resume abc123\n');
+    assert.ok(debugFile && !existsSync(debugFile), `debug file left behind: ${debugFile}`);
   });
 });

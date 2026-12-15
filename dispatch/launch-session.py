@@ -115,6 +115,21 @@ environment. Remove this once the preflight answers `app_installed: true`:
 the assignment below, this section, and the `feature-flag evaluation off` test in
 test/scripts/launch-session.test.ts, which asserts the variable is set.
 
+## Why the child writes a debug log
+
+`claude --cloud` can fail with "Cloud session create failed:" and nothing
+after the colon. The request and the backend's answer are in its debug log,
+which nothing kept, so an operator could not tell a backend blip from a
+refused login, a lost App record or a limit on the account. The child is
+given `--debug-file` in a private temporary folder. On a launch that never
+confirmed, the launcher reads the log's lines about the create and prints
+their HTTP status, error type and error message to stdout, after its own
+verdict, so the end of the output the caller logs carries the reason. It
+prints those fields alone, never a whole line: the log can hold request
+headers and tokens. The folder is removed however the launch ends. A
+confirmed launch prints nothing more. Only the `--cloud` generation gets the
+flag, as with `--ref`.
+
 ## Exit status
 
 The exit code is all either caller gets. The child's OWN status cannot serve,
@@ -160,9 +175,11 @@ seconds or four minutes in an overnight run costs a few here.
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import pty
 
@@ -202,6 +219,74 @@ def cloud_flag(help_text):
         if re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", help_text):
             return flag
     return None
+
+
+# One debug-log line: a timestamp, a level, the message.
+DEBUG_LINE = re.compile(r"^\S+\s+\[(ERROR|WARN|DEBUG)\]\s+(.*)$")
+# A line about creating the cloud session, rather than a hook or an MCP server.
+ABOUT_CREATE = re.compile(r"teleport|/v1/code|cloud session|session create", re.I)
+# A header that carries a credential, or a credential's own shape. A line's
+# free text that holds one is not printed; the structured fields below are
+# still read from it.
+CREDENTIAL = re.compile(
+    r"""(authorization|cookie|x-api-key|api[_-]?key)["']?\s*[:=]|bearer\s+\S|sk-ant-""", re.I
+)
+# A long unbroken run of token characters: masked wherever it turns up.
+OPAQUE = re.compile(r"[A-Za-z0-9_\-+/=.]{32,}")
+HTTP_STATUS = re.compile(r"\bstatus(?:\s*code)?\s*[=:]?\s*\"?([1-5]\d\d)\b", re.I)
+ERROR_TYPE = re.compile(r'"type"\s*:\s*"([A-Za-z0-9_.-]{1,64})"')
+ERROR_MESSAGE = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.){1,300})"')
+# How many reasons a failed launch prints, newest last.
+REASONS = 5
+
+
+def create_failure(log):
+    """Why the create failed, as short lines of status, type and message.
+
+    Reads only lines about the create that are errors or carry an HTTP status
+    of 400 or more. From each it takes the status, the error type (not the
+    envelope's bare "error") and the message, and the text before any JSON
+    for an [ERROR] line that names no credential. Never a whole line: a header
+    or a request body cannot reach the output.
+    """
+    reasons = []
+    for raw in log.splitlines():
+        line = DEBUG_LINE.match(raw.strip())
+        if not line or not ABOUT_CREATE.search(line.group(2)):
+            continue
+        level, text = line.groups()
+        status = HTTP_STATUS.search(text)
+        status = status.group(1) if status else ""
+        if level != "ERROR" and not (status and int(status) >= 400):
+            continue
+        kinds = [k for k in ERROR_TYPE.findall(text) if k != "error"]
+        messages = ERROR_MESSAGE.findall(text)
+        said = text.split("{", 1)[0].strip()
+        if CREDENTIAL.search(said) or messages:
+            said = ""
+        parts = [f"status {status}"] if status else []
+        parts += kinds[:1] + [m for m in messages[:1] if not CREDENTIAL.search(m)]
+        if said and level == "ERROR":
+            parts.append(said[:200])
+        reason = OPAQUE.sub("[…]", ", ".join(parts))
+        if reason and reason not in reasons:
+            reasons.append(reason)
+    return reasons[-REASONS:]
+
+
+def report_create_failure(path):
+    """Print why the create failed, from the child's debug log, to stdout."""
+    try:
+        with open(path, errors="replace") as log:
+            reasons = create_failure(log.read())
+    except OSError:
+        reasons = []
+    if reasons:
+        lines = ["claude's debug log on the create:"] + [f"   {r}" for r in reasons]
+    else:
+        lines = ["claude's debug log names no reason for the failed create."]
+    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.flush()
 
 
 def hold_open(fd, seconds):
@@ -291,6 +376,20 @@ if flag is None:
     )
     sys.exit(NOT_STARTED)
 
+# The child's debug log, in a folder only this user can read; see the module
+# docstring § Why the child writes a debug log. The `--remote` generation is
+# not given one.
+debug_dir = tempfile.mkdtemp(prefix="claude-launch-") if flag == "--cloud" else None
+debug_file = os.path.join(debug_dir, "debug.log") if debug_dir else None
+
+
+def finish(code):
+    """Exit the parent with `code`, removing the debug log whatever the outcome."""
+    if debug_dir:
+        shutil.rmtree(debug_dir, ignore_errors=True)
+    sys.exit(code)
+
+
 pid, fd = pty.fork()
 if pid == 0:
     # Close every fd the runner gave us (> stderr). If we don't do this,
@@ -321,6 +420,7 @@ if pid == 0:
         cmd += ["--permission-mode", "auto"]
         # A takeover starts on the PR's own branch instead, and pushes there.
         # The CLI refuses the two flags together.
+        cmd += ["--debug-file", debug_file]
         if on_branch:
             cmd += ["--on-branch", on_branch]
         else:
@@ -395,6 +495,9 @@ else:
         )
     elif status == NOT_STARTED:
         print("⚠️  No dispatch confirmation — nothing was started", file=sys.stderr)
+    if status != CONFIRMED and debug_file and not untrusted:
+        sys.stderr.flush()
+        report_create_failure(debug_file)
     # Closing the PTY master sends SIGHUP to claude's foreground process
     # group — the normal "terminal closed" signal — which is usually enough
     # for a clean exit. SIGKILL is the guaranteed fallback.
@@ -408,9 +511,9 @@ else:
     for _ in range(200):
         try:
             if os.waitpid(pid, os.WNOHANG)[0]:
-                sys.exit(status)
+                finish(status)
         except ChildProcessError:
-            sys.exit(status)
+            finish(status)
         time.sleep(0.01)
 
     try:
@@ -421,4 +524,4 @@ else:
         os.waitpid(pid, 0)
     except ChildProcessError:
         pass
-    sys.exit(status)
+    finish(status)
