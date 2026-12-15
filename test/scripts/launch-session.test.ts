@@ -83,6 +83,7 @@ const CLOUD_HELP = [
   'Usage: claude [options] [command] [prompt]',
   '  --cloud [description|session_id|url]  Create a cloud session with the given',
   '                                        description, or attach to an existing one',
+  '  --debug-file <path>                   Write debug logs to a specific file path',
   '  --model <model>                       Model for the current session',
   '  -n, --name <name>                     Set a display name for this session',
   '  --remote-control [name]               Start an interactive session with Remote',
@@ -847,9 +848,53 @@ describe('launch-session.py create failure reason', () => {
       then,
     ].join('\n');
 
-  test('passes a debug file to a --cloud CLI only', () => {
-    assert.ok(runLauncher(NO_ENV).debugFile, 'no --debug-file on a --cloud launch');
+  test('passes a debug file only to a CLI whose help lists the flag', () => {
+    assert.ok(runLauncher(NO_ENV).debugFile, 'no --debug-file on a CLI that lists it');
     assert.equal(runLauncher(NO_ENV, undefined, REMOTE_HELP).debugFile, null);
+    const noFlag = runLauncher(NO_ENV, undefined, CLOUD_HELP.replace(/^.*--debug-file.*\n/m, ''));
+    assert.ok(noFlag.argv, 'a CLI without the flag still launches');
+    assert.equal(noFlag.debugFile, null);
+  });
+
+  /** A stub body that writes `lines` to the debug file it is given, then exits 1. */
+  const writesLog = (lines: string[]) =>
+    [
+      'dbg=""; prev=""',
+      'for a in "$@"; do if [ "$prev" = "--debug-file" ]; then dbg="$a"; fi; prev="$a"; done',
+      `cat > "$dbg" <<'LOG'`,
+      ...lines,
+      'LOG',
+      'exit 1',
+    ].join('\n');
+
+  test('reads a JSON status, a long message, an entry spread over lines, and the error over an echoed request', () => {
+    const long = `Invalid fields:${' name'.repeat(80)} end`;
+    const { stdout } = runLauncher(NO_ENV, writesLog([
+      '2026-12-15T17:45:02.000Z [DEBUG] [teleport] POST /v1/code/sessions response {"status":401,"error":{"type":"authentication_error","message":"Login expired"}}',
+      `2026-12-15T17:45:03.000Z [INFO] [teleport] POST /v1/code/sessions status=400 {"request":{"events":[{"type":"user","message":"do the thing"}]},"error":{"type":"invalid_request_error","message":"${long}"}}`,
+      '2026-12-15T17:45:04.000Z [ERROR] [teleport] Cloud session create failed:',
+      '{',
+      '  "error": {',
+      '    "type": "overloaded_error",',
+      '    "message": "Overloaded"',
+      '  }',
+      '}',
+    ]));
+    assert.match(stdout, /status 401, authentication_error, Login expired/, stdout);
+    assert.match(stdout, /status 400, invalid_request_error, Invalid fields:( name){5}/, stdout);
+    assert.ok(!stdout.includes(' end'), 'the message is cut');
+    assert.ok(!stdout.includes('do the thing'), stdout);
+    assert.match(stdout, /overloaded_error, Overloaded/, stdout);
+  });
+
+  // The caller reads the first session id in the output as the session the
+  // launch started, so a reason must not carry one.
+  test('masks a session id in a reason', () => {
+    const { stdout } = runLauncher(NO_ENV, writesLog([
+      '2026-12-15T17:45:04.000Z [ERROR] [teleport] create refused for session_01OWNER',
+    ]));
+    assert.match(stdout, /create refused for session_\[…\]/, stdout);
+    assert.ok(!stdout.includes('session_01OWNER'), stdout);
   });
 
   test('prints the status, type and message of a failed create, and no header value', () => {
