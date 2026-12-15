@@ -241,6 +241,19 @@ describe('coverageOf — a shipping job that succeeded', () => {
     assert.match(String((await none.sessions(none.picked, 'deploys')).unnamed[0]?.reason), /no live session holds its head branch feature\/b/);
   });
 
+  test('a PR with nobody on its head branch is the live local session\'s whose events record raising it', async () => {
+    const r = reader({
+      fileAt: async () => file('env:\n  TICKET_LABEL_PATHS: all\n'),
+      pullsForCommit: async (sha: string) => (sha === merge(2) ? [pull(2, sha, 'Closes #21', 'feature/b')] : []),
+    });
+    const raisedAsked: number[] = [];
+    const c = await coverageOf({ invocation: invocation as never, reader: r.reader as never, repo: REPO, workflows: FACTORY_WORKFLOWS, relay: RELAY, sleep: async () => {}, cursor: async () => null, onBranch: async () => null, onRaised: async (n: number) => { raisedAsked.push(n); return 'https://claude.ai/code/session_01LOCAL'; } });
+    const { sessions, unnamed } = await c.sessions(c.picked, 'deploys');
+    assert.deepEqual([...sessions.values()].map((s) => [s.session, s.own.map((p) => p.number)]), [['https://claude.ai/code/session_01LOCAL', [2]]]);
+    assert.deepEqual(unnamed, []);
+    assert.deepEqual(raisedAsked, [2]);
+  });
+
   test('a PR opened by an author trust.relay does not let in names no session, and its deploy and CI reach nobody, by branch or by its footer', async () => {
     const r = reader({
       fileAt: async () => file('env:\n  TICKET_LABEL_PATHS: all\n'),

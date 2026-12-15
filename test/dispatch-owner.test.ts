@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { authorOf, hears, ownerNamed, ownerOf, readOwned } from '../dispatch/webhook/owner.mjs';
 import { readPost } from '../dispatch/webhook/subscribe.mjs';
 import { RELAY } from '../dispatch/webhook/fire.mjs';
+import { branchFinder } from '../scripts/lib/session-branch.mjs';
 
 const OWNER = 'https://claude.ai/code/session_01OWNER';
 const OTHER = 'https://claude.ai/code/session_01OTHER';
@@ -136,5 +137,52 @@ describe('ownerOf: the body\'s link, or else the live session on the head branch
 
   test('a failed lookup fails the call', async () => {
     await assert.rejects(ownerOf({ body: '', author: 't-d-d', association: 'MEMBER', head: 'claude/held' }, RELAY, async () => { throw new Error('down'); }), /down/);
+  });
+  test('a body that names a session, or a branch a live session holds, reads no session\'s events', async () => {
+    let read = 0;
+    const raised = async () => { read += 1; return OWNER; };
+    assert.equal((await ownerOf({ body: `Does it.${PR_FOOTER}\n\n${OTHER}`, author: 't-d-d', association: 'MEMBER', head: 'claude/free' }, RELAY, branch, raised)).session, OTHER);
+    assert.equal((await ownerOf({ body: 'A person\'s PR.', author: 't-d-d', association: 'MEMBER', head: 'claude/held' }, RELAY, branch, raised)).session, OTHER);
+    assert.equal(read, 0);
+  });
+
+  test('a fork\'s PR reads no session\'s events', async () => {
+    let read = 0;
+    assert.equal((await ownerOf({ body: '', author: 't-d-d', association: 'MEMBER', head: '' }, RELAY, branch, async () => { read += 1; return OWNER; })).session, null);
+    assert.equal(read, 0);
+  });
+});
+
+/**
+ * A local session working in a git worktree: its record keeps naming the
+ * branch it started on, so no live session holds the PR's head branch. Its
+ * events record raising the PR (`tool_use_result.gitOperation.pr`).
+ */
+describe('ownerOf: the live local session whose events record raising the PR', () => {
+  const REPO = 'acme/factory';
+  const PR = 147;
+  const row = { body: `Does it.${PR_FOOTER}`, author: 't-d-d', association: 'MEMBER', head: 'claude/worktree-branch' };
+  const raisedPage = (number: number, url: string) => ({ data: [{
+    event_id: 'e1', event_type: 'user', created_at: '2026-12-15T19:19:24Z',
+    payload: { type: 'user', message: { role: 'user', content: [] }, tool_use_result: { gitOperation: { pr: { action: 'created', number, url } } } },
+  }], next_cursor: null });
+  const finderWith = (page: unknown, reads: string[] = []) => branchFinder({
+    list: async () => ({ data: [{ id: 'cse_01LOCAL', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'bridge', updated_at: '2026-12-15T20:00:00Z', external_metadata: { current_branches: { [REPO]: 'main' } } }] }),
+    get: async () => null,
+    events: async (id: string) => { reads.push(id); if (page instanceof Error) throw page; return page; },
+  }, REPO);
+  const ownerBy = (find: ReturnType<typeof finderWith>) => ownerOf(row, RELAY, find, () => find.raised(PR));
+
+  test('answers that session, not linked', async () => {
+    assert.deepEqual(await ownerBy(finderWith(raisedPage(PR, `https://github.com/${REPO}/pull/${PR}`))), { session: 'https://claude.ai/code/session_01LOCAL', branch: 'claude/worktree-branch', linked: false });
+  });
+
+  test('events that record another PR\'s number, or the same number in another repo, answer nobody', async () => {
+    assert.equal((await ownerBy(finderWith(raisedPage(PR + 1, `https://github.com/${REPO}/pull/${PR + 1}`)))).session, null);
+    assert.equal((await ownerBy(finderWith(raisedPage(PR, `https://github.com/someone/else/pull/${PR}`)))).session, null);
+  });
+
+  test('an events read that fails throws, and never reads as nobody', async () => {
+    await assert.rejects(ownerBy(finderWith(new Error('GET /v1/code/sessions/cse_01LOCAL/events: 503'))), /503/);
   });
 });

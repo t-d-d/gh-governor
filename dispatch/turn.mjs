@@ -94,7 +94,7 @@ import { carries } from './webhook/label-names.mjs';
 import { TokenRefused, turnLogin } from './turn-login.mjs';
 import { deployTargets } from './merge-notice.mjs';
 import { LAUNCH_TIMEOUT_MS, OutOfTime, turnClock } from './clock.mjs';
-import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
+import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, TRUSTED_DEVICE, awaitReplies, heldMessage, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
 import { branchFinder, sessionRecord, sessionRow, sessionRows } from '../scripts/lib/session-branch.mjs';
 import { STOPPED_EVENT, releaseStopped, stoppedOf } from './stopped.mjs';
 import { waitPrompt } from './waits.mjs';
@@ -689,7 +689,23 @@ const turnOf = async (event, deps, built) => {
     let find = finders.get(token);
     // Only a fire naming its repo looks a session up by its branch.
     if (repo === undefined) throw new Error('the bare schedule fire names no repo to find a session in');
-    if (find === undefined) finders.set(token, find = branchFinder({ list: (after) => deps.anthropic.sessions.list(token, after), get: async (id) => sessionRecord(await deps.anthropic.sessions.get(id, token)) }, repo, { log: deps.log }));
+    if (find === undefined) {
+      finders.set(token, find = branchFinder({
+        list: (after) => deps.anthropic.sessions.list(token, after),
+        get: async (id) => sessionRecord(await deps.anthropic.sessions.get(id, token)),
+        // A session whose events the login may not read raised nothing
+        // governor can see; any other refusal fails the lookup.
+        events: async (id, cursor) => {
+          try {
+            return await deps.anthropic.sessions.events(id, token, cursor);
+          } catch (error) {
+            if (!TRUSTED_DEVICE.test(messageOf(error))) throw error;
+            deps.log('dispatch-raised', { level: 'info', session: id, skipped: 'its events read was refused for a trusted device, so it is not looked at as the PR\'s owner' });
+            return null;
+          }
+        },
+      }, repo, { log: deps.log }));
+    }
     return find;
   };
   /** The turn's one launch budget, and every message send the turn makes, each under its limit and the turn's clock. */

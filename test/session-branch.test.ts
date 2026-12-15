@@ -6,7 +6,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { branchFinder, MAX_PAGES, reposOf, sessionRecord } from '../scripts/lib/session-branch.mjs';
+import { branchFinder, MAX_PAGES, RAISED_PAGES, reposOf, sessionRecord } from '../scripts/lib/session-branch.mjs';
 
 const BRANCH = 'claude/lessons-learned-signoff-ad8b07';
 const REPO = 'acme/factory';
@@ -302,5 +302,129 @@ describe('sessionRecord', () => {
       { response_shape: null },
       { response_shape: session, id: 'cse_01X' },
     ]) assert.deepEqual(sessionRecord(answer), answer, JSON.stringify(answer));
+  });
+});
+
+/**
+ * A local session working in a git worktree keeps naming the branch it
+ * started on, so no row names its PR's head branch. Its events record the
+ * PR it raised: the result of the tool call that ran `gh pr create` carries
+ * `tool_use_result.gitOperation.pr`, as a Remote Control session's events
+ * answered on 2026-12-15.
+ */
+describe('branchFinder raised: the live local session whose events record raising a PR', () => {
+  const PR = 147;
+  const raisedEvent = (id: string, number: number, url: string, action = 'created') => ({
+    event_id: id,
+    event_type: 'user',
+    created_at: at(20),
+    payload: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'https://github.com/...' }] }, tool_use_result: { gitOperation: { pr: { action, number, url } }, stdout: '' } },
+  });
+  const chatter = (id: string, minutesAgo: number) => ({ event_id: id, event_type: 'assistant', created_at: at(minutesAgo), payload: { type: 'assistant', message: { content: [{ type: 'text', text: 'Working.' }] } } });
+  const worktree = { id: 'cse_01LOCAL', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'bridge', updated_at: at(1), external_metadata: { current_branches: { [REPO]: 'main' } } };
+  /** An events API serving each session's pages, newest first, recording each read. */
+  const withEvents = (rows: unknown, pages: Record<string, unknown[]>) => {
+    const { sessions, asked } = api(rows);
+    const events = async (id: string, cursor?: string) => {
+      asked.push(`events ${id}${cursor === undefined ? '' : ` ${cursor}`}`);
+      const all = pages[id] ?? [];
+      const at = cursor === undefined ? 0 : Number(cursor);
+      const page = all[at];
+      if (page instanceof Error) throw page;
+      return { data: page ?? [], next_cursor: at + 1 < all.length ? String(at + 1) : null };
+    };
+    return { sessions: { ...sessions, events }, asked };
+  };
+
+  test('finds the session whose events record raising the PR, though its record names another branch', async () => {
+    const { sessions, asked } = withEvents({ data: [worktree] }, {
+      cse_01LOCAL: [[chatter('e3', 2), chatter('e2', 10)], [raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)]],
+    });
+    const find = branchFinder(sessions, REPO);
+    assert.equal(await find(BRANCH), null, 'no row names the head branch');
+    assert.equal(await find.raised(PR), 'https://claude.ai/code/session_01LOCAL');
+    assert.deepEqual(asked, ['list', 'events cse_01LOCAL', 'events cse_01LOCAL 1'], 'one list for both questions');
+  });
+
+  test('another PR\'s number, the same number in another repo, or an edit rather than a create, is not this PR', async () => {
+    for (const event of [
+      raisedEvent('e1', PR + 1, `https://github.com/${REPO}/pull/${PR + 1}`),
+      raisedEvent('e1', PR, `https://github.com/someone/else/pull/${PR}`),
+      raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`, 'edited'),
+      raisedEvent('e1', PR, ''),
+    ]) {
+      const { sessions } = withEvents({ data: [worktree] }, { cse_01LOCAL: [[event]] });
+      assert.equal(await branchFinder(sessions, REPO).raised(PR), null, JSON.stringify(event));
+    }
+  });
+
+  test('takes the URL in any case, as GitHub does', async () => {
+    const { sessions } = withEvents({ data: [worktree] }, { cse_01LOCAL: [[raisedEvent('e1', PR, `https://github.com/Acme/Factory/pull/${PR}`)]] });
+    assert.equal(await branchFinder(sessions, 'Acme/Factory').raised(PR), 'https://claude.ai/code/session_01LOCAL');
+  });
+
+  test('reads only live local sessions that may work in the repo, newest first', async () => {
+    const raised = [[raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)]];
+    const { sessions, asked } = withEvents({ data: [
+      { id: 'cse_01CLOUD', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'anthropic_cloud', updated_at: at(1), config: { outcomes: [{ git_info: { repo: REPO, branches: ['x'] } }] } },
+      { id: 'cse_01GONE', session_status: 'SESSION_STATUS_ARCHIVED', environment_kind: 'bridge', updated_at: at(1), external_metadata: { current_branches: { [REPO]: 'main' } } },
+      { id: 'cse_01ELSE', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'bridge', updated_at: at(1), external_metadata: { current_branches: { 'someone/else': 'main' } } },
+      { id: 'cse_01OLDER', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'bridge', updated_at: at(9), external_metadata: { current_branches: { [REPO]: 'main' } } },
+      { id: 'cse_01NEWER', session_status: 'SESSION_STATUS_IDLE', environment_kind: 'bridge', updated_at: at(3), config: { outcomes: [{ git_info: { repo: REPO } }] } },
+    ] }, { cse_01CLOUD: raised, cse_01GONE: raised, cse_01ELSE: raised, cse_01OLDER: raised, cse_01NEWER: raised });
+    assert.equal(await branchFinder(sessions, REPO).raised(PR), 'https://claude.ai/code/session_01NEWER');
+    assert.deepEqual(asked, ['list', 'events cse_01NEWER']);
+  });
+
+  test('reads at most RAISED_PAGES pages of a session\'s events', async () => {
+    const pages = Array.from({ length: RAISED_PAGES + 1 }, (_, i) => (i === RAISED_PAGES ? [raisedEvent('e0', PR, `https://github.com/${REPO}/pull/${PR}`)] : [chatter(`e${RAISED_PAGES + 1 - i}`, i + 1)]));
+    const { sessions, asked } = withEvents({ data: [worktree] }, { cse_01LOCAL: pages });
+    assert.equal(await branchFinder(sessions, REPO).raised(PR), null);
+    assert.equal(asked.filter((a) => a.startsWith('events')).length, RAISED_PAGES);
+  });
+
+  test('an events read that fails, or a page outside the schema, throws and never reads as nobody', async () => {
+    for (const page of [new Error('GET /v1/code/sessions/cse_01LOCAL/events: 503'), { data: 'x' }]) {
+      const { sessions } = api({ data: [worktree] });
+      const events = async () => { if (page instanceof Error) throw page; return page; };
+      await assert.rejects(branchFinder({ ...sessions, events }, REPO).raised(PR), /503|schema/);
+    }
+  });
+
+  test('a session whose events the login may not read (null) is not the one, and the next is read', async () => {
+    const reads: string[] = [];
+    const { sessions } = api({ data: [
+      { ...worktree, id: 'cse_01BOUND', updated_at: at(1) },
+      { ...worktree, id: 'cse_01LOCAL', updated_at: at(2) },
+    ] });
+    const events = async (id: string) => { reads.push(id); return id === 'cse_01BOUND' ? null : { data: [raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)], next_cursor: null }; };
+    assert.equal(await branchFinder({ ...sessions, events }, REPO).raised(PR), 'https://claude.ai/code/session_01LOCAL');
+    assert.deepEqual(reads, ['cse_01BOUND', 'cse_01LOCAL']);
+  });
+
+  test('reads each session\'s events once a finder, whichever PRs it is asked about', async () => {
+    const { sessions, asked } = withEvents({ data: [worktree] }, {
+      cse_01LOCAL: [[raisedEvent('e2', PR + 1, `https://github.com/${REPO}/pull/${PR + 1}`), raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)]],
+    });
+    const find = branchFinder(sessions, REPO);
+    const [a, b, c] = await Promise.all([find.raised(PR), find.raised(PR + 1), find.raised(PR + 2)]);
+    assert.deepEqual([a, b, c, await find.raised(PR)], ['https://claude.ai/code/session_01LOCAL', 'https://claude.ai/code/session_01LOCAL', null, 'https://claude.ai/code/session_01LOCAL']);
+    assert.deepEqual(asked, ['list', 'events cse_01LOCAL']);
+  });
+
+  test('a read that failed is not kept: the next question reads again', async () => {
+    let fail = true;
+    const { sessions } = api({ data: [worktree] });
+    const events = async () => { if (fail) { fail = false; throw new Error('GET /v1/code/sessions/cse_01LOCAL/events: 503'); } return { data: [raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)], next_cursor: null }; };
+    const find = branchFinder({ ...sessions, events }, REPO);
+    await assert.rejects(find.raised(PR), /503/);
+    assert.equal(await find.raised(PR), 'https://claude.ai/code/session_01LOCAL');
+  });
+
+  test('a page that repeats an event, or holds a newer one than the page before, throws', async () => {
+    for (const second of [[chatter('e2', 10)], [chatter('e9', 0)]]) {
+      const { sessions } = withEvents({ data: [worktree] }, { cse_01LOCAL: [[chatter('e3', 2), chatter('e2', 10)], second] });
+      await assert.rejects(branchFinder(sessions, REPO).raised(PR), /unreadable/);
+    }
   });
 });
