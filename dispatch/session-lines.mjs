@@ -39,11 +39,14 @@ export const SIGN_POSTS = "On every comment, review and reply you post on GitHub
  * and session rule 1 ask, and governor can neither route by its PR body nor
  * tell its posts from another's. A cloud session knows its own link, and
  * hears nothing new. The delivery adds it, since only the delivery knows
- * whom a message reaches (dispatch/deliveries.mjs).
+ * whom a message reaches (dispatch/deliveries.mjs). Where the repo's file
+ * leaves `sessionRules` off, the session has no rule 1, so the line says
+ * where the link goes instead ({@link SIGN_POSTS}).
  *
  * @param {string} link the session's https://claude.ai/code/session_… URL
+ * @param {boolean} rules whether the repo's file turns `sessionRules` on
  */
-export const ownLink = (link) => `This session's link is ${link}. Sign what you write on GitHub with it, as session rule 1 says.`;
+export const ownLink = (link, rules) => `This session's link is ${link}. ${rules ? 'Sign what you write on GitHub with it, as session rule 1 says.' : SIGN_POSTS}`;
 
 /**
  * What a message about a session's post naming no session adds: the

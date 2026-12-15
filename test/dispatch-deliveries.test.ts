@@ -26,6 +26,7 @@ import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { instruction } from '../dispatch/prompts.mjs';
 import { factoryFile } from './helpers/factory.ts';
 import { keptMarker } from '../dispatch/kept.mjs';
+import { SIGN_POSTS } from '../dispatch/session-lines.mjs';
 
 /** The factory's own file's prompts, whose sign-off ask names its lessons. */
 const FACTORY_PROMPTS = (() => {
@@ -81,6 +82,7 @@ const fakes = (over: {
   reader?: Record<string, unknown>;
   sessions?: (asking: string) => Promise<Find>;
   kindOf?: (session: string) => Promise<string | null>;
+  rules?: boolean;
   now?: () => number;
   launchTimeoutMs?: number;
   repo?: string;
@@ -124,6 +126,8 @@ const fakes = (over: {
     relay: over.relay ?? RELAY,
     ...(over.claim === undefined ? {} : { claim: over.claim }),
     ...(over.holding === undefined ? {} : { holding: over.holding }),
+    // The factory's file turns sessionRules on.
+    rules: over.rules ?? true,
     send: async (m: Message, until: number) => {
       sent.push(m);
       untils.push(until);
@@ -286,6 +290,12 @@ describe('deliver — a local session is told its own link', () => {
     const byId = fakes({ kindOf: bridge });
     await byId.deliver({ session: 'cse_01LOCAL' }, 'hi');
     assert.ok(byId.sent[0]!.text.endsWith(`\n\n${OWN}`), byId.sent[0]!.text);
+  });
+
+  test('in a repo without session rules, the line says where the link goes in place of naming rule 1', async () => {
+    const f = fakes({ kindOf: bridge, rules: false });
+    await f.deliver({ session: 'session_01LOCAL' }, 'hi');
+    assert.deepEqual(f.sent, [{ session: 'session_01LOCAL', text: fromDispatcher(`hi\n\nThis session's link is ${LOCAL}. ${SIGN_POSTS}`, GITHUB_SOURCE) }]);
   });
 
   test('a message to a cloud session reads as it does today', async () => {

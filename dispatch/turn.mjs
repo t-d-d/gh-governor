@@ -433,13 +433,14 @@ const clocked = (deps, clock) => ({
  * turns `sessionRules` on. Ownership of an issue lapses at sign-off, so an
  * issue filed in passing, with none of them, does not hold it
  * (docs/constraints/session-signoff.md). With the switch off, nothing: every
- * open row holds the ask, as before.
+ * open row holds the ask, as before. `rules` says the switch is on, so a
+ * local session's own-link line names rule 1 (`ownLink`).
  *
  * @param {import('./repo-config.mjs').RepoConfig} config
- * @returns {{ holding?: string[] }}
+ * @returns {{ holding?: string[], rules?: true }}
  */
 const holdingOf = (config) => (turnsOn(config, 'sessionRules')
-  ? { holding: [...config.labels.ready, config.labels.claim].filter((label) => label !== '') }
+  ? { holding: [...config.labels.ready, config.labels.claim].filter((label) => label !== ''), rules: true }
   : {});
 
 /**
@@ -902,7 +903,8 @@ const heldBy = (deps, served, send, until) => {
       const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
       // A local session hears its own link, from the kind its row gives, as
       // every message to one ends (`ownLines`, dispatch/deliveries.mjs).
-      const own = kind === 'bridge' ? `\n\n${ownLink(`https://claude.ai/code/${session}`)}` : '';
+      const rules = repos.some((repo) => { const config = configIn(served, repo); return config !== undefined && turnsOn(config, 'sessionRules'); });
+      const own = kind === 'bridge' ? `\n\n${ownLink(`https://claude.ai/code/${session}`, rules)}` : '';
       const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${own}` }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
@@ -1326,7 +1328,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
    * One repo's deliveries: its prompts, sign-off, reader and repo, with the
    * turn's send, launcher and sessions finder.
    *
-   * @param {Pick<import('./deliveries.mjs').DeliveryDeps, 'prompts' | 'signOff' | 'reader' | 'repo' | 'relay' | 'claim' | 'launch'>} own
+   * @param {Pick<import('./deliveries.mjs').DeliveryDeps, 'prompts' | 'signOff' | 'reader' | 'repo' | 'relay' | 'claim' | 'holding' | 'rules' | 'launch'>} own
    */
   const deliveriesOf = (own) => turnDeliveries({
     ...own,

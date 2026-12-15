@@ -2126,10 +2126,20 @@ describe('run — a message to a local session', () => {
   test('ends with its link, read from its record under the login', async () => {
     const local = recordOf('bridge');
     const h = harness(local.over as never);
-    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
     assert.deepEqual(local.read, ['cse_01LOCAL']);
     assert.equal(h.messages.length, 1);
     assert.ok(h.messages[0]!.text.endsWith("\n\nThis session's link is https://claude.ai/code/session_01LOCAL. Sign what you write on GitHub with it, as session rule 1 says."), h.messages[0]!.text);
+  });
+
+  test('in a repo whose file leaves session rules off, it says where the link goes', async () => {
+    const local = recordOf('bridge');
+    const file = JSON.parse(factoryFile(CONFIG_PATH));
+    delete file.sessionRules;
+    const h = harness(local.over as never, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? JSON.stringify(file) : null) }) } } as never);
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
+    assert.equal(h.messages.length, 1, JSON.stringify(h.logged.slice(-5)));
+    assert.ok(h.messages[0]!.text.endsWith(`\n\nThis session's link is https://claude.ai/code/session_01LOCAL. ${SIGN_POSTS}`), h.messages[0]!.text);
   });
 
   test('a cloud session\'s message reads as it does today', async () => {
@@ -6869,7 +6879,7 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(reads, [], 'the held message reads no session record');
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     assert.match(h.messages[0]!.text, /not archived/);
-    assert.ok(h.messages[0]!.text.endsWith(`\n\n${ownLink('https://claude.ai/code/session_01OWNER')}`), h.messages[0]!.text);
+    assert.ok(h.messages[0]!.text.endsWith(`\n\n${ownLink('https://claude.ai/code/session_01OWNER', true)}`), h.messages[0]!.text);
   });
 
   // A reader reads the repo's open list once (scripts/lib/github-app.mjs).
@@ -7693,7 +7703,7 @@ describe('run — a PR whose body names no session', () => {
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
     assert.match(messages[0]!.text, /was merged/);
     // A local session's message ends with its own link, after the standing.
-    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: false, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL)}`), 'a merge waits on its deploy: no sign-off ask');
+    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: false, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL, true)}`), 'a merge waits on its deploy: no sign-off ask');
   });
 
   test('its close, with nothing else open, asks the session on its head branch to sign off', async () => {
@@ -7706,7 +7716,7 @@ describe('run — a PR whose body names no session', () => {
     });
     await run(messageFire(closed.fires), deps as never);
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
-    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL)}`), messages[0]!.text);
+    assert.ok(messages[0]!.text.endsWith(`${standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })}\n\n${ownLink(LOCAL, true)}`), messages[0]!.text);
   });
 
   test('a post by the session found on the branch is its own, and it is not told of it', async () => {
