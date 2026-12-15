@@ -459,7 +459,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   send: (message: { session: string, text: string }, until: number) => Promise<LaunchResult>,
  *   launch: (launch: Launch, until: number) => Promise<{ outcome: LaunchOutcome, sessionUrl: string | null }>,
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
- *   sessions: (asking: string) => Promise<(branch: string, options?: import('../scripts/lib/session-branch.mjs').FindOptions) => Promise<string | null>>,
+ *   sessions: (asking: string) => Promise<import('../scripts/lib/session-branch.mjs').FindOnBranch>,
  *   kindOf: (session: string) => Promise<string | null>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
@@ -581,14 +581,18 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  * @typedef {{
  *   deliver: (to: Recipient, text: string, options: DeliverOptions) => Promise<Delivery>,
  *   onBranch: (branch: string) => Promise<string | null>,
+ *   raisedBy: (pr: number) => Promise<string | null>,
  *   ownerOf: (pr: number, read?: PullRow) => Promise<{ session: string | null, branch: string, linked: boolean }>,
  *   nameFromBranch: (pr: number) => Promise<string | null>,
  * }} Deliveries
  *   `onBranch`: the most recently updated live session holding a branch,
- *   local or cloud. `ownerOf`: PR `pr`'s owner as its body and branch say
+ *   local or cloud. `raisedBy`: the most recently updated live local
+ *   session in the repo whose recent events record raising PR `pr`, or
+ *   null: a local session working in a git worktree keeps naming the
+ *   branch it started on. `ownerOf`: PR `pr`'s owner as its body and branch say
  *   now, sending nothing: the session the body links (`linked`), whose
- *   liveness only a send learns, else the session on its head branch, or
- *   null. `read`: the PR as the caller just read it, so it is not read
+ *   liveness only a send learns, else the session on its head branch, else
+ *   the one `raisedBy` finds, or null. `read`: the PR as the caller just read it, so it is not read
  *   again. A read that fails throws. `nameFromBranch`: where PR `pr`'s
  *   owner, by `ownerOf`, is a session found on its head branch that the
  *   body does not name, that session's link written into the body before
@@ -793,10 +797,16 @@ export const deliveries = (deps) => {
     }
   };
 
+  /** @type {Deliveries['raisedBy']} */
+  const raisedBy = async (pr) => {
+    const find = await deps.sessions(`which session raised PR #${pr}`);
+    return find.raised === undefined ? null : find.raised(pr);
+  };
+
   /** @type {Deliveries['ownerOf']} */
   const ownerOf = async (pr, read) => {
     const row = read ?? await (await deps.reader()).pull(pr);
-    return ownerOfRow(row, deps.relay, onBranch);
+    return ownerOfRow(row, deps.relay, onBranch, () => raisedBy(pr));
   };
 
   /**
@@ -825,9 +835,9 @@ export const deliveries = (deps) => {
       after = relinkSession(body, session);
       if (after === body) return null;
       await github.updatePull(pr, { body: after });
-      deps.log('dispatch-relink', { level: 'info', pr, sessionUrl: session, outcome: 'the session found on the head branch is named in the body as its owner' });
+      deps.log('dispatch-relink', { level: 'info', pr, sessionUrl: session, outcome: 'the session found on the head branch, or by its events, is named in the body as its owner' });
     } catch (error) {
-      deps.log('dispatch-relink', { level: 'warn', pr, sessionUrl: session, error: messageOf(error), reason: 'the body does not name the session on its head branch, so the next event looks it up again' });
+      deps.log('dispatch-relink', { level: 'warn', pr, sessionUrl: session, error: messageOf(error), reason: 'the body does not name the session found on its head branch or by its events, so the next event looks it up again' });
       return null;
     }
     // An open PR whose body named another session changed hands: its
@@ -1215,5 +1225,5 @@ export const deliveries = (deps) => {
     return { ...told, skipped: null };
   };
 
-  return { deliver, onBranch, ownerOf, nameFromBranch };
+  return { deliver, onBranch, raisedBy, ownerOf, nameFromBranch };
 };

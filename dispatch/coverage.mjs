@@ -158,8 +158,9 @@ export const byMerge = (a, b) => String(a.merged_at).localeCompare(String(b.merg
  * @param {'ci' | 'deploys'} event
  * @param {((branch: string) => Promise<string | null>) | undefined} onBranch
  * @param {readonly string[]} relay
+ * @param {((pr: number) => Promise<string | null>) | undefined} onRaised
  */
-const sessionsOf = async (prs, event, onBranch, relay) => {
+const sessionsOf = async (prs, event, onBranch, relay, onRaised) => {
   /** @type {Map<string, Heard>} */
   const sessions = new Map();
   /** @type {Array<{ pr: number, reason: string }>} */
@@ -172,9 +173,9 @@ const sessionsOf = async (prs, event, onBranch, relay) => {
     /** @type {string | null} */
     let owner = null;
     try {
-      owner = (await ownerOf(pr, relay, onBranch)).session;
+      owner = (await ownerOf(pr, relay, onBranch, onRaised === undefined ? undefined : () => onRaised(pr.number))).session;
     } catch (error) {
-      unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session, and its head branch ${pr.head} could not be looked up: ${messageOf(error)}` });
+      unnamed.push({ pr: pr.number, reason: `PR #${pr.number} names no session, and its owner by its head branch ${pr.head} or its sessions' events could not be looked up: ${messageOf(error)}` });
       continue;
     }
     if (owner === null) {
@@ -295,22 +296,26 @@ const noBaseline = (what, runId, file, branch, got) =>
  *   sleep: (ms: number) => Promise<void>,
  *   cursor: (workflow: string, label: string | null) => Promise<Cursor | null>,
  *   onBranch?: (branch: string) => Promise<string | null>,
+ *   onRaised?: (pr: number) => Promise<string | null>,
  * }} args `workflows`: the repo's config file's (dispatch/repo-config.mjs).
  *   `relay`: its `trust.relay` (dispatch/trust.mjs), whose PRs' sessions hear.
  *   `sleep`: the pause before a stale runs list is read again.
  *   `cursor`: the cursor of `label` under `workflow` (CI's is label-less),
  *   null when it has none; a read that fails throws. `onBranch`: the live
  *   session holding a branch, or null; a lookup that fails throws.
+ *   `onRaised`: the live local session whose events record raising a PR,
+ *   asked where nobody holds its head branch, or null; a read that fails
+ *   throws.
  * @returns {Promise<Coverage>}
  */
-export const coverageOf = async ({ invocation, reader, repo, workflows, relay, sleep, cursor, onBranch }) => {
+export const coverageOf = async ({ invocation, reader, repo, workflows, relay, sleep, cursor, onBranch, onRaised }) => {
   const { name, runId } = invocation.kind === 'job' ? { name: invocation.workflow, runId: invocation.runId } : invocation;
   const { branch } = invocation;
   /** @type {Coverage} */
   const facts = {
     reason: null, stale: null, workflow: null, label: null, declared: null, jobs: [], from: null, at: null, baseline: null, range: null,
     merges: [], shipped: [], picked: [], closes: new Map(),
-    sessions: (prs, event) => sessionsOf(prs, event, onBranch, relay),
+    sessions: (prs, event) => sessionsOf(prs, event, onBranch, relay, onRaised),
   };
   /** @param {string} reason @param {Partial<Coverage>} [more] @returns {Coverage} */
   const stop = (reason, more = {}) => ({ ...facts, ...more, reason });

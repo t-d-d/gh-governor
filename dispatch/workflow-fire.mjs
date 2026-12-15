@@ -50,7 +50,7 @@ export const handleWorkflow = async (invocation, ctx) => {
   /** @type {import('./coverage.mjs').Coverage} */
   let coverage;
   try {
-    coverage = await coverageOf({ invocation, reader, repo: ctx.fireRepo(), workflows, relay: relayOf(config), sleep: ctx.sleep, cursor: (file, label) => ctx.state.cursor(ctx.fireRepo(), file, label), onBranch: ctx.delivery().onBranch });
+    coverage = await coverageOf({ invocation, reader, repo: ctx.fireRepo(), workflows, relay: relayOf(config), sleep: ctx.sleep, cursor: (file, label) => ctx.state.cursor(ctx.fireRepo(), file, label), onBranch: ctx.delivery().onBranch, onRaised: ctx.delivery().raisedBy });
   } catch (error) {
     if (invocation.kind === 'job') ctx.log('dispatch-labels', { ...about, error: messageOf(error) });
     throw error;

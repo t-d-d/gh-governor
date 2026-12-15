@@ -1146,6 +1146,36 @@ describe('deliver — to the owner of a PR', () => {
     assert.ok(f.logged.some((l) => l.event === 'dispatch-message' && l.branch === BRANCH && l.session === null), JSON.stringify(f.logged));
   });
 
+  test('with nobody on its head branch, reaches the live local session whose events record raising it, and writes its link', async () => {
+    const raisedAsked: number[] = [];
+    const finder = Object.assign(async () => null, { raised: async (n: number) => { raisedAsked.push(n); return LOCAL; } });
+    const f = fakes({ reader: unnamed(), sessions: async () => finder });
+    const told = await f.deliver({ pr: PR }, 'Why the new section?', { on: [PR] });
+    assert.deepEqual(raisedAsked, [PR]);
+    assert.deepEqual(f.sent.map((m) => m.session), [LOCAL]);
+    assert.equal(told.ok, true);
+    assert.equal(f.edits.length, 1, JSON.stringify(f.edits));
+    assert.equal(sessionNamedIn(f.edits[0]!.body), LOCAL, 'later events route by the link, and read no events');
+  });
+
+  test('a session on its head branch is taken before any session\'s events are read', async () => {
+    let read = 0;
+    const finder = Object.assign(async (branch: string) => (branch === BRANCH ? LOCAL : null), { raised: async () => { read += 1; return 'https://claude.ai/code/session_01OTHER'; } });
+    const f = fakes({ reader: unnamed(), sessions: async () => finder });
+    await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
+    assert.deepEqual(f.sent.map((m) => m.session), [LOCAL]);
+    assert.equal(read, 0);
+  });
+
+  test('an events read that fails is an error, not nobody', async () => {
+    const finder = Object.assign(async () => null, { raised: async () => { throw new Error('GET /v1/code/sessions/cse_01LOCAL/events: 503'); } });
+    const f = fakes({ reader: unnamed(), sessions: async () => finder });
+    const told = await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
+    assert.deepEqual(f.sent, []);
+    assert.equal(told.skipped, null);
+    assert.match(String(told.error), /503/);
+  });
+
   test('a PR with no head branch has no owner to look for', async () => {
     const f = fakes({ reader: unnamed({ pull: async (n: number) => ({ number: n, body: UNNAMED, head: '', defaultBranch: 'main', open: true }) }), sessions: async () => { throw new Error('not asked'); } });
     const told = await f.deliver({ pr: PR }, 'Why?');
