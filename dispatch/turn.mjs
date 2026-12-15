@@ -121,9 +121,9 @@ import { cliJudge } from './checklist.mjs';
 import { ownerMessageId, reviewPull } from './review.mjs';
 import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
-import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, ownLines, readSend, sendRefused } from './deliveries.mjs';
+import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
 import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
-import { SIGN_POSTS } from './session-lines.mjs';
+import { SIGN_POSTS, ownLink } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } from './heartbeat.mjs';
@@ -771,7 +771,7 @@ const turnOf = async (event, deps, built) => {
     log: deps.log,
     woken,
     repos: signing,
-    ...heldBy(deps, served, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS), ownLines({ kindOf: sessionKind(deps, login), log: deps.log })),
+    ...heldBy(deps, served, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS)),
     list: (token) => sessionRows((after) => deps.anthropic.sessions.list(token, after), { log: deps.log }),
     known: routineRuns(deps, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'periodics'))),
     lookup: sweepLookup(deps),
@@ -852,10 +852,9 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * @param {import('./repos.mjs').Served[]} served
  * @param {SendLimited} send The turn's send ({@link clocked}).
  * @param {number} until
- * @param {(session: string) => Promise<string>} ownLine What ends the message: a local session's own link (`ownLines`, dispatch/deliveries.mjs).
  * @returns {{ holds: import('../scripts/lib/session-signoff.mjs').Holds, onHeld: import('../scripts/lib/session-signoff.mjs').OnHeld }}
  */
-const heldBy = (deps, served, send, until, ownLine) => {
+const heldBy = (deps, served, send, until) => {
   /** @type {Map<string, Promise<Reader>>} */
   const readers = new Map();
   /**
@@ -881,7 +880,7 @@ const heldBy = (deps, served, send, until, ownLine) => {
       }
       return prs;
     },
-    onHeld: async (session, prs, repos) => {
+    onHeld: async (session, prs, repos, { kind }) => {
       if (!repos.some((repo) => configIn(served, repo)?.signOff?.heldMessage === true)) return {};
       if (deps.time.now() >= until) return { told: false, reason: 'no time left in the sweep' };
       if (!(await deps.state.table.recordHeld(session))) return { told: false, reason: 'told before' };
@@ -901,7 +900,10 @@ const heldBy = (deps, served, send, until, ownLine) => {
       // A session that names more than one served repo hears each PR with
       // its repo, since a bare number reads as the repo it is working in.
       const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
-      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${await ownLine(session)}` }, until));
+      // A local session hears its own link, from the kind its row gives, as
+      // every message to one ends (`ownLines`, dispatch/deliveries.mjs).
+      const own = kind === 'bridge' ? `\n\n${ownLink(`https://claude.ai/code/${session}`)}` : '';
+      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${own}` }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };

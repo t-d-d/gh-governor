@@ -308,11 +308,14 @@ describe('deliver — a local session is told its own link', () => {
     assert.ok(f.sent.every((m) => m.text.endsWith(OWN)));
   });
 
-  test('a kind the read cannot learn sends the message without the line, and says so at warn', async () => {
+  test('a kind the read cannot learn sends the message without the line, says so at warn, and is not read again that turn', async () => {
     const f = fakes({ kindOf: async () => { throw new Error('GET /v1/code/sessions/cse_01LOCAL: 500'); } });
     const told = await f.deliver({ session: 'session_01LOCAL' }, 'hi');
     assert.equal(told.ok, true);
     assert.deepEqual(f.sent, [{ session: 'session_01LOCAL', text: fromDispatcher('hi', GITHUB_SOURCE) }]);
+    // A slow or failing API costs one read per session a turn, not one per send.
+    await f.deliver({ session: 'session_01LOCAL' }, 'again');
+    assert.equal(f.kinds.length, 1, JSON.stringify(f.kinds));
     assert.ok(f.logged.some((l) => l.event === 'dispatch-session-kind' && l.level === 'warn' && /500/.test(String(l.error))), JSON.stringify(f.logged));
   });
 

@@ -6858,12 +6858,15 @@ describe('run — sessions that signed off', () => {
 
   test('a held local session\'s message ends with its own link, as every message to a local session does', async () => {
     const h = harness();
-    h.rows.push(sessionRow('cse_01OWNER'));
+    // The kind comes from the sweep's own row: no read beyond the sweep's.
+    h.rows.push({ ...sessionRow('cse_01OWNER'), environment_kind: 'bridge' });
     h.pages.set('cse_01OWNER', cloudSignedOff);
     naming(h, 'session_01OWNER', [{ number: 587, pull: true }]);
+    const reads: string[] = [];
     const get = h.deps.anthropic.sessions.get;
-    h.deps.anthropic.sessions.get = async (id: string, token: string) => (id === 'cse_01OWNER' ? { ...(await get(id, token)), environment_kind: 'bridge' } : get(id, token));
+    h.deps.anthropic.sessions.get = async (id: string, token: string) => { reads.push(id); return get(id, token); };
     await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(reads, [], 'the held message reads no session record');
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
     assert.match(h.messages[0]!.text, /not archived/);
     assert.ok(h.messages[0]!.text.endsWith(`\n\n${ownLink('https://claude.ai/code/session_01OWNER')}`), h.messages[0]!.text);

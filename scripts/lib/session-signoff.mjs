@@ -416,10 +416,12 @@ const CSE_ID = /^cse_([A-Za-z0-9]+)$/;
  *   with its repo, from the open list the standing line reads
  *   (`openNaming`). A read that fails throws.
  *
- * @typedef {(session: string, prs: readonly HeldBy[], repos: readonly string[]) => Promise<Record<string, unknown>>} OnHeld
+ * @typedef {(session: string, prs: readonly HeldBy[], repos: readonly string[], about: { kind: string | null }) => Promise<Record<string, unknown>>} OnHeld
  *   What governor does about a hold, beyond logging it: its answer joins
  *   the hold's line, so it names no session text. One that throws is
- *   logged as `told: false` with its error.
+ *   logged as `told: false` with its error. `kind`: the session's
+ *   `environment_kind` from its row (`bridge` for a local session), or
+ *   null where the row has none.
  *
  * @typedef {{
  *   archived: string[],
@@ -523,7 +525,7 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
   // The token may have run the CLI to refresh it, which takes time.
   if (!clock.canStart(SWEEP_COST_MS)) return skip(tooLate);
   const served = new Set(repos.map((repo) => repo.toLowerCase()));
-  /** Each candidate's id and the served repos its row names. @type {Array<{ id: string, named: string[] }>} */
+  /** Each candidate's id, the served repos its row names, and its environment kind. @type {Array<{ id: string, named: string[], kind: string | null }>} */
   let candidates;
   /** @type {unknown[]} */
   let listed;
@@ -568,8 +570,11 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
       return named.some((repo) => served.has(repo)) || away('unserved');
     })
     .sort(newestFirst)
-    .map((row) => ({ id: /** @type {any} */ (row).id, named: namedBy(row).filter((repo) => served.has(repo)) }));
-  for (const [i, { id, named }] of candidates.entries()) {
+    .map((row) => {
+      const kind = /** @type {any} */ (row).environment_kind;
+      return { id: /** @type {any} */ (row).id, named: namedBy(row).filter((repo) => served.has(repo)), kind: typeof kind === 'string' ? kind : null };
+    });
+  for (const [i, { id, named, kind }] of candidates.entries()) {
     if (now() - windowStart > SIGNOFF_WINDOW_MS) {
       sweep.deferred += candidates.length - i;
       log('dispatch-signoff', { unread: candidates.length - i, reason: `out of time: past ${SIGNOFF_WINDOW_MS} ms` });
@@ -627,7 +632,7 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
       let told = {};
       if (onHeld !== undefined) {
         try {
-          told = await onHeld(session, prs, named);
+          told = await onHeld(session, prs, named, { kind });
         } catch (error) {
           told = { told: false, error: messageOf(error) };
         }

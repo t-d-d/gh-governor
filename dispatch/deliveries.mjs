@@ -608,14 +608,15 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  * What ends a message to a session, read once a turn per session: its own
  * link where it is a local session, which nothing else tells it
  * ({@link ownLink}), else nothing. A read that fails is logged and sends the
- * message without the line: the message matters more than its footnote. It
- * is not kept, so a later send this turn asks again. The delivery and the
- * sign-off sweep's held message (dispatch/turn.mjs) end with it.
+ * message without the line: the message matters more than its footnote. The
+ * failure is kept for the turn, so a slow or failing sessions API costs one
+ * read per session, not one per send. The sign-off sweep's held message
+ * reads the kind from the sweep's own row instead (dispatch/turn.mjs).
  *
  * @param {Pick<DeliveryDeps, 'kindOf' | 'log'>} deps
  * @returns {(session: string) => Promise<string>} the line with the blank line before it, or ''
  */
-export const ownLines = ({ kindOf, log }) => {
+const ownLines = ({ kindOf, log }) => {
   /** Each session's line, by its link. @type {Map<string, Promise<string>>} */
   const lines = new Map();
   return (session) => {
@@ -625,7 +626,6 @@ export const ownLines = ({ kindOf, log }) => {
     let line = lines.get(link);
     if (line === undefined) {
       lines.set(link, line = kindOf(link).then((kind) => (kind === 'bridge' ? `\n\n${ownLink(link)}` : ''), (error) => {
-        lines.delete(link);
         log('dispatch-session-kind', { level: 'warn', session, error: messageOf(error), reason: 'the message goes without the session\'s own link, which a local session is not told otherwise' });
         return '';
       }));

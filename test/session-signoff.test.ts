@@ -437,6 +437,14 @@ describe('fitness: a session that owns an open PR is held, whatever its reply sa
     assert.ok(logged.some((l) => l.session === 'session_01OWNER' && l.decision === 'signed off' && l.archived === false && /could not read the open PRs/.test(String(l.reason))));
   });
 
+  test('onHeld is told the session\'s kind from its row, so a held local session hears its own link with no extra read', async () => {
+    const kinds: unknown[] = [];
+    const onHeld = async (_session: string, _prs: unknown, _repos: unknown, about: { kind: string | null }) => { kinds.push(about.kind); return { told: true }; };
+    await sweepOver([row('cse_01LOCAL', { kind: 'bridge' })], { cse_01LOCAL: bridgeSignedOff }, { holds: async () => [{ repo: SERVED, number: 587 }], onHeld });
+    await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, { holds: async () => [{ repo: SERVED, number: 587 }], onHeld });
+    assert.deepEqual(kinds, ['bridge', 'anthropic_cloud']);
+  });
+
   test('a hold is told through onHeld, whose answer joins the hold\'s line; one that throws is logged and archives nothing', async () => {
     const told: Array<{ session: string; prs: Array<{ repo: string; number: number }>; repos: string[] }> = [];
     const first = await sweepOver([row('cse_01OWNER')], { cse_01OWNER: cloudSignedOff }, {
