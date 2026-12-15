@@ -33,6 +33,19 @@ export const UNATTENDED = 'Unattended session: nobody answers a question here. D
 export const SIGN_POSTS = "On every comment, review and reply you post on GitHub, put this session's link, its https://claude.ai/code/session_… URL, alone on the line just above the Claude Code footer. Governor reads the link there, so it does not send you your own posts.";
 
 /**
+ * What ends every message governor sends a local session (the CLI, or the
+ * desktop app with Remote Control on): its own link. Nothing else gives a
+ * local session its link, so it cannot sign its posts as {@link SIGN_POSTS}
+ * and session rule 1 ask, and governor can neither route by its PR body nor
+ * tell its posts from another's. A cloud session knows its own link, and
+ * hears nothing new. The delivery adds it, since only the delivery knows
+ * whom a message reaches (dispatch/deliveries.mjs).
+ *
+ * @param {string} link the session's https://claude.ai/code/session_… URL
+ */
+export const ownLink = (link) => `This session's link is ${link}. Sign what you write on GitHub with it, as session rule 1 says.`;
+
+/**
  * What a message about a session's post naming no session adds: the
  * recipient may be its author, and is told to sign its posts so the next one
  * is skipped.

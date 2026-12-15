@@ -80,6 +80,7 @@ const fakes = (over: {
   launch?: (l: Launch, until: number) => Promise<Started>;
   reader?: Record<string, unknown>;
   sessions?: (asking: string) => Promise<Find>;
+  kindOf?: (session: string) => Promise<string | null>;
   now?: () => number;
   launchTimeoutMs?: number;
   repo?: string;
@@ -101,6 +102,7 @@ const fakes = (over: {
   const asked: string[] = [];
   const logged: Array<{ event: string; [key: string]: unknown }> = [];
   const slept: number[] = [];
+  const kinds: string[] = [];
   let readers = 0;
   const reader = {
     comments: async () => [],
@@ -133,6 +135,8 @@ const fakes = (over: {
       return over.launch ? over.launch(l, until) : { outcome: 'dispatched', sessionUrl: FRESH };
     },
     sessions: over.sessions ?? (async (asking: string) => { asked.push(asking); return async () => null; }),
+    // A cloud session unless a test says otherwise: its message reads as it always has.
+    kindOf: async (session: string) => { kinds.push(session); return over.kindOf ? over.kindOf(session) : 'anthropic_cloud'; },
     now: over.now ?? (() => NOW),
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     sleep: async (ms: number) => { slept.push(ms); },
@@ -145,7 +149,7 @@ const fakes = (over: {
   // Every send names its source; these tests relay GitHub activity unless one says otherwise.
   const deliver = (to: { session: string } | { pr: number; poster?: string }, text: string, options: Record<string, unknown> = {}) =>
     delivery.deliver(to, text, { source: GITHUB_SOURCE, kind: 'relay', ...options } as never) as Promise<Told>;
-  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, readers: () => readers };
+  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, kinds, readers: () => readers };
 };
 
 describe('deliver — a message into a session', () => {
@@ -254,6 +258,79 @@ describe('deliver — a message into a session', () => {
     assert.equal(f.readers(), 0);
     await f.deliver({ session: 'session_01ABC' }, 'one', { closing: true });
     assert.ok(f.readers() >= 1);
+  });
+});
+
+/**
+ * A local session (the CLI, or the desktop app with Remote Control on) is
+ * not told its own link, so it cannot sign its posts as session rule 1
+ * asks. Every message governor sends one ends with its link
+ * (https://github.com/t-d-d/gh-governor/issues/1191); a cloud session
+ * knows its own, and its message reads as before.
+ */
+describe('deliver — a local session is told its own link', () => {
+  const LOCAL = 'https://claude.ai/code/session_01LOCAL';
+  const OWN = `This session's link is ${LOCAL}. Sign what you write on GitHub with it, as session rule 1 says.`;
+  const bridge = async () => 'bridge';
+
+  test('a message to a local session ends with the two sentences, holding its link', async () => {
+    const f = fakes({ kindOf: bridge });
+    await f.deliver({ session: 'session_01LOCAL' }, 'the reviewer asked for a test');
+    assert.deepEqual(f.sent, [{ session: 'session_01LOCAL', text: fromDispatcher(`the reviewer asked for a test\n\n${OWN}`, GITHUB_SOURCE) }]);
+  });
+
+  test('a session named by its link, or by the API\'s id, is told the same link', async () => {
+    const byLink = fakes({ kindOf: bridge });
+    await byLink.deliver({ session: LOCAL }, 'hi');
+    assert.ok(byLink.sent[0]!.text.endsWith(`\n\n${OWN}`), byLink.sent[0]!.text);
+    const byId = fakes({ kindOf: bridge });
+    await byId.deliver({ session: 'cse_01LOCAL' }, 'hi');
+    assert.ok(byId.sent[0]!.text.endsWith(`\n\n${OWN}`), byId.sent[0]!.text);
+  });
+
+  test('a message to a cloud session reads as it does today', async () => {
+    const f = fakes({ kindOf: async () => 'anthropic_cloud' });
+    await f.deliver({ session: 'session_01ABC' }, 'hi');
+    assert.deepEqual(f.sent, [{ session: 'session_01ABC', text: fromDispatcher('hi', GITHUB_SOURCE) }]);
+  });
+
+  test('the link comes after the standing line, so the message ends with it', async () => {
+    const f = fakes({ kindOf: bridge });
+    await f.deliver({ session: 'session_01LOCAL' }, 'Your pull request was closed.', { closing: true });
+    assert.equal(f.sent[0]!.text, fromDispatcher(`Your pull request was closed.\n\n${standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })}\n\n${OWN}`, GITHUB_SOURCE));
+  });
+
+  test('each session\'s kind is read once a turn, however many messages it is sent', async () => {
+    const f = fakes({ kindOf: bridge });
+    await f.deliver({ session: 'session_01LOCAL' }, 'one');
+    await f.deliver({ session: LOCAL }, 'two');
+    assert.equal(f.kinds.length, 1, JSON.stringify(f.kinds));
+    assert.ok(f.sent.every((m) => m.text.endsWith(OWN)));
+  });
+
+  test('a kind the read cannot learn sends the message without the line, and says so at warn', async () => {
+    const f = fakes({ kindOf: async () => { throw new Error('GET /v1/code/sessions/cse_01LOCAL: 500'); } });
+    const told = await f.deliver({ session: 'session_01LOCAL' }, 'hi');
+    assert.equal(told.ok, true);
+    assert.deepEqual(f.sent, [{ session: 'session_01LOCAL', text: fromDispatcher('hi', GITHUB_SOURCE) }]);
+    assert.ok(f.logged.some((l) => l.event === 'dispatch-session-kind' && l.level === 'warn' && /500/.test(String(l.error))), JSON.stringify(f.logged));
+  });
+
+  test('a message handed on to the local session on a PR\'s head branch carries that session\'s link', async () => {
+    const BRANCH = 'claude/lessons';
+    const UNNAMED = '## Outcome\n\nThe lessons.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)';
+    const f = fakes({
+      kindOf: bridge,
+      reader: {
+        pull: async (n: number) => ({ number: n, body: UNNAMED, head: BRANCH, defaultBranch: 'main', open: true, association: 'OWNER' }),
+        issue: async (n: number) => ({ number: n, body: UNNAMED, pull: true }),
+        openPulls: async () => [{ number: 44, draft: false, base: 'main', head: BRANCH, title: 'Lessons', html_url: `https://github.com/${REPO}/pull/44`, body: UNNAMED, association: 'OWNER' }],
+      },
+      sessions: async () => async (branch: string) => (branch === BRANCH ? LOCAL : null),
+    });
+    await f.deliver({ pr: 44 }, 'Why?', { on: [44] });
+    assert.deepEqual(f.sent.map((m) => m.session), [LOCAL]);
+    assert.ok(f.sent[0]!.text.endsWith(`\n\n${OWN}`), f.sent[0]!.text);
   });
 });
 

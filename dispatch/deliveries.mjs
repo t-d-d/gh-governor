@@ -5,7 +5,8 @@
  *
  * A delivery sends the text, labelled as the dispatcher's
  * ({@link fromDispatcher}), with the session's standing under it
- * ({@link standingLine}); resends a failure that is not a refusal once; and
+ * ({@link standingLine}), and, to a local session, its own link last
+ * ({@link ownLink}); resends a failure that is not a refusal once; and
  * on a refusal (the CLI answers the session archived) launches the
  * fallback, posting nothing where it went. A takeover's starts on the PR's
  * head branch and the PR body is relinked to it, unless the takeover's PR
@@ -48,6 +49,7 @@ import { dispatchMarker } from './webhook/fire.mjs';
 import { tellBuilderChange } from './told.mjs';
 import { rolesOf } from './roles.mjs';
 import { noteKept } from './kept.mjs';
+import { ownLink } from './session-lines.mjs';
 
 /**
  * The event a spec session logs when its link could not be written into its
@@ -457,6 +459,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   launch: (launch: Launch, until: number) => Promise<{ outcome: LaunchOutcome, sessionUrl: string | null }>,
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
  *   sessions: (asking: string) => Promise<(branch: string, options?: import('../scripts/lib/session-branch.mjs').FindOptions) => Promise<string | null>>,
+ *   kindOf: (session: string) => Promise<string | null>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
@@ -482,7 +485,10 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   none) this clock hour, under the ceiling, by its `kind`; a refusal says
  *   the pair is at the ceiling. `sessions`: the sessions API's
  *   finder by branch, under the turn's login; a login it cannot use throws,
- *   saying what it was `asking`. `launchTimeoutMs`: one launch budget; a
+ *   saying what it was `asking`. `kindOf`: the session's
+ *   `environment_kind` as its own record in the sessions API gives it
+ *   (`bridge` for a local session), or null where the record has none or
+ *   the API no longer has the session. `launchTimeoutMs`: one launch budget; a
  *   delivery's send and fallback share {@link DELIVER_LAUNCHES} of
  *   them.
  *
@@ -599,6 +605,36 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  */
 
 /**
+ * What ends a message to a session, read once a turn per session: its own
+ * link where it is a local session, which nothing else tells it
+ * ({@link ownLink}), else nothing. A read that fails is logged and sends the
+ * message without the line: the message matters more than its footnote. It
+ * is not kept, so a later send this turn asks again. The delivery and the
+ * sign-off sweep's held message (dispatch/turn.mjs) end with it.
+ *
+ * @param {Pick<DeliveryDeps, 'kindOf' | 'log'>} deps
+ * @returns {(session: string) => Promise<string>} the line with the blank line before it, or ''
+ */
+export const ownLines = ({ kindOf, log }) => {
+  /** Each session's line, by its link. @type {Map<string, Promise<string>>} */
+  const lines = new Map();
+  return (session) => {
+    const id = /^(?:cse|session)_([A-Za-z0-9]+)$/.exec(sessionId(session))?.[1];
+    if (id === undefined) return Promise.resolve('');
+    const link = `https://claude.ai/code/session_${id}`;
+    let line = lines.get(link);
+    if (line === undefined) {
+      lines.set(link, line = kindOf(link).then((kind) => (kind === 'bridge' ? `\n\n${ownLink(link)}` : ''), (error) => {
+        lines.delete(link);
+        log('dispatch-session-kind', { level: 'warn', session, error: messageOf(error), reason: 'the message goes without the session\'s own link, which a local session is not told otherwise' });
+        return '';
+      }));
+    }
+    return line;
+  };
+};
+
+/**
  * One turn's deliveries.
  *
  * @param {DeliveryDeps} deps
@@ -615,6 +651,8 @@ export const deliveries = (deps) => {
   let searchRefused = null;
   /** Whether a resend has failed this turn: `send` makes no more. */
   let resendFailed = false;
+  /** What ends a message to a session: its own link where it is a local one. */
+  const ownLineFor = ownLines(deps);
 
   /**
    * The session's standing: what else of its is open, from the open PRs and
@@ -684,7 +722,8 @@ export const deliveries = (deps) => {
     const held = await counted(session, about);
     if (held !== null) return held;
     const standing = about.standing ? `\n\n${await standingFor(session, about)}` : '';
-    const once = async () => readSend(await deps.send({ session, text: fromDispatcher(`${text}${standing}`, about.source) }, until));
+    const own = await ownLineFor(session);
+    const once = async () => readSend(await deps.send({ session, text: fromDispatcher(`${text}${standing}${own}`, about.source) }, until));
     const began = deps.now();
     const first = await once();
     // Budget allowing: the wait and another send as slow as the first. A

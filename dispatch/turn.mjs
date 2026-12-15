@@ -121,7 +121,7 @@ import { cliJudge } from './checklist.mjs';
 import { ownerMessageId, reviewPull } from './review.mjs';
 import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
-import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
+import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, ownLines, readSend, sendRefused } from './deliveries.mjs';
 import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
 import { SIGN_POSTS } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
@@ -771,7 +771,7 @@ const turnOf = async (event, deps, built) => {
     log: deps.log,
     woken,
     repos: signing,
-    ...heldBy(deps, served, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS)),
+    ...heldBy(deps, served, sendLimited, clockOf(deps).latest((SIGNOFF_PAGES + 2) * ARCHIVE_TIMEOUT_MS), ownLines({ kindOf: sessionKind(deps, login), log: deps.log })),
     list: (token) => sessionRows((after) => deps.anthropic.sessions.list(token, after), { log: deps.log }),
     known: routineRuns(deps, served.filter((s) => signing.includes(s.repo) && turnsOn(s.config, 'periodics'))),
     lookup: sweepLookup(deps),
@@ -852,9 +852,10 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * @param {import('./repos.mjs').Served[]} served
  * @param {SendLimited} send The turn's send ({@link clocked}).
  * @param {number} until
+ * @param {(session: string) => Promise<string>} ownLine What ends the message: a local session's own link (`ownLines`, dispatch/deliveries.mjs).
  * @returns {{ holds: import('../scripts/lib/session-signoff.mjs').Holds, onHeld: import('../scripts/lib/session-signoff.mjs').OnHeld }}
  */
-const heldBy = (deps, served, send, until) => {
+const heldBy = (deps, served, send, until, ownLine) => {
   /** @type {Map<string, Promise<Reader>>} */
   const readers = new Map();
   /**
@@ -900,7 +901,7 @@ const heldBy = (deps, served, send, until) => {
       // A session that names more than one served repo hears each PR with
       // its repo, since a bare number reads as the repo it is working in.
       const qualified = new Set(repos.map((repo) => repo.toLowerCase())).size > 1;
-      const sent = readSend(await send({ session, text: heldMessage(prs, { deployMessages, qualified }) }, until));
+      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${await ownLine(session)}` }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
@@ -1146,6 +1147,25 @@ const sessionRead = (deps, login, why, what) => async (session) => {
 };
 
 /**
+ * A session's `environment_kind`, from its own record under the login's
+ * token (`bridge` for a local session), or null where the record has none
+ * or the API no longer has the session. A local session's message ends
+ * with its own link, which nothing else tells it (`ownLines`,
+ * dispatch/deliveries.mjs).
+ *
+ * @param {TurnDeps} deps
+ * @param {import('./turn-login.mjs').TurnLogin} login
+ * @returns {(session: string) => Promise<string | null>}
+ */
+const sessionKind = (deps, login) => {
+  const read = sessionRead(deps, login, 'read the kind of session a message goes to', 'the session a message goes to');
+  return async (session) => {
+    const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (await read(session));
+    return typeof record?.environment_kind === 'string' ? record.environment_kind : null;
+  };
+};
+
+/**
  * A pickup session's state, for the release of a ticket it stopped on
  * without a PR (dispatch/stopped.mjs): its own record, read under the
  * login's token, refreshed once a turn as for a periodic's last run, as
@@ -1311,6 +1331,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     send: (message, until) => deps.cli.message(message, { until }),
     count: ({ session, subject, kind }) => deps.state.table.countMessage(session, subject, kind, deps.time.now(), deps.limits.messageCeiling),
     sessions: sessionsFinder,
+    // A local session's message ends with its own link (`ownLines`).
+    kindOf: sessionKind(deps, login),
     now: deps.time.now,
     log: deps.log,
     sleep: deps.time.sleep,
