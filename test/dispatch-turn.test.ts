@@ -36,7 +36,7 @@ import { SPEC_OWNER_DUTY } from '../dispatch/webhook/roles-text.mjs';
 import { BUILDER_DUTY } from '../dispatch/roles.mjs';
 import { SESSION_RULES, SESSION_RULES_BLOCK, SESSION_RULES_FILE, blockIn } from '../dispatch/session-rules.mjs';
 import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixture } from './helpers/dispatch-workflows.ts';
-import { SIGN_OFF, SWEEP_COST_MS, SIGNOFF_PAGES, SIGNOFF_REPLY_POLL_MS, SIGNOFF_REPLY_WAIT_MS, SIGNOFF_WINDOW_MS, ARCHIVE_TIMEOUT_MS } from '../scripts/lib/session-signoff.mjs';
+import { SIGN_OFF, SWEEP_COST_MS, SIGNOFF_PAGES, SIGNOFF_REPLY_POLL_MS, SIGNOFF_REPLY_WAIT_MS, SIGNOFF_WINDOW_MS, ARCHIVE_TIMEOUT_MS, TRUSTED_DEVICE_REFUSAL } from '../scripts/lib/session-signoff.mjs';
 import { LOGIN_EXPIRY_WARNING_MS, storedLogin } from '../scripts/lib/claude-login.mjs';
 import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/heartbeat.mjs';
 import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
@@ -7701,6 +7701,18 @@ describe('run — a PR whose body names no session', () => {
     assert.deepEqual(messages.map((m) => m.session), [LOCAL]);
     assert.ok(api.asked.some((a) => a.startsWith('events cse_01LOCAL')), api.asked.join(', '));
     assert.ok(edits.some((e) => e.pr === PR && e.body.includes(LOCAL)), JSON.stringify(edits));
+  });
+
+  test('a local session whose events the login may not read is passed over, and the PR still reaches nobody without an error', async () => {
+    const bound = { ...local, external_metadata: { current_branches: { 'acme/factory': 'main' } } };
+    const api = sessionsApi([bound]);
+    api.sessions.events = async (id: string) => { throw new Error(`GET /v1/code/sessions/${id}/events: 403, ${TRUSTED_DEVICE_REFUSAL}`); };
+    const { deps, messages, logged } = harness({ github: { repo: () => ({ reader: unnamedReader() }) }, anthropic: { sessions: api.sessions } });
+    const result = await run(messageFire(remark().fires), deps as never) as { skipped: string | null };
+    assert.deepEqual(messages, []);
+    assert.match(String(result.skipped), new RegExp(BRANCH));
+    assert.equal(exitCodeFor(result as never), 0);
+    assert.ok(logged.some((l) => l.event === 'dispatch-raised' && l.session === 'cse_01LOCAL'), JSON.stringify(logged));
   });
 
   test('with no live session on its head branch, nobody is messaged and the turn succeeds', async () => {

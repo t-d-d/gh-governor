@@ -391,6 +391,36 @@ describe('branchFinder raised: the live local session whose events record raisin
     }
   });
 
+  test('a session whose events the login may not read (null) is not the one, and the next is read', async () => {
+    const reads: string[] = [];
+    const { sessions } = api({ data: [
+      { ...worktree, id: 'cse_01BOUND', updated_at: at(1) },
+      { ...worktree, id: 'cse_01LOCAL', updated_at: at(2) },
+    ] });
+    const events = async (id: string) => { reads.push(id); return id === 'cse_01BOUND' ? null : { data: [raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)], next_cursor: null }; };
+    assert.equal(await branchFinder({ ...sessions, events }, REPO).raised(PR), 'https://claude.ai/code/session_01LOCAL');
+    assert.deepEqual(reads, ['cse_01BOUND', 'cse_01LOCAL']);
+  });
+
+  test('reads each session\'s events once a finder, whichever PRs it is asked about', async () => {
+    const { sessions, asked } = withEvents({ data: [worktree] }, {
+      cse_01LOCAL: [[raisedEvent('e2', PR + 1, `https://github.com/${REPO}/pull/${PR + 1}`), raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)]],
+    });
+    const find = branchFinder(sessions, REPO);
+    const [a, b, c] = await Promise.all([find.raised(PR), find.raised(PR + 1), find.raised(PR + 2)]);
+    assert.deepEqual([a, b, c, await find.raised(PR)], ['https://claude.ai/code/session_01LOCAL', 'https://claude.ai/code/session_01LOCAL', null, 'https://claude.ai/code/session_01LOCAL']);
+    assert.deepEqual(asked, ['list', 'events cse_01LOCAL']);
+  });
+
+  test('a read that failed is not kept: the next question reads again', async () => {
+    let fail = true;
+    const { sessions } = api({ data: [worktree] });
+    const events = async () => { if (fail) { fail = false; throw new Error('GET /v1/code/sessions/cse_01LOCAL/events: 503'); } return { data: [raisedEvent('e1', PR, `https://github.com/${REPO}/pull/${PR}`)], next_cursor: null }; };
+    const find = branchFinder({ ...sessions, events }, REPO);
+    await assert.rejects(find.raised(PR), /503/);
+    assert.equal(await find.raised(PR), 'https://claude.ai/code/session_01LOCAL');
+  });
+
   test('a page that repeats an event, or holds a newer one than the page before, throws', async () => {
     for (const second of [[chatter('e2', 10)], [chatter('e9', 0)]]) {
       const { sessions } = withEvents({ data: [worktree] }, { cse_01LOCAL: [[chatter('e3', 2), chatter('e2', 10)], second] });

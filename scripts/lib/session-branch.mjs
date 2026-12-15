@@ -30,8 +30,8 @@
  *   it could not read is not a session holding no branch. `list` reads the
  *   page after the row `after`, or the first. `events`: a page of one
  *   session's events (`cse_…`), newest first, the newest or the one older
- *   than the page whose `next_cursor` is `cursor`; without it, no events
- *   are read.
+ *   than the page whose `next_cursor` is `cursor`, or null for a session
+ *   whose events the login may not read; without it, no events are read.
  * @typedef {{ bridgeOnly?: boolean }} FindOptions
  * @typedef {((branch: string, options?: FindOptions) => Promise<string | null>) & { raised?: (pr: number) => Promise<string | null> }} FindOnBranch
  *   The most recently updated live session's claude.ai/code link, or null.
@@ -158,39 +158,42 @@ const pageOf = (answer) => {
 const linkOf = (id) => `https://claude.ai/code/session_${ID.exec(id)?.[1]}`;
 
 /**
- * Whether a session's event records it raising PR `pr` in `repo`: the
+ * The PR a session's event records it raising in `repo`, or null: the
  * result of the tool call that ran `gh pr create` carries
  * `payload.tool_use_result.gitOperation.pr`, with `action` `created`, the
  * PR's `number` and its `url`. Not a documented field: read so from a
  * Remote Control session's events on 2026-12-15. The record names no
  * repository but by the URL, so a URL of another repository, or none, is
- * not this PR.
+ * no PR of this one.
  *
  * @param {any} event
  * @param {string} repo lower-cased
- * @param {number} pr
+ * @returns {number | null}
  */
-export const raisedIn = (event, repo, pr) => {
+export const raisedIn = (event, repo) => {
   const raised = event?.payload?.tool_use_result?.gitOperation?.pr;
-  return raised?.action === 'created' && raised.number === pr && typeof raised.url === 'string'
-    && raised.url.toLowerCase() === `https://github.com/${repo}/pull/${pr}`;
+  const number = raised?.number;
+  return raised?.action === 'created' && Number.isInteger(number) && typeof raised.url === 'string'
+    && raised.url.toLowerCase() === `https://github.com/${repo}/pull/${number}` ? number : null;
 };
 
 /**
- * Whether session `id`'s newest events, up to RAISED_PAGES pages, record it
- * raising PR `pr` ({@link raisedIn}). Paged as the sign-off sweep pages a
+ * The PRs in `repo` session `id`'s newest events, up to RAISED_PAGES pages,
+ * record it raising ({@link raisedIn}). Paged as the sign-off sweep pages a
  * reply: by `next_cursor`, a page with none or an empty page the start of
- * the session. A read that fails, a page outside the schema, or a page that
- * repeats an event or holds a newer one than the page before throws, with
- * a reason that quotes no event.
+ * the session. A null answer, a session whose events the login may not
+ * read, raised none. A read that fails, a page outside the schema, or a
+ * page that repeats an event or holds a newer one than the page before
+ * throws, with a reason that quotes no event.
  *
  * @param {NonNullable<SessionsApi['events']>} events
  * @param {string} id `cse_…`
  * @param {string} repo lower-cased
- * @param {number} pr
- * @returns {Promise<boolean>}
+ * @returns {Promise<Set<number>>}
  */
-const raisedBy = async (events, id, repo, pr) => {
+const raisedBy = async (events, id, repo) => {
+  /** @type {Set<number>} */
+  const raised = new Set();
   /** @type {Set<string>} */
   const seen = new Set();
   let oldest = Infinity;
@@ -198,6 +201,7 @@ const raisedBy = async (events, id, repo, pr) => {
   let cursor;
   for (let page = 1; page <= RAISED_PAGES; page += 1) {
     const answer = /** @type {any} */ (await events(id, cursor));
+    if (answer === null) return raised;
     const data = answer?.data;
     const next = answer?.next_cursor;
     if (!Array.isArray(data) || !data.every((e) => e !== null && typeof e === 'object') || (next !== undefined && next !== null && typeof next !== 'string')) {
@@ -211,12 +215,13 @@ const raisedBy = async (events, id, repo, pr) => {
         if (page > 1 && when > oldest) throw new Error(`the events of ${id} are unreadable: page ${page} holds events newer than the page before`);
         oldest = Math.min(oldest, when);
       }
-      if (raisedIn(event, repo, pr)) return true;
+      const pr = raisedIn(event, repo);
+      if (pr !== null) raised.add(pr);
     }
-    if (typeof next !== 'string' || next === '' || data.length === 0) return false;
+    if (typeof next !== 'string' || next === '' || data.length === 0) return raised;
     cursor = next;
   }
-  return false;
+  return raised;
 };
 
 /**
@@ -347,13 +352,23 @@ export const branchFinder = (sessions, repo, { log = () => {} } = {}) => {
     }
     return null;
   };
+  /** Each session's raised PRs, read once a finder. @type {Map<string, Promise<Set<number>>>} */
+  const raisedSets = new Map();
+  /** @param {string} id `cse_…` @param {NonNullable<SessionsApi['events']>} events */
+  const raisedOf = (id, events) => {
+    let got = raisedSets.get(id);
+    if (got === undefined) raisedSets.set(id, got = raisedBy(events, id, want).catch((error) => { raisedSets.delete(id); throw error; }));
+    return got;
+  };
   /**
    * A local session working in a git worktree keeps naming the branch it
    * started on (`current_branches`, reported once at its start), so no row
    * names the PR's head branch. Its events record the PR it raised. Read
    * are the live local sessions that may work in the repo: a row naming
    * the repo, or naming no repository at all; the URL in the record
-   * decides. Newest first, one session's events at a time.
+   * decides. Newest first, one session's events at a time, and each
+   * session's read once a finder, so a turn asking about several PRs pays
+   * for one read of each. A read that fails is not kept.
    */
   const raised = async (/** @type {number} */ pr) => {
     const { events } = sessions;
@@ -363,7 +378,7 @@ export const branchFinder = (sessions, repo, { log = () => {} } = {}) => {
       const keys = current !== null && typeof current === 'object' ? Object.keys(current).filter((key) => key !== '') : [];
       const repos = [...reposOf(row), ...keys.map((key) => key.toLowerCase())];
       if (repos.length > 0 && !repos.includes(want)) continue;
-      if (await raisedBy(events, `cse_${ID.exec(row.id)?.[1]}`, want, pr)) return linkOf(row.id);
+      if ((await raisedOf(`cse_${ID.exec(row.id)?.[1]}`, events)).has(pr)) return linkOf(row.id);
     }
     return null;
   };
