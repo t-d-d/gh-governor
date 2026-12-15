@@ -2132,6 +2132,18 @@ describe('run — a message to a local session', () => {
     assert.ok(h.messages[0]!.text.endsWith("\n\nThis session's link is https://claude.ai/code/session_01LOCAL. Sign what you write on GitHub with it, as session rule 1 says."), h.messages[0]!.text);
   });
 
+  test('the kind read runs on the turn\'s clock: with the turn\'s time spent it never starts', async () => {
+    const local = recordOf('bridge');
+    let clock = NOW;
+    const h = harness(local.over as never, { time: { now: () => clock } } as never);
+    // The turn's time runs out once its login is restored, before any send.
+    const useAccount = h.deps.cli.workspace.useAccount;
+    h.deps.cli.workspace.useAccount = (account: unknown) => { clock = NOW + latestStart(0) + 1; return useAccount(account); };
+    await run({ kind: 'message', authors: [], session: 'session_01LOCAL', text: 'hi', repo: REPO }, h.deps as never);
+    assert.deepEqual(local.read, [], 'no record is read past the turn\'s deadline');
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-session-kind' && /time is spent/.test(String(l.error))), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-session-kind')));
+  });
+
   test('in a repo whose file leaves session rules off, it says where the link goes', async () => {
     const local = recordOf('bridge');
     const file = JSON.parse(factoryFile(CONFIG_PATH));

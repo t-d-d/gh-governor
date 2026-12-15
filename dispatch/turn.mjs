@@ -1150,10 +1150,15 @@ const sessionRead = (deps, login, why, what) => async (session) => {
   return sessionRecord(await deps.anthropic.sessions.get(`cse_${id}`, await login.token(why)));
 };
 
+/** The longest a session kind read may take before its message goes without the own-link line. */
+const KIND_READ_MS = 5000;
+
 /**
  * A session's `environment_kind`, from its own record under the login's
  * token (`bridge` for a local session), or null where the record has none
- * or the API no longer has the session. A local session's message ends
+ * or the API no longer has the session. The read is held to the turn's
+ * clock and to KIND_READ_MS; one past either rejects, and the delivery
+ * sends without the line. A local session's message ends
  * with its own link, which nothing else tells it (`ownLines`,
  * dispatch/deliveries.mjs).
  *
@@ -1164,7 +1169,9 @@ const sessionRead = (deps, login, why, what) => async (session) => {
 const sessionKind = (deps, login) => {
   const read = sessionRead(deps, login, 'read the kind of session a message goes to', 'the session a message goes to');
   return async (session) => {
-    const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (await read(session));
+    // On the turn's clock, capped: the line is a footnote, and a slow API
+    // must not cost the message its send or the turn its deadline.
+    const record = /** @type {{ environment_kind?: unknown } | null | undefined} */ (await clockOf(deps).within(() => read(session), 'the session kind read', { maxMs: KIND_READ_MS }));
     return typeof record?.environment_kind === 'string' ? record.environment_kind : null;
   };
 };
