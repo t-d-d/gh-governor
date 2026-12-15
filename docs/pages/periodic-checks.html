@@ -465,7 +465,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
   const STAGES = [
     ['poll', 'long-poll the lane'],
     ['turn', 'turn'],
-    ['idle', 'idle grace · 60 s'],
+    ['idle', 'idle grace · 5 min'],
     ['exit', 'exit'],
   ];
 
@@ -556,7 +556,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
           apply: (s) => { s.table.files = kept(11); } },
         { c: '#48 changed dispatch/turn.mjs, so it counts. Eight of the eleven match. Eight is short of ten, so the check starts nothing and the record stays where it was.', focus: ['check'],
           apply: (s) => { s.per.count = 8; verdict(s, 'not due · 8 of 10'); } },
-        { c: 'The turn ends. A merge that changed only docs/ would also have queued a P fire, and its check would have read seven. The lane stays empty for 60 seconds and the task exits.', focus: ['task'],
+        { c: 'The turn ends. A merge that changed only docs/ would also have queued a P fire, and its check would have read seven. The lane stays empty for 5 minutes and the task exits.', focus: ['task'],
           pre: (s) => { stage(s, 'idle'); }, apply: (s) => { noTask(s); s.per.caller = ''; s.receiver = 'idle'; } },
       ],
     },

@@ -245,7 +245,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
     <section aria-labelledby="ctx-lane">
       <h2 id="ctx-lane">The lane</h2>
       <p>Every producer sends to one FIFO queue, <code>governor-fires.fifo</code>, in one message group. The webhook receiver sends GitHub's deliveries, hook calls and the two-hourly pickup. A turn sends the <code>unblocked</code> fires it queues, and <code>scripts/run-turn.mjs</code> sends a fire by hand.</p>
-      <p>The dispatcher task, <code>dispatch/lane.mjs</code> on Fargate, is the lane's only reader. Once started, it takes fires until the lane has been empty for 60 seconds, so a burst pays one cold start.</p>
+      <p>The dispatcher task, <code>dispatch/lane.mjs</code> on Fargate, is the lane's only reader. Once started, it takes fires until the lane has been empty for 5 minutes, so a burst pays one cold start.</p>
     </section>
     <section aria-labelledby="ctx-constraints">
       <h2 id="ctx-constraints">Constraints</h2>
@@ -443,7 +443,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
     ['poll', 'long-poll queue'],
     ['login', 'restore login'],
     ['turn', 'turn'],
-    ['idle', 'idle grace · 60 s'],
+    ['idle', 'idle grace · 5 min'],
     ['exit', 'exit'],
   ];
 
@@ -523,9 +523,9 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'The turn sends the message into the session. The CLI refreshed the login during the turn, so the task stores the refresh back before it receives again.', focus: ['out', 'login'],
           moves: [{ e: 'e-out', k: 'signal', t: 'msg' }, { e: 'e-store', k: 'login', d: 450 }],
           apply: (s) => { out(s, 'msg → session'); } },
-        { c: 'The task clears the CLI\'s state and keeps long-polling. The lane is empty, so its idle grace of 60 seconds starts from the end of that turn.', focus: ['task'],
+        { c: 'The task clears the CLI\'s state and keeps long-polling. The lane is empty, so its idle grace of 5 minutes starts from the end of that turn.', focus: ['task'],
           apply: (s) => { s.task.stage = 'idle'; s.task.fire = null; } },
-        { c: 'Sixty seconds pass with nothing received, so the task exits. ECS sends its stop event, and the governor-task-stopped rule calls the starter.', focus: ['starter'],
+        { c: 'Five minutes pass with nothing received, so the task exits. ECS sends its stop event, and the governor-task-stopped rule calls the starter.', focus: ['starter'],
           pre: (s) => { s.task.status = 'stopping'; s.task.stage = 'exit'; },
           moves: [{ e: 'e-stop', k: 'poke' }], apply: (s) => { noTask(s); s.starter = ['stop event', '']; } },
         { c: 'The starter asks the lane and ECS. No fire waits and no task runs, so it starts nothing. The lane is back at zero.', focus: ['starter'],
@@ -569,7 +569,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         { c: 'Then U1, which tells the ticket\'s session its blocker has closed. Four fires ran in lane order, one turn at a time, for one cold start.', focus: ['task', 'out'],
           pre: (s) => { take(s); }, moves: turnMoves('U1', 'msg'),
           apply: (s) => { working(s, 'U1'); out(s, 'msg → ticket'); } },
-        { c: 'The lane stays empty for 60 seconds, so the task exits. Its stop event calls the starter, which finds no fire waiting.', focus: ['starter'],
+        { c: 'The lane stays empty for 5 minutes, so the task exits. Its stop event calls the starter, which finds no fire waiting.', focus: ['starter'],
           pre: (s) => { s.task.status = 'stopping'; s.task.stage = 'exit'; s.task.fire = null; },
           moves: [{ e: 'e-stop', k: 'poke', d: 500 }, ...checks(1500)],
           apply: (s) => { noTask(s); s.starter = [NONE + ' · tasks 0', '→ nothing']; } },
@@ -586,7 +586,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
         return s;
       },
       steps: [
-        { c: 'Sixty seconds pass with nothing received, so the task starts to exit. ECS still lists it while it stops.', focus: ['task'],
+        { c: 'Five minutes pass with nothing received, so the task starts to exit. ECS still lists it while it stops.', focus: ['task'],
           apply: (s) => { s.task.status = 'stopping'; s.task.stage = 'exit'; } },
         { c: 'At that moment a comment arrives. The receiver queues M7, answers 202 and calls the starter.', focus: ['recv', 'queue'],
           moves: [
