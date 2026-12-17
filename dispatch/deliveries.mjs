@@ -10,9 +10,7 @@
  * on a refusal (the CLI answers the session archived) launches the
  * fallback, posting nothing where it went. A takeover's starts on the PR's
  * head branch and the PR body is relinked to it, unless the takeover's PR
- * has closed since. A ticket's spec work (`spec`) has its fallback written
- * into the ticket's body as its owner link ({@link nameSpecSession}). No
- * fallback reads or leaves a dispatch marker. With no fallback an
+ * has closed since. No fallback reads or leaves a dispatch marker. With no fallback an
  * issue's owner keeps its link, and the refusal is logged at info. A session's
  * own push, or a branch owner's own post, is skipped.
  *
@@ -54,14 +52,14 @@ import { ownLink } from './session-lines.mjs';
 /**
  * The event a spec session logs when its link could not be written into its
  * ticket's body, at error: the body names no session, or an archived one,
- * so the ticket's next spec work starts another.
+ * so the ticket's next summons starts another.
  */
 export const SPEC_OWNER = 'dispatch-spec-owner';
 
 /**
  * Write a spec session's link into its ticket's body as the owner link, in
  * place of the one there (`relinkSession`, dispatch/webhook/subscribe.mjs):
- * the body names the ticket's spec session, and its next spec work reaches
+ * the body names the ticket's spec session, and its next summons reaches
  * this one. A session the launcher printed no link for, or a write that
  * fails, is logged at error ({@link SPEC_OWNER}) and changes nothing else.
  *
@@ -72,7 +70,7 @@ export const SPEC_OWNER = 'dispatch-spec-owner';
 export const nameSpecSession = async (github, { repo, issue, sessionUrl, log }) => {
   const at = { repo, issue };
   if (sessionUrl === null) {
-    log(SPEC_OWNER, { level: 'error', ...at, error: 'the launcher printed no session link, so the body names none', reason: 'the ticket\'s next spec work starts another spec session' });
+    log(SPEC_OWNER, { level: 'error', ...at, error: 'the launcher printed no session link, so the body names none', reason: 'the ticket\'s next summons starts another session' });
     return false;
   }
   try {
@@ -81,7 +79,7 @@ export const nameSpecSession = async (github, { repo, issue, sessionUrl, log }) 
     log(SPEC_OWNER, { ...at, sessionUrl, outcome: 'named in the body as its owner' });
     return true;
   } catch (error) {
-    log(SPEC_OWNER, { level: 'error', ...at, sessionUrl, error: messageOf(error), reason: 'the ticket\'s body does not name its spec session, so its next spec work starts another' });
+    log(SPEC_OWNER, { level: 'error', ...at, sessionUrl, error: messageOf(error), reason: 'the ticket\'s body does not name its spec session, so its next summons starts another' });
     return false;
   }
 };
@@ -508,7 +506,6 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   fallback?: import('./webhook/fire.mjs').Fallback | undefined,
  *   run?: import('./repo-config.mjs').Run | undefined,
  *   takeover?: boolean,
- *   spec?: boolean,
  *   on?: number[],
  *   closing?: boolean,
  *   standing?: boolean,
@@ -529,10 +526,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   branch, and the body's link is rewritten to it, the one
  *   record of the PR's session; a red CI's fix session did not write the
  *   merged PR it is told of, so that body keeps its author and nothing is
- *   posted on it. `spec`: the message is a ticket's spec work to its
- *   owner, and its fallback the ticket's new spec session, written into
- *   the ticket's body as its owner ({@link nameSpecSession}). No fallback
- *   reads or leaves a dispatch marker. `on`: the PRs or
+ *   posted on it. No fallback reads or leaves a dispatch marker. `on`: the PRs or
  *   issue the message is about, left out of the standing. `closing`: a close
  *   or a change deployed. `standing`: the message is about a close, a merge
  *   or a deploy, where the session may sign off, so it ends with the
@@ -1035,10 +1029,10 @@ export const deliveries = (deps) => {
    * @param {string} session
    * @param {string} text
    * @param {import('./webhook/fire.mjs').Fallback | undefined} withFallback
-   * @param {{ source: MessageSource, kind: string, subjects: number[], run: import('./repo-config.mjs').Run, takeover: boolean, spec: boolean, on: number[], closing: boolean, standing: boolean, owns: number[], strict: boolean, commit: string | undefined }} how
+   * @param {{ source: MessageSource, kind: string, subjects: number[], run: import('./repo-config.mjs').Run, takeover: boolean, on: number[], closing: boolean, standing: boolean, owns: number[], strict: boolean, commit: string | undefined }} how
    * @returns {Promise<Omit<Delivery, 'skipped'> & { answered: boolean }>}
    */
-  const toSession = async (session, text, withFallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns, strict, commit }) => {
+  const toSession = async (session, text, withFallback, { source, kind, subjects, run, takeover, on, closing, standing, owns, strict, commit }) => {
     /** @type {About} */
     const about = { exclude: on, closing, standing, source, kind, subjects };
     const until = deps.now() + DELIVER_LAUNCHES * deps.launchTimeoutMs;
@@ -1058,8 +1052,7 @@ export const deliveries = (deps) => {
     // would orphan a live one; the exit code pages it instead. A fresh
     // session starts on the fallback's prompt and nothing is posted where
     // it went. A takeover's is written into the PR body's link, the one
-    // record of the PR's session. A ticket's spec session is written into
-    // the ticket's body as its owner. A red run's fix session raises a PR
+    // record of the PR's session. A red run's fix session raises a PR
     // of its own, and the suspect PR keeps its owner.
     /** @type {boolean | null} */
     let relinked = null;
@@ -1080,7 +1073,7 @@ export const deliveries = (deps) => {
     if (refused && withFallback) {
       const { issue, prompt } = withFallback;
       const sessionName = withFallback.sessionName ?? DEFAULT_SESSION_NAME;
-      /** Whether the session was written into the body as its owner, null where none was tried. @type {boolean | null} */
+      /** Whether a takeover's session was written into the PR body, null where none was tried. @type {boolean | null} */
       let named = null;
       /** Why nothing started, when the fallback was skipped for it. @type {string | null} */
       let reason = null;
@@ -1156,13 +1149,7 @@ export const deliveries = (deps) => {
       if (fallback === null) {
         const started = await deps.launch({ prompt: fromDispatcher(prompt, source), sessionName, ...run, ...(branch === '' ? {} : { branch }) }, until);
         fallback = { outcome: started.outcome, sessionUrl: started.sessionUrl };
-        if (issue !== undefined && started.outcome !== 'failed') {
-          if (spec) {
-            named = await nameSpecSession(await deps.reader(), { repo: deps.repo, issue, sessionUrl: started.sessionUrl, log: deps.log });
-          } else if (takeover) {
-            named = relinked = await relink(issue, started.sessionUrl);
-          }
-        }
+        if (takeover && issue !== undefined && started.outcome !== 'failed') named = relinked = await relink(issue, started.sessionUrl);
       }
       deps.log('dispatch-message-fallback', { session, issue: issue ?? null, sessionName, branch: branch === '' ? null : branch, ...fallback, relinked: named, ...(reason === null ? {} : { [fallback?.outcome === 'failed' ? 'error' : 'reason']: reason }) });
     }
@@ -1171,7 +1158,7 @@ export const deliveries = (deps) => {
   };
 
   /** @type {Deliveries['deliver']} */
-  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, spec = false, on = [], closing = false, standing = closing, commit, owns = [], strict = false, specOwnerOf }) => {
+  const deliver = async (to, text, { source, kind, fallback, run = BUILT_IN_RUN, takeover = false, on = [], closing = false, standing = closing, commit, owns = [], strict = false, specOwnerOf }) => {
     // Before anything is read or sent: a message with no source is refused.
     relayLabel(source);
     /** @type {Delivery} */
@@ -1215,7 +1202,7 @@ export const deliveries = (deps) => {
     }
     // What the message is about, each subject the ceiling counts it against.
     const subjects = [...on, ...owning];
-    const told = await toSession(session, text, fallback, { source, kind, subjects, run, takeover, spec, on, closing, standing, owns: owning, strict, commit });
+    const told = await toSession(session, text, fallback, { source, kind, subjects, run, takeover, on, closing, standing, owns: owning, strict, commit });
     if (told.ok && toName !== null) await nameOwner(toName, session);
     // A spec owner kept for trusted devices is running, owns the ticket,
     // and hears nothing more from governor: the ticket says so, once.

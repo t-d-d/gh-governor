@@ -15,7 +15,6 @@ import { redRunPrompt } from '../dispatch/workflow.mjs';
 import { planDispatch } from '../dispatch/dispatch-fire.mjs';
 import { DEFAULT_SESSION_NAME, hookSource } from '../dispatch/deliveries.mjs';
 import { planUnblocked } from '../dispatch/unblocked-fire.mjs';
-import { specPrompt } from '../dispatch/unblocked.mjs';
 import { planSweep } from '../dispatch/sweep.mjs';
 import { periodicPrompt } from '../dispatch/periodics.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
@@ -44,7 +43,6 @@ const tuned = (file: typeof FILE) => {
     pickup: { ...file.pickup, runsOn: { effort: 'high' } },
     summons: { ...file.summons, runsOn: { model: 'summons-model' } },
     redScheduledRun: { ...file.redScheduledRun, runsOn: { model: 'red-model', effort: 'low' } },
-    unblocked: { ...file.unblocked, runsOn: { effort: 'xhigh' } },
     periodics: { ...file.periodics, sessions: { ...file.periodics.sessions, [retro]: { ...file.periodics.sessions[retro], runsOn: { model: 'retro-model' } } } },
     hooks: { ...file.hooks, sessions: { ...file.hooks.sessions, [hook]: { ...file.hooks.sessions[hook], runsOn: { effort: 'max' } } } },
   }));
@@ -338,18 +336,32 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     assert.match(String(said[0]?.reason), new RegExp(until));
   });
 
-  test('a ticket not ready plans a spec session that claims nothing but holds its repo', async () => {
-    const { ctx } = ticketContext({ labels: ['type: bug'] });
+  test('a ticket not ready plans no launch: its spec owner gets a notice of the close, and nothing is written to its body', async () => {
+    const OWNER = 'https://claude.ai/code/session_01SPECOWNER';
+    const { ctx, sent, posted } = ticketContext({ labels: ['type: bug'] });
+    const reader = await (ctx as any).readerFor(REPO);
+    const ticket = { ...(await reader.ticket()), body: `The spec.\n\n${OWNER}` };
+    reader.ticket = async () => ticket;
+    let written = 0;
+    reader.updateIssue = async () => { written += 1; };
     const plan = await planUnblocked(fire(), ctx) as any;
-    assert.equal(plan.launches.length, 1);
-    const [only] = plan.launches;
-    assert.deepEqual({ issue: only.issue, claim: only.claim, holdsRepo: only.holdsRepo }, { issue: 7, claim: false, holdsRepo: true });
-    assert.deepEqual(only.asked, {
-      prompt: specPrompt({ fire: fire(), title: 'Issue 7', labels: CONFIG.labels, prompts: CONFIG.prompts }),
-      sessionName: sessionName(7, 'Issue 7'),
-      model: DEFAULT_MODEL,
-    });
-    assert.deepEqual(plan.result, { row: 'not-ready' });
+    assert.deepEqual(Object.keys(plan), ['answer']);
+    const { messaged, ...rest } = plan.answer;
+    assert.deepEqual(rest, { kind: 'unblocked', row: 'not-ready', dispatched: [] });
+    assert.equal(messaged.ok, true);
+    assert.deepEqual(sent.map((s) => s.session), [OWNER]);
+    assert.match(sent[0]!.text, /This is a notice: it asks nothing of you/);
+    assert.match(sent[0]!.text, /not ready, so governor started nobody/);
+    assert.deepEqual(posted, []);
+    assert.equal(written, 0);
+  });
+
+  test('a ticket not ready whose body names no spec owner plans nothing and tells nobody', async () => {
+    const { ctx, sent, posted } = ticketContext({ labels: ['type: bug'] });
+    const plan = await planUnblocked(fire(), ctx) as any;
+    assert.deepEqual(plan, { answer: { kind: 'unblocked', row: 'not-ready', messaged: null, dispatched: [] } });
+    assert.deepEqual(sent, []);
+    assert.deepEqual(posted, []);
   });
 
   test('with DispatchCap 0, a ready ticket plans nothing, and the result still carries the row', async () => {
@@ -403,11 +415,9 @@ describe('planUnblocked: an unblocked fire\'s plan', () => {
     assert.deepEqual(plan, { answer: { kind: 'unblocked', refusal: `${REPO}'s .github/governor.json turns neither pickup nor unblocked on`, dispatched: [] } });
   });
 
-  test('a ready ticket\'s launch takes pickup\'s model and effort, and a spec session\'s takes unblocked\'s', async () => {
+  test('a ready ticket\'s launch takes pickup\'s model and effort', async () => {
     const ready = await planUnblocked(fire(), ticketContext({ over: { configOf: () => TUNED } }).ctx) as any;
     assert.deepEqual({ model: ready.launches[0].asked.model, effort: ready.launches[0].asked.effort }, { model: 'file-model', effort: 'high' });
-    const spec = await planUnblocked(fire(), ticketContext({ labels: ['type: bug'], over: { configOf: () => TUNED } }).ctx) as any;
-    assert.deepEqual({ model: spec.launches[0].asked.model, effort: spec.launches[0].asked.effort }, { model: 'file-model', effort: 'xhigh' });
   });
 
   test('a fire that names no repo is refused', async () => {

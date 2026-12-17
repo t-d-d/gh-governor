@@ -6,8 +6,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { ROW_SWITCH, closingFires, readyPrompt, specPrompt, ticketRow, unblockedFacts, unblockedMessage, unblockedNotice, notPlannedComment, readyToTakeOff, unreadiedSince, mayBeUnreadied } from '../dispatch/unblocked.mjs';
-import { UNREADIED_MARKER, heldUnreadied } from '../scripts/lib/ready-work.mjs';
+import { ROW_SWITCH, closingFires, readyPrompt, ticketRow, unblockedFacts, unblockedMessage, unblockedNotice, notPlannedComment, readyToTakeOff, unreadiedSince, mayBeUnreadied } from '../dispatch/unblocked.mjs';
 import { parseFire, fireWeight, FIRE_BUDGET } from '../dispatch/webhook/fire.mjs';
 
 const FACTORY = 'acme/factory';
@@ -179,18 +178,15 @@ describe('the texts', () => {
     assert.ok(text.endsWith('It blocked [#7 The step](https://github.com/acme/factory/issues/7).\nFix the body as you see fit.'), text);
   });
 
-  test('a spec session is told to add the claim label itself before it builds', () => {
-    const text = specPrompt({ fire, title: 'The step', labels: { ready: ['mode: afk'], claim: 'claimed' }, prompts: {} });
-    assert.match(text, /^Spec #7 'The step'/);
-    assert.ok(text.includes('It blocked [#7 The step](https://github.com/acme/factory/issues/7).'), text);
-    assert.match(text, /add `claimed`/);
-    assert.match(text, /`mode: afk`/);
-    assert.match(text, /question/);
-    assert.match(text, /Unattended session/);
-  });
-
   test('a claimed session hears the blocker closed and by which PR', () => {
     assert.match(unblockedMessage(fire, {}, 'The step'), /#41.*\[PR #52 Parse it\]\(https:\/\/github\.com\/acme\/factory\/pull\/52\)[\s\S]*against what merged/);
+  });
+
+  test('a not-ready ticket\'s spec owner\'s notice says it asks nothing, and that nobody was started or asked', () => {
+    const notice = unblockedNotice(fire, { notReady: true }, 'The step');
+    assert.match(notice, /#41.*\[PR #52 Parse it\]\(https:\/\/github\.com\/acme\/factory\/pull\/52\)\. It blocked \[#7 The step\]\(https:\/\/github\.com\/acme\/factory\/issues\/7\)\./);
+    assert.match(notice, /This is a notice: it asks nothing of you\. You are the ticket's spec owner, and may still edit its body/);
+    assert.match(notice, /The ticket is not ready, so governor started nobody and asked nobody to build it\.$/);
   });
 
   test('a spec owner\'s notice says it asks nothing, and names who was asked', () => {
@@ -275,10 +271,9 @@ describe('the texts', () => {
     assert.match(text, /Put `ready` back once you decide #7 still stands/);
   });
 
-  test('a comment saying a ready label came off carries the unreadied marker; one saying none did, or naming no labels, carries none', () => {
-    assert.equal(UNREADIED_MARKER, '<!-- governor:unreadied -->');
-    assert.ok(notPlannedComment(dropped, {}, { unreadied: { removed: ['ready', 'mode: afk'], failed: [] } }).includes(UNREADIED_MARKER));
-    assert.ok(notPlannedComment(dropped, {}, { unreadied: { removed: ['ready'], failed: ['mode: afk'] } }).includes(UNREADIED_MARKER));
+  test('a not-planned comment carries no governor marker, whether or not a ready label came off', () => {
+    assert.ok(!notPlannedComment(dropped, {}, { unreadied: { removed: ['ready', 'mode: afk'], failed: [] } }).includes('governor:'));
+    assert.ok(!notPlannedComment(dropped, {}, { unreadied: { removed: ['ready'], failed: ['mode: afk'] } }).includes('governor:'));
     assert.ok(!notPlannedComment(dropped, {}, { unreadied: { removed: [], failed: ['ready'] } }).includes('governor:'));
     assert.ok(!notPlannedComment(dropped, {}).includes('governor:'));
   });
@@ -360,30 +355,5 @@ describe('unreadiedSince', () => {
     assert.equal(mayBeUnreadied(['Claimed'], labels), false);
     assert.deepEqual(unreadiedSince(['MODE: AFK'], [ours('Ready')], labels, since), { removed: ['Ready'], failed: ['MODE: AFK'] });
     assert.equal(unreadiedSince(['Ready', 'MODE: AFK'], [ours('ready')], labels, since), undefined);
-  });
-});
-
-describe('heldUnreadied', () => {
-  const held = `Governor took its ready label off #7.\n\n${UNREADIED_MARKER}`;
-  const ours = (body: string) => ({ body, ours: true });
-  const theirs = (body: string) => ({ body, ours: false });
-
-  test('governor\'s unreadied comment with nothing after it but governor\'s own holds the ticket', () => {
-    assert.equal(heldUnreadied([theirs('Filed.'), ours(held)]), true);
-    assert.equal(heldUnreadied([ours(held), ours('<!-- governor:dispatched x -->')]), true);
-  });
-
-  test('a person\'s comment after it is an answer', () => {
-    assert.equal(heldUnreadied([ours(held), theirs('Still stands, rewrite the spec.')]), false);
-  });
-
-  test('only the newest unreadied comment counts: an answer to an earlier one does not free a later hold', () => {
-    assert.equal(heldUnreadied([ours(held), theirs('Still stands.'), ours(held)]), true);
-  });
-
-  test('no marker, or the marker in a comment governor did not post, holds nothing', () => {
-    assert.equal(heldUnreadied([]), false);
-    assert.equal(heldUnreadied([ours('Its work will not land as planned.')]), false);
-    assert.equal(heldUnreadied([theirs(held)]), false);
   });
 });

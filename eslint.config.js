@@ -10,9 +10,9 @@ import requireCliEnv from "./eslint-rules/require-cli-env.mjs";
 // and `run` use them. no-restricted-imports does not see `import()`.
 const PLANNER_HELPERS = [
   { module: "dispatch-router", importNames: ["planSchedule"] },
-  { module: "unblocked", importNames: ["ticketRow", "rowOf", "readyPrompt", "specPrompt"] },
+  { module: "unblocked", importNames: ["ticketRow", "rowOf", "readyPrompt"] },
   { module: "hooks", importNames: ["hookPrompt"] },
-  { module: "ready-work", importNames: ["ticketStatus", "mayPickUp", "mayStartSpec"] },
+  { module: "ready-work", importNames: ["ticketStatus", "mayPickUp"] },
 ];
 const refusePlannerHelpers = [
   "error",

@@ -434,41 +434,6 @@ export const addedBy = (adds, labels) => labels.map((label) => {
 });
 
 /**
- * The marker on a not-planned comment that says governor took a ready label
- * off, on a first run or a retry (dispatch/unblocked.mjs). It records the
- * hold: a later close of another blocker reads the thread for it ({@link heldUnreadied}).
- */
-export const UNREADIED_MARKER = '<!-- governor:unreadied -->';
-
-/**
- * Whether a not-ready ticket is still held by governor's not-planned close:
- * governor's newest comment carrying {@link UNREADIED_MARKER} has no comment
- * after it from anyone but governor. A later close then starts no spec
- * session, since nobody has said yet whether the ticket still stands. A
- * person's comment after it is an answer; a person who puts the ready labels
- * back makes the ticket ready, which pickup takes on. A marker in a comment
- * governor did not post is text.
- *
- * @param {ReadonlyArray<{ body?: string | null, ours?: boolean }>} thread The ticket's whole thread, oldest first.
- */
-export const heldUnreadied = (thread) => {
-  let at = thread.length - 1;
-  while (at >= 0 && !(thread[at]?.ours === true && String(thread[at]?.body ?? '').includes(UNREADIED_MARKER))) at -= 1;
-  return at !== -1 && thread.slice(at + 1).every((c) => c.ours === true);
-};
-
-/**
- * A spec session may start on a not-ready ticket: its thread has no
- * unanswered unreadied comment ({@link heldUnreadied}). A dispatch comment
- * holds nothing: the ticket's body names its spec session, and a message to
- * one that is archived is refused. The unblocked row
- * (`planUnblocked`, dispatch/unblocked-fire.mjs) asks this.
- *
- * @param {ReadonlyArray<{ body: string, ours?: boolean }>} thread The ticket's whole thread, oldest first.
- */
-export const mayStartSpec = (thread) => !heldUnreadied(thread);
-
-/**
  * Whether the selection takes a ticket: pickup may start it
  * (`mayPickUp`), by its status read with its `blocked_by` rows where the
  * map has them. `state` is defensive: the caller queries open issues, but a

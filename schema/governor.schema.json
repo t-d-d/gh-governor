@@ -64,7 +64,7 @@
           }
         },
         "auto": {
-          "description": "Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`: a spec session or owner message when a ticket's blocker closes, a periodic's issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them. `BOT` is refused.",
+          "description": "Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`: a periodic's issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them. `BOT` is refused.",
           "type": "array",
           "items": {
             "type": "string",
@@ -470,38 +470,15 @@
       "additionalProperties": false
     },
     "unblocked": {
-      "description": "What a blocker's close does to a ticket that is not ready to pick up: a comment when the blocker closed as not planned, a message to a claimed ticket's session, and the spec work on a not-ready ticket. The session whose link ends the ticket's body owns it and is asked to rewrite its own spec; a fresh session rewrites it only where the body names no session or that session is archived, so nobody takes a ticket from its owner.",
+      "description": "What a blocker's close does to a ticket that is not ready to pick up: a comment when the blocker closed as not planned, a message to a claimed ticket's session, and a notice to the spec owner of a ticket that is not ready, the session whose link ends its body, if it is live. It starts no session for a ticket that is not ready, and writes nothing to its body.",
       "type": "object",
       "properties": {
         "enabled": {
           "description": "Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings.",
           "type": "boolean"
         },
-        "runsOn": {
-          "type": "object",
-          "properties": {
-            "model": {
-              "description": "The model for the spec session a blocker's close starts, in place of the file's `runsOn.model`.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._[\\]-]{0,99}$"
-            },
-            "effort": {
-              "description": "The effort for the spec session a blocker's close starts, in place of the file's `runsOn.effort`.",
-              "type": "string",
-              "enum": [
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max"
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "description": "What the spec session a blocker's close starts runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
-        },
         "prompts": {
-          "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `ready`, `spec`, `ownerSpec`, `claimed`, `notPlanned`.",
+          "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `ready`, `claimed`, `notPlanned`.",
           "type": "object",
           "properties": {
             "ready": {
@@ -526,52 +503,6 @@
                 }
               ],
               "description": "Replaces the default wording of a ready ticket's ask, below its pickup prompt and the facts of its blocker's close. It may name no fact. The text, or { \"file\": \"<path>\" }."
-            },
-            "spec": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "file": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "The file holding the text: a path in the repo, from its root, read from the default branch beside the config file. A skill file's frontmatter is dropped."
-                    }
-                  },
-                  "required": [
-                    "file"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "description": "Replaces the default wording of a not-ready ticket's spec session's ask, below the facts of its blocker's close. It may name the facts {issue}, {ready} and {claim}, which governor writes in. The text, or { \"file\": \"<path>\" }."
-            },
-            "ownerSpec": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "file": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "The file holding the text: a path in the repo, from its root, read from the default branch beside the config file. A skill file's frontmatter is dropped."
-                    }
-                  },
-                  "required": [
-                    "file"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "description": "Replaces the default wording of the ask to a not-ready ticket's owner, the session its body names, below the facts of its blocker's close. It may name the facts {issue}, {ready} and {claim}, which governor writes in. The text, or { \"file\": \"<path>\" }."
             },
             "claimed": {
               "anyOf": [

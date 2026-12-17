@@ -341,8 +341,6 @@ describe('one section per feature, in .github/governor.json', () => {
       redScheduledRun: 'redScheduledRun.prompt',
       conflicts: 'conflicts.prompt',
       unblockedReady: 'unblocked.prompts.ready',
-      unblockedSpec: 'unblocked.prompts.spec',
-      unblockedOwnerSpec: 'unblocked.prompts.ownerSpec',
       unblockedClaimed: 'unblocked.prompts.claimed',
       unblockedNotPlanned: 'unblocked.prompts.notPlanned',
       ciBreaker: 'ciMessages.prompts.breaker',
@@ -371,12 +369,12 @@ describe('one section per feature, in .github/governor.json', () => {
   });
 
   test('a prompt file is read under its new key, and a fault names that key', async () => {
-    const file = { ...MINIMAL, unblocked: { prompts: { spec: { file: 'spec.md' } } }, periodics: { sessions: { Weekly: { prompt: { file: 'weekly.md' }, when: { days: 7 } } } }, hooks: { sessions: { alarm: { prompt: { file: 'alarm.md' }, keyVersion: 1 } } }, pickup: PICKUP };
+    const file = { ...MINIMAL, unblocked: { prompts: { claimed: { file: 'claimed.md' } } }, periodics: { sessions: { Weekly: { prompt: { file: 'weekly.md' }, when: { days: 7 } } } }, hooks: { sessions: { alarm: { prompt: { file: 'alarm.md' }, keyVersion: 1 } } }, pickup: PICKUP };
     const read = readConfig(JSON.stringify(file));
     assert.ok(read.ok, JSON.stringify(read));
     const resolved = await resolveFiles(read.config, async () => null);
     assert.ok(!resolved.ok);
-    assert.match(resolved.fault, /unblocked\.prompts\.spec: spec\.md is not on the default branch/);
+    assert.match(resolved.fault, /unblocked\.prompts\.claimed: claimed\.md is not on the default branch/);
     assert.match(resolved.fault, /periodics\.sessions\.Weekly\.prompt: weekly\.md/);
     assert.match(resolved.fault, /hooks\.sessions\.alarm\.prompt: alarm\.md/);
   });
@@ -486,6 +484,12 @@ describe('one section per feature, in .github/governor.json', () => {
       assert.match(fault({ ...MINIMAL, pickup: PICKUP, unblocked: { prompts: { [key]: 'Old.' } } }), new RegExp(`unblocked\\.prompts.*${key}`), key);
       assert.match(fault({ ...MINIMAL, signOff: { [key]: 'Old.' } }), new RegExp(`signOff.*${key}`), key);
     }
+    // A blocker's close starts no spec session: its model, its effort and
+    // its two prompts are retired with it.
+    assert.match(fault({ ...MINIMAL, pickup: PICKUP, unblocked: { runsOn: { effort: 'high' } } }), /unblocked: Unrecognized key: "runsOn"/);
+    for (const key of ['spec', 'ownerSpec']) {
+      assert.match(fault({ ...MINIMAL, pickup: PICKUP, unblocked: { prompts: { [key]: 'Old.' } } }), new RegExp(`unblocked\\.prompts.*${key}`), key);
+    }
     assert.match(fault({ ...MINIMAL, pickup: { ...PICKUP, by: ['OWNER'] } }), /pickup: Unrecognized key: "by"/);
     assert.match(fault({ ...MINIMAL, heartbeat: { issue: 1, marker: '<!-- a -->' } }), /heartbeat: Unrecognized key: "marker"/);
   });
@@ -542,7 +546,7 @@ describe('runsOn: model and effort, a default for the file, and each place\'s ow
   });
 
   test('each section that starts a session or runs the model takes its own runsOn, which wins over the file\'s, one key at a time', () => {
-    assert.deepEqual([...RUN_SECTIONS].sort(), ['ciMessages', 'conflicts', 'deployMessages', 'pickup', 'prMessages', 'prReview', 'redScheduledRun', 'summons', 'unblocked']);
+    assert.deepEqual([...RUN_SECTIONS].sort(), ['ciMessages', 'conflicts', 'deployMessages', 'pickup', 'prMessages', 'prReview', 'redScheduledRun', 'summons']);
     for (const name of RUN_SECTIONS) {
       const both = read({ ...top({ model: 'claude-sonnet-5-5', effort: 'medium' }), ...section(name, { runsOn: { model: 'claude-haiku-5-5', effort: 'max' } }) });
       assert.deepEqual(runOf(both, name), { model: 'claude-haiku-5-5', effort: 'max' }, name);

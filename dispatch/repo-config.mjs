@@ -115,7 +115,6 @@ const RUN_STARTS = Object.freeze({
   summons: 'the session a summons starts',
   prMessages: 'the session that takes a PR over where the session a message was for is archived',
   redScheduledRun: 'the session a red scheduled run starts',
-  unblocked: 'the spec session a blocker\'s close starts',
   ciMessages: 'a session a red CI run starts, its triage session or the fix session that stands in for an archived one',
   deployMessages: 'the triage session a red deploy starts',
   conflicts: 'the session that takes a conflicted PR over where its own session is archived',
@@ -224,14 +223,14 @@ export const SECTION_PROMPTS = Object.freeze({
   signOff: { prompt: 'signOff' },
   redScheduledRun: { prompt: 'redScheduledRun' },
   conflicts: { prompt: 'conflicts' },
-  unblocked: { prompts: { ready: 'unblockedReady', spec: 'unblockedSpec', ownerSpec: 'unblockedOwnerSpec', claimed: 'unblockedClaimed', notPlanned: 'unblockedNotPlanned' } },
+  unblocked: { prompts: { ready: 'unblockedReady', claimed: 'unblockedClaimed', notPlanned: 'unblockedNotPlanned' } },
   ciMessages: { prompts: { breaker: 'ciBreaker', triage: 'ciTriage', bumpTriage: 'ciBumpTriage' } },
   deployMessages: { prompts: { triage: 'prodTriage', green: 'deployGreen', greenMany: 'deployGreenMany', red: 'deployRed', redMany: 'deployRedMany' } },
 });
 
 /**
- * Each message kind and its key in the file, such as `unblocked.prompts.spec`
- * for `unblockedSpec`.
+ * Each message kind and its key in the file, such as `unblocked.prompts.ready`
+ * for `unblockedReady`.
  *
  * @type {Readonly<Record<string, string>>}
  */
@@ -252,7 +251,7 @@ const SWITCH_DESCRIPTIONS = Object.freeze({
   prMessages: 'Messages into the session a PR names, or the newest live session holding its branch.',
   subscribeMessages: 'Messages to an issue\'s filer, the session its body names: a comment on the issue, and its close or reopen. On a claimed ticket, a comment, a close and a reopen also reach the sessions building it, and each message names the ticket\'s spec owner and builders. Governor\'s own comments on an issue reach no session through it: the turn that posts one tells the roles itself. A label reaches no session through it.',
   redScheduledRun: 'A fresh session on a scheduled run on the default branch that went red.',
-  unblocked: 'What a blocker\'s close does to a ticket that is not ready to pick up: a comment when the blocker closed as not planned, a message to a claimed ticket\'s session, and the spec work on a not-ready ticket. The session whose link ends the ticket\'s body owns it and is asked to rewrite its own spec; a fresh session rewrites it only where the body names no session or that session is archived, so nobody takes a ticket from its owner.',
+  unblocked: 'What a blocker\'s close does to a ticket that is not ready to pick up: a comment when the blocker closed as not planned, a message to a claimed ticket\'s session, and a notice to the spec owner of a ticket that is not ready, the session whose link ends its body, if it is live. It starts no session for a ticket that is not ready, and writes nothing to its body.',
   ciMessages: 'A red CI run tells the sessions of the merges it may blame. Needs `workflows.ci`.',
   deployMessages: 'A shipping job, or a red deploy, tells the sessions of the merges it shipped. Governor sees a deploy only where the deploy workflow marks it. The shipping job\'s name ends ` · deployed: <target>`, a middle dot with one space each side, with `at <sha>`, the whole 40-character commit in lower case, before the dot when the job ships a commit other than the run\'s head. Mark only the job whose success means the change is live, never a rollback. The workflow also sets a top-level `TICKET_LABEL_PATHS` env, which picks the shipped PRs that hear of it: `all`, `trigger` for those that changed a file under its `on.push.paths`, or globs, one per line. The first marked run only sets the baseline.',
   branchRunMessages: 'A run dispatched on a branch tells the session that wrote its commit.',
@@ -529,7 +528,7 @@ const trustSchema = z.strictObject({
   auto: z.array(z.enum(TRUST_VALUES))
     .refine((list) => !list.includes(BOT), 'BOT is refused here: governor sets nothing going by itself on a bot\'s issue or PR, which no person has read')
     .optional()
-    .meta({ description: 'Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`: a spec session or owner message when a ticket\'s blocker closes, a periodic\'s issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them. `BOT` is refused.' }),
+    .meta({ description: 'Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`: a periodic\'s issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them. `BOT` is refused.' }),
   task: z.array(z.enum(TRUST_VALUES))
     .refine((list) => !list.includes(BOT), 'BOT is refused here: a bot\'s issue or PR is a rule firing, which no person has read, so no work may be about it')
     .optional()
