@@ -121,7 +121,7 @@ import { cliJudge } from './checklist.mjs';
 import { ownerMessageId, reviewPull } from './review.mjs';
 import { reviewIssue, reviewLabelsOf } from './issue-review.mjs';
 import { sessionId } from './webhook/subscribe.mjs';
-import { DELIVER_BUDGET_MS, GITHUB_SOURCE, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
+import { DELIVER_BUDGET_MS, GITHUB_SOURCE, SESSION_STARTED, countAgainst, deliveries as turnDeliveries, readSend, sendRefused } from './deliveries.mjs';
 import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
 import { SIGN_POSTS, ownLink } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
@@ -859,7 +859,8 @@ const releaseArchived = async (deps, login, served, only, teller) => {
  * why, where a repo it names sets `signOff.heldMessage`, and says it waits
  * for a deploy only where a holding PR's repo turns `deployMessages` on.
  * It names each PR `owner/repo#n` where the session names more than one
- * served repo, and `#n` otherwise. It puts the session's held record
+ * served repo, and `#n` otherwise. It says governor will ask the session
+ * to sign off only where governor started it. It puts the session's held record
  * first, only where none stands, and sends nothing where one did or the
  * put failed, so a session hears it once whatever it does next. The send ends by `until`, the sweep's own end,
  * which keeps the sweep inside the task's deadline. With no time left
@@ -921,7 +922,14 @@ const heldBy = (deps, served, send, until) => {
       // every message to one ends (`ownLines`, dispatch/deliveries.mjs).
       const rules = repos.some((repo) => { const config = configIn(served, repo); return config !== undefined && turnsOn(config, 'sessionRules'); });
       const own = kind === 'bridge' ? `\n\n${ownLink(`https://claude.ai/code/${session}`, rules)}` : '';
-      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified })}${own}` }, until));
+      // Only a session governor started is ever asked to sign off
+      // (dispatch/deliveries.mjs), so only it is told governor will ask. A
+      // read that fails promises no ask.
+      const started = await deps.state.table.startedSession(session).catch((error) => {
+        deps.log(SESSION_STARTED, { level: 'warn', session, error: messageOf(error), outcome: 'held message sent with no promise of an ask' });
+        return false;
+      });
+      const sent = readSend(await send({ session, text: `${heldMessage(prs, { deployMessages, qualified, started })}${own}` }, until));
       return sent.ok ? { told: true } : { told: false, error: sent.error };
     },
   };
@@ -1364,6 +1372,8 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     sessions: sessionsFinder,
     // A local session's message ends with its own link (`ownLines`).
     kindOf: sessionKind(deps, login),
+    // Only a session governor started is asked to sign off.
+    started: deps.state.table.startedSession,
     now: deps.time.now,
     log: deps.log,
     sleep: deps.time.sleep,

@@ -186,21 +186,33 @@ export const fromDispatcher = (text, source) => `${relayLabel(source, text)}\n\n
  * those issues up, and asks. A row that says nothing holds, as every row
  * did before.
  *
+ * Only a session governor started is asked (`ask`, default true): a session
+ * a person started is theirs to end. One governor did not start still hears
+ * what is open and what signing off gives up, with no instruction.
+ *
  * @param {OpenRow[] | null} open
- * @param {{ repo: string, closing: boolean, prompts?: Record<string, string | undefined>, error?: string }} options
+ * @param {{ repo: string, closing: boolean, ask?: boolean, prompts?: Record<string, string | undefined>, error?: string }} options
  * @returns {string}
  */
-export const standingLine = (open, { repo, closing, prompts = {}, error }) => {
+export const standingLine = (open, { repo, closing, ask = true, prompts = {}, error }) => {
   if (open === null) return `Could not read which other open PRs or issues in ${repo} name you (${error ?? 'no reason given'}).`;
+  const asked = ask ? ` ${instruction(prompts, 'signOff')}` : '';
   if (open.length > 0) {
     const list = `Also open in ${repo} and naming you: ${open.map((o) => `[#${o.number}](${o.html_url})`).join(', ')}.`;
     if (!closing || open.some((o) => o.holds !== false)) return list;
-    return `${list} None of these holds you open: none is a PR, a ticket you build, or an issue with a ready or claim label. Signing off gives up any of these issues you own, and nobody owns them after. ${instruction(prompts, 'signOff')}`;
+    return `${list} None of these holds you open: none is a PR, a ticket you build, or an issue with a ready or claim label. Signing off gives up any of these issues you own, and nobody owns them after.${asked}`;
   }
   const none = `No other open PR or issue in ${repo} names you.`;
   if (!closing) return none;
-  return `${none} ${instruction(prompts, 'signOff')}`;
+  return `${none}${asked}`;
 };
+
+/**
+ * The event a read of whether governor started a session logs, at warn,
+ * where it fails: the message goes without the ask to sign off, and the
+ * next message about a close or a deploy reads it again.
+ */
+export const SESSION_STARTED = 'dispatch-session-started';
 
 /**
  * The CLI's refusal for a session that no longer takes messages:
@@ -459,6 +471,7 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   count: (message: { session: string, subject: string | null, kind: string }) => Promise<Count>,
  *   sessions: (asking: string) => Promise<import('../scripts/lib/session-branch.mjs').FindOnBranch>,
  *   kindOf: (session: string, until?: number) => Promise<string | null>,
+ *   started: (session: string) => Promise<boolean>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
  *   sleep: (ms: number) => Promise<void>,
@@ -490,7 +503,10 @@ export const sendRefused = (sent) => refusedBy(readSend(sent));
  *   saying what it was `asking`. `kindOf`: the session's
  *   `environment_kind` as its own record in the sessions API gives it
  *   (`bridge` for a local session), or null where the record has none or
- *   the API no longer has the session, read by `until`. `launchTimeoutMs`: one launch budget; a
+ *   the API no longer has the session, read by `until`. `started`: whether
+ *   governor started the session, from its state table record
+ *   (`session#<id>` / `started`); only such a session is asked to sign off.
+ *   A read that fails throws. `launchTimeoutMs`: one launch budget; a
  *   delivery's send and fallback share {@link DELIVER_LAUNCHES} of
  *   them.
  *
@@ -657,6 +673,26 @@ export const deliveries = (deps) => {
   const ownLineFor = ownLines(deps);
 
   /**
+   * Whether the standing line may ask `session` to sign off: only where it
+   * would ask at all, and governor started the session, by its state table
+   * record. A read that fails asks nothing and is logged; it is not
+   * remembered, so the next message about a close or a deploy reads again.
+   *
+   * @param {string} session
+   * @param {OpenRow[]} open What the line lists.
+   * @param {boolean} asks Whether the message closes and the repo turns sign-off on.
+   */
+  const askable = async (session, open, asks) => {
+    if (!asks || open.some((o) => o.holds !== false)) return false;
+    try {
+      return await deps.started(session);
+    } catch (error) {
+      deps.log(SESSION_STARTED, { level: 'warn', session, error: messageOf(error), outcome: 'sent without the ask to sign off' });
+      return false;
+    }
+  };
+
+  /**
    * The session's standing: what else of its is open, from the open PRs and
    * issues whose body names it, `exclude` (what the message is about) left
    * out. A session found by a PR's head branch may own PRs whose body
@@ -683,7 +719,8 @@ export const deliveries = (deps) => {
           return [...named, ...held.filter((p) => !named.some((n) => n.number === p.number))];
         }));
       }
-      return standingLine((await found).filter((o) => !exclude.includes(o.number)), { repo: deps.repo, closing: asks, prompts: deps.prompts });
+      const open = (await found).filter((o) => !exclude.includes(o.number));
+      return standingLine(open, { repo: deps.repo, closing: asks, ask: await askable(session, open, asks), prompts: deps.prompts });
     } catch (error) {
       const message = messageOf(error);
       standings.delete(id);

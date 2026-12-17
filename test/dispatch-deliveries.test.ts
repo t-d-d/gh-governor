@@ -82,6 +82,7 @@ const fakes = (over: {
   reader?: Record<string, unknown>;
   sessions?: (asking: string) => Promise<Find>;
   kindOf?: (session: string, until?: number) => Promise<string | null>;
+  started?: (session: string) => Promise<boolean>;
   rules?: boolean;
   now?: () => number;
   launchTimeoutMs?: number;
@@ -106,6 +107,7 @@ const fakes = (over: {
   const slept: number[] = [];
   const kinds: string[] = [];
   const kindUntils: Array<number | undefined> = [];
+  const startedAsked: string[] = [];
   let readers = 0;
   const reader = {
     comments: async () => [],
@@ -142,6 +144,8 @@ const fakes = (over: {
     sessions: over.sessions ?? (async (asking: string) => { asked.push(asking); return async () => null; }),
     // A cloud session unless a test says otherwise: its message reads as it always has.
     kindOf: async (session: string, until?: number) => { kinds.push(session); kindUntils.push(until); return over.kindOf ? over.kindOf(session, until) : 'anthropic_cloud'; },
+    // A session governor started unless a test says otherwise: it is asked to sign off.
+    started: async (session: string) => { startedAsked.push(session); return over.started ? over.started(session) : true; },
     now: over.now ?? (() => NOW),
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
     sleep: async (ms: number) => { slept.push(ms); },
@@ -154,7 +158,7 @@ const fakes = (over: {
   // Every send names its source; these tests relay GitHub activity unless one says otherwise.
   const deliver = (to: { session: string } | { pr: number; poster?: string }, text: string, options: Record<string, unknown> = {}) =>
     delivery.deliver(to, text, { source: GITHUB_SOURCE, kind: 'relay', ...options } as never) as Promise<Told>;
-  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, kinds, kindUntils, readers: () => readers };
+  return { delivery, deliver, counted, sent, untils, launches, comments, edits, issueEdits, searches, asked, logged, slept, kinds, kindUntils, startedAsked, readers: () => readers };
 };
 
 describe('deliver — a message into a session', () => {
@@ -950,6 +954,60 @@ describe('deliver — a session\'s standing', () => {
       await f.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
       assert.ok(f.sent[0]!.text.endsWith(standingLine([open(801, false)], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })));
       assert.ok(!f.sent[0]!.text.includes(SIGN_OFF));
+    });
+  });
+
+  // A session a person started is that person's to end: only a
+  // session governor started, by its state table record, is asked to sign
+  // off. Any other still hears what is open and what signing off gives up.
+  describe('only a session governor started is asked to sign off', () => {
+    const issue = (number: number) => ({ ...open(number, false), holds: false });
+    const HOLDING = ['workflow: ready for development', 'mode: afk', 'workflow: under development'];
+    const CLAIM = 'workflow: under development';
+
+    test('a close with nothing open asks a session governor started, and asks a person\'s session nothing', async () => {
+      const ours = fakes({ started: async () => true });
+      await ours.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      assert.ok(ours.sent[0]!.text.endsWith(standingLine([], { repo: REPO, closing: true, prompts: FACTORY_PROMPTS })));
+      assert.ok(ours.sent[0]!.text.includes(SIGN_OFF));
+      assert.deepEqual(ours.startedAsked, [OWNER]);
+
+      const theirs = fakes({ started: async () => false });
+      await theirs.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      assert.ok(theirs.sent[0]!.text.endsWith('No other open PR or issue in acme/factory names you.'), theirs.sent[0]!.text);
+      assert.ok(!theirs.sent[0]!.text.includes(SIGN_OFF));
+      assert.doesNotMatch(theirs.sent[0]!.text, /sign/i);
+    });
+
+    test('where open issues name the session and none holds it, both hear what signing off gives up, and only governor\'s is asked', async () => {
+      const ours = fakes({ claim: CLAIM, holding: HOLDING, started: async () => true, reader: { openNaming: async () => [issue(801)] } });
+      await ours.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      assert.match(ours.sent[0]!.text, /\[#801\].*Signing off gives up any of these issues you own/);
+      assert.ok(ours.sent[0]!.text.endsWith(instruction(FACTORY_PROMPTS, 'signOff')));
+
+      const theirs = fakes({ claim: CLAIM, holding: HOLDING, started: async () => false, reader: { openNaming: async () => [issue(801)] } });
+      await theirs.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      const text = theirs.sent[0]!.text;
+      assert.match(text, /\[#801\].*Signing off gives up any of these issues you own, and nobody owns them after\.$/);
+      assert.ok(!text.includes(SIGN_OFF), text);
+    });
+
+    test('a read of the record that fails sends the message with no ask, and logs it', async () => {
+      const f = fakes({ started: async () => { throw new Error('GetItem: AccessDeniedException'); } });
+      const told = await f.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      assert.equal(told.ok, true);
+      assert.ok(f.sent[0]!.text.endsWith('No other open PR or issue in acme/factory names you.'), f.sent[0]!.text);
+      assert.ok(f.logged.some((l) => l.event === 'dispatch-session-started' && l.level === 'warn' && l.session === OWNER && /AccessDeniedException/.test(String(l.error))), JSON.stringify(f.logged));
+    });
+
+    test('the record is read only where the message would ask', async () => {
+      const merged = fakes();
+      await merged.deliver({ session: OWNER }, 'Your pull request merged.', { on: [724], standing: true });
+      const off = fakes({ signOff: false });
+      await off.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      const busy = fakes({ reader: { openNaming: async () => [open(730)] } });
+      await busy.deliver({ session: OWNER }, 'Your pull request was merged.', { on: [724], closing: true });
+      assert.deepEqual([...merged.startedAsked, ...off.startedAsked, ...busy.startedAsked], []);
     });
   });
 

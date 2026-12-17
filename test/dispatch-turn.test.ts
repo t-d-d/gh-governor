@@ -502,7 +502,9 @@ const harness = (...overs: Over[]) => {
           correctionsTold.add(`${session}#${kind}`);
           return true;
         },
-        startedSession: async (session: string) => recorded.includes(session),
+        // Every session reads as one governor started, so a close asks it to
+        // sign off, unless a test says otherwise.
+        startedSession: async () => true,
         verdict: async () => null,
         recordVerdict: async () => true,
         countMessage: async (session: string, subject: string | null, kind: string, at: number, ceiling: number) => {
@@ -6730,6 +6732,39 @@ describe('run — sessions that signed off', () => {
     assert.deepEqual(h.archives, []);
   });
 
+  // A session governor did not start is never asked to sign off.
+  test('a held session governor did not start is told it stays open while its PR is open, with no promise of an ask', async () => {
+    const h = harness({ state: { table: { startedSession: async () => false } } });
+    h.rows.push(sessionRow('cse_01OWNER'));
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    naming(h, 'session_01OWNER', [{ number: 587, pull: true }]);
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
+    const text = h.messages[0]!.text;
+    assert.match(text, /not archived/);
+    assert.match(text, /stays open while pull request #587 is open\./);
+    assert.doesNotMatch(text, /governor asks/, text);
+  });
+
+  test('a held session whose record cannot be read is told nothing governor may not do, and the read is logged', async () => {
+    const h = harness({ state: { table: { startedSession: async () => { throw new Error('GetItem: AccessDeniedException'); } } } });
+    h.rows.push(sessionRow('cse_01OWNER'));
+    h.pages.set('cse_01OWNER', cloudSignedOff);
+    naming(h, 'session_01OWNER', [{ number: 587, pull: true }]);
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01OWNER']);
+    assert.doesNotMatch(h.messages[0]!.text, /governor asks/);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-session-started' && l.level === 'warn' && l.session === 'session_01OWNER'), JSON.stringify(h.logged.filter((l) => l.event === 'dispatch-session-started')));
+  });
+
+  test('the sweep archives an idle signed-off session governor did not start', async () => {
+    const h = harness({ state: { table: { startedSession: async () => false } } });
+    h.rows.push(sessionRow('cse_01PERSON'));
+    h.pages.set('cse_01PERSON', cloudSignedOff);
+    const sweep = sweepOf(await run({ kind: 'schedule' }, h.deps as never));
+    assert.deepEqual(sweep.archived, ['session_01PERSON']);
+  });
+
   test('a held local session\'s message ends with its own link, as every message to a local session does', async () => {
     const h = harness();
     // The kind comes from the sweep's own row: no read beyond the sweep's.
@@ -9025,6 +9060,18 @@ describe('run — every served repo', () => {
       assert.doesNotMatch(text, /§ Lessons/, text);
       if ('signOff' in prompts) assert.ok(text.endsWith(prompts.signOff), text);
     }
+  });
+
+  // A session a person started is theirs to end: the turn reads governor's
+  // record of the sessions it started, and asks no other.
+  test('a close asks no session governor did not start to sign off, and reads its record by its link', async () => {
+    const asked: string[] = [];
+    const h = twoRepos({ askmeFile: askmeWith({ prMessages: true, signOff: true }), over: { state: { table: { startedSession: async (session: string) => { asked.push(session); return false; } } } } });
+    await run({ ...owners, text: 'Your pull request was closed.', closing: true }, h.deps as never);
+    const text = (h.messages[0] as { text: string }).text;
+    assert.ok(text.endsWith('No other open PR or issue in t-d-d/askme-mcp names you.'), text);
+    assert.doesNotMatch(text, /Signing off/);
+    assert.equal(asked.length, 1);
   });
 
   describe('a merge', () => {
