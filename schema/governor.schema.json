@@ -1537,7 +1537,7 @@
       "additionalProperties": false
     },
     "waits": {
-      "description": "Every session governor starts is told how to make a ticket wait with a `Blocked until:` line. With `label` set, the hourly fire also takes that label off each open ticket whose date has passed, before its sweep, and adds it to each ready ticket its sweep reads that its line still holds. The hold itself needs no switch: every pickup path holds a ticket whose date is still to come, whatever this section says.",
+      "description": "Every session governor starts is told how to make a ticket wait with a `Blocked until:` line: until a date or a time, or with `Blocked until: blockers carry <label>` until every issue that blocks it carries a label. With `label` set, the hourly fire also takes that label off each open ticket whose line no longer holds it, before its sweep, and adds it to each ready ticket its sweep reads that its line still holds. The hold itself needs no switch: every pickup path holds a ticket whose date is still to come, or whose blocker lacks its line's label, whatever this section says.",
       "type": "object",
       "properties": {
         "enabled": {
@@ -1545,7 +1545,7 @@
           "type": "boolean"
         },
         "label": {
-          "description": "A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, before its sweep, and leaves it on a ticket whose date is still to come or whose line governor cannot read. It takes it off a ticket with no line only where governor's App added it last, read from the ticket's label events, and leaves it where a person did. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label, the claim label, a label an issue review's conclusion names, or a label starting `deployed: `, which a shipping job adds: governor reads only who added the label last, so it would take off another feature's label of the same name. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.",
+          "description": "A label the filer adds with a ticket's `Blocked until:` line. The hourly fire takes it off each open ticket whose date has passed, or whose `blockers carry` line every blocker now satisfies, before its sweep, and leaves it on a ticket whose date is still to come, whose blocker still lacks the line's label, or whose line governor cannot read. It takes it off a ticket with no line only where governor's App added it last, read from the ticket's label events, and leaves it where a person did. The same fire adds it to each open ticket its sweep reads that carries every ready label, lacks this one, and is held by its line: a date still to come, a blocker that lacks the line's label, or a line governor cannot read. Governor adds it on no other fire and to no other ticket. It cannot be a ready label, the claim label, a label an issue review's conclusion names, or a label starting `deployed: `, which a shipping job adds: governor reads only who added the label last, so it would take off another feature's label of the same name. Put it on a ticket only where the date is its one wait. Without it, governor removes no label.",
           "type": "string",
           "minLength": 1,
           "maxLength": 50,
