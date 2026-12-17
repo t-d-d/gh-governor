@@ -1719,6 +1719,8 @@ const handleIssueReview = async (invocation, ctx) => {
 /**
  * A close: one `unblocked` fire for each open ticket the issue blocked,
  * in whichever repo, for that repo's own turn (dispatch/unblocked.mjs).
+ * A label added to the closed issue (`carried`) queues the same fires,
+ * each carrying the label.
  * It starts nothing, so DispatchCap does not hold it, and calls GitHub
  * only under the closed issue's repo. No failed turn is tried again
  * (dispatch/lane.mjs), so a fire the lane refuses is logged at
@@ -1737,12 +1739,14 @@ const handleFreed = async (invocation, ctx) => {
   }
   const { title, reason, pr, closedAt } = await reader.closure(freed);
   const config = ctx.configOf(ctx.fireRepo());
+  const { carried } = invocation;
   const { queue, skipped } = closingFires({
     closed: { repo: ctx.fireRepo(), number: freed, title, ...(reason === null ? {} : { reason }), ...(closedAt === undefined ? {} : { closedAt }) },
     pr,
     rows,
     owners: ctx.owners,
     ownOff: !turnsOn(config, 'pickup') && !turnsOn(config, 'unblocked'),
+    carried,
   });
   const enqueue = ctx.enqueue;
   if (queue.length > 0 && enqueue === undefined) throw new Error(`#${freed} blocked open tickets, and this turn has no fire lane to queue them on`);
@@ -1753,14 +1757,14 @@ const handleFreed = async (invocation, ctx) => {
   for (const { fire, dedupId } of queue) {
     const ticket = `${fire.repo}#${fire.issue}`;
     try {
-      await /** @type {NonNullable<LaneDeps['enqueue']>} */ (enqueue)({ fire, reason: `${ctx.fireRepo()}#${freed} closed, which blocked ${ticket}` }, dedupId);
+      await /** @type {NonNullable<LaneDeps['enqueue']>} */ (enqueue)({ fire, reason: carried === undefined ? `${ctx.fireRepo()}#${freed} closed, which blocked ${ticket}` : `${ctx.fireRepo()}#${freed}, which blocked ${ticket}, gained the label ${carried}` }, dedupId);
       queued.push(ticket);
     } catch (error) {
       ctx.log('dispatch-unblocked-unqueued', { level: 'error', repo: ctx.fireRepo(), closed: freed, ticket, error: messageOf(error), reason: 'its fire is lost: the ticket waits for its repo\'s sweep, or a fire by hand' });
       unqueued.push({ repo: ctx.fireRepo(), error: `unblocked fire for ${ticket} not queued: ${messageOf(error)}` });
     }
   }
-  ctx.log('dispatch-unblocked', { repo: ctx.fireRepo(), closed: freed, reason, pr: pr?.number ?? null, queued, passedOver: skipped });
+  ctx.log('dispatch-unblocked', { repo: ctx.fireRepo(), closed: freed, reason, pr: pr?.number ?? null, ...(carried === undefined ? {} : { carried }), queued, passedOver: skipped });
   return { kind: invocation.kind, freed, queued, passedOver: skipped, ...(unqueued.length === 0 ? {} : { unread: unqueued }) };
 };
 

@@ -14,7 +14,10 @@
  * label of a pickup `byLabel` entry the repo's read dropped, since its
  * environment did not resolve (dispatch/repos.mjs); its author is
  * one the repo's `trust.task` lists (`authorPicked`); no open blocker holds
- * it by its `blocked_by` rows, read only where it has no summary; and its
+ * it by its `blocked_by` rows, read only where it has no summary; where its
+ * line waits for a label on its blockers, every blocker its `blocked_by`
+ * rows and summary count carries it (`carryOf`), those rows read only for
+ * a ticket nothing else holds; and its
  * ready labels count under the repo's `trust.start` (`judgeReady`). The
  * first that fails is the verdict. The line comes before every other hold,
  * so a line governor cannot read is said on the ticket whatever else holds
@@ -25,14 +28,14 @@
  * ticket and spend reads only as far as its cap needs.
  */
 
-import { authorPicked, ticketStatus } from '../scripts/lib/ready-work.mjs';
+import { authorPicked, carryOf, ticketStatus } from '../scripts/lib/ready-work.mjs';
 import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { judgeReady } from './start.mjs';
 import { START, startOf } from './trust.mjs';
 import { DROPPED_REASON, PICKUP_ROUTE_DROPPED, byOf, failedReason } from './pickup.mjs';
 import { carriedName } from './webhook/label-names.mjs';
 import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
-import { reportUnreadable } from './waits.mjs';
+import { reportCarry, reportUnlinked, reportUnreadable } from './waits.mjs';
 
 /**
  * A served repo's rules for starting its tickets: its labels, whose
@@ -58,20 +61,33 @@ export const rulesOf = (config, failed) => {
 };
 
 /**
- * @typedef {{ verdict: 'start' }
+ * A blocker a ticket's line names by its number, and its repo where GitHub
+ * names one.
+ *
+ * @typedef {{ number: number, repo?: string }} BlockerRef
+ */
+
+/**
+ * @typedef {{ verdict: 'start', unlinked?: string }
  *   | { verdict: 'refuse', why: 'closed' }
  *   | { verdict: 'refuse', why: 'labels', labels: Exclude<import('../scripts/lib/ready-work.mjs').LabelState, 'ready'> }
  *   | { verdict: 'hold', why: 'line', until: string }
  *   | { verdict: 'hold', why: 'unreadable', value: string }
  *   | { verdict: 'hold', why: 'blocker', open: number }
+ *   | { verdict: 'hold', why: 'carry', label: string, lacking: BlockerRef[], open: number, hidden: number, uncounted?: true }
  *   | { verdict: 'hold', why: 'failed', until: string }
  *   | { verdict: 'hold', why: 'dropped', labels: string[] }
  *   | { verdict: 'refuse', why: 'stranger', stranger: import('../scripts/lib/dispatch-router.mjs').Stranger }
  *   | { verdict: 'refuse', why: 'outsider', outsider: import('../scripts/lib/dispatch-router.mjs').Outsider }
  *   | { verdict: 'refuse', why: 'unstarted', unstarted: import('./start.mjs').Unstarted }
  *   | { verdict: 'hold', why: 'unlooked', unlooked: import('./start.mjs').Unlooked }} Verdict
- *   A hold may lift by itself: a date passes, a blocker closes, a record
- *   ends, a lookup works next turn. A refusal waits on a person.
+ *   A hold may lift by itself: a date passes, a blocker closes or gains a
+ *   label, a record ends, a lookup works next turn. A refusal waits on a
+ *   person. `carry`: the label the line waits for, each closed blocker
+ *   that lacks it, how many of its rows are still open, and how many
+ *   blockers governor cannot see, and `uncounted` where GitHub gave no
+ *   count of them and the rows held none. `unlinked` on a start: the label of a
+ *   line that held nothing, since the ticket has no blocker.
  */
 
 /**
@@ -113,10 +129,11 @@ export const rowVerdict = (ticket, { labels, by, failed, dropped }, now, repo = 
 /**
  * The verdict the reads give a ticket whose row decided nothing
  * ({@link rowVerdict}): its `blocked_by` rows, where it has no dependency
- * summary, and who added its ready labels. A read that fails throws.
+ * summary or its line waits for a label on its blockers, and who added
+ * its ready labels. A read that fails throws.
  *
  * @param {{
- *   reader: Parameters<typeof judgeReady>[0]['reader'] & { blockers: (n: number) => Promise<ReadonlyArray<{ number?: number, state?: string }>> },
+ *   reader: Parameters<typeof judgeReady>[0]['reader'] & { blockers: (n: number) => Promise<ReadonlyArray<import('../scripts/lib/ready-work.mjs').BlockerRow & import('../scripts/lib/ready-work.mjs').StatusBlocker>> },
  *   repo: string,
  *   ticket: VerdictRow,
  *   rules: Rules,
@@ -125,13 +142,21 @@ export const rowVerdict = (ticket, { labels, by, failed, dropped }, now, repo = 
  * @returns {Promise<Verdict>}
  */
 export const readVerdict = async ({ reader, repo, ticket, rules, now }) => {
-  if (ticket.openBlockers === undefined) {
+  /** @type {string | undefined} */
+  let unlinked;
+  if (ticket.openBlockers === undefined || carryOf(ticket, []) !== undefined) {
     const rows = await reader.blockers(ticket.number);
     const status = ticketStatus(ticket, { labels: rules.labels, now, blockers: rows });
     if (status.open && status.holds.includes('blocker')) return { verdict: 'hold', why: 'blocker', open: rows.filter((b) => b.state === 'open').length };
+    const carry = carryOf(ticket, rows);
+    if (status.open && status.holds.includes('carry') && carry !== undefined && carry.unread === undefined) {
+      const ref = (/** @type {import('../scripts/lib/ready-work.mjs').BlockerRow & { repo?: string }} */ b) => ({ number: b.number, ...(b.repo === undefined ? {} : { repo: b.repo }) });
+      return { verdict: 'hold', why: 'carry', label: carry.label, lacking: carry.lacking.map(ref), open: carry.open.length, hidden: carry.hidden, ...(carry.unseen ? { uncounted: /** @type {const} */ (true) } : {}) };
+    }
+    if (carry !== undefined && carry.unread === undefined && carry.none) unlinked = carry.label;
   }
   const judged = await judgeReady({ reader, repo, ticket, ready: rules.labels.ready, start: rules.start ?? START });
-  if (judged.counts) return { verdict: 'start' };
+  if (judged.counts) return { verdict: 'start', ...(unlinked === undefined ? {} : { unlinked }) };
   if ('outsider' in judged) return { verdict: 'refuse', why: 'outsider', outsider: judged.outsider };
   if ('unstarted' in judged) return { verdict: 'refuse', why: 'unstarted', unstarted: judged.unstarted };
   return { verdict: 'hold', why: 'unlooked', unlooked: judged.unread };
@@ -158,7 +183,10 @@ export const saysOwn = (verdict) => verdict.verdict !== 'start' && (verdict.why 
  * Say a verdict where it calls for it: governor's one comment on the
  * ticket, and the log. A start, a closed or unready ticket, a blocker and
  * a date still to come say nothing here. An unreadable line gets its one
- * comment (`reportUnreadable`). A failed launch is logged at info, and a
+ * comment (`reportUnreadable`). A line whose label a blocker lacks gets its
+ * one comment once no blocker is open (`reportCarry`), and a start whose
+ * line held nothing, as the ticket has no blocker, gets its own
+ * (`reportUnlinked`); each tells the spec owner as an unreadable line's does. A failed launch is logged at info, and a
  * dropped entry's label at warn on its own event. A
  * stranger's ticket is logged at info and, where a person readied it, gets
  * the `trust.task` refusal (`reportUntasked`). Ready labels no one with a
@@ -180,10 +208,16 @@ export const saysOwn = (verdict) => verdict.verdict !== 'start' && (verdict.why 
  * }} args
  */
 export const sayVerdict = async ({ verdict, reader, repo, issue, rules, event, log, tell }) => {
-  if (verdict.verdict === 'start') return;
+  if (verdict.verdict === 'start') {
+    if (verdict.unlinked !== undefined) await reportUnlinked({ reader, repo, issue, label: verdict.unlinked, log, tell });
+    return;
+  }
   switch (verdict.why) {
     case 'unreadable':
       await reportUnreadable({ reader, repo, issue, value: verdict.value, log, tell });
+      return;
+    case 'carry':
+      if (verdict.open === 0) await reportCarry({ reader, repo, issue, label: verdict.label, lacking: verdict.lacking, hidden: verdict.hidden, uncounted: verdict.uncounted === true, log, tell });
       return;
     case 'failed':
       log(event, { level: 'info', repo, issue, outcome: 'skipped', reason: failedReason(verdict.until) });

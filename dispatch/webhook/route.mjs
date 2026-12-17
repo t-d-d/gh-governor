@@ -66,7 +66,11 @@
  * starts nothing: it queues one `unblocked` fire for each open ticket the
  * issue directly blocked, in whichever listed owner's repo the ticket is,
  * and each runs in that repo's own turn under its own config
- * (dispatch/unblocked.mjs). A close once ran the whole selection, cap
+ * (dispatch/unblocked.mjs). A label added to a closed issue queues the same
+ * fire carrying the label (`carried`), which a ticket's `Blocked until:`
+ * line may wait for on its blockers, unless the payload's dependency
+ * summary says the issue blocks no open ticket. The receiver never learns
+ * which labels matter: the blocked ticket's turn decides. A close once ran the whole selection, cap
  * included, and every session that finished started two more; bounded to
  * what the close blocked, a chain advances one link per merge and cannot
  * fan out past the dependency graph.
@@ -808,7 +812,15 @@ const routeKind = ({ event, payload, appId, relay, bodies, count }) => {
     // adds, is read as a person's. The task keeps such a launch from
     // starting again at once by its state-table record (dispatch/pickup.mjs),
     // and judges who added the label (`judgeReady`). Owners hear it below.
-    if (action === 'labeled' && typeof label === 'string' && label !== '' && typeof number === 'number') {
+    if (action === 'labeled' && typeof label === 'string' && label !== '' && typeof number === 'number' && payload?.issue?.state === 'closed') {
+      // A closed issue is no ticket to select: its label may free what it
+      // blocks. Keyed apart from the delivery's other fires, and the freed
+      // turn's own fires apart from the close's (dispatch/unblocked.mjs).
+      const blocking = payload?.issue?.issue_dependencies_summary?.blocking;
+      selection = blocking === 0
+        ? nothing(`closed issue #${number} labelled ${label}, and it blocks no open ticket: nothing to free`)
+        : one({ fire: build.schedule({ freed: number, carried: label }), reason: `closed issue #${number} labelled ${label}: queue what it blocks`, key: 'carried' });
+    } else if (action === 'labeled' && typeof label === 'string' && label !== '' && typeof number === 'number') {
       // Routing reads only the payload: {@link handle} drops this fire where
       // the repo's hook-table item says the label is not one of its ready
       // labels, and the task ends the turn before the login where the file

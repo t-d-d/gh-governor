@@ -15,10 +15,12 @@
  * gave a label the repo's hook-table item lists as ready, or one the
  * receiver could not judge) selects that issue alone, if the label
  * is one of the repo's ready labels and the selection would; one naming a
- * `freed` issue (an issue just closed) selects nothing: its turn queues an
+ * `freed` issue (an issue just closed, or a closed one that just gained
+ * the label it names as `carried`) selects nothing: its turn queues an
  * `unblocked` fire for each open ticket the issue blocked, in whichever
  * repo the ticket is (dispatch/unblocked.mjs). An `unblocked` fire names
- * that ticket, in its own repo, the blocker and the PR that closed it; its
+ * that ticket, in its own repo, the blocker and the PR that closed it, and
+ * the label it gained where that is what queued it; its
  * turn acts on the ticket under its own repo's config. A `dispatch` fire carries one prompt, for a mention of
  * @gov, a scheduled run gone red, a probe run or an operator's one-off. A
  * `probe` proves the runtime can hold a pseudo-terminal and starts nothing.
@@ -356,11 +358,13 @@ export const lastDispatch = (comments) => {
 // ── The shape ────────────────────────────────────────────────────────────
 
 /**
- * @typedef {{ kind: 'schedule', issue?: number, freed?: number, label?: string }} ScheduleFire
+ * @typedef {{ kind: 'schedule', issue?: number, freed?: number, label?: string, carried?: string }} ScheduleFire
  *   `label`: the label just added to `issue`, or the ready label `issue`
  *   carries when a blocker was unlinked from it, in a repo whose ready labels
  *   the receiver may not know; the turn ends before the login unless it is
- *   one of them.
+ *   one of them. `carried`: the label just added to `freed`, a closed
+ *   issue, which a ticket it blocks may wait for on its `Blocked until:`
+ *   line; with none, `freed` just closed.
  * @typedef {{ kind: 'probe' }} ProbeFire
  * @typedef {{ kind: 'dispatch', sessionName?: string, model?: string }
  *   & ({ prompt: string, summons?: undefined, scheduled?: undefined } & NotSummoned
@@ -501,9 +505,10 @@ export const lastDispatch = (comments) => {
  *   An issue opened or reopened, with its body edited by anyone but a
  *   bot, or with a label a review names added or removed by anyone: its
  *   turn runs each of the repo's issue reviews the issue now calls for.
- * @typedef {{ kind: 'unblocked', issue: number, blocker: Blocker, pr?: ClosingPull }} UnblockedFire
+ * @typedef {{ kind: 'unblocked', issue: number, blocker: Blocker, pr?: ClosingPull, carried?: string }} UnblockedFire
  *   A ticket of the fire's repo that `blocker` blocked, which just closed,
- *   by `pr` where a merge closed it. No body or diff: the fire must fit
+ *   by `pr` where a merge closed it, or, with `carried`, which is closed
+ *   and just gained that label. No body or diff: the fire must fit
  *   the lane ({@link FIRE_BUDGET}).
  * @typedef {Extract<About, { what: 'comment', pr: boolean } | { what: 'issue' } | { what: 'edit' }>} TicketAbout
  *   What a ticket fire is about: a comment on the issue, the issue closed
@@ -583,8 +588,8 @@ const present = (fields) => /** @type {any} */ (Object.fromEntries(Object.entrie
  * The fires the receiver queues, one builder per kind.
  */
 export const build = Object.freeze({
-  /** @param {{ issue?: number | undefined, freed?: number | undefined, label?: string | undefined }} args @returns {ScheduleFire} */
-  schedule: ({ issue, freed, label }) => ({ kind: 'schedule', ...present({ issue, freed, label }) }),
+  /** @param {{ issue?: number | undefined, freed?: number | undefined, label?: string | undefined, carried?: string | undefined }} args @returns {ScheduleFire} */
+  schedule: ({ issue, freed, label, carried }) => ({ kind: 'schedule', ...present({ issue, freed, label, carried }) }),
 
   /**
    * @param {{ summons: Summons, sessionName?: string | undefined, on?: number | undefined, author?: string | undefined, writer?: string | undefined, assigner?: string | undefined, ticket?: SummonedTicket | undefined }} args
@@ -700,14 +705,15 @@ export const build = Object.freeze({
    * Each title on one line and at most {@link TITLE_LIMIT} characters, so
    * any title fits the lane.
    *
-   * @param {{ issue: number, blocker: Omit<Blocker, 'reason' | 'closedAt'> & { reason?: string | null | undefined, closedAt?: string | null | undefined }, pr?: ClosingPull | null | undefined }} args
+   * @param {{ issue: number, blocker: Omit<Blocker, 'reason' | 'closedAt'> & { reason?: string | null | undefined, closedAt?: string | null | undefined }, pr?: ClosingPull | null | undefined, carried?: string | undefined }} args
    * @returns {UnblockedFire}
    */
-  unblocked: ({ issue, blocker, pr }) => ({
+  unblocked: ({ issue, blocker, pr, carried }) => ({
     kind: 'unblocked',
     issue,
     blocker: { repo: blocker.repo, number: blocker.number, title: shortTitle(blocker.title), ...present({ reason: blocker.reason ?? undefined, closedAt: blocker.closedAt ?? undefined }) },
     ...(pr === undefined || pr === null ? {} : { pr: { number: pr.number, title: shortTitle(pr.title), url: pr.url } }),
+    ...(carried === undefined ? {} : { carried }),
   }),
 });
 
@@ -1000,8 +1006,11 @@ const parseKind = (event) => {
     if (e?.label !== undefined && (e?.issue === undefined || typeof e.label !== 'string' || e.label.trim() === '')) {
       throw new Error(`a schedule fire's label names the label just added to its issue, got: ${JSON.stringify(e?.label)}`);
     }
+    if (e?.carried !== undefined && (e?.freed === undefined || !isLabel(e.carried))) {
+      throw new Error(`a schedule fire's carried names the label just added to its freed issue, got: ${JSON.stringify(e?.carried)}`);
+    }
     if (e?.issue !== undefined) return { kind, issue: positive('issue'), ...(e?.label === undefined ? {} : { label: /** @type {string} */ (e.label) }) };
-    if (e?.freed !== undefined) return { kind, freed: positive('freed') };
+    if (e?.freed !== undefined) return { kind, freed: positive('freed'), ...(e?.carried === undefined ? {} : { carried: /** @type {string} */ (e.carried) }) };
     return { kind };
   }
   if (kind === 'dispatch') return parseDispatch(e);
@@ -1389,6 +1398,12 @@ const parseHook = (e) => {
 /** A title an `unblocked` fire carries: one line, not empty, short. @param {unknown} v @returns {v is string} */
 const isTitle = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= TITLE_LIMIT && !/[\r\n]/.test(v);
 
+/** The longest label name a fire carries: GitHub's own limit is 50. */
+const LABEL_LIMIT = 100;
+
+/** Whether `v` is a label name a fire may carry: text on one line, not blank. @param {unknown} v */
+const isLabel = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= LABEL_LIMIT && !/[\r\n]/.test(v);
+
 /**
  * An unblocked fire, refused unless it names the ticket and the blocker
  * whole, and the closing PR whole where it names one.
@@ -1405,12 +1420,14 @@ const parseUnblocked = (e) => {
   if (b?.closedAt !== undefined && !(typeof b.closedAt === 'string' && b.closedAt.length <= 40 && Number.isFinite(Date.parse(b.closedAt)))) refuse('blocker closedAt must be when it closed');
   const p = /** @type {Record<string, unknown> | null | undefined} */ (e?.pr);
   if (p !== undefined && (p === null || typeof p !== 'object' || !isPositiveInt(p.number) || !isTitle(p.title) || typeof p.url !== 'string' || !/^https:\/\/github\.com\/\S+$/.test(p.url))) refuse('pr must name its number, title and github.com url');
+  if (e?.carried !== undefined && !isLabel(e.carried)) refuse('carried must name a label');
   const blocker = /** @type {Record<string, unknown>} */ (b);
   return {
     kind: 'unblocked',
     issue: Number(e?.issue),
     blocker: { repo: String(blocker.repo), number: Number(blocker.number), title: String(blocker.title), ...(blocker.reason === undefined ? {} : { reason: String(blocker.reason) }), ...(blocker.closedAt === undefined ? {} : { closedAt: String(blocker.closedAt) }) },
     ...(p === undefined ? {} : { pr: { number: Number(p?.number), title: String(p?.title), url: String(p?.url) } }),
+    ...(e?.carried === undefined ? {} : { carried: String(e.carried) }),
   };
 };
 

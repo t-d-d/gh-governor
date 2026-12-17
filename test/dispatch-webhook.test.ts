@@ -1638,6 +1638,32 @@ describe('handle', () => {
     assert.equal(queued[0]!.dedupId, 'd-1');
   });
 
+  // A label added to a closed issue may free a ticket whose `Blocked until:`
+  // line waits for it on its blockers (dispatch/unblocked.mjs). The
+  // receiver decides from the payload alone and never learns which labels
+  // matter, so no repo's ready labels drop this fire.
+  test('a label added to a closed issue queues a freed fire carrying the label, kept apart from the close\'s by its key', async () => {
+    const closedIssue = (summary?: Record<string, number>) => issuesEvent('labeled', {
+      label: { name: 'deployed: prod' },
+      issue: { number: 717, state: 'closed', title: 'Shipped', labels: [{ name: 'deployed: prod' }], body: '', user: member, author_association: 'OWNER', ...(summary === undefined ? {} : { issue_dependencies_summary: summary }) },
+    });
+    const { deps, queued } = harness({ repoItem: NO_REVIEWS_OR_LABEL_LIMITS });
+    const response = await handle(delivery('issues', closedIssue()), deps);
+    assert.equal(response.statusCode, 202);
+    const freed = queued.filter((q) => (q.message.fire as { kind: string }).kind === 'schedule');
+    assert.deepEqual(freed.map((q) => q.message.fire), [{ kind: 'schedule', freed: 717, carried: 'deployed: prod', repo: REPO }]);
+    assert.notEqual(freed[0]!.dedupId, 'd-1', 'a delivery\'s fires are kept apart by their keys');
+    // An issue the summary says blocks no open ticket frees nothing.
+    const none = harness({ repoItem: NO_REVIEWS_OR_LABEL_LIMITS });
+    await handle(delivery('issues', closedIssue({ blocked_by: 0, total_blocked_by: 0, blocking: 0, total_blocking: 1 })), none.deps);
+    assert.deepEqual(none.queued.filter((q) => (q.message.fire as { kind: string }).kind === 'schedule'), []);
+  });
+
+  test('a label added to an open issue queues no freed fire', () => {
+    const { fires } = routeEvent({ event: 'issues', payload: issuesEvent('labeled', { label: { name: 'deployed: prod' }, issue: { number: 717, state: 'open', title: 'Open', labels: [], body: '', user: member, author_association: 'OWNER' } }), owners: OWNERS });
+    assert.deepEqual(fires.filter((f) => f.fire.kind === 'schedule' && 'freed' in f.fire), []);
+  });
+
   test('governor\'s own comment on a PR is told apart by the App ID the receiver is configured with', async () => {
     const OWNER = 'https://claude.ai/code/session_01OWNERAAA';
     const REVIEWER = 'https://claude.ai/code/session_01REVIEWER';

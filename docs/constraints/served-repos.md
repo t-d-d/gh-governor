@@ -43,8 +43,9 @@ spends the one claude.ai login.
   `servedRepos`).
 - A turn calls GitHub only for its fire's repo, under a token minted for that
   repo. Work in another repo is a fire queued for that repo, judged by that
-  repo's own file and recorded on its own issues. An issue closing queues
-  one `unblocked` fire per open ticket it blocked, in that ticket's repo.
+  repo's own file and recorded on its own issues. An issue closing, or a
+  closed issue gaining a label, queues one `unblocked` fire per open ticket
+  it blocked, in that ticket's repo.
 - A record the state table keeps per served repo carries the repo in its key.
 
 ## Examples
@@ -86,4 +87,4 @@ spends the one claude.ai login.
   the internet, and a token there reaches every installation.
 
 Judgment: that a new per-repo table record keys on its repo, and that a config file holds no secret, no check sees: a key is a string no schema reads, and a secret has no shape the schema can refuse.
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Extracted into this repo, October 2026. A turn may queue a fire naming another repo, and a blocker's close is handled in each blocked ticket's own repo, since #72. The receiver judges a label against the repo's ready labels in its hook-table item since #180. The config file is `.github/governor.json` since #525. A pickup `byLabel` entry whose environment does not resolve drops that entry, not the repo, since https://github.com/t-d-d/gh-governor/issues/1110, which the owner agreed to.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. Extracted into this repo, October 2026. A turn may queue a fire naming another repo, and a blocker's close is handled in each blocked ticket's own repo, since #72. The receiver judges a label against the repo's ready labels in its hook-table item since #180. The config file is `.github/governor.json` since #525. A pickup `byLabel` entry whose environment does not resolve drops that entry, not the repo, since https://github.com/t-d-d/gh-governor/issues/1110, which the owner agreed to. A closed issue gaining a label queues the `unblocked` fires its close does, carrying the label, since https://github.com/t-d-d/gh-governor/issues/1195.
