@@ -163,6 +163,17 @@ describe('githubReader', () => {
     assert.ok(!('openBlockers' in issues[2]!), 'a row with no summary carries no count');
   });
 
+  test('ticket and readyIssues carry every blocker the dependency summary counts, where it has one', async () => {
+    const summary = { issue_dependencies_summary: { blocked_by: 0, total_blocked_by: 2, blocking: 0, total_blocking: 0 } };
+    const { fetch } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/issues/12': { number: 12, title: 'T', body: '', state: 'open', labels: [], ...summary },
+      'https://api.github.com/repos/acme/factory/issues': (_init: RequestInit | undefined, url: string) => (new URL(url).searchParams.get('page') === '2' ? [] : [issueRow(10, ['mode: afk'], summary), issueRow(11, ['mode: afk'])]),
+    });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
+    assert.equal((await reader.ticket(12)).totalBlockers, 2);
+    assert.deepEqual((await reader.readyIssues(['mode: afk'])).map((i) => i.totalBlockers), [2, undefined]);
+  });
+
   test('readyIssues carries what each issue\'s `Blocked until:` line says, where it has one', async () => {
     const { fetch } = fakeFetch({
       'https://api.github.com/repos/acme/factory/issues': (_init: RequestInit | undefined, url: string) => (new URL(url).searchParams.get('page') === '2' ? [] : [
@@ -1897,6 +1908,19 @@ describe('githubReader: a close and its dependencies', () => {
     assert.deepEqual(await reader.blocking(10), [
       { number: 11, state: 'open', title: 'Waits', repo: 'acme/factory' },
       { number: 12, state: 'open', title: 'Plain', repo: 'acme/factory' },
+    ]);
+  });
+
+  test('blockers carries each blocker\'s labels and close reason, which a line waiting for a label reads', async () => {
+    const { fetch } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/issues/10/dependencies/blocked_by': [
+        { number: 3, state: 'closed', state_reason: 'completed', title: 'Shipped', labels: [{ name: 'deployed: prod' }] },
+        { number: 4, state: 'closed', state_reason: 'not_planned', title: 'Dropped', labels: [] },
+      ],
+    });
+    assert.deepEqual(await githubReader({ token: 't', repo: 'acme/factory', fetch }).blockers(10), [
+      { number: 3, state: 'closed', title: 'Shipped', reason: 'completed', labels: ['deployed: prod'] },
+      { number: 4, state: 'closed', title: 'Dropped', reason: 'not_planned', labels: [] },
     ]);
   });
 

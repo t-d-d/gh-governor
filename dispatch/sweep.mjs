@@ -137,6 +137,8 @@ export const planSweep = async (invocation, ctx) => {
   const seen = [];
   /** @type {import('../scripts/lib/dispatch-router.mjs').Refused[]} */
   const refused = [];
+  /** The tickets the plan starts whose verdict has something to say. @type {import('../scripts/lib/dispatch-router.mjs').Refused[]} */
+  const noted = [];
   // In the bare fire one repo's refusal leaves the others to go; a fire
   // naming its repo throws on its own.
   const planned = await planSchedule({
@@ -144,6 +146,7 @@ export const planSweep = async (invocation, ctx) => {
     cap: ctx.cap,
     now: ctx.now(),
     refused,
+    noted,
     ...(only === undefined ? {} : { only, seen }),
     ...(ctx.bare ? { unread, cut } : {}),
   });
@@ -152,15 +155,17 @@ export const planSweep = async (invocation, ctx) => {
   // which tells the ticket's spec owner under pickup; a stranger's ticket,
   // ready labels no one with a say added, or a person outside trust.start
   // governor's one refusal comment, whatever the switches say; a failed
-  // launch an info line. Each report catches its own failure, so they run
+  // launch an info line; a line whose label a closed blocker lacks its one
+  // comment. A ticket the plan starts whose line held nothing, as it has
+  // no blocker, gets its one comment too. Each report catches its own failure, so they run
   // side by side and keep the launch window for the launches.
   // Beside them, the bare fire adds each repo's wait label to the ready
   // tickets its sweep read that their line holds and that lack it
   // (dispatch/waits.mjs). The repos go side by side; each catches its own
   // failures.
-  const waiting = refused.filter(({ verdict }) => verdict.verdict === 'hold' && (verdict.why === 'line' || verdict.why === 'unreadable'));
+  const waiting = refused.filter(({ verdict }) => verdict.verdict === 'hold' && (verdict.why === 'line' || verdict.why === 'unreadable' || verdict.why === 'carry'));
   const [, added] = await Promise.all([
-    Promise.all(refused.map(async ({ repo, issue, verdict }) => sayVerdict({ verdict, reader: await ctx.readerFor(repo), repo, issue, rules: rulesOf(ctx.configOf(repo)), event: 'dispatch-pickup', log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
+    Promise.all([...refused, ...noted].map(async ({ repo, issue, verdict }) => sayVerdict({ verdict, reader: await ctx.readerFor(repo), repo, issue, rules: rulesOf(ctx.configOf(repo)), event: 'dispatch-pickup', log: ctx.log, tell: tellerFor(ctx, repo, GITHUB_SOURCE) }))),
     !ctx.bare ? [] : Promise.all(ctx.served.map(async ({ repo, config }) => {
       const label = config.waits?.label;
       const here = waiting.filter((w) => w.repo === repo);

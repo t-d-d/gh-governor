@@ -25,6 +25,16 @@
  * | is ready | picks it up as pickup does, the close's facts in the prompt, and sends its spec owner a notice naming the builder | `pickup`, and `unblocked` for the notice |
  * | is not ready | sends its spec owner, the session its body names, a notice of the close, if it is live; starts nothing and writes nothing to the body | `unblocked` |
  *
+ * A label added to a closed issue queues the same fires, each carrying the
+ * label (`carried`), under a deduplication id of their own. Such a fire
+ * acts only on a ticket ready by its labels whose `Blocked until: blockers
+ * carry <label>` line names that label and no longer holds it: it picks
+ * the ticket up as pickup does, under `pickup`, the label in the prompt
+ * ({@link carriedPrompt}). Every other ticket gets nothing, a claimed
+ * ticket's session and a not-ready ticket's spec owner included. A
+ * blocker's close reads a ready or not-ready ticket that line holds as
+ * `blocked`, as it reads a date still to come.
+ *
  * A not-planned close takes a ready, unclaimed ticket's ready labels off
  * ({@link readyToTakeOff}), whether or not another blocker is still open,
  * so pickup does not start it before a person decides it still stands. That
@@ -85,13 +95,16 @@ export const sameRepo = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 /**
  * A fire's deduplication id: the closed issue and the ticket, so a retried
- * close queues nothing twice. Hashed: two repo names can pass SQS's 128.
+ * close queues nothing twice, and the label the issue gained where that
+ * queued it, in lower case as GitHub matches labels, so the label's fire is
+ * not dropped as the close's. Hashed: two repo names can pass SQS's 128.
  *
  * @param {{ repo: string, number: number }} closed
  * @param {{ repo: string, issue: number }} ticket
+ * @param {string | undefined} carried
  */
-const dedupIdOf = (closed, ticket) =>
-  createHash('sha256').update(`unblocked:${closed.repo.toLowerCase()}#${closed.number}:${ticket.repo.toLowerCase()}#${ticket.issue}`).digest('hex');
+const dedupIdOf = (closed, ticket, carried) =>
+  createHash('sha256').update(`unblocked:${closed.repo.toLowerCase()}#${closed.number}:${ticket.repo.toLowerCase()}#${ticket.issue}${carried === undefined ? '' : `:carried:${carried.toLowerCase()}`}`).digest('hex');
 
 /**
  * The fires a close queues: one per open blocked ticket in a repo whose
@@ -103,10 +116,13 @@ const dedupIdOf = (closed, ticket) =>
  * switches, so another repo's ticket is queued anyway, and its turn ends
  * there.
  *
- * @param {{ closed: Blocker, pr: ClosingPull | null, rows: readonly BlockedRow[], owners: readonly string[], ownOff?: boolean }} args
+ * With `carried`, the label the closed issue just gained, each fire carries
+ * it, under a deduplication id of its own.
+ *
+ * @param {{ closed: Blocker, pr: ClosingPull | null, rows: readonly BlockedRow[], owners: readonly string[], ownOff?: boolean, carried?: string | undefined }} args
  * @returns {{ queue: Queued[], skipped: Skipped[] }}
  */
-export const closingFires = ({ closed, pr, rows, owners, ownOff = false }) => {
+export const closingFires = ({ closed, pr, rows, owners, ownOff = false, carried }) => {
   /** @type {Queued[]} */
   const queue = [];
   /** @type {Skipped[]} */
@@ -121,7 +137,7 @@ export const closingFires = ({ closed, pr, rows, owners, ownOff = false }) => {
       skipped.push({ repo, issue, reason });
       continue;
     }
-    queue.push({ fire: { ...build.unblocked({ issue, blocker: closed, pr }), repo }, dedupId: dedupIdOf(closed, { repo, issue }) });
+    queue.push({ fire: { ...build.unblocked({ issue, blocker: closed, pr, carried }), repo }, dedupId: dedupIdOf(closed, { repo, issue }, carried) });
   }
   return { queue, skipped };
 };
@@ -216,6 +232,24 @@ export const unblockedFacts = ({ repo, issue, blocker, pr }, { quote = false, ti
  * @param {string} title The ticket's.
  */
 export const readyPrompt = (pickup, fire, prompts, title) => `${pickup}\n\n${unblockedFacts(fire, { title })}\n${instruction(prompts, 'unblockedReady')}`;
+
+/**
+ * A ready ticket's opening prompt where a label added to its closed blocker
+ * freed it: pickup's, then that the blocker now carries the label its
+ * `Blocked until:` line waits for, and the repo's ask to check the spec
+ * against what merged, as at a close.
+ *
+ * @param {string} pickup The pickup prompt (scripts/lib/dispatch-prompt.mjs).
+ * @param {UnblockedFire & { repo?: string, carried: string }} fire
+ * @param {Record<string, string | undefined>} prompts The repo's.
+ * @param {string} title The ticket's.
+ */
+export const carriedPrompt = (pickup, { repo, issue, blocker, carried }, prompts, title) => {
+  const ref = repo !== undefined && sameRepo(repo, blocker.repo) ? '#' : `${blocker.repo}#`;
+  const closed = titleLink(`${ref}${blocker.number}`, blocker.title, `https://github.com/${blocker.repo}/issues/${blocker.number}`);
+  const blocked = repo === undefined ? `#${issue}` : titleLink(`#${issue}`, title, `https://github.com/${repo}/issues/${issue}`);
+  return `${pickup}\n\n${closed} now carries \`${carried.replace(/`/g, "'")}\`, which the \`Blocked until:\` line of ${blocked} waits for on its blockers.\n${instruction(prompts, 'unblockedReady')}`;
+};
 
 /**
  * A claimed ticket's session's message: its blocker closed, by which PR.

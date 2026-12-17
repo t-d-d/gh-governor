@@ -366,15 +366,20 @@ export const appInstallations = async ({ appId, privateKeyPem, owners, fetch = g
 
 /**
  * An issue's open blockers by its dependency summary, as `{ openBlockers }`,
- * or `{}` where the row has no summary. The summary counts a blocker the
- * caller cannot see, which `blocked_by` leaves out.
+ * and every blocker it counts, open or closed, as `{ totalBlockers }`, each
+ * left out where the row has no summary or no such count. The summary
+ * counts a blocker the caller cannot see, which `blocked_by` leaves out.
  *
  * @param {any} row
- * @returns {{ openBlockers?: number }}
+ * @returns {{ openBlockers?: number, totalBlockers?: number }}
  */
 const openBlockersOf = (row) => {
   const count = row?.issue_dependencies_summary?.blocked_by;
-  return Number.isInteger(count) && count >= 0 ? { openBlockers: count } : {};
+  const total = row?.issue_dependencies_summary?.total_blocked_by;
+  return {
+    ...(Number.isInteger(count) && count >= 0 ? { openBlockers: count } : {}),
+    ...(Number.isInteger(total) && total >= 0 ? { totalBlockers: total } : {}),
+  };
 };
 
 /** @param {any} row */
@@ -382,11 +387,14 @@ const labelNames = (row) =>
   (row.labels ?? []).map((/** @type {any} */ l) => (typeof l === 'string' ? l : l.name));
 
 /**
- * @typedef {{ number: number, title: string, state: string, created_at: string, labels: string[], openBlockers?: number, wait?: import('./ready-work.mjs').Wait, author?: string, association?: string }} IssueRow
+ * @typedef {{ number: number, title: string, state: string, created_at: string, labels: string[], openBlockers?: number, totalBlockers?: number, wait?: import('./ready-work.mjs').Wait, author?: string, association?: string }} IssueRow
  *   `author`: the login that opened it; `association`: its `author_association`.
- *   `openBlockers`: the open blockers by its dependency summary, where it has one.
+ *   `openBlockers`: the open blockers by its dependency summary, where it has one;
+ *   `totalBlockers`: every blocker it counts, open or closed.
  *   `wait`: what its body's `Blocked until:` line says, where it has one (`waitOf`).
- * @typedef {{ number: number, state: string, title: string, id?: number }} BlockerRow
+ * @typedef {{ number: number, state: string, title: string, id?: number, reason?: string, labels?: string[] }} BlockerRow
+ *   `reason`: GitHub's `state_reason`, where it gives one; `labels`: its
+ *   label names, where the row carries them.
  * @typedef {{ id: number, body: string, created_at: string }} CommentRow
  * @typedef {{ number: number, title: string, html_url: string, body: string, merged_at: string | null, merge_commit_sha: string | null, head: string } & Required<import('../../dispatch/webhook/fire.mjs').Author>} PullRow
  *   `head`: its head branch, '' for a fork's; `author`: the login that opened it, with its
@@ -404,7 +412,7 @@ const labelNames = (row) =>
  *   `additions`, `deletions`: its lines added and deleted.
  * @typedef {{ sha: string, author: string | null, committer: string | null, verified: boolean }} PullCommitRow
  *   `author`, `committer`: the logins GitHub ties them to, null for none; `verified`: GitHub verified its signature.
- * @typedef {{ number: number, id?: number, title: string, body: string, state: string, labels: string[], pull: boolean, created_at?: string, openBlockers?: number, wait?: import('./ready-work.mjs').Wait, author?: string, association?: string, app?: boolean }} TicketRow
+ * @typedef {{ number: number, id?: number, title: string, body: string, state: string, labels: string[], pull: boolean, created_at?: string, openBlockers?: number, totalBlockers?: number, wait?: import('./ready-work.mjs').Wait, author?: string, association?: string, app?: boolean }} TicketRow
  *   `author`: the login that opened it; `association`: its `author_association`.
  *   `app`: the reader's own App opened it, which a trust list judges as
  *   it judges that App's PRs (`own`) where a caller asks it to.
@@ -736,7 +744,15 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
       const rows = await call('GET', `/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=100`);
       return rows.map((row) => {
         const named = repoOf(row.repository_url);
-        return { number: row.number, state: row.state, title: row.title, ...(named === null || named === undefined ? {} : { repo: named }), ...(Number.isInteger(row.id) ? { id: row.id } : {}) };
+        return {
+          number: row.number,
+          state: row.state,
+          title: row.title,
+          ...(named === null || named === undefined ? {} : { repo: named }),
+          ...(Number.isInteger(row.id) ? { id: row.id } : {}),
+          ...(typeof row.state_reason === 'string' ? { reason: row.state_reason } : {}),
+          ...(Array.isArray(row.labels) ? { labels: labelNames(row) } : {}),
+        };
       });
     },
 

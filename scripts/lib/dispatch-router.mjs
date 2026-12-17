@@ -124,11 +124,15 @@ export const strangerReason = ({ association }) =>
  * (dispatch/waits.mjs). The checks the row answers run on every ready
  * ticket; the reads, only as far as the cap needs. A ticket held or refused
  * takes no place under the cap. A ticket whose read failed is not recorded.
+ * With `noted`, each ticket the plan starts whose verdict still has
+ * something to say, a `Blocked until:` line that held nothing as the
+ * ticket has no blocker (`unlinked`), is recorded there, so the turn can
+ * say it (`sayVerdict`).
  *
- * @param {{ sources: readonly Source[], cap: number, now: number, only?: readonly number[], seen?: Seen[], unread?: Array<{ repo: string, error: string }>, cut?: Set<string>, refused?: Refused[] }} args
+ * @param {{ sources: readonly Source[], cap: number, now: number, only?: readonly number[], seen?: Seen[], unread?: Array<{ repo: string, error: string }>, cut?: Set<string>, refused?: Refused[], noted?: Refused[] }} args
  * @returns {Promise<Dispatch[]>}
  */
-export const planSchedule = async ({ sources, cap, now, only, seen = [], unread, cut, refused }) => {
+export const planSchedule = async ({ sources, cap, now, only, seen = [], unread, cut, refused, noted }) => {
   /** @type {Set<string>} */
   const failed = new Set();
   /**
@@ -195,8 +199,9 @@ export const planSchedule = async ({ sources, cap, now, only, seen = [], unread,
    * records nothing.
    * @param {(typeof candidates)[number]} candidate
    * @param {typeof guarded} read
+   * @param {boolean} [past] Past the cap, where a start only marks the repo cut.
    */
-  const starts = async (candidate, read) => {
+  const starts = async (candidate, read, past = false) => {
     const { source } = candidate;
     const { reader, repo } = source;
     const verdict = await read(repo, () => readVerdict({ reader, repo, ticket: candidate, rules: source, now }));
@@ -204,7 +209,10 @@ export const planSchedule = async ({ sources, cap, now, only, seen = [], unread,
     // A row with no dependency summary had its `blocked_by` rows read.
     const record = records.get(`${repo}#${candidate.number}`);
     if (record !== undefined && candidate.openBlockers === undefined) record.openBlockers = verdict.verdict === 'hold' && verdict.why === 'blocker' ? verdict.open : 0;
-    if (verdict.verdict === 'start') return true;
+    if (verdict.verdict === 'start') {
+      if (!past && verdict.unlinked !== undefined) noted?.push({ repo, issue: candidate.number, labels: candidate.labels ?? [], verdict });
+      return true;
+    }
     refused?.push({ repo, issue: candidate.number, labels: candidate.labels ?? [], verdict });
     return false;
   };
@@ -218,7 +226,7 @@ export const planSchedule = async ({ sources, cap, now, only, seen = [], unread,
     if (full) {
       // Past the cap a read that fails starts nothing, so it is no refusal:
       // the repo counts as cut, and the next fire sweeps it again.
-      const cutHere = await starts(candidate, (_, read) => read()).catch(() => true);
+      const cutHere = await starts(candidate, (_, read) => read(), true).catch(() => true);
       if (cutHere) cut?.add(repo);
       continue;
     }

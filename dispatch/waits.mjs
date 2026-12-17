@@ -25,7 +25,7 @@
  * no state of its own for a wait: the line and the label are the record.
  */
 
-import { isWaiting } from '../scripts/lib/ready-work.mjs';
+import { carryHolds, carryOf, isWaiting } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
 /** The log event for a `Blocked until:` line governor cannot read. */
@@ -106,13 +106,105 @@ export const reportUnreadable = async ({ reader, repo, issue, value, log, tell }
   }
 };
 
+/** The log event for a `Blocked until: blockers carry` line that holds a ticket or holds nothing. */
+export const WAIT_CARRY = 'dispatch-wait-carry';
+
+/** The marker on governor's one comment about a line whose label a closed blocker lacks. */
+export const WAIT_CARRY_MARKER = '<!-- governor:wait-carry -->';
+
+/** The marker on governor's one comment about a line that holds nothing, as the ticket has no blocker. */
+export const WAIT_UNLINKED_MARKER = '<!-- governor:wait-unlinked -->';
+
+/** A label quoted as code, so an `@handle` or `#N` in it neither notifies nor links. @param {string} label */
+const quoted = (label) => `\`${label.replace(/`/g, "'")}\``;
+
+/** @param {readonly string[]} items */
+const joined = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+
+/**
+ * The comment a ticket gets when every blocker it can see is closed and its
+ * `Blocked until: blockers carry <label>` line still holds it: the label,
+ * each blocker that lacks it, by its repo where that is another, and how
+ * many governor cannot see.
+ *
+ * @param {string} label
+ * @param {ReadonlyArray<{ number: number, repo?: string }>} lacking
+ * @param {number} hidden
+ * @param {string} repo The ticket's.
+ */
+export const waitCarryComment = (label, lacking, hidden, repo) => {
+  const refs = lacking.map((b) => (b.repo === undefined || b.repo.toLowerCase() === repo.toLowerCase() ? `#${b.number}` : `${b.repo}#${b.number}`));
+  const lacks = refs.length === 0 ? '' : ` ${joined(refs)} ${refs.length === 1 ? 'does' : 'do'} not carry it.`;
+  const unseen = hidden === 0 ? '' : ` Governor cannot see ${hidden === 1 ? 'one blocker' : `${hidden} blockers`} of this ticket, in a repo its App is not installed on, so it cannot tell whether ${hidden === 1 ? 'that blocker carries' : 'they carry'} the label.`;
+  return [
+    `This ticket's \`Blocked until:\` line waits for the label ${quoted(label)} on every blocker, so governor is holding it.${lacks}${unseen}`,
+    'Adding the label to each blocker frees the ticket, and so does deleting the line.',
+    '',
+    WAIT_CARRY_MARKER,
+  ].join('\n');
+};
+
+/**
+ * The comment a ticket gets when its `Blocked until: blockers carry <label>`
+ * line holds nothing, as no `blocked by` link names a blocker.
+ *
+ * @param {string} label
+ */
+export const waitUnlinkedComment = (label) => [
+  `This ticket's \`Blocked until:\` line waits for the label ${quoted(label)} on its blockers, but it has no \`blocked by\` link, so the line holds nothing and governor does not hold the ticket.`,
+  'Link the issues it waits for as blocking it to make the line hold.',
+  '',
+  WAIT_UNLINKED_MARKER,
+].join('\n');
+
+/**
+ * Say once on a ticket what its `Blocked until: blockers carry` line does: a
+ * line in the log every time, and one comment under `marker`, as an
+ * unreadable line's is said ({@link reportUnreadable}).
+ *
+ * @param {{ reader: Parameters<typeof sayOnce>[0], repo: string, issue: number, log: (event: string, context?: Record<string, unknown>) => void, tell?: Tell | undefined }} args
+ * @param {string} marker
+ * @param {string} text
+ * @param {Record<string, unknown>} context
+ * @returns {Promise<'commented' | 'already told' | 'failed'>}
+ */
+const reportLine = async ({ reader, repo, issue, log, tell }, marker, text, context) => {
+  log(WAIT_CARRY, { level: 'info', repo, issue, ...context });
+  try {
+    return await sayOnce(reader, issue, marker, text, tell);
+  } catch (error) {
+    log(WAIT_CARRY, { level: 'error', repo, issue, ...context, error: messageOf(error), reason: 'governor could not say so on the ticket this turn, and the next turn tries again' });
+    return 'failed';
+  }
+};
+
+/**
+ * Say that a ticket's line holds it for want of its label on a closed
+ * blocker, or on one governor cannot see: one comment, posted once.
+ *
+ * @param {{ reader: Parameters<typeof sayOnce>[0], repo: string, issue: number, label: string, lacking: ReadonlyArray<{ number: number, repo?: string }>, hidden: number, log: (event: string, context?: Record<string, unknown>) => void, tell?: Tell | undefined }} args
+ */
+export const reportCarry = (args) => reportLine(args, WAIT_CARRY_MARKER, waitCarryComment(args.label, args.lacking, args.hidden, args.repo), {
+  label: args.label, lacking: args.lacking, hidden: args.hidden, outcome: 'held: a blocker lacks the label its Blocked until: line waits for',
+});
+
+/**
+ * Say that a ticket's line holds nothing, as it has no blocker: one
+ * comment, posted once. The ticket is not held.
+ *
+ * @param {{ reader: Parameters<typeof sayOnce>[0], repo: string, issue: number, label: string, log: (event: string, context?: Record<string, unknown>) => void, tell?: Tell | undefined }} args
+ */
+export const reportUnlinked = (args) => reportLine(args, WAIT_UNLINKED_MARKER, waitUnlinkedComment(args.label), {
+  label: args.label, outcome: 'not held: its Blocked until: line waits for a label on its blockers, and it has none',
+});
+
 // ── The wait label and the line sessions are told, under the `waits` switch ──
 
 /**
  * The line that ends every launch's prompt in a repo with `waits` on, after
  * the line on signing posts (dispatch/turn.mjs).
  */
-export const WAIT_PROMPT = 'To make a ticket wait until a date, start its body with the line `Blocked until: YYYY-MM-DD`. Governor does not start it before 00:00 UTC on that date. To make it wait until a time of day, write `Blocked until: YYYY-MM-DD HH:MM`, in UTC.';
+export const WAIT_PROMPT = 'To make a ticket wait until a date, start its body with the line `Blocked until: YYYY-MM-DD`. Governor does not start it before 00:00 UTC on that date. To make it wait until a time of day, write `Blocked until: YYYY-MM-DD HH:MM`, in UTC. To make it wait until every issue blocking it carries a label, such as a `deployed: ` label, add a `blocked by` link to each of those issues, then start its body with the line `Blocked until: blockers carry <label>`.';
 
 /**
  * The line on making a ticket wait, naming the repo's wait label where its
@@ -122,27 +214,32 @@ export const WAIT_PROMPT = 'To make a ticket wait until a date, start its body w
  */
 export const waitPrompt = (label) => (label === undefined
   ? WAIT_PROMPT
-  : `${WAIT_PROMPT} Add the label \`${label}\` with the line. Governor takes the label off once the date has passed.`);
+  : `${WAIT_PROMPT} Add the label \`${label}\` with the line. Governor takes the label off once the line no longer holds the ticket.`);
 
 /** The log event for what the hourly fire did with a ticket's wait label. */
 export const WAIT_LABEL = 'dispatch-wait-label';
 
 /**
  * @typedef {{
- *   readyIssues: (labels: readonly string[]) => Promise<Array<{ number: number, labels?: readonly string[], wait?: import('../scripts/lib/ready-work.mjs').Wait | undefined }>>,
+ *   readyIssues: (labels: readonly string[]) => Promise<Array<{ number: number, labels?: readonly string[], wait?: import('../scripts/lib/ready-work.mjs').Wait | undefined, totalBlockers?: number }>>,
  *   removeLabel: (n: number, label: string) => Promise<void>,
  *   labelAdds: (n: number) => Promise<Array<{ label: string, ours?: boolean }>>,
+ *   blockers?: (n: number) => Promise<ReadonlyArray<import('../scripts/lib/ready-work.mjs').StatusBlocker>>,
  * }} LabelReader
  *   The open issues carrying every label named, each with what its
- *   `Blocked until:` line says, a label's removal, and an issue's label
- *   additions, oldest first, each saying whether governor's App made it.
+ *   `Blocked until:` line says and every blocker its dependency summary
+ *   counts, a label's removal, an issue's label additions, oldest first,
+ *   each saying whether governor's App made it, and an issue's
+ *   `blocked_by` rows, read only for a line that waits for a label on them.
  */
 
 /**
  * The hourly fire's pass over one repo's wait label: list the open issues
  * carrying it, and take it off each whose line is readable and whose date
- * has passed. A ticket whose date is still to come or whose line cannot be
- * read keeps the label. A ticket with no line loses it only where its
+ * has passed, or whose line waits for a label every blocker now carries
+ * (`carryOf`), read from its `blocked_by` rows. A ticket whose date is
+ * still to come, whose line cannot be read, or whose blocker still lacks
+ * the line's label keeps the label. A ticket with no line loses it only where its
  * newest add of the label, in any case, was governor's App
  * ({@link addWaitLabels}), read from its label events: its filer deleted
  * the line governor added the label for. Where a person added it last, or
@@ -172,7 +269,7 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
     log(WAIT_LABEL, { level: 'error', repo, label, error: message, reason: 'the tickets carrying the wait label could not be listed, so the next fire tries again' });
     return { cleared, unread: [{ repo, error: `wait label: ${message}` }] };
   }
-  /** @type {Array<{ number: number, until?: string | undefined, why: 'date' | 'ours' }>} */
+  /** @type {Array<{ number: number, until?: string | undefined, why: 'date' | 'ours' | 'carry' }>} */
   const freed = rows
     .filter(({ wait }) => wait !== undefined && 'until' in wait && !isWaiting({ wait }, now))
     .map(({ number, wait }) => ({ number, until: wait !== undefined && 'until' in wait ? wait.until : undefined, why: /** @type {const} */ ('date') }));
@@ -193,8 +290,22 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
     }
   }));
   for (const number of lineless) if (number !== null) freed.push({ number, why: 'ours' });
+  // A line that waits for a label on the blockers: one blockers read each,
+  // side by side. A read that fails keeps the label for the next fire.
+  const carried = await Promise.all(rows.filter(({ wait }) => wait !== undefined && 'carry' in wait).map(async (row) => {
+    try {
+      if (reader.blockers === undefined) throw new Error('this reader reads no blockers');
+      return carryHolds(carryOf(row, await reader.blockers(row.number))) ? null : row.number;
+    } catch (error) {
+      const message = messageOf(error);
+      log(WAIT_LABEL, { level: 'error', repo, issue: row.number, label, error: message, reason: 'its Blocked until: line waits for a label on its blockers, which could not be read, so the label stays and the next fire tries again' });
+      unread.push({ repo, error: `wait label #${row.number}: ${message}` });
+      return null;
+    }
+  }));
+  for (const number of carried) if (number !== null) freed.push({ number, why: 'carry' });
   for (const { number, until, why } of freed) {
-    const outcome = why === 'date' ? 'removed: its date has passed' : 'removed: it has no Blocked until: line and governor added it';
+    const outcome = why === 'date' ? 'removed: its date has passed' : why === 'carry' ? 'removed: every blocker carries the label its Blocked until: line waits for' : 'removed: it has no Blocked until: line and governor added it';
     try {
       await reader.removeLabel(number, label).catch((error) => {
         if (/** @type {{ status?: number }} */ (error)?.status !== 404) throw error;
@@ -203,7 +314,7 @@ export const clearWaitLabels = async ({ reader, repo, label, now, log }) => {
       log(WAIT_LABEL, { repo, issue: number, label, until, outcome });
     } catch (error) {
       const message = messageOf(error);
-      const reason = why === 'date' ? 'its date has passed and the label stays, so the next fire tries again' : 'it has no line and governor added the label, which stays, so the next fire tries again';
+      const reason = why === 'date' ? 'its date has passed and the label stays, so the next fire tries again' : why === 'carry' ? 'its line no longer holds it and the label stays, so the next fire tries again' : 'it has no line and governor added the label, which stays, so the next fire tries again';
       log(WAIT_LABEL, { level: 'error', repo, issue: number, label, until, error: message, reason });
       unread.push({ repo, error: `wait label #${number}: ${message}` });
     }

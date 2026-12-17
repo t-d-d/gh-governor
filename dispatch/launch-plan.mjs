@@ -258,7 +258,7 @@ export const launchPlan = async (plan, ctx, clock) => {
       const verdict = await ticketVerdict({ reader: github, repo, ticket: { ...read, number: issue }, rules: rulesOf(config), now: now() });
       if (verdict.verdict !== 'start') {
         if (!saysOwn(verdict)) {
-          const line = wait === undefined ? '' : `, Blocked until: ${'until' in wait ? wait.until : `${wait.unreadable} (unreadable)`}`;
+          const line = wait === undefined ? '' : `, Blocked until: ${'until' in wait ? wait.until : 'carry' in wait ? `blockers carry ${wait.carry}` : `${wait.unreadable} (unreadable)`}`;
           const open = verdict.why === 'blocker' ? `, ${verdict.open} open blocker(s)` : '';
           log('dispatch-claim', { repo, issue, outcome: 'skipped', reason: `no longer ready to claim: ${state}, labelled ${JSON.stringify(on)}${open}${line}` });
         }

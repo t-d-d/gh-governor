@@ -34,6 +34,9 @@ import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs'
  * @property {number} [openBlockers] The issue's open blockers, from its
  *   dependency summary (`issue_dependencies_summary.blocked_by`), where the
  *   row carries one.
+ * @property {number} [totalBlockers] Every blocker the summary counts, open
+ *   or closed, seen or not (`issue_dependencies_summary.total_blocked_by`),
+ *   where the row carries one.
  * @property {Wait} [wait] What the body's `Blocked until:` line says
  *   (`waitOf`), where it has one.
  * @property {string} [author] The login that opened it.
@@ -44,16 +47,27 @@ import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs'
 /**
  * What a ticket's `Blocked until:` line says: the date it waits for, as
  * `YYYY-MM-DD`, or the time, as `YYYY-MM-DDTHH:MMZ` with any seconds the
- * line gives (`waitEnd` reads either); or the value governor could not
- * read as either.
+ * line gives (`waitEnd` reads either); the label every blocker must carry
+ * (`carry`); or the value governor could not read as any of them.
  *
- * @typedef {{ until: string } | { unreadable: string }} Wait
+ * @typedef {{ until: string } | { carry: string } | { unreadable: string }} Wait
  */
 
 /**
  * @typedef {object} BlockerRow
  * @property {number} number
  * @property {string} [state] `open` or `closed`.
+ */
+
+/**
+ * A `blocked_by` row as a ticket's status reads it.
+ *
+ * @typedef {object} StatusBlocker
+ * @property {number} [number]
+ * @property {string} [state] `open` or `closed`.
+ * @property {string | null} [reason] GitHub's `state_reason` for a closed one.
+ * @property {readonly string[]} [labels] Its label names.
+ * @property {string} [repo] Its repo, where GitHub names one.
  */
 
 /**
@@ -155,9 +169,15 @@ export const waitEnd = (until) => {
   return same ? at.getTime() : NaN;
 };
 
+/** A line that waits for a label on the blockers: `blockers carry`, then the label. */
+const CARRY = /^blockers\s+carry(?:\s+(.*))?$/i;
+
 /**
  * What a ticket's body says about waiting, as `{ wait }`, or `{}` where it
- * has no `Blocked until:` line. Only the body's first non-empty line counts,
+ * has no `Blocked until:` line. A value of `blockers carry <label>` waits
+ * for the label on every blocker the ticket's `blocked by` links name
+ * (`carryOf`): the label is the rest of the line, trimmed, and a line that
+ * ends after `blockers carry` is unreadable. Only the body's first non-empty line counts,
  * so a body that quotes the line further down holds nothing. The value is a
  * date, `YYYY-MM-DD`, that exists on the calendar, and may go on to a time
  * of day in UTC, past a space or a `T`: `HH:MM` or `HH:MM:SS` on the
@@ -177,6 +197,11 @@ export const waitOf = (body) => {
   // The line is found as the receiver finds it (dispatch/webhook/fire.mjs).
   const value = waitLine(body);
   if (value === null) return {};
+  const carry = CARRY.exec(value);
+  if (carry !== null) {
+    const label = (carry[1] ?? '').trim();
+    return { wait: label === '' ? { unreadable: value } : { carry: label } };
+  }
   const [first = '', second = ''] = value.split(/\s+/, 2);
   const joined = /^(\d{4}-\d{2}-\d{2})T(.*)$/.exec(first);
   // A time is the date's own word past a `T`, or the next word where that starts as a time does.
@@ -201,6 +226,8 @@ export const unreadableOf = ({ wait }) => (wait !== undefined && 'unreadable' in
  * Whether a ticket's own `Blocked until:` line holds it at `now`: a date or
  * a time still to come, whose wait ends at 00:00 UTC on the date or at the
  * time (`waitEnd`), or a line governor could not read. A row with no line is not held.
+ * A line that waits for a label on the blockers is judged by its blockers
+ * (`carryOf`), not by the clock, so it reads as holding here.
  *
  * Like `labelRow` and `isBlocked`, every readiness path asks this through
  * `ticketStatus`, which reads it only where `waitHolds` says the labels let
@@ -216,6 +243,40 @@ export const isWaiting = ({ wait }, now) => {
   if (!('until' in wait)) return true;
   return now < waitEnd(wait.until);
 };
+
+/**
+ * What a `Blocked until: blockers carry <label>` line says of a ticket's
+ * blockers: the label, and, from its `blocked_by` rows, each blocker that
+ * holds it. A blocker holds it while it is open (`open`), or closed as
+ * anything but not planned without the label in any case, as GitHub
+ * matches labels (`lacking`). One the rows leave out, in a repo the App is
+ * not installed on, holds it too: the summary's `total_blocked_by`
+ * (`totalBlockers`) counts more blockers than the rows hold (`hidden`).
+ * `none`: the ticket has no blocker at all, so the line holds nothing.
+ * Rows not read (`unread`) cannot say, and hold it. Undefined for a ticket
+ * whose line is not this one.
+ *
+ * @template {StatusBlocker} B
+ * @param {{ wait?: Wait | undefined, totalBlockers?: number | undefined }} ticket
+ * @param {ReadonlyArray<B> | undefined} rows Its `blocked_by` rows, if read.
+ * @returns {{ label: string, unread: true } | { label: string, unread?: undefined, open: B[], lacking: B[], hidden: number, none: boolean } | undefined}
+ */
+export const carryOf = ({ wait, totalBlockers }, rows) => {
+  if (wait === undefined || !('carry' in wait)) return undefined;
+  const label = wait.carry;
+  if (rows === undefined) return { label, unread: true };
+  const open = rows.filter((b) => b.state === 'open');
+  const lacking = rows.filter((b) => b.state !== 'open' && b.reason !== 'not_planned' && !carries(b.labels, label));
+  const hidden = Math.max(0, (totalBlockers ?? rows.length) - rows.length);
+  return { label, open, lacking, hidden, none: rows.length === 0 && hidden === 0 };
+};
+
+/**
+ * Whether what `carryOf` says holds the ticket.
+ *
+ * @param {ReturnType<typeof carryOf<StatusBlocker>>} carry
+ */
+export const carryHolds = (carry) => carry !== undefined && (carry.unread === true || carry.open.length > 0 || carry.lacking.length > 0 || carry.hidden > 0);
 
 /**
  * Whether a ticket's own `Blocked until:` line can hold it, by its labels:
@@ -234,11 +295,12 @@ export const waitHolds = (on, labels) => {
 
 /**
  * What keeps an open ticket from starting: an open blocker (`isBlocked`),
- * its own `Blocked until:` line (`isWaiting`), or a line governor could not
- * read (`unreadableOf`). A line or an unreadable line holds only where the
- * labels read ready or not ready, as `waitHolds` says.
+ * its own `Blocked until:` line (`isWaiting`), a line governor could not
+ * read (`unreadableOf`), or a line whose label a blocker lacks (`carry`,
+ * `carryOf`). A line or an unreadable line holds only where the labels
+ * read ready or not ready, as `waitHolds` says.
  *
- * @typedef {'blocker' | 'line' | 'unreadable'} Hold
+ * @typedef {'blocker' | 'line' | 'unreadable' | 'carry'} Hold
  */
 
 /**
@@ -249,7 +311,7 @@ export const waitHolds = (on, labels) => {
  * The ticket fields its status reads. A row with no state read is open, as
  * the selection reads it.
  *
- * @typedef {{ state?: string, labels?: readonly string[], openBlockers?: number, wait?: Wait }} StatusRow
+ * @typedef {{ state?: string, labels?: readonly string[], openBlockers?: number, totalBlockers?: number, wait?: Wait }} StatusRow
  */
 
 /**
@@ -258,9 +320,10 @@ export const waitHolds = (on, labels) => {
  * first.
  *
  * @param {StatusRow} ticket
- * @param {{ labels: Labels, now: number, blockers?: ReadonlyArray<{ number?: number, state?: string }> | undefined }} rules
- *   `blockers`: the ticket's `blocked_by` rows, read only where it carries
- *   no dependency summary (`isBlocked`).
+ * @param {{ labels: Labels, now: number, blockers?: ReadonlyArray<StatusBlocker> | undefined }} rules
+ *   `blockers`: the ticket's `blocked_by` rows, read where it carries no
+ *   dependency summary (`isBlocked`), or where its line waits for a label
+ *   on them (`carryOf`). A line of that kind with no rows read holds it.
  * @returns {TicketStatus}
  */
 export const ticketStatus = (ticket, { labels, now, blockers }) => {
@@ -269,8 +332,11 @@ export const ticketStatus = (ticket, { labels, now, blockers }) => {
   const holds = [];
   if (isBlocked(ticket, blockers)) holds.push('blocker');
   if (waitHolds(ticket.labels, labels)) {
+    const carry = carryOf(ticket, blockers);
     if (unreadableOf(ticket) !== undefined) holds.push('unreadable');
-    else if (isWaiting(ticket, now)) holds.push('line');
+    else if (carry !== undefined) {
+      if (carryHolds(carry)) holds.push('carry');
+    } else if (isWaiting(ticket, now)) holds.push('line');
   }
   return { open: true, labels: labelRow(ticket.labels, labels), holds };
 };

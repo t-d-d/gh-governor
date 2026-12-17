@@ -8,17 +8,24 @@
  * does, and sends its spec owner a notice naming the builder it started.
  * The not-ready row sends the spec owner its body names a notice of the
  * close, and starts nothing.
+ *
+ * A fire a label added to a closed blocker queued (`carried`) acts only on
+ * a ticket ready by its labels whose `Blocked until:` line waits for that
+ * label on its blockers and no longer holds it: it picks the ticket up as
+ * pickup does, the label in the prompt. Any other ticket gets nothing: no
+ * comment, no message to a claimed ticket's session and no notice to a
+ * spec owner. A person readies a not-ready ticket.
  */
 
-import { carries } from './webhook/label-names.mjs';
+import { carries, sameLabel } from './webhook/label-names.mjs';
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
-import { ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
+import { carryOf, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { CONFIG_PATH, runOf, turnsOn } from './repo-config.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { CAP_ZERO_REASON } from './launch-plan.mjs';
-import { ROW_SWITCH, mayBeUnreadied, notPlannedComment, readyPrompt, readyToTakeOff, rowOf, unblockedMessage, unblockedNotice, unreadiedSince } from './unblocked.mjs';
+import { ROW_SWITCH, carriedPrompt, mayBeUnreadied, notPlannedComment, readyPrompt, readyToTakeOff, rowOf, unblockedMessage, unblockedNotice, unreadiedSince } from './unblocked.mjs';
 import { reportUnreadable } from './waits.mjs';
 import { failedLaunchesOf } from './pickup.mjs';
 import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
@@ -35,7 +42,8 @@ const UNBLOCKED_WAIT_MS = 3000;
 
 /**
  * An unblocked fire's ticket, and its `blocked_by` rows where it carries no
- * dependency summary (the summary counts a blocker the rows leave out). The
+ * dependency summary (the summary counts a blocker the rows leave out), or
+ * where its `Blocked until:` line waits for a label on them (`carryOf`). The
  * turn runs seconds after the blocker closed, and a read then may still
  * count it open, so an open ticket that reads blocked is read again, a few
  * times over about ten seconds, as the conflicts check re-reads a PR's
@@ -53,7 +61,7 @@ const readUnblocked = async (reader, issue, sleep, statusOf) => {
   const reads = [];
   for (let read = 1; ; read += 1) {
     const ticket = await reader.ticket(issue);
-    const blockers = ticket.openBlockers === undefined ? await reader.blockers(issue) : undefined;
+    const blockers = ticket.openBlockers === undefined || carryOf(ticket, []) !== undefined ? await reader.blockers(issue) : undefined;
     reads.push({ labels: ticket.labels, openBlockers: ticket.openBlockers ?? (blockers ?? []).filter((b) => b.state === 'open').length });
     const status = statusOf(ticket, blockers);
     if (!status.open || !status.holds.includes('blocker') || read >= UNBLOCKED_READS) return { ticket, blockers, reads };
@@ -125,8 +133,20 @@ export const planUnblocked = async (invocation, ctx) => {
   const status = statusOf(ticket, blockers);
   /** @param {string} comment */
   const tellOwner = (comment) => tellOwnerOf(ticket, comment);
-  const row = rowOf(status, invocation);
-  const about = { repo, issue, blocker: `${blocker.repo}#${blocker.number}`, row, reads, ...(ticket.wait === undefined ? {} : { wait: ticket.wait }) };
+  const { carried } = invocation;
+  // A label's fire reads the ticket's row by its status alone: its
+  // blocker's close reason was told at the close.
+  const row = carried === undefined ? rowOf(status, invocation) : rowOf(status, { blocker: { repo: blocker.repo, number: blocker.number, title: blocker.title } });
+  const about = { repo, issue, blocker: `${blocker.repo}#${blocker.number}`, row, reads, ...(ticket.wait === undefined ? {} : { wait: ticket.wait }), ...(carried === undefined ? {} : { carried }) };
+  if (carried !== undefined) {
+    const { wait } = ticket;
+    const names = wait !== undefined && 'carry' in wait && sameLabel(wait.carry, carried);
+    if (!names || row !== 'ready') {
+      const why = !names ? 'its Blocked until: line does not wait for this label' : row === 'blocked' ? 'its Blocked until: line, or another blocker, still holds it' : `it reads ${row}, and only a ready ticket is picked up at a label`;
+      ctx.log('dispatch-unblocked', { ...about, outcome: 'nothing to do', reason: why });
+      return { answer: { kind: invocation.kind, row, dispatched: [] } };
+    }
+  }
   // An unreadable `Blocked until:` line holds a ticket ready or not ready
   // by its labels, which reads as blocked, and is said once on it whatever
   // the repo's switches say. A claimed or excluded ticket is not held.
@@ -142,7 +162,7 @@ export const planUnblocked = async (invocation, ctx) => {
   const earlier = row === 'not-planned' && takeOff.length === 0 && turnsOn(config, 'pickup') && closedAt !== undefined && mayBeUnreadied(ticket.labels, config.labels)
     ? unreadiedSince(ticket.labels, await reader.labelRemovals(issue), config.labels, closedAt)
     : undefined;
-  const governs = takeOff.length > 0 || earlier !== undefined ? 'pickup' : ROW_SWITCH[row];
+  const governs = carried !== undefined ? 'pickup' : takeOff.length > 0 || earlier !== undefined ? 'pickup' : ROW_SWITCH[row];
   if (governs === undefined) {
     ctx.log('dispatch-unblocked', { ...about, outcome: 'nothing to do' });
     return { answer: { kind: invocation.kind, row, dispatched: [] } };
@@ -262,8 +282,8 @@ export const planUnblocked = async (invocation, ctx) => {
   const launches = [];
   // A ready ticket's spec owner hears, under unblocked, that a builder was
   // started, as a notice that asks nothing. Nothing is sent where the
-  // launch failed and started nothing.
-  const specOwner = turnsOn(config, 'unblocked') ? (await rolesOf({ issue, relay: relayOf(config), ticket })).owner : null;
+  // launch failed and started nothing. A label's fire sends no notice.
+  const specOwner = carried === undefined && turnsOn(config, 'unblocked') ? (await rolesOf({ issue, relay: relayOf(config), ticket })).owner : null;
   /** @type {import('./launch-plan.mjs').LaunchablePlan['done']} */
   const done = specOwner === null ? undefined : async ({ dispatched }) => {
     // An unconfirmed launch may be running, and posted its dispatch comment,
@@ -291,7 +311,8 @@ export const planUnblocked = async (invocation, ctx) => {
     const planned = await planSchedule({ sources: [{ repo, reader, ...rules, prompts: ctx.prompts, signOff: turnsOn(config, 'signOff'), deployMessages: turnsOn(config, 'deployMessages') }], cap: 1, now, only: [issue], refused });
     // Where the spec owner's notice below names the builder, it is the spec
     // owner's one message of the launch: the dispatch comment tells nobody.
-    for (const d of planned) launches.push({ repo: d.repo, issue, claim: true, holdsRepo: true, told: specOwner !== null, asked: { prompt: readyPrompt(d.prompt, invocation, ctx.prompts, ticket.title), sessionName: d.sessionName, ...runOf(config, 'pickup') } });
+    const promptOf = (/** @type {string} */ pickup) => (carried === undefined ? readyPrompt(pickup, invocation, ctx.prompts, ticket.title) : carriedPrompt(pickup, { ...invocation, carried }, ctx.prompts, ticket.title));
+    for (const d of planned) launches.push({ repo: d.repo, issue, claim: true, holdsRepo: true, told: specOwner !== null, asked: { prompt: promptOf(d.prompt), sessionName: d.sessionName, ...runOf(config, 'pickup') } });
     // The ticket's verdict says why it did not start, with its one refusal
     // comment where it calls for one (`sayVerdict`); a verdict that says
     // nothing of its own gets the row's line.
