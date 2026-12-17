@@ -270,13 +270,13 @@ Every session governor starts is told how to make a ticket wait with a `Blocked 
 
 ## `signOff`
 
-Governor archives an idle session in the repo whose last reply ends `Signing off.`, and a message about a close or a deploy, with nothing else open, asks the session to sign off.
+Governor archives an idle session in the repo whose last reply ends `Signing off.`, and a message about a close or a deploy, with nothing else open, asks the session to sign off where governor started it. A session a person started hears what is open, and is never asked.
 
 | Key | Type | Default | What it holds |
 |---|---|---|---|
 | `signOff.enabled` | boolean |  | Whether the feature is on. Default on: only `false` turns it off, and then the section needs none of its required settings. |
 | `signOff.prompt` | text, or `{ "file": "<path>" }` |  | Replaces the default wording of the standing line's ask to sign off. It may name no fact. The text, or { "file": "&lt;path>" }. |
-| `signOff.heldMessage` | boolean |  | Whether governor messages a session the first time the sweep holds it: its reply signed off, but an open PR's body names it, so it was not archived, and it stays open until governor asks it to sign off. Governor sends this once per session. Default false: every hold is only logged. |
+| `signOff.heldMessage` | boolean |  | Whether governor messages a session the first time the sweep holds it: its reply signed off, but an open PR's body names it, so it was not archived. A session governor started is told it stays open until governor asks it to sign off; any other, that it stays open while the PR is open. Governor sends this once per session. Default false: every hold is only logged. |
 
 ## `sessionRules`
 

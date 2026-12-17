@@ -663,4 +663,17 @@ describe('heldMessage', () => {
     assert.match(heldMessage(prs, { qualified: true }), /pull requests acme\/factory#587, t-d-d\/askme-mcp#12, whose body/);
     assert.match(heldMessage(prs.slice(1), { qualified: true }), /pull request t-d-d\/askme-mcp#12, whose body names this session, is still open\./);
   });
+
+  // A session governor did not start is never asked to sign off, so
+  // its held message promises no ask.
+  test('tells a session governor did not start that it stays open while its PR is open, and promises no ask', () => {
+    const prs = [{ repo: 'acme/factory', number: 587 }];
+    assert.match(heldMessage(prs), /stays open until governor asks you to sign off/);
+    for (const deployMessages of [true, false]) {
+      const text = heldMessage(prs, { deployMessages, started: false });
+      assert.match(text, /This session stays open while pull request #587 is open\./);
+      assert.doesNotMatch(text, /governor asks|until governor/i, text);
+    }
+    assert.match(heldMessage([...prs, { repo: 'acme/factory', number: 12 }], { started: false }), /stays open while pull requests #587, #12 are open\./);
+  });
 });

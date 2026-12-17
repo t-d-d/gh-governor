@@ -77,16 +77,22 @@ export const untilAsked = (deployMessages) => `stays open until governor asks yo
  * a deploy only where a holding PR's repo turns deploy messages on. Each PR
  * is named `#n`, or `owner/repo#n` where `qualified` is set, as it is for a
  * session that names more than one served repo: a bare number there reads
- * as the session's own repo's.
+ * as the session's own repo's. A session governor did not start
+ * (`started` false) is never asked to sign off (dispatch/deliveries.mjs),
+ * so it is told only that it stays open while the PR is.
  *
  * @param {readonly HeldBy[]} prs
- * @param {{ deployMessages?: boolean, qualified?: boolean }} [options]
+ * @param {{ deployMessages?: boolean, qualified?: boolean, started?: boolean }} [options]
  */
-export const heldMessage = (prs, { deployMessages = false, qualified = false } = {}) => {
+export const heldMessage = (prs, { deployMessages = false, qualified = false, started = true } = {}) => {
   const named = prs.map((pr) => `${qualified ? pr.repo : ''}#${pr.number}`).join(', ');
+  const which = `${prs.length === 1 ? 'pull request' : 'pull requests'} ${named}`;
+  const are = prs.length === 1 ? 'is' : 'are';
   return [
-    `Governor read your sign-off, but this session was not archived: ${prs.length === 1 ? 'pull request' : 'pull requests'} ${named}, whose body names this session, ${prs.length === 1 ? 'is' : 'are'} still open.`,
-    `This session ${untilAsked(deployMessages)} Until then, governor sends you its reviews, conflicts and CI runs.`,
+    `Governor read your sign-off, but this session was not archived: ${which}, whose body names this session, ${are} still open.`,
+    started
+      ? `This session ${untilAsked(deployMessages)} Until then, governor sends you its reviews, conflicts and CI runs.`
+      : `This session stays open while ${which} ${are} open. Until then, governor sends you its reviews, conflicts and CI runs.`,
     'Governor sends this message once. You need not reply.',
   ].join('\n\n');
 };

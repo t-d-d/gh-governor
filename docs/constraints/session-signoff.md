@@ -38,6 +38,10 @@ session's own last reply is current and needs nothing in the repo.
   (`signsOff`). A served repo's sessions are told the line by the standing
   line governor writes under each message about a close, a merge or a
   deploy, or by the repo's own `signOff` prompt. With the switch off, the standing line leaves the ask out.
+- Only a session governor started (`startedSession`, dispatcher-state.md)
+  is asked: a person's session is theirs to end, and its line says what is
+  open and what signing off gives up, with no ask. A failed read asks
+  nothing, logged at warn. The sweep archives whoever started it.
 - With `sessionRules` on as well, ownership of an issue lapses when its
   owner is archived, and the ask waits only on what the session is doing:
   an open PR it owns, by body link or head branch; a claimed ticket no
@@ -61,7 +65,9 @@ session's own last reply is current and needs nothing in the repo.
   the session's held record (dispatcher-state.md) before the send, only
   where none stands, and sends nothing where one stood or the put failed.
   Any later hold is logged only, so the session and the sweep cannot answer
-  each other in a loop (`onHeld`).
+  each other in a loop (`onHeld`). Only a session governor started is told
+  governor will ask it to sign off; any other is told it stays open while
+  the PR is open.
 - The default pickup prompt asks for a sign-off only where the session
   stopped at the check without raising a PR, and tells a session with an
   open PR that it stays open until governor asks it to sign off. A repo's
@@ -110,4 +116,4 @@ session's own last reply is current and needs nothing in the repo.
   writes: each repo then needs the hook and a credential, and the record
   goes stale.
 
-History: Extracted into this repo, October 2026. Earlier decisions are in a private repo. The sweep and the standing line's ask run only where the repo's file turns the `signOff` switch on since #278. A session that owns an open PR is held from the archive, and told so once where the repo's file asks, since #594. With `sessionRules` on, ownership of an issue lapses at its owner's archive, and the ask waits only on the session's open PRs, its builds and the issues it owns that carry a ready or claim label, narrowing #535, since #612, under PRD #599. Reading candidates' events to find an unsigned post's author follows the rules for reading a reply, and their text is never logged, since #616, under PRD #599. Reading them to find who made a body edit follows the same rules, since #617, under PRD #599. A session the sweep archives with its ticket claimed and no PR has that claim ended, since #527. Reading candidates' events for an unsigned post's author or a body edit's editor runs whatever `sessionRules` says since #674. The standing line rides only on a message about a close, a merge or a deploy since #680. A session about to hear a close has its own events read the same way, to find whether it made the close, since #689. The sweep reads a routine periodic's session by the id its record holds, since the list leaves it out, since #752. Only the body edit search reads candidates' events: the searches for an unsigned post's author and for a close's maker went, and the edit search took over their paging and logging rules, since #702.
+History: Extracted into this repo, October 2026. Earlier decisions are in a private repo. The sweep and the standing line's ask run only where the repo's file turns the `signOff` switch on since #278. A session that owns an open PR is held from the archive, and told so once where the repo's file asks, since #594. With `sessionRules` on, ownership of an issue lapses at its owner's archive, and the ask waits only on the session's open PRs, its builds and the issues it owns that carry a ready or claim label, narrowing #535, since #612, under PRD #599. Reading candidates' events to find an unsigned post's author follows the rules for reading a reply, and their text is never logged, since #616, under PRD #599. Reading them to find who made a body edit follows the same rules, since #617, under PRD #599. A session the sweep archives with its ticket claimed and no PR has that claim ended, since #527. Reading candidates' events for an unsigned post's author or a body edit's editor runs whatever `sessionRules` says since #674. The standing line rides only on a message about a close, a merge or a deploy since #680. A session about to hear a close has its own events read the same way, to find whether it made the close, since #689. The sweep reads a routine periodic's session by the id its record holds, since the list leaves it out, since #752. Only a session governor started is asked to sign off, or told governor will ask, since https://github.com/t-d-d/gh-governor/issues/1200. Only the body edit search reads candidates' events: the searches for an unsigned post's author and for a close's maker went, and the edit search took over their paging and logging rules, since #702.
