@@ -18,8 +18,9 @@
  *    pickup's launch printed none, leaves the builder unknown: the lookup
  *    stops there with none, and never goes on to the owner link.
  * 4. Otherwise, on a claimed ticket, the session the body's owner link
- *    names, read through the repo's `trust.relay`: a spec session that
- *    claimed its own ticket builds it.
+ *    names, read through the repo's `trust.relay`: a spec owner that
+ *    claimed its own ticket, such as the session a summons on the issue
+ *    started, builds it.
  * 5. Otherwise, none.
  *
  * A read that fails rejects. It never reads as no builder.

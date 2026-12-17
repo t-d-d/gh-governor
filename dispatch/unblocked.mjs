@@ -23,8 +23,7 @@
  * | carries an `exclude` label | nothing | |
  * | is claimed | asks its builders, and sends its spec owner a notice naming them | `unblocked` |
  * | is ready | picks it up as pickup does, the close's facts in the prompt, and sends its spec owner a notice naming the builder | `pickup`, and `unblocked` for the notice |
- * | is not ready, and its body names a session | messages that session, its owner, to rewrite its own spec, and starts the spec session only if it refuses as archived; held as the next row is | `unblocked` |
- * | is not ready | starts a spec session with a marker and no claim, unless governor unreadied it on a not-planned close and nobody has answered since | `unblocked` |
+ * | is not ready | sends its spec owner, the session its body names, a notice of the close, if it is live; starts nothing and writes nothing to the body | `unblocked` |
  *
  * A not-planned close takes a ready, unclaimed ticket's ready labels off
  * ({@link readyToTakeOff}), whether or not another blocker is still open,
@@ -34,38 +33,24 @@
  * one comment. A retry of the close, after the labels came off, reads the
  * App's label removals since the close ({@link unreadiedSince}), so its one
  * comment still says they came off and how to ready the ticket again.
- * That comment carries {@link UNREADIED_MARKER}, so a later close of another
- * blocker, finding the ticket not ready, starts no spec session until a
- * person has answered it (`heldUnreadied`, scripts/lib/ready-work.mjs).
  *
- * The last row is pickup's reverse: the prompt tells the session to add the
- * claim label itself before it builds. The ticket is not ready, so the
- * sweep leaves it, and the claim keeps it off once the session builds. The
- * session is written into the ticket's body as its owner, so the ticket's
- * next spec work reaches it.
- *
- * A ticket's owner is the session whose link ends its body (`sessionNamedIn`,
- * dispatch/webhook/subscribe.mjs), and Claude Code ends any body a session
- * writes with its own link. So the spec work goes to the owner first: a
- * fresh session that rewrote the body would take the ticket from it, and
- * the owner would hear nothing more of it. The owner's message has the spec
- * session as its fallback (`deliver`, dispatch/deliveries.mjs), which
- * counts against DispatchCap as the launch it replaces does. A ready
- * ticket's pickup session is asked to say what the merge changed in a
- * comment and its PR description, and never to edit the body, whoever owns
- * it.
+ * The last row asks nothing and starts nothing: a person readies the
+ * ticket, and its builder checks the spec against the code before it
+ * builds. A ticket's spec owner is the session whose link ends its body
+ * (`rolesOf`, dispatch/roles.mjs), and hears the close as it would hear a
+ * ready or claimed ticket's, in a notice. A ready ticket's pickup session
+ * is asked to say what the merge changed in a comment and its PR
+ * description, and never to edit the body, whoever owns it.
  *
  * Pure: dispatch/unblocked-fire.mjs reads and writes.
  */
 
 import { createHash } from 'node:crypto';
 import { build, ownerListed } from './webhook/fire.mjs';
-import { UNATTENDED } from './session-lines.mjs';
-import { oneLine } from './webhook/wording.mjs';
 import { instruction } from './prompts.mjs';
 import { sessionLink, titleLink } from './roles.mjs';
 import { carriedName, carries } from './webhook/label-names.mjs';
-import { UNREADIED_MARKER, ticketStatus } from '../scripts/lib/ready-work.mjs';
+import { ticketStatus } from '../scripts/lib/ready-work.mjs';
 import { refusedAs } from './deliveries.mjs';
 
 /**
@@ -233,74 +218,6 @@ export const unblockedFacts = ({ repo, issue, blocker, pr }, { quote = false, ti
 export const readyPrompt = (pickup, fire, prompts, title) => `${pickup}\n\n${unblockedFacts(fire, { title })}\n${instruction(prompts, 'unblockedReady')}`;
 
 /**
- * A ticket not ready to pick up: a session to rewrite its spec from what
- * merged. Governor does not claim it; the prompt tells the session to add
- * the claim label itself before it builds.
- *
- * @param {{ fire: UnblockedFire & { repo?: string }, title: string, labels: { ready: readonly string[], claim: string }, prompts: Record<string, string | undefined> }} args
- */
-export const specPrompt = ({ fire, title, labels, prompts }) => specSession({ issue: fire.issue, title, labels, prompts, kind: 'unblockedSpec', facts: unblockedFacts(fire, { title }) });
-
-/**
- * A spec session's opening prompt, for a ticket not ready to pick up: the
- * line naming it, the facts of what freed it, the repo's instruction of
- * `kind`, and the unattended line. A blocker's close starts one.
- *
- * @param {{ issue: number, title: string, facts: string, kind: 'unblockedSpec', labels: { ready: readonly string[], claim: string }, prompts: Record<string, string | undefined> }} args
- */
-export const specSession = ({ issue, title, facts, kind, labels, prompts }) => {
-  const lead = oneLine(title);
-  return [
-    lead ? `Spec #${issue} '${lead}'` : `Spec #${issue}`,
-    '',
-    facts,
-    instruction(prompts, kind, specFills(issue, labels)),
-    UNATTENDED,
-  ].join('\n');
-};
-
-/**
- * The facts a spec ask names: the ticket, its repo's ready labels and its claim label.
- *
- * @param {number} issue
- * @param {{ ready: readonly string[], claim: string }} labels
- */
-const specFills = (issue, labels) => ({ issue, ready: labels.ready.map((l) => `\`${l}\``).join(' and '), claim: labels.claim });
-
-/**
- * The message a not-ready ticket's owner, the session its body names, gets
- * in place of a spec session: the facts of what freed the ticket and the
- * repo's instruction of `kind`, asking it to rewrite the spec in its own
- * body. Its link stays the body's, so it keeps the ticket. A blocker's
- * close sends one ({@link ownerSpecMessage}).
- *
- * @param {{ issue: number, facts: string, kind: 'unblockedOwnerSpec', labels: { ready: readonly string[], claim: string }, prompts: Record<string, string | undefined> }} args
- */
-export const ownerMessage = ({ issue, facts, kind, labels, prompts }) => `${facts}\n\n${instruction(prompts, kind, specFills(issue, labels))}`;
-
-/**
- * What came of a not-ready ticket's owner's message, for the log
- * (dispatch/unblocked-fire.mjs).
- *
- * @param {{ ok: boolean, refused: boolean, kept?: boolean, capped?: boolean, fallback: { outcome: string } | null }} told
- * @param {string} unstarted Why no spec session started in place of an archived owner, where none was tried.
- */
-export const ownerOutcome = (told, unstarted) => (told.ok ? 'its owner was asked to rewrite its spec'
-  : told.fallback !== null ? `its owner is ${refusedAs(told)}; the spec session: ${told.fallback.outcome}`
-    : told.refused ? `its owner is ${refusedAs(told)}, and ${unstarted}`
-      : told.capped ? 'its owner is held at the message ceiling' : 'its owner was not messaged');
-
-/**
- * A not-ready ticket's owner's message on its blocker's close.
- *
- * @param {UnblockedFire & { repo?: string }} fire
- * @param {Record<string, string | undefined>} prompts
- * @param {{ ready: readonly string[], claim: string }} labels
- * @param {string} title The ticket's.
- */
-export const ownerSpecMessage = (fire, prompts, labels, title) => ownerMessage({ issue: fire.issue, facts: unblockedFacts(fire, { title }), kind: 'unblockedOwnerSpec', labels, prompts });
-
-/**
  * A claimed ticket's session's message: its blocker closed, by which PR.
  *
  * @param {UnblockedFire & { repo?: string }} fire
@@ -320,15 +237,16 @@ const joined = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0
  * refused as archived, and `kept`: those refused as kept for their owner's
  * trusted devices, either of which leaves the role vacant. `unreached`:
  * those a send failed to reach. `what`: what the builders were asked to
- * check their work against.
+ * check their work against. `notReady`: the ticket is not ready, so nobody
+ * was asked or started.
  *
- * @typedef {{ started: string | null } | { asked: readonly string[], archived: readonly string[], kept?: readonly string[], unreached: readonly string[], what: string }} NoticeAsk
+ * @typedef {{ notReady: true } | { started: string | null } | { asked: readonly string[], archived: readonly string[], kept?: readonly string[], unreached: readonly string[], what: string }} NoticeAsk
  */
 
 /**
- * A ready or claimed ticket's spec owner's notice of its blocker's close:
- * the close's facts, that the notice asks nothing, and which role was
- * asked. The spec owner may still edit its own body. It carries no
+ * A ticket's spec owner's notice of its blocker's close: the close's facts,
+ * that the notice asks nothing, and which role was asked, or, for a ticket
+ * that is not ready, that nobody was. The spec owner may still edit its own body. It carries no
  * instruction, so it has no prompt key: every line is a fact. The facts
  * name the ticket as a link, and the lines after them call it "the
  * ticket".
@@ -339,7 +257,9 @@ const joined = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0
  */
 export const unblockedNotice = (fire, ask, title) => {
   let who;
-  if ('started' in ask) {
+  if ('notReady' in ask) {
+    who = 'The ticket is not ready, so governor started nobody and asked nobody to build it.';
+  } else if ('started' in ask) {
     who = `Governor started ${ask.started === null ? 'a builder' : `[a builder](${ask.started})`} for the ticket and asked it to check the spec against ${fire.pr === undefined ? 'this close' : 'what merged'} before it builds.`;
   } else {
     // Where every group holds at most one builder, each is a link whose
@@ -472,9 +392,5 @@ export const stillBlockedSentence = (issue) => `#${issue} is still blocked by an
 export const notPlannedComment = (fire, prompts, { blocked = false, unreadied } = {}) => {
   const still = blocked ? `\n\n${stillBlockedSentence(fire.issue)}` : '';
   const ready = unreadied === undefined ? '' : `\n\n${readySentence(fire.issue, unreadied)}`;
-  const marker = unreadied !== undefined && unreadied.removed.length > 0 ? `\n\n${UNREADIED_MARKER}` : '';
-  return `${unblockedFacts(fire, { quote: true })}\n\n${instruction(prompts, 'unblockedNotPlanned')}${still}${ready}${marker}`;
+  return `${unblockedFacts(fire, { quote: true })}\n\n${instruction(prompts, 'unblockedNotPlanned')}${still}${ready}`;
 };
-
-/** Why a ticket governor's not-planned close still holds (`mayStartSpec`, scripts/lib/ready-work.mjs) starts no spec session, as a close logs it. */
-export const UNREADIED_HELD = 'its ready labels came off on a not-planned close, and nobody has answered governor\'s comment since';

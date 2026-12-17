@@ -19,11 +19,9 @@ const HELPERS: Array<[string, string]> = [
   ['ticketRow', './unblocked.mjs'],
   ['rowOf', './unblocked.mjs'],
   ['readyPrompt', './unblocked.mjs'],
-  ['specPrompt', './unblocked.mjs'],
   ['hookPrompt', './hooks.mjs'],
   ['ticketStatus', '../scripts/lib/ready-work.mjs'],
   ['mayPickUp', '../scripts/lib/ready-work.mjs'],
-  ['mayStartSpec', '../scripts/lib/ready-work.mjs'],
 ];
 
 /** The rule ids eslint reports for `code` linted as the file at `path`. */

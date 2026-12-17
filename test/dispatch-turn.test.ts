@@ -22,7 +22,6 @@ import { RESERVE_MS, latestStart } from '../dispatch/clock.mjs';
 import { MAX_PAGES } from '../scripts/lib/session-branch.mjs';
 import { DEFAULT_SESSION_NAME, DISPATCHER_LABEL, GITHUB_SOURCE, fromDispatcher, hookLabel, standingLine } from '../dispatch/deliveries.mjs';
 import { redRunPrompt } from '../dispatch/workflow.mjs';
-import { ownerSpecMessage, specPrompt } from '../dispatch/unblocked.mjs';
 import { ownerUnknownSince, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
@@ -45,7 +44,6 @@ import { withAbout } from './helpers/ticket-about.ts';
 import { HOOK_KEY_STALE, hookPrompt } from '../dispatch/hooks.mjs';
 import { WAIT_LABEL as WAIT_LABEL_EVENT, WAIT_UNREADABLE, WAIT_UNREADABLE_MARKER, waitPrompt } from '../dispatch/waits.mjs';
 import { waitOf } from '../scripts/lib/ready-work.mjs';
-import { UNREADIED_MARKER } from '../scripts/lib/ready-work.mjs';
 import { CONNECTOR_MISSING, ROUTINE_REFUSED } from '../dispatch/turn.mjs';
 import { CAP_ZERO_REASON } from '../dispatch/launch-plan.mjs';
 import { UNCOUNTED_READY_MARKER } from '../dispatch/uncounted.mjs';
@@ -2509,7 +2507,7 @@ describe('run — an unblocked fire', () => {
               h.calls.push(`label #${n} -${label}`);
             },
             ensureLabel: async (name: string) => { h.calls.push(`ensure ${name}`); },
-            // The ticket's body, read and written where governor names its spec session.
+            // The ticket's body, read, and written where a write would show.
             issue: async (n: number) => ({ number: n, body, pull: false }),
             updateIssue: async (n: number, change: { body: string }) => {
               if (bodyFails) throw new Error('PATCH issues/7: 502');
@@ -2668,7 +2666,7 @@ describe('run — an unblocked fire', () => {
     assert.deepEqual(h.comments.map((c) => c.issue), [7]);
     assert.match(h.comments[0]!.body, /closed as not planned[\s\S]*took its ready labels, `workflow: ready for development` and `mode: afk`, off #7/);
     assert.match(h.comments[0]!.body, /Put them back once you decide #7 still stands/);
-    assert.match(h.comments[0]!.body, /<!-- governor:unreadied -->/, 'the retry\'s comment records the hold too');
+    assert.doesNotMatch(h.comments[0]!.body, /governor:/, 'the comment carries no marker: nothing reads one back');
     assert.deepEqual(labelCalls(h.calls), TAKEN_OFF);
   });
 
@@ -3233,46 +3231,22 @@ describe('run — an unblocked fire', () => {
     assert.equal(h.launches.length, 1);
   });
 
-  test('not ready: a spec session with no claim, told to add the claim label before it builds, and named in the body as its owner', async () => {
-    const h = ticketTurn({ labels: ['enhancement'] });
-    const result = turn(await run(fire(), h.deps as never));
-    assert.equal((result as unknown as Record<string, unknown>).row, 'not-ready');
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-    const prompt = h.launches[0]!.prompt;
-    assert.match(prompt, /^Spec #7 'Issue 7'/);
-    assert.match(prompt, /\[acme\/tools#41 The parser\]\(https:\/\/github\.com\/acme\/tools\/issues\/41\) closed as completed, by \[PR acme\/tools#52 Parse it\]/);
-    assert.match(prompt, new RegExp(`add \`${CLAIM}\` to it first`));
-    assert.match(prompt, /as a question/);
-    assert.deepEqual(labelCalls(h.calls), [], 'governor claims nothing');
-    assert.deepEqual(h.comments, [], 'no dispatch comment');
-    assert.equal(result.dispatched[0]?.sessionUrl, 'https://claude.ai/code/session_01ABC');
-    assert.deepEqual(h.issueEdits.map((e) => e.issue), [7]);
-    assert.equal(sessionNamedIn(h.issueEdits[0]!.body), 'https://claude.ai/code/session_01ABC');
-  });
-
-  test('not ready, with a dispatch comment from a minute ago: the spec session still starts', async () => {
-    const h = ticketTurn({ labels: [], comments: [{ body: dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: null }) }] });
-    await run(fire(), h.deps as never);
-    assert.equal(h.launches.length, 1);
-  });
-
-  test('not ready, its spec session started and the body write refused: logged at error, and the turn goes on', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], bodyFails: true });
-    await run(fire(), h.deps as never);
-    assert.equal(h.launches.length, 1);
-    assert.deepEqual([h.issueEdits, h.comments], [[], []]);
-    const said = h.logged.find((l) => l.event === 'dispatch-spec-owner');
-    assert.equal(said?.level, 'error', JSON.stringify(h.logged));
-    assert.match(String(said?.error), /502/);
-  });
-
-  // A not-ready ticket's spec is its owner's: the session whose link ends
-  // its body. That session is asked to rewrite it, so it keeps the ticket.
+  // A not-ready ticket starts nothing: a person readies it, and its builder
+  // checks the spec against the code. Its spec owner, the session whose link
+  // ends its body, hears the close as a notice, and its body stands.
   const OWNER = 'https://claude.ai/code/session_01OWNER';
   const OWNED = `The spec.\n\n${OWNER}\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_`;
   const ARCHIVED = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: `cloud session ${session} is archived and cannot accept new messages` }) });
 
-  test('not ready, its body naming a live session: that session is asked to rewrite its own spec, and nothing starts', async () => {
+  test('not ready, its body naming no session: nothing starts, nobody is told, and nothing is written', async () => {
+    const h = ticketTurn({ labels: ['enhancement'] });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.equal(result.row, 'not-ready');
+    assert.deepEqual([h.launches, h.messages, h.comments, h.issueEdits, labelCalls(h.calls)], [[], [], [], [], []]);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('not ready, its body naming a live session: that session gets a notice of the close, and nothing starts or is written', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
     assert.equal(result.row, 'not-ready');
@@ -3280,24 +3254,19 @@ describe('run — an unblocked fire', () => {
     assert.deepEqual(h.messages.map((m) => m.session), [OWNER]);
     const text = h.messages[0]!.text;
     assert.match(text, /\[acme\/tools#41 The parser\]\(https:\/\/github\.com\/acme\/tools\/issues\/41\) closed as completed, by \[PR acme\/tools#52 Parse it\]/);
-    assert.ok(text.includes(ownerSpecMessage(fire() as never, FACTORY_PROMPTS, FACTORY_CONFIG_LABELS, 'Issue 7')), text);
     assert.match(text, /It blocked \[#7 Issue 7\]\(https:\/\/github\.com\/acme\/factory\/issues\/7\)\./);
-    assert.match(text, /your ticket/);
-    assert.match(text, new RegExp(`add \`${CLAIM}\` to it first`));
-    assert.deepEqual([h.comments, h.issueEdits], [[], []], 'nothing is posted on the ticket, and its body stands');
-    assert.deepEqual(labelCalls(h.calls), []);
+    assert.match(text, /This is a notice: it asks nothing of you/);
+    assert.match(text, /not ready, so governor started nobody/);
+    assert.doesNotMatch(text, /Rewrite|add `claimed`/);
+    assert.deepEqual([h.comments, h.issueEdits, labelCalls(h.calls)], [[], [], []], 'nothing is posted on the ticket, and its body stands');
     assert.equal((result.messaged as { ok: boolean }).ok, true);
     assert.equal(exitCodeFor(result as never), 0);
   });
 
-  test('not ready, its owner archived: the spec session starts as it does with no owner, and takes the owner\'s place in the body', async () => {
+  test('not ready, its owner archived: nothing starts in its place, the body keeps its link, and the turn exits 0', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: ARCHIVED } } });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-    const prompt = h.launches[0]!.prompt;
-    assert.ok(prompt.includes(specPrompt({ fire: { ...fire(), repo: REPO } as never, title: 'Issue 7', labels: FACTORY_CONFIG_LABELS, prompts: FACTORY_PROMPTS })), prompt);
-    assert.deepEqual(h.comments, [], 'no dispatch comment');
-    assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
+    assert.deepEqual([h.launches, h.issueEdits], [[], []]);
     assert.equal(exitCodeFor(result as never), 0);
   });
 
@@ -3305,140 +3274,32 @@ describe('run — an unblocked fire', () => {
   // from governor for good: its refusal reads as the session archived.
   const TRUSTED_DEVICE = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'elevated session requires a trusted device (HTTP 403)' }) });
 
-  test('not ready, its owner kept for trusted devices: handled as an archived owner, and the turn exits 0', async () => {
+  test('not ready, its owner kept for trusted devices: nothing starts, the body keeps its link, and the turn exits 0', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: TRUSTED_DEVICE } } });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-    assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
-    assert.equal(exitCodeFor(result as never), 0);
-  });
-
-  // A send into such a session is refused in other words than its events read.
-  const DEVICE_BOUND = async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'device-bound sessions require a trusted-device token or device attestation for this operation (HTTP 403)' }) });
-
-  test('not ready, its owner\'s send refused as device-bound: handled as an owner kept for trusted devices, and the turn exits 0', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: DEVICE_BOUND } } });
-    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-    assert.equal((result.messaged as { kept?: boolean }).kept, true, 'read as kept for trusted devices, not archived');
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-    assert.deepEqual(h.issueEdits, [{ issue: 7, body: OWNED.replace(OWNER, 'https://claude.ai/code/session_01ABC') }]);
+    assert.equal((result.messaged as { kept?: boolean }).kept, true);
+    assert.deepEqual([h.launches, h.issueEdits], [[], []]);
     assert.equal(exitCodeFor(result as never), 0);
   });
 
   test('not ready, its owner\'s send refused for any other reason: nothing starts, and the turn faults', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: async ({ session }: { session: string }) => ({ status: 1, output: JSON.stringify({ ok: false, session_id: session, error: 'permission denied (HTTP 403)' }) }) } } });
     const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-    assert.deepEqual(h.launches, []);
-    assert.deepEqual(h.issueEdits, []);
+    assert.deepEqual([h.launches, h.issueEdits], [[], []]);
     assert.equal(exitCodeFor(result as never), 1);
-  });
-
-  test('not ready, its owner archived and the body write refused: the spec session still starts, and the write is logged at error', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, bodyFails: true, over: { cli: { message: ARCHIVED } } });
-    await run(fire(), h.deps as never);
-    assert.equal(h.launches.length, 1);
-    assert.deepEqual(h.comments, []);
-    const said = h.logged.find((l) => l.event === 'dispatch-spec-owner');
-    assert.equal(said?.level, 'error', JSON.stringify(h.logged));
-    // The line names the repo and the ticket, as the operator's table says.
-    assert.deepEqual([said?.repo, said?.issue], [REPO, 7], JSON.stringify(said));
-  });
-
-  // A second close soon after reaches the session the body now names.
-  test('a second close after its owner was replaced: the new spec session hears it, and no other starts', async () => {
-    const first = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: ARCHIVED } } });
-    await run(fire(), first.deps as never);
-    const second = ticketTurn({ labels: ['enhancement'], body: first.issueEdits[0]!.body, over: { time: { now: () => NOW + 60_000 } } });
-    await run(fire({ blocker: { ...blocker, number: 42 } }), second.deps as never);
-    assert.deepEqual(second.launches, []);
-    assert.deepEqual(second.messages.map((m) => m.session), ['https://claude.ai/code/session_01ABC']);
-    assert.deepEqual([second.comments, second.issueEdits], [[], []]);
-  });
-
-  test('not ready and its owner archived: the spec session that stands in runs on unblocked\'s model and effort', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { github: { repo: (repo: string) => ({ configFile: factoryFiles(tunedFile({ unblocked: { effort: 'xhigh' }, pickup: { model: 'pickup-model' } }))(repo) }) }, cli: { message: ARCHIVED } } });
-    await run(fire(), h.deps as never);
-    assert.deepEqual(h.launches.map(ranOn), [{ model: 'file-model', effort: 'xhigh' }]);
-  });
-
-  test('not ready, its owner archived and the spec session failing: the turn fails', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, over: { cli: { message: ARCHIVED, launch: async (launch: Launch) => { h.launches.push(launch); return { status: 1, output: 'environment not found' }; } } } });
-    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-    assert.equal(exitCodeFor(result as never), 1);
-  });
-
-  test('not ready and owned, with a dispatch comment from a minute ago: the owner is asked', async () => {
-    const recent = ticketTurn({ labels: ['enhancement'], body: OWNED, comments: [{ body: dispatchMarker({ at: new Date(NOW - 60_000).toISOString(), sessionUrl: null }) }] });
-    await run(fire(), recent.deps as never);
-    assert.deepEqual([recent.launches, recent.messages.map((m) => m.session)], [[], [OWNER]]);
-  });
-
-  test('not ready and owned, but unreadied: the owner is not asked either', async () => {
-    const unreadied = ticketTurn({ labels: ['enhancement'], body: OWNED, comments: [{ body: `Its work will not land as planned.\n\n${UNREADIED_MARKER}` }] });
-    await run(fire(), unreadied.deps as never);
-    assert.deepEqual([unreadied.launches, unreadied.messages], [[], []]);
-  });
-
-  // trust.auto: a blocker's close sets work going with no person choosing
-  // the ticket, so only for an author the list lets in.
-  test('not ready, opened by a NONE author: no spec session and no owner message, logged at info', async () => {
-    for (const body of ['', OWNED]) {
-      const h = ticketTurn({ labels: ['enhancement'], body, association: 'NONE' });
-      const result = await run(fire(), h.deps as never) as Record<string, unknown>;
-      assert.equal(result.row, 'not-ready');
-      assert.deepEqual([h.launches, h.messages, h.comments], [[], [], []], body);
-      const said = h.logged.find((l) => l.event === 'dispatch-unblocked' && /trust\.auto/.test(String(l.outcome)));
-      assert.ok(said !== undefined, JSON.stringify(h.logged));
-      assert.equal(said.level ?? 'info', 'info');
-      assert.match(String(said.outcome), /NONE/);
-      assert.equal(exitCodeFor(result as never), 0);
-    }
-  });
-
-  test('not ready, opened by an OWNER: the spec session or the owner message, as for a member', async () => {
-    const plain = ticketTurn({ labels: ['enhancement'], association: 'OWNER' });
-    await run(fire(), plain.deps as never);
-    assert.deepEqual(plain.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-    const owned = ticketTurn({ labels: ['enhancement'], body: OWNED, association: 'OWNER' });
-    await run(fire(), owned.deps as never);
-    assert.deepEqual(owned.messages.map((m) => m.session), [OWNER]);
-  });
-
-  // #568: a ticket governor's own App filed is judged as the receiver
-  // judges it, not as any bot, which trust.auto may never hold.
-  test('not ready, opened by governor\'s own App: the owner message, as for a member', async () => {
-    const owned = ticketTurn({ labels: ['enhancement'], body: OWNED, association: 'NONE', author: { author: 'governor-app[bot]', app: true } });
-    await run(fire(), owned.deps as never);
-    assert.deepEqual(owned.messages.map((m) => m.session), [OWNER]);
-    const bot = ticketTurn({ labels: ['enhancement'], body: OWNED, association: 'NONE', author: { author: 'other[bot]' } });
-    await run(fire(), bot.deps as never);
-    assert.deepEqual([bot.launches, bot.messages], [[], []]);
-  });
-
-  test('not ready, with trust.auto set to OWNER: a member\'s ticket gets nothing', async () => {
-    const h = ticketTurn({ labels: ['enhancement'] });
-    const file = JSON.parse(FACTORY_FILE);
-    file.trust = { auto: ['OWNER'], task: ['OWNER', 'MEMBER', 'COLLABORATOR'] };
-    lay(h.deps, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? JSON.stringify(file) : null) }) } });
-    await run(fire(), h.deps as never);
-    assert.deepEqual([h.launches, h.messages], [[], []]);
   });
 
   // trust.relay: the session a body names counts only where the body's
-  // author is let in, so a ticket auto lets in but relay does not gets a
-  // spec session, never a message into the session its body names.
-  test('not ready, by a CONTRIBUTOR that a wider trust.auto lets in and the default relay does not: the spec session, and its body\'s link is not told', async () => {
-    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, association: 'CONTRIBUTOR' });
-    const file = JSON.parse(FACTORY_FILE);
-    const wide = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'];
-    file.trust = { auto: wide, task: wide };
-    lay(h.deps, { github: { repo: (repo: string) => ({ configFile: async () => (repo === REPO ? JSON.stringify(file) : null) }) } });
-    await run(fire(), h.deps as never);
-    assert.deepEqual(h.messages, []);
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
+  // author is let in, so a stranger's link routes nothing.
+  test('not ready, opened by a NONE author whose body names a session: nobody is told, and nothing starts', async () => {
+    const h = ticketTurn({ labels: ['enhancement'], body: OWNED, association: 'NONE' });
+    const result = await run(fire(), h.deps as never) as Record<string, unknown>;
+    assert.equal(result.row, 'not-ready');
+    assert.deepEqual([h.launches, h.messages, h.comments], [[], [], []]);
+    assert.equal(exitCodeFor(result as never), 0);
   });
 
-  test('not ready and owned, with unblocked off: the owner is not asked', async () => {
+  test('not ready and owned, with unblocked off: the owner is not told', async () => {
     const h = ticketTurn({ labels: ['enhancement'], body: OWNED, features: { unblocked: false } });
     await run(fire(), h.deps as never);
     assert.deepEqual([h.launches, h.messages], [[], []]);
@@ -3456,8 +3317,8 @@ describe('run — an unblocked fire', () => {
     }
   });
 
-  // A ticket governor unreadied on a not-planned close waits for a person:
-  // a later close starts no spec session until someone answers.
+  // A ticket governor unreadied on a not-planned close is not ready, so a
+  // later close of its other blocker starts nothing, and reads no thread.
   const unreadiedTurn = ({ labels = READY, thread = [] as Array<{ body: string; ours: boolean }>, threadFails = false, blockers = [{ number: 41, state: 'closed', title: 'The parser' }, { number: 43, state: 'open', title: 'The lexer' }] } = {}) => {
     const h = ticketTurn();
     let on = [...labels];
@@ -3481,38 +3342,29 @@ describe('run — an unblocked fire', () => {
       },
     }));
     const closeTheOther = () => { rows = rows.map((b) => ({ ...b, state: 'closed' })); };
-    const answer = (body: string) => { thread.push({ body, ours: false }); };
-    return { ...h, closeTheOther, answer };
+    return { ...h, closeTheOther };
   };
   const theOther = { blocker: { repo: 'acme/tools', number: 43, title: 'The lexer', reason: 'completed' } };
 
-  test('unreadied on a not-planned close, then its other blocker closes as completed: no spec session', async () => {
+  test('unreadied on a not-planned close, then its other blocker closes as completed: nothing starts, and the comment carries no marker', async () => {
     const h = unreadiedTurn();
     await run(fire(dropped), h.deps as never);
     assert.deepEqual(labelCalls(h.calls), TAKEN_OFF);
-    assert.match(h.comments[0]!.body, /<!-- governor:unreadied -->/);
+    assert.doesNotMatch(h.comments[0]!.body, /governor:/);
     h.closeTheOther();
     const result = await run(fire(theOther), h.deps as never) as Record<string, unknown>;
     assert.equal(result.row, 'not-ready');
     assert.deepEqual([h.launches, h.messages], [[], []]);
-    assert.equal(h.comments.length, 1, 'no dispatch marker either');
-    assert.ok(h.logged.some((l) => l.event === 'dispatch-unblocked' && /not started: its ready labels came off on a not-planned close/.test(String(l.outcome))), JSON.stringify(h.logged));
+    assert.equal(h.comments.length, 1);
   });
 
-  test('the same, after a person answered governor\'s comment: the spec session starts', async () => {
-    const h = unreadiedTurn();
-    await run(fire(dropped), h.deps as never);
-    h.closeTheOther();
-    h.answer('Still stands. Rewrite it around the new lexer.');
-    await run(fire(theOther), h.deps as never);
-    assert.deepEqual(h.launches.map((l) => l.sessionName), [sessionName(7, 'Issue 7')]);
-  });
-
-  test('a not-ready ticket whose thread cannot be read: the turn fails, and nothing starts', async () => {
+  test('a not-ready ticket\'s close reads no thread: one that cannot be read fails nothing', async () => {
     const h = unreadiedTurn({ labels: ['enhancement'], threadFails: true });
     h.closeTheOther();
-    await assert.rejects(run(fire(theOther), h.deps as never), /502/);
+    const result = await run(fire(theOther), h.deps as never) as Record<string, unknown>;
+    assert.equal(result.row, 'not-ready');
     assert.deepEqual(h.launches, []);
+    assert.equal(exitCodeFor(result as never), 0);
   });
 
   test('DispatchCap 0 starts no session from a ready or not-ready ticket', async () => {
@@ -3542,9 +3394,9 @@ describe('run — an unblocked fire', () => {
     const ready = ticketTurn({ features: { pickup: true, unblocked: false } });
     await run(fire(), ready.deps as never);
     assert.equal(ready.launches.length, 1);
-    const spec = ticketTurn({ labels: ['enhancement'], features: { pickup: false, unblocked: true } });
-    await run(fire(), spec.deps as never);
-    assert.equal(spec.launches.length, 1);
+    const notReady = ticketTurn({ labels: ['enhancement'], body: OWNED, features: { pickup: false, unblocked: true } });
+    await run(fire(), notReady.deps as never);
+    assert.deepEqual([notReady.launches, notReady.messages.map((m) => m.session)], [[], [OWNER]]);
   });
 
   test('a file turning neither pickup nor unblocked on reads nothing, and refuses the fire', async () => {
@@ -10761,15 +10613,12 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
     { kind: 'schedule', title: 'a label fire that fails', fire: 'label', launch: 'fails', expect: { labels: [...claimed(7), ...released(7)], failures: [7], exit: 1 } },
     { kind: 'schedule', title: 'a label fire the window cuts', fire: 'label', launch: 'starts', late: 'read', expect: {} },
     { kind: 'schedule', title: 'a label fire under a cap of 0', fire: 'label', launch: 'starts', cap: 0, expect: {} },
-    // A blocker's close: the ready row picks up, the not-ready row starts a spec session, which its ticket's body names.
+    // A blocker's close: the ready row picks up, and the not-ready row starts nothing.
     { kind: 'unblocked', title: 'a ready ticket that starts', fire: 'unblocked', launch: 'starts', expect: { labels: claimed(7), markers: [7], sessions: [NEW] } },
     { kind: 'unblocked', title: 'a ready ticket that fails', fire: 'unblocked', launch: 'fails', expect: { labels: [...claimed(7), ...released(7)], failures: [7], exit: 1 } },
     { kind: 'unblocked', title: 'a ready ticket the window cuts', fire: 'unblocked', launch: 'starts', late: 'read', expect: {} },
     { kind: 'unblocked', title: 'a ready ticket under a cap of 0', fire: 'unblocked', launch: 'starts', cap: 0, expect: {} },
-    { kind: 'unblocked', title: 'a spec session that starts', fire: 'unblocked', launch: 'starts', labels: ['enhancement'], expect: { bodies: [7], sessions: [NEW] } },
-    { kind: 'unblocked', title: 'a spec session that fails', fire: 'unblocked', launch: 'fails', labels: ['enhancement'], expect: { exit: 1 } },
-    { kind: 'unblocked', title: 'a spec session the window cuts', fire: 'unblocked', launch: 'starts', late: 'read', labels: ['enhancement'], expect: {} },
-    { kind: 'unblocked', title: 'a spec session under a cap of 0', fire: 'unblocked', launch: 'starts', cap: 0, labels: ['enhancement'], expect: {} },
+    { kind: 'unblocked', title: 'a not-ready ticket, which starts nothing', fire: 'unblocked', launch: 'starts', labels: ['enhancement'], expect: {} },
     // A hook: DispatchCap does not hold it, so only the window cuts it.
     { kind: 'hook', title: 'a hook that starts', fire: 'hook', launch: 'starts', expect: { hooks: [[HOOK.name, NEW]], sessions: [NEW] } },
     { kind: 'hook', title: 'a hook that fails', fire: 'hook', launch: 'fails', expect: { exit: 1 } },

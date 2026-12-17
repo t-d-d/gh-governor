@@ -28,9 +28,9 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { UNREADIED_MARKER, authorHasSay, authorPicked, isWaiting, labelRow, mayPickUp, mayStartSpec, selectReadyWork, ticketStatus, uncountedReady, waitEnd, waitOf } from '../../scripts/lib/ready-work.mjs';
+import { authorHasSay, authorPicked, isWaiting, labelRow, mayPickUp, selectReadyWork, ticketStatus, uncountedReady, waitEnd, waitOf } from '../../scripts/lib/ready-work.mjs';
 import * as unblocked from '../../dispatch/unblocked.mjs';
-import { ASSOCIATIONS, PICKUP_BY, dispatchMarker } from '../../dispatch/webhook/fire.mjs';
+import { ASSOCIATIONS, PICKUP_BY } from '../../dispatch/webhook/fire.mjs';
 
 /** The factory's labels: two ready labels, the claim, and the default exclude. */
 const FACTORY_LABELS = { ready: ['workflow: ready for development', 'mode: afk'], claim: 'workflow: under development', exclude: ['type: prd'] };
@@ -524,30 +524,13 @@ describe('authorPicked: pickup starts tickets only from the authors its `by` lis
   });
 });
 
-describe('mayStartSpec', () => {
-  const held = { body: `Governor took its ready label off #7.\n\n${UNREADIED_MARKER}`, ours: true };
-
-  test('a thread with no unanswered unreadied comment may start one', () => {
-    assert.equal(mayStartSpec([]), true);
-    assert.equal(mayStartSpec([{ body: 'Filed.', ours: false }]), true);
-  });
-
-  test('an unanswered unreadied comment stops it, and a person\'s answer frees it', () => {
-    assert.equal(mayStartSpec([held]), false);
-    assert.equal(mayStartSpec([held, { body: 'Still stands.', ours: false }]), true);
-  });
-
-  // The ticket's body names its spec session, and delivery knows whether
-  // that session is still there, so no timer holds spec work.
-  test('a dispatch comment, however recent, does not stop it', () => {
-    assert.equal(mayStartSpec([{ body: dispatchMarker({ at: '2026-11-04T11:59:00.000Z', sessionUrl: null }), ours: true }]), true);
-  });
-});
-
-describe('heldUnreadied and UNREADIED_MARKER live here alone', () => {
-  test('unblocked.mjs no longer re-exports them', () => {
-    assert.equal('heldUnreadied' in unblocked, false);
-    assert.equal('UNREADIED_MARKER' in unblocked, false);
+describe('the unreadied hold is gone', () => {
+  test('no module keeps the marker or the hold a blocker\'s close read before a spec session', async () => {
+    const readyWork = await import('../../scripts/lib/ready-work.mjs');
+    for (const name of ['heldUnreadied', 'mayStartSpec', 'UNREADIED_MARKER']) {
+      assert.equal(name in readyWork, false, name);
+      assert.equal(name in unblocked, false, name);
+    }
   });
 });
 

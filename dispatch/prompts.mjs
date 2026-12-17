@@ -65,24 +65,6 @@ export const PROMPTS = Object.freeze({
     fills: [],
     replaces: "a ready ticket's ask, below its pickup prompt and the facts of its blocker's close",
   },
-  // A ticket not ready to pick up: a fresh session with no claim.
-  unblockedSpec: {
-    text: [
-      "Rewrite #{issue}'s spec from what merged. If it needs a decision only a person can make, write that into its body as a question and stop.",
-      'Otherwise label it {ready} and stop, or build it: add `{claim}` to it first, then take it through to a reviewable PR, `Closes #{issue}`.',
-    ].join('\n'),
-    fills: ['issue', 'ready', 'claim'],
-    replaces: "a not-ready ticket's spec session's ask, below the facts of its blocker's close",
-  },
-  // The same ticket, where its body names its owner: the owner's message, asking it to rewrite its own spec.
-  unblockedOwnerSpec: {
-    text: [
-      "This is your ticket, #{issue}: its body ends with this session's link. Rewrite its spec in its body from what merged. If it needs a decision only a person can make, write that into its body as a question and stop.",
-      'Otherwise label it {ready} and stop, or build it: add `{claim}` to it first, then take it through to a reviewable PR, `Closes #{issue}`.',
-    ].join('\n'),
-    fills: ['issue', 'ready', 'claim'],
-    replaces: "the ask to a not-ready ticket's owner, the session its body names, below the facts of its blocker's close",
-  },
   // A claimed ticket's session, told its blocker closed.
   unblockedClaimed: {
     text: 'Check your work on #{issue} against what merged, and change it where the merge calls for that.',

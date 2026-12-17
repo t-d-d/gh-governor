@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { LAUNCH_TIMEOUT_MS, MESSAGE_CEILING, MESSAGE_TIMEOUT_MS, run as runTurn } from '../dispatch/turn.mjs';
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
-import { UNREADIED_MARKER, waitOf } from '../scripts/lib/ready-work.mjs';
+import { waitOf } from '../scripts/lib/ready-work.mjs';
 import { ticketRow } from '../dispatch/unblocked.mjs';
 import { WAIT_UNREADABLE_MARKER } from '../dispatch/waits.mjs';
 import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
@@ -55,7 +55,7 @@ const CONFIRMED = 'Created cloud session: https://claude.ai/code/session_01ABC\n
 type LabelState = 'excluded' | 'claimed' | 'ready' | 'not-ready';
 type Line = 'none' | 'ahead' | 'later today' | 'past' | 'earlier today' | 'relative' | 'unreadable';
 /** `summary`: whether the read carries its dependency summary, or leaves the blocker to its `blocked_by` rows. */
-type State = { open: boolean; labels: LabelState; blocker: boolean; summary: boolean; line: Line; unreadied: boolean };
+type State = { open: boolean; labels: LabelState; blocker: boolean; summary: boolean; line: Line };
 
 const LABEL_STATES: LabelState[] = ['excluded', 'claimed', 'ready', 'not-ready'];
 const LINES: Line[] = ['none', 'ahead', 'later today', 'past', 'earlier today', 'relative', 'unreadable'];
@@ -79,9 +79,9 @@ const bodyOf: Record<Line, string> = {
 
 const STATES: State[] = [true, false].flatMap((open) =>
   LABEL_STATES.flatMap((labels) => [false, true].flatMap((blocker) => [true, false].flatMap((summary) =>
-    LINES.flatMap((line) => [false, true].map((unreadied) => ({ open, labels, blocker, summary, line, unreadied })))))));
+    LINES.map((line) => ({ open, labels, blocker, summary, line }))))));
 
-const nameOf = (s: State) => `${s.open ? 'open' : 'closed'}, ${s.labels}, ${s.blocker ? 'an open blocker' : 'no blocker'}${s.summary ? '' : ' by its rows alone'}, line ${s.line}${s.unreadied ? ', unanswered unreadied comment' : ''}`;
+const nameOf = (s: State) => `${s.open ? 'open' : 'closed'}, ${s.labels}, ${s.blocker ? 'an open blocker' : 'no blocker'}${s.summary ? '' : ' by its rows alone'}, line ${s.line}`;
 
 /** The ticket as the reader returns it, its blocker in its dependency summary or, without one, only in its `blocked_by` rows. */
 const ticketOf = (s: State) => {
@@ -91,13 +91,10 @@ const ticketOf = (s: State) => {
 /** Its `blocked_by` rows. */
 const rowsOf = (s: State) => (s.blocker ? [{ number: 42, state: 'open', title: 'Another' }] : []);
 /** A ticket ready and free, as an earlier read saw it. */
-const cleanTicket = () => ticketOf({ open: true, labels: 'ready', blocker: false, summary: true, line: 'none', unreadied: false });
+const cleanTicket = () => ticketOf({ open: true, labels: 'ready', blocker: false, summary: true, line: 'none' });
 
-/** The thread: the dispatch marker of an earlier session, and governor's unreadied comment with no answer. */
-const threadOf = (s: State) => [
-  MARKED,
-  ...(s.unreadied ? [{ body: `Its work will not land as planned.\n\n${UNREADIED_MARKER}`, created_at: '2026-09-10T00:00:00Z', ours: true }] : []),
-].map((c, i) => ({ id: i + 1, ...c }));
+/** The thread: the dispatch marker of an earlier session. */
+const threadOf = () => [MARKED].map((c, i) => ({ id: i + 1, ...c }));
 
 /** A reader over one ticket; `ticketAt(n)` is the ticket on the n-th read, from 1, and `reads()` counts them. */
 const readerOf = (s: State, ticketAt: (n: number) => ReturnType<typeof ticketOf>, sink: { comments: string[] }) => {
@@ -112,8 +109,8 @@ const readerOf = (s: State, ticketAt: (n: number) => ReturnType<typeof ticketOf>
     },
     blockers: async () => rowsOf(s),
     blocking: async () => [],
-    comments: async () => threadOf(s),
-    allComments: async () => threadOf(s),
+    comments: async () => threadOf(),
+    allComments: async () => threadOf(),
     // No open PR closes the ticket.
     openClosing: async () => [],
     comment: async (_n: number, body: string) => { sink.comments.push(body); },
@@ -216,7 +213,7 @@ const claim = async (s: State) => {
   return { claims: launches.length === 1, unreadable: unreadableSaid(sink.comments) };
 };
 
-type Does = 'pickup' | 'spec' | 'message' | 'nothing';
+type Does = 'pickup' | 'message' | 'nothing';
 
 /** The unblocked row, and what the `unblocked` fire of a completed close does. */
 const unblocked = async (s: State) => {
@@ -229,9 +226,7 @@ const unblocked = async (s: State) => {
   const result = await runTurn({ kind: 'unblocked', repo: REPO, issue: ISSUE, blocker: BLOCKER }, depsOf(reader, launches, messages, errors) as never) as { row?: string };
   assert.deepEqual(errors, [], nameOf(s));
   assert.equal(result.row, row, `the fire takes ticketRow's row: ${nameOf(s)}`);
-  const does: Does = messages.length > 0 ? 'message'
-    : launches.length === 0 ? 'nothing'
-      : launches[0]!.startsWith(`Spec #${ISSUE}`) ? 'spec' : 'pickup';
+  const does: Does = messages.length > 0 ? 'message' : launches.length === 0 ? 'nothing' : 'pickup';
   return { row, does, unreadable: unreadableSaid(sink.comments) };
 };
 
@@ -259,7 +254,7 @@ const mayPickUp = (s: State) => s.open && s.labels === 'ready' && !s.blocker && 
  * blocker closes.
  */
 const pickupSaysUnreadable = (s: State) => s.open && s.labels === 'ready' && lineUnreadable(s);
-const specSaysUnreadable = (s: State) => s.open && (s.labels === 'ready' || s.labels === 'not-ready') && lineUnreadable(s);
+const unblockedSaysUnreadable = (s: State) => s.open && (s.labels === 'ready' || s.labels === 'not-ready') && lineUnreadable(s);
 
 /**
  * `ticketRow`: closed, then an open blocker, then a line that holds where
@@ -281,21 +276,20 @@ const rowOf = (s: State) => {
 /**
  * What the `unblocked` fire does with its row, with the factory's pickup
  * and unblocked on. A ready row starts as pickup does. A not-ready row
- * starts a spec session unless governor's unreadied comment has no answer
- * (`heldUnreadied`). A claimed row messages the session its dispatch marker
+ * starts nothing, and its body names no spec owner to notice. A claimed
+ * row messages the session its dispatch marker
  * names, or with none, the session its body's owner link names.
  */
 const unblockedDoes = (s: State): Does => {
   const row = rowOf(s);
   if (row === 'ready') return 'pickup';
   if (row === 'claimed') return 'message';
-  if (row === 'not-ready') return s.unreadied ? 'nothing' : 'spec';
   return 'nothing';
 };
 
 describe('the three readiness paths, as main has them', () => {
-  test('the states cover open and closed, every label state, a blocker or none, by summary or by rows, every line, and an unreadied comment or none', () => {
-    assert.equal(STATES.length, 2 * 4 * 2 * 2 * 7 * 2);
+  test('the states cover open and closed, every label state, a blocker or none, by summary or by rows, and every line', () => {
+    assert.equal(STATES.length, 2 * 4 * 2 * 2 * 7);
   });
 
   test('pickup\'s selection, with its unreadable report', async () => {
@@ -312,7 +306,7 @@ describe('the three readiness paths, as main has them', () => {
 
   test('the unblocked row, and the unblocked fire through run', async () => {
     for (const s of STATES) {
-      assert.deepEqual(await unblocked(s), { row: rowOf(s), does: unblockedDoes(s), unreadable: specSaysUnreadable(s) }, nameOf(s));
+      assert.deepEqual(await unblocked(s), { row: rowOf(s), does: unblockedDoes(s), unreadable: unblockedSaysUnreadable(s) }, nameOf(s));
     }
   });
 

@@ -338,7 +338,7 @@ export const launchPlan = async (plan, ctx, clock) => {
         left.push(entry);
         continue;
       }
-      // A spec session's ticket is not claimed: the session claims it before it builds.
+      // A summons's spec session's ticket is not claimed: the session claims it before it builds.
       const claimed = ticket === null || !entry.claim ? 'claimed' : await claim(ticket);
       if (claimed === 'taken') continue;
       if (claimed === 'failed') {
@@ -385,9 +385,9 @@ export const launchPlan = async (plan, ctx, clock) => {
           }));
         }
       } else if (ticket !== null && outcome !== 'failed') {
-        // A spec session is the ticket's owner, named in its body, where its
-        // next spec work finds it. It leaves no dispatch comment. A launch
-        // that started nothing names nobody.
+        // A summons's spec session is the ticket's owner, named in its body,
+        // where the ticket's next summons finds it. It leaves no dispatch
+        // comment. A launch that started nothing names nobody.
         await nameSpecSession(await readerFor(ticket.repo), { repo: ticket.repo, issue: ticket.issue, sessionUrl, log });
       }
       ran.push({ repo: entry.repo, issue: entry.issue, outcome, sessionUrl, planned: entry });

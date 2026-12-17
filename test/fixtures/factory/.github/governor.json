@@ -24,7 +24,7 @@
   },
   "unblocked": {
     "prompts": {
-      "spec": "Rewrite #{issue}'s spec from what merged (CLAUDE.md § After your PR merges). A decision only a person can make goes into its body as a question, and it stays unlabelled.\nOtherwise mark it {ready} and stop, or add `{claim}` to it first and take it through to a PR, `Closes #{issue}`."
+      "claimed": "Check your work on #{issue} against what merged (CLAUDE.md § After your PR merges), and change it where the merge calls for that."
     }
   },
   "ciMessages": {

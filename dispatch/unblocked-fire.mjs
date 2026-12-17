@@ -6,25 +6,23 @@
  * the turn. The claimed row asks the ticket's builders, and sends its spec
  * owner a notice naming them. The ready row picks the ticket up as pickup
  * does, and sends its spec owner a notice naming the builder it started.
- * The not-ready row messages the owner its body names, with a spec session
- * as the fallback, or starts a spec session where it names none.
+ * The not-ready row sends the spec owner its body names a notice of the
+ * close, and starts nothing.
  */
 
 import { carries } from './webhook/label-names.mjs';
-import { sessionName } from '../scripts/lib/dispatch-prompt.mjs';
 import { planSchedule } from '../scripts/lib/dispatch-router.mjs';
-import { mayStartSpec, ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
+import { ticketStatus, unreadableOf } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { GITHUB_SOURCE } from './deliveries.mjs';
 import { CONFIG_PATH, runOf, turnsOn } from './repo-config.mjs';
 import { fireRepoOf } from './repos.mjs';
 import { CAP_ZERO_REASON } from './launch-plan.mjs';
-import { ROW_SWITCH, UNREADIED_HELD, mayBeUnreadied, notPlannedComment, ownerOutcome, ownerSpecMessage, readyPrompt, readyToTakeOff, rowOf, specPrompt, unblockedMessage, unblockedNotice, unreadiedSince } from './unblocked.mjs';
+import { ROW_SWITCH, mayBeUnreadied, notPlannedComment, readyPrompt, readyToTakeOff, rowOf, unblockedMessage, unblockedNotice, unreadiedSince } from './unblocked.mjs';
 import { reportUnreadable } from './waits.mjs';
 import { failedLaunchesOf } from './pickup.mjs';
 import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
-import { authorKind, autoOf, lets, relayOf } from './trust.mjs';
-import { authorOf } from './webhook/owner.mjs';
+import { relayOf } from './trust.mjs';
 import { mergedNote, rolesOf } from './roles.mjs';
 import { outcomeOf, specOwnerTeller, unmarked } from './told.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
@@ -64,9 +62,10 @@ const readUnblocked = async (reader, issue, sleep, statusOf) => {
 };
 
 /**
- * A ready or claimed ticket's spec owner's notice of its blocker's close,
- * sent and logged. A notice that fails logs at error and does not fail the
- * turn: the ask is what the turn owes.
+ * A ticket's spec owner's notice of its blocker's close, sent and logged.
+ * A notice that fails logs at error. Beside a ready or claimed ticket's
+ * builder it does not fail the turn, since the ask is what the turn owes;
+ * a not-ready ticket's turn answers with it.
  *
  * @param {import('./turn.mjs').TurnContext} ctx
  * @param {import('./webhook/fire.mjs').UnblockedFire & { repo?: string }} invocation
@@ -78,6 +77,7 @@ const readUnblocked = async (reader, issue, sleep, statusOf) => {
 const sendNotice = async (ctx, invocation, about, session, ask, title) => {
   const told = await ctx.delivery().deliver({ session }, unblockedNotice(invocation, ask, title), { source: GITHUB_SOURCE, kind: 'unblocked', on: [invocation.issue], specOwnerOf: invocation.issue });
   ctx.log('dispatch-unblocked', { ...about, session, role: 'spec owner', notice: true, ...(told.ok || told.refused ? {} : { level: told.capped ? 'info' : 'error' }), outcome: outcomeOf(told), ...(told.error === null ? {} : { error: told.error }) });
+  return told;
 };
 
 /**
@@ -85,9 +85,9 @@ const sendNotice = async (ctx, invocation, about, session, ask, title) => {
  * refusal, nothing to do, a comment, a
  * message to the claimed ticket's session) answers the turn as a whole. The
  * ready row plans one launch that claims the ticket, through the
- * selection's own checks, the window included; the not-ready row plans a
- * spec session that claims nothing. Either holds its repo on a failure, and
- * the plan's result carries the row.
+ * selection's own checks, the window included, holds its repo on a
+ * failure, and the plan's result carries the row. The not-ready row sends
+ * its spec owner a notice and answers the turn.
  *
  * @param {import('./webhook/fire.mjs').UnblockedFire & { repo?: string }} invocation
  * @param {import('./turn.mjs').TurnContext} ctx
@@ -244,40 +244,18 @@ export const planUnblocked = async (invocation, ctx) => {
     const messaged = sent.find((t) => !t.ok && !t.refused && t.capped !== true) ?? sent.find((t) => t.ok) ?? /** @type {import('./deliveries.mjs').Delivery} */ (sent.at(-1));
     return { answer: { kind: invocation.kind, row, commented, messaged, dispatched: [] } };
   }
-  // A not-ready ticket's spec work starts with no person choosing the
-  // ticket, so only for an author the repo's trust.auto lets in. Anyone
-  // may open an issue and link it as blocked by a real ticket.
-  const auto = autoOf(config);
-  if (row === 'not-ready' && !lets(auto, authorOf(ticket))) {
-    ctx.log('dispatch-unblocked', { ...about, level: 'info', outcome: `nothing starts and nothing is sent: opened by a ${authorKind(ticket)} author, whom trust.auto (${auto.join(', ') || 'empty'}) does not let in` });
-    return { answer: { kind: invocation.kind, row, dispatched: [] } };
-  }
-  // The spec session's hold: governor's not-planned close, unanswered. A
-  // thread that cannot be read fails the turn, never taken for no hold.
-  /** Why no spec work starts on a not-ready ticket, or null. @returns {Promise<string | null>} */
-  const specHeld = async () => (mayStartSpec(await reader.allComments(issue)) ? null : UNREADIED_HELD);
-  const spec = () => ({ prompt: specPrompt({ fire: invocation, title: ticket.title, labels: config.labels, prompts: ctx.prompts }), sessionName: sessionName(issue, ticket.title) });
-  // A not-ready ticket whose body names its owner: the owner rewrites its
-  // own spec and keeps the ticket, and nothing is posted on it. The spec
-  // session is the message's fallback, for an owner archived, written into
-  // the body in the owner's place, and counts against DispatchCap as the
-  // launch it replaces does, so with a cap of 0 the owner is still asked
-  // and nothing starts in its place.
-  // The owner counts only where the repo's trust.relay lets the body's
-  // author in: a session link in a stranger's body routes nothing.
-  const owner = row === 'not-ready' ? (await rolesOf({ issue, relay: relayOf(config), ticket })).owner : null;
-  if (owner !== null) {
-    const held = await specHeld();
-    if (held !== null) {
-      ctx.log('dispatch-unblocked', { ...about, owner, outcome: `not started: ${held}` });
+  // A not-ready ticket starts nothing: a person readies it, and its builder
+  // checks the spec against the code. Its spec owner hears the close as a
+  // notice, as a ready or claimed ticket's does, and nothing is written to
+  // its body. The owner counts only where the repo's trust.relay lets the
+  // body's author in: a session link in a stranger's body routes nothing.
+  if (row === 'not-ready') {
+    const { owner } = await rolesOf({ issue, relay: relayOf(config), ticket });
+    if (owner === null) {
+      ctx.log('dispatch-unblocked', { ...about, outcome: 'nobody told: its body names no spec owner' });
       return { answer: { kind: invocation.kind, row, messaged: null, dispatched: [] } };
     }
-    const fallback = ctx.cap === 0 ? undefined : { ...spec(), issue };
-    /** @type {import('./deliveries.mjs').Delivery} */
-    let told;
-    told = await ctx.delivery().deliver({ session: owner }, ownerSpecMessage(invocation, ctx.prompts, config.labels, ticket.title), { source: GITHUB_SOURCE, kind: 'unblocked-spec', on: [issue], fallback, run: runOf(config, 'unblocked'), spec: true });
-    const outcome = ownerOutcome(told, `no spec session starts: ${CAP_ZERO_REASON}`);
-    ctx.log('dispatch-unblocked', { ...about, owner, outcome });
+    const told = await sendNotice(ctx, invocation, about, owner, { notReady: true }, ticket.title);
     return { answer: { kind: invocation.kind, row, messaged: told, dispatched: [] } };
   }
   /** @type {import('./turn.mjs').PlannedLaunch[]} */
@@ -285,7 +263,7 @@ export const planUnblocked = async (invocation, ctx) => {
   // A ready ticket's spec owner hears, under unblocked, that a builder was
   // started, as a notice that asks nothing. Nothing is sent where the
   // launch failed and started nothing.
-  const specOwner = row === 'ready' && turnsOn(config, 'unblocked') ? (await rolesOf({ issue, relay: relayOf(config), ticket })).owner : null;
+  const specOwner = turnsOn(config, 'unblocked') ? (await rolesOf({ issue, relay: relayOf(config), ticket })).owner : null;
   /** @type {import('./launch-plan.mjs').LaunchablePlan['done']} */
   const done = specOwner === null ? undefined : async ({ dispatched }) => {
     // An unconfirmed launch may be running, and posted its dispatch comment,
@@ -301,7 +279,7 @@ export const planUnblocked = async (invocation, ctx) => {
   };
   if (ctx.cap === 0) {
     ctx.log('dispatch-unblocked', { ...about, outcome: 'not started', reason: CAP_ZERO_REASON });
-  } else if (row === 'ready') {
+  } else {
     // As pickup does: the selection's own verdict. A ticket whose last
     // launch started nothing is held for the hour; a read that fails
     // refuses the fire, never reads as no record.
@@ -321,20 +299,6 @@ export const planUnblocked = async (invocation, ctx) => {
     const log = (/** @type {string} */ event, /** @type {Record<string, unknown> | undefined} */ context) => ctx.log(event, { ...about, ...context });
     if (held !== undefined) await sayVerdict({ verdict: held.verdict, reader, repo, issue, rules, event: 'dispatch-unblocked', log });
     else ctx.log('dispatch-unblocked', { ...about, outcome: planned.length === 0 ? 'not selectable: blocked, or no longer ready' : 'picking up' });
-  } else {
-    // The spec session is not claimed: the ticket is not ready, so the
-    // sweep leaves it, and the claim it adds before it builds keeps it off
-    // after. Its launch writes it into the body as the ticket's owner
-    // (dispatch/launch-plan.mjs), where a later close finds it. A ticket
-    // governor unreadied on a not-planned close waits for a person's
-    // answer first.
-    const held = await specHeld();
-    if (held !== null) {
-      ctx.log('dispatch-unblocked', { ...about, outcome: `not started: ${held}` });
-    } else {
-      launches.push({ repo, issue, claim: false, holdsRepo: true, asked: { ...spec(), ...runOf(config, 'unblocked') } });
-      ctx.log('dispatch-unblocked', { ...about, outcome: 'starting a spec session' });
-    }
   }
   return { launches, unread: [], result: { row }, ...(done === undefined ? {} : { done }) };
 };

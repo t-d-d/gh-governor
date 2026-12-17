@@ -34,8 +34,7 @@ const own = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url
 test('this repo\'s config file is valid and turns pickup, unblocked, the conflicts check, sign-off, the session rules, deploy messages, deployed labels and the PR review on', () => {
   const read = readConfig(own(CONFIG_PATH));
   assert.ok(read.ok, JSON.stringify(read));
-  // A hold label keeps a ticket out of pickup and out of the spec session a
-  // blocker's close would start for a ticket that is not ready (dispatch/unblocked.mjs).
+  // A hold label keeps a ticket out of pickup.
   assert.deepEqual(read.config.labels, { ready: ['mode: afk'], claim: 'claimed', claimRemoves: [], exclude: ['type: prd', 'mode: human'] });
   assert.equal(read.config.features.pickup, true);
   assert.equal(read.config.features.unblocked, true);

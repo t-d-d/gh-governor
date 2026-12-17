@@ -47,7 +47,7 @@
  * nothing: it queues an `unblocked` fire for each open ticket the issue
  * blocked, in whichever served repo it is, and an `unblocked` turn acts on
  * that ticket under its own repo's config: a message, a comment, a pickup,
- * or a session to rewrite its spec (dispatch/unblocked.mjs).
+ * or a notice to its spec owner (dispatch/unblocked.mjs).
  * A `review` turn runs the repo's checklist (its file's `review.checklist`)
  * over a PR into its default branch, or every open one, as the
  * system prompt of a `claude -p` run under the same login, posts its answer
