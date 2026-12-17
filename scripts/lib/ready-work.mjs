@@ -248,27 +248,31 @@ export const isWaiting = ({ wait }, now) => {
  * What a `Blocked until: blockers carry <label>` line says of a ticket's
  * blockers: the label, and, from its `blocked_by` rows, each blocker that
  * holds it. A blocker holds it while it is open (`open`), or closed as
- * anything but not planned without the label in any case, as GitHub
- * matches labels (`lacking`). One the rows leave out, in a repo the App is
- * not installed on, holds it too: the summary's `total_blocked_by`
- * (`totalBlockers`) counts more blockers than the rows hold (`hidden`).
- * `none`: the ticket has no blocker at all, so the line holds nothing.
- * Rows not read (`unread`) cannot say, and hold it. Undefined for a ticket
- * whose line is not this one.
+ * completed without the label in any case, as GitHub matches labels
+ * (`lacking`). A close GitHub gives no reason for reads as completed; one
+ * closed as not planned or as a duplicate needs no label. One the rows
+ * leave out, in a repo the App is not installed on, holds it too: the
+ * summary's `total_blocked_by` (`totalBlockers`) counts more blockers than
+ * the rows hold (`hidden`). With no summary (`uncounted`) and no rows,
+ * governor cannot tell no blocker from one it cannot see (`unseen`), and
+ * that holds it. `none`: the summary counts no blocker at all, so the line holds
+ * nothing. Rows not read (`unread`) cannot say, and hold it. Undefined for
+ * a ticket whose line is not this one.
  *
  * @template {StatusBlocker} B
  * @param {{ wait?: Wait | undefined, totalBlockers?: number | undefined }} ticket
  * @param {ReadonlyArray<B> | undefined} rows Its `blocked_by` rows, if read.
- * @returns {{ label: string, unread: true } | { label: string, unread?: undefined, open: B[], lacking: B[], hidden: number, none: boolean } | undefined}
+ * @returns {{ label: string, unread: true } | { label: string, unread?: undefined, open: B[], lacking: B[], hidden: number, uncounted: boolean, unseen: boolean, none: boolean } | undefined}
  */
 export const carryOf = ({ wait, totalBlockers }, rows) => {
   if (wait === undefined || !('carry' in wait)) return undefined;
   const label = wait.carry;
   if (rows === undefined) return { label, unread: true };
   const open = rows.filter((b) => b.state === 'open');
-  const lacking = rows.filter((b) => b.state !== 'open' && b.reason !== 'not_planned' && !carries(b.labels, label));
+  const lacking = rows.filter((b) => b.state !== 'open' && (b.reason ?? 'completed') === 'completed' && !carries(b.labels, label));
+  const uncounted = totalBlockers === undefined;
   const hidden = Math.max(0, (totalBlockers ?? rows.length) - rows.length);
-  return { label, open, lacking, hidden, none: rows.length === 0 && hidden === 0 };
+  return { label, open, lacking, hidden, uncounted, unseen: uncounted && rows.length === 0, none: !uncounted && rows.length === 0 && hidden === 0 };
 };
 
 /**
@@ -276,7 +280,8 @@ export const carryOf = ({ wait, totalBlockers }, rows) => {
  *
  * @param {ReturnType<typeof carryOf<StatusBlocker>>} carry
  */
-export const carryHolds = (carry) => carry !== undefined && (carry.unread === true || carry.open.length > 0 || carry.lacking.length > 0 || carry.hidden > 0);
+export const carryHolds = (carry) => carry !== undefined
+  && (carry.unread === true || carry.open.length > 0 || carry.lacking.length > 0 || carry.hidden > 0 || carry.unseen);
 
 /**
  * Whether a ticket's own `Blocked until:` line can hold it, by its labels:

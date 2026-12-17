@@ -27,9 +27,9 @@ and blocked on another, and a session started on work a person had held.
   open blocker by its `blocked_by` rows where it has no summary, a blocker
   that lacks the label a `Blocked until: blockers carry <label>` line waits
   for, and who added the ready labels under `trust.start`, in that order.
-  That line holds a ticket while any blocker is open, closed as anything
-  but not planned without the label, or left out of the `blocked_by` rows
-  where the summary counts more. Its rows are read only for a ticket that
+  That line holds a ticket while any blocker is open, closed as completed
+  without the label, or left out of the `blocked_by` rows where the
+  summary counts more, or where there is no summary and no rows. Its rows are read only for a ticket that
   nothing else holds, and a ticket with the line and no blocker is not
   held. A ticket's labels meet the repo's
   labels in any case, as GitHub matches labels.

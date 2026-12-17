@@ -74,7 +74,7 @@ export const rulesOf = (config, failed) => {
  *   | { verdict: 'hold', why: 'line', until: string }
  *   | { verdict: 'hold', why: 'unreadable', value: string }
  *   | { verdict: 'hold', why: 'blocker', open: number }
- *   | { verdict: 'hold', why: 'carry', label: string, lacking: BlockerRef[], open: number, hidden: number }
+ *   | { verdict: 'hold', why: 'carry', label: string, lacking: BlockerRef[], open: number, hidden: number, uncounted?: true }
  *   | { verdict: 'hold', why: 'failed', until: string }
  *   | { verdict: 'hold', why: 'dropped', labels: string[] }
  *   | { verdict: 'refuse', why: 'stranger', stranger: import('../scripts/lib/dispatch-router.mjs').Stranger }
@@ -85,7 +85,8 @@ export const rulesOf = (config, failed) => {
  *   label, a record ends, a lookup works next turn. A refusal waits on a
  *   person. `carry`: the label the line waits for, each closed blocker
  *   that lacks it, how many of its rows are still open, and how many
- *   blockers governor cannot see. `unlinked` on a start: the label of a
+ *   blockers governor cannot see, and `uncounted` where GitHub gave no
+ *   count of them and the rows held none. `unlinked` on a start: the label of a
  *   line that held nothing, since the ticket has no blocker.
  */
 
@@ -150,7 +151,7 @@ export const readVerdict = async ({ reader, repo, ticket, rules, now }) => {
     const carry = carryOf(ticket, rows);
     if (status.open && status.holds.includes('carry') && carry !== undefined && carry.unread === undefined) {
       const ref = (/** @type {import('../scripts/lib/ready-work.mjs').BlockerRow & { repo?: string }} */ b) => ({ number: b.number, ...(b.repo === undefined ? {} : { repo: b.repo }) });
-      return { verdict: 'hold', why: 'carry', label: carry.label, lacking: carry.lacking.map(ref), open: carry.open.length, hidden: carry.hidden };
+      return { verdict: 'hold', why: 'carry', label: carry.label, lacking: carry.lacking.map(ref), open: carry.open.length, hidden: carry.hidden, ...(carry.unseen ? { uncounted: /** @type {const} */ (true) } : {}) };
     }
     if (carry !== undefined && carry.unread === undefined && carry.none) unlinked = carry.label;
   }
@@ -216,7 +217,7 @@ export const sayVerdict = async ({ verdict, reader, repo, issue, rules, event, l
       await reportUnreadable({ reader, repo, issue, value: verdict.value, log, tell });
       return;
     case 'carry':
-      if (verdict.open === 0) await reportCarry({ reader, repo, issue, label: verdict.label, lacking: verdict.lacking, hidden: verdict.hidden, log, tell });
+      if (verdict.open === 0) await reportCarry({ reader, repo, issue, label: verdict.label, lacking: verdict.lacking, hidden: verdict.hidden, uncounted: verdict.uncounted === true, log, tell });
       return;
     case 'failed':
       log(event, { level: 'info', repo, issue, outcome: 'skipped', reason: failedReason(verdict.until) });

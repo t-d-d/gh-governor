@@ -47,7 +47,9 @@ const UNBLOCKED_WAIT_MS = 3000;
  * turn runs seconds after the blocker closed, and a read then may still
  * count it open, so an open ticket that reads blocked is read again, a few
  * times over about ten seconds, as the conflicts check re-reads a PR's
- * mergeable state. `reads`: each read's labels and open blocker count, for
+ * mergeable state. A label's fire (`carried`) reads again, the same way,
+ * a ticket whose line still holds it: GitHub's `blocked_by` rows can lag
+ * the label just added. `reads`: each read's labels and open blocker count, for
  * the log.
  *
  * @param {Pick<Reader, 'ticket' | 'blockers'>} reader
@@ -55,8 +57,9 @@ const UNBLOCKED_WAIT_MS = 3000;
  * @param {(ms: number) => Promise<void>} sleep
  * @param {(ticket: Awaited<ReturnType<Reader['ticket']>>, blockers: Awaited<ReturnType<Reader['blockers']>> | undefined) => import('../scripts/lib/ready-work.mjs').TicketStatus} statusOf
  *   The ticket's status under its repo's rules (`ticketStatus`).
+ * @param {boolean} [carried] Whether a label's fire reads it.
  */
-const readUnblocked = async (reader, issue, sleep, statusOf) => {
+const readUnblocked = async (reader, issue, sleep, statusOf, carried = false) => {
   /** @type {Array<{ labels: string[], openBlockers: number }>} */
   const reads = [];
   for (let read = 1; ; read += 1) {
@@ -64,7 +67,8 @@ const readUnblocked = async (reader, issue, sleep, statusOf) => {
     const blockers = ticket.openBlockers === undefined || carryOf(ticket, []) !== undefined ? await reader.blockers(issue) : undefined;
     reads.push({ labels: ticket.labels, openBlockers: ticket.openBlockers ?? (blockers ?? []).filter((b) => b.state === 'open').length });
     const status = statusOf(ticket, blockers);
-    if (!status.open || !status.holds.includes('blocker') || read >= UNBLOCKED_READS) return { ticket, blockers, reads };
+    const held = status.open && (status.holds.includes('blocker') || (carried && status.holds.includes('carry')));
+    if (!held || read >= UNBLOCKED_READS) return { ticket, blockers, reads };
     await sleep(UNBLOCKED_WAIT_MS);
   }
 };
@@ -128,7 +132,7 @@ export const planUnblocked = async (invocation, ctx) => {
     ctx.log('dispatch-refused', { level: 'info', repo, kind: invocation.kind, issue, reason: why });
     return { answer: { kind: invocation.kind, refusal: why, dispatched: [] } };
   }
-  const read = await readUnblocked(reader, issue, ctx.sleep, statusOf);
+  const read = await readUnblocked(reader, issue, ctx.sleep, statusOf, invocation.carried !== undefined);
   const { ticket, blockers, reads } = read;
   const status = statusOf(ticket, blockers);
   /** @param {string} comment */

@@ -1924,6 +1924,14 @@ describe('githubReader: a close and its dependencies', () => {
     ]);
   });
 
+  test('blockers reads every page of blocked_by', async () => {
+    const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ number: from + i, state: 'closed', title: `B${from + i}` }));
+    const { fetch } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/issues/10/dependencies/blocked_by': (_init: RequestInit | undefined, url: string) => (new URL(url).searchParams.get('page') === '2' ? rows(101, 20) : rows(1, 100)),
+    });
+    assert.equal((await githubReader({ token: 't', repo: 'acme/factory', fetch }).blockers(10)).length, 120);
+  });
+
   test('blockers names a blocker\'s repo where GitHub says it', async () => {
     const { fetch } = fakeFetch({
       'https://api.github.com/repos/acme/factory/issues/10/dependencies/blocked_by': [

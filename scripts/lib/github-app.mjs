@@ -733,15 +733,15 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
     issuesClosedSince: async (since, by) => after(await allPages(call, `/repos/${repo}/issues`, { state: 'closed', since, sort: 'updated', direction: 'desc' }), 'closed_at', since, by, appId),
 
     /**
-     * The native `blocked by` relationships, each naming its repo where
-     * GitHub says it.
+     * The native `blocked by` relationships, every page, each naming its
+     * repo where GitHub says it.
      *
      * @param {number} number
      * @returns {Promise<Array<BlockerRow & { repo?: string }>>}
      */
     blockers: async (number) => {
       /** @type {any[]} */
-      const rows = await call('GET', `/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=100`);
+      const rows = await allPages(call, `/repos/${repo}/issues/${number}/dependencies/blocked_by`, {});
       return rows.map((row) => {
         const named = repoOf(row.repository_url);
         return {

@@ -41,6 +41,8 @@ type World = {
   /** Every blocker the summary counts, where it is more than the rows. */
   total?: number;
   thread?: Array<{ body: string; ours?: boolean }>;
+  /** The blocker rows on each read after the first, where GitHub's rows lag a label just added. */
+  later?: Blocker[];
   /** What the closed issue blocks, for a freed turn. */
   blocking?: Array<{ repo: string; number: number; state: string; title: string }>;
 };
@@ -59,6 +61,7 @@ const ticketOf = (w: World) => {
 
 /** A reader over one world, recording what the turn writes. */
 const readerOf = (w: World) => {
+  let reads = 0;
   const sink = { comments: [] as string[], added: [] as Array<[number, string[]]>, removed: [] as Array<[number, string]> };
   const reader = {
     readyIssues: async () => [ticketOf(w)],
@@ -66,7 +69,10 @@ const readerOf = (w: World) => {
       if (n !== ISSUE) throw Object.assign(new Error('no such issue'), { status: 404 });
       return ticketOf(w);
     },
-    blockers: async () => w.blockers ?? [closed(41)],
+    blockers: async () => {
+      reads += 1;
+      return (reads > 1 ? w.later : undefined) ?? w.blockers ?? [closed(41)];
+    },
     blocking: async () => w.blocking ?? [],
     closure: async () => ({ title: BLOCKER.title, reason: 'completed', pr: null, closedAt: '2026-12-17T11:00:00Z' }),
     comments: async () => (w.thread ?? []).map((c, i) => ({ id: i + 1, created_at: '2026-12-01T00:00:00Z', ...c })),
@@ -159,6 +165,10 @@ describe('a ready ticket waiting for a label on its blockers', () => {
     const { launches } = await turn(CARRIED, { blockers: [closed(41, ['Deployed: PROD'])] });
     assert.equal(launches.length, 1);
     assert.match(launches[0]!, /now carries `deployed: prod`/);
+  });
+
+  test('the label\'s fire reads the blockers again where GitHub\'s rows do not show the label yet', async () => {
+    assert.equal((await turn(CARRIED, { blockers: [closed(41)], later: [closed(41, [LABEL])] })).launches.length, 1);
   });
 
   test('is picked up by the sweep once its blocker carries the label', async () => {

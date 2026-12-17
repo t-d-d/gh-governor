@@ -131,13 +131,16 @@ const joined = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0
  * @param {ReadonlyArray<{ number: number, repo?: string }>} lacking
  * @param {number} hidden
  * @param {string} repo The ticket's.
+ * @param {boolean} [uncounted] GitHub gave no count of its blockers, and
+ *   the rows held none.
  */
-export const waitCarryComment = (label, lacking, hidden, repo) => {
+export const waitCarryComment = (label, lacking, hidden, repo, uncounted = false) => {
   const refs = lacking.map((b) => (b.repo === undefined || b.repo.toLowerCase() === repo.toLowerCase() ? `#${b.number}` : `${b.repo}#${b.number}`));
   const lacks = refs.length === 0 ? '' : ` ${joined(refs)} ${refs.length === 1 ? 'does' : 'do'} not carry it.`;
   const unseen = hidden === 0 ? '' : ` Governor cannot see ${hidden === 1 ? 'one blocker' : `${hidden} blockers`} of this ticket, in a repo its App is not installed on, so it cannot tell whether ${hidden === 1 ? 'that blocker carries' : 'they carry'} the label.`;
+  const uncount = uncounted ? ' GitHub did not count this ticket\'s blockers, and listed none governor can see, so governor cannot tell whether it has one in a repo its App is not installed on.' : '';
   return [
-    `This ticket's \`Blocked until:\` line waits for the label ${quoted(label)} on every blocker, so governor is holding it.${lacks}${unseen}`,
+    `This ticket's \`Blocked until:\` line waits for the label ${quoted(label)} on every blocker, so governor is holding it.${lacks}${unseen}${uncount}`,
     'Adding the label to each blocker frees the ticket, and so does deleting the line.',
     '',
     WAIT_CARRY_MARKER,
@@ -182,10 +185,10 @@ const reportLine = async ({ reader, repo, issue, log, tell }, marker, text, cont
  * Say that a ticket's line holds it for want of its label on a closed
  * blocker, or on one governor cannot see: one comment, posted once.
  *
- * @param {{ reader: Parameters<typeof sayOnce>[0], repo: string, issue: number, label: string, lacking: ReadonlyArray<{ number: number, repo?: string }>, hidden: number, log: (event: string, context?: Record<string, unknown>) => void, tell?: Tell | undefined }} args
+ * @param {{ reader: Parameters<typeof sayOnce>[0], repo: string, issue: number, label: string, lacking: ReadonlyArray<{ number: number, repo?: string }>, hidden: number, uncounted?: boolean, log: (event: string, context?: Record<string, unknown>) => void, tell?: Tell | undefined }} args
  */
-export const reportCarry = (args) => reportLine(args, WAIT_CARRY_MARKER, waitCarryComment(args.label, args.lacking, args.hidden, args.repo), {
-  label: args.label, lacking: args.lacking, hidden: args.hidden, outcome: 'held: a blocker lacks the label its Blocked until: line waits for',
+export const reportCarry = (args) => reportLine(args, WAIT_CARRY_MARKER, waitCarryComment(args.label, args.lacking, args.hidden, args.repo, args.uncounted), {
+  label: args.label, lacking: args.lacking, hidden: args.hidden, ...(args.uncounted === true ? { uncounted: true } : {}), outcome: 'held: a blocker lacks the label its Blocked until: line waits for',
 });
 
 /**

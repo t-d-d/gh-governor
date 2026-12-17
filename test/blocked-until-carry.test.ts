@@ -67,6 +67,16 @@ describe('ticketStatus holds a ticket whose line names a label its blockers lack
     assert.deepEqual(holdsOf(ticket(), rules([{ number: 4, state: 'closed', reason: 'not_planned', labels: [] }])), []);
   });
 
+  test('only a blocker closed as completed needs the label; one closed as a duplicate does not, and one with no close reason does', () => {
+    assert.deepEqual(holdsOf(ticket(), rules([{ number: 4, state: 'closed', reason: 'duplicate', labels: [] }])), []);
+    assert.deepEqual(holdsOf(ticket(), rules([{ number: 4, state: 'closed', labels: [] }])), ['carry']);
+  });
+
+  test('with no dependency summary and no rows, governor cannot tell no blocker from one it cannot see, and holds it', () => {
+    assert.deepEqual(holdsOf(ticket({ totalBlockers: undefined }), rules([])), ['carry']);
+    assert.deepEqual(holdsOf(ticket({ totalBlockers: undefined }), rules([completed(4, ['deployed: prod'])])), []);
+  });
+
   test('a blocker governor cannot see holds it', () => {
     assert.deepEqual(holdsOf(ticket({ totalBlockers: 2 }), rules([completed(4, ['deployed: prod'])])), ['carry']);
   });
@@ -122,6 +132,10 @@ describe('fitness: one module decides whether a ticket may start (ticket-readine
     assert.deepEqual(await verdictOf(row({ totalBlockers: 2 }), readerOf([completed(4, ['deployed: prod'])]).reader), { verdict: 'hold', why: 'carry', label: 'deployed: prod', lacking: [], open: 0, hidden: 1 });
   });
 
+  test('a ticket with no dependency summary and no rows is held, and the verdict says its blockers were not counted', async () => {
+    assert.deepEqual(await verdictOf(row({ totalBlockers: undefined }), readerOf([]).reader), { verdict: 'hold', why: 'carry', label: 'deployed: prod', lacking: [], open: 0, hidden: 0, uncounted: true });
+  });
+
   test('a ticket with the line and no blocker starts, and the verdict says the line held nothing', async () => {
     assert.deepEqual(await verdictOf(row({ totalBlockers: 0 }), readerOf([]).reader), { verdict: 'start', unlinked: 'deployed: prod' });
   });
@@ -163,6 +177,11 @@ describe('sayVerdict says a held line once', () => {
     assert.match(text, /cannot see/);
     assert.match(text, /delet/i);
     assert.deepEqual(told, posted);
+  });
+
+  test('a ticket whose blockers GitHub did not count says so', async () => {
+    const { posted } = await said({ verdict: 'hold', why: 'carry', label: 'deployed: prod', lacking: [], open: 0, hidden: 0, uncounted: true });
+    assert.match(String(posted[0]), /did not count/);
   });
 
   test('no second comment where the thread carries the marker', async () => {
