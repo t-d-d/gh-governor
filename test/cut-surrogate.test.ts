@@ -9,7 +9,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeEvent } from '../dispatch/webhook/route.mjs';
 import { MENTION, editWords } from '../dispatch/webhook/mention.mjs';
-import { DEPENDABOT, POST_WORDS_CHARS, TITLE_LIMIT, build, postWords } from '../dispatch/webhook/fire.mjs';
+import { POST_WORDS_CHARS, TITLE_LIMIT, build, postWords } from '../dispatch/webhook/fire.mjs';
 import { planWorkflow } from '../dispatch/workflow.mjs';
 import { ownerMessage } from '../dispatch/review.mjs';
 import { FACTORY_WORKFLOWS, MESSAGE_RUN_URL, MESSAGE_SHA, coverageOver, mergedPull } from './helpers/dispatch-workflows.ts';
@@ -87,13 +87,6 @@ describe('the task\'s session names are cut on a character, not inside a surroga
     const cut = await named(red(name, FACTORY_WORKFLOWS.ci), coverageOver([mergedPull(1), mergedPull(2)]));
     assert.doesNotMatch(cut, LONE);
     assert.equal(cut, 'n'.repeat(99));
-  });
-
-  test('a red CI run of a Dependabot bump leaves no lone surrogate in its triage session\'s name', async () => {
-    const bump = { ...mergedPull(799, DEPENDABOT), title: straddling('CI red #799 ') };
-    const cut = await named(red('CI', FACTORY_WORKFLOWS.ci), coverageOver([bump]));
-    assert.doesNotMatch(cut, LONE);
-    assert.equal(cut, `CI red #799 ${'t'.repeat(87)}`);
   });
 
   test('a red CI run of one PR leaves no lone surrogate in its fallback session\'s name', async () => {

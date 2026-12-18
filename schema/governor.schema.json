@@ -66,7 +66,7 @@
               {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\[bot\\]$",
-                "title": "a bot's login, such as `dependabot[bot]`"
+                "title": "a bot's login, such as `renovate[bot]`"
               }
             ],
             "description": "A kind of author, by GitHub's `author_association`, or a bot's login, which ends in `[bot]`."
@@ -93,7 +93,7 @@
               {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\[bot\\]$",
-                "title": "a bot's login, such as `dependabot[bot]`"
+                "title": "a bot's login, such as `renovate[bot]`"
               }
             ],
             "description": "A kind of author, by GitHub's `author_association`, or a bot's login, which ends in `[bot]`."
@@ -120,7 +120,7 @@
               {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\[bot\\]$",
-                "title": "a bot's login, such as `dependabot[bot]`"
+                "title": "a bot's login, such as `renovate[bot]`"
               }
             ],
             "description": "A kind of author, by GitHub's `author_association`, or a bot's login, which ends in `[bot]`."
@@ -147,14 +147,14 @@
               {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\[bot\\]$",
-                "title": "a bot's login, such as `dependabot[bot]`"
+                "title": "a bot's login, such as `renovate[bot]`"
               }
             ],
             "description": "A kind of author, by GitHub's `author_association`, or a bot's login, which ends in `[bot]`."
           }
         },
         "review": {
-          "description": "Whose pull requests governor's PR review reads, by `author_association`, and each bot it names by login. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Dependabot's pull requests are read by `prReview.dependabot` whatever it says. Default `OWNER`, `MEMBER` and `COLLABORATOR`.",
+          "description": "Whose pull requests governor's PR review reads, by `author_association`, and each bot it names by login. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Default `OWNER`, `MEMBER` and `COLLABORATOR`.",
           "type": "array",
           "items": {
             "anyOf": [
@@ -174,7 +174,7 @@
               {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\[bot\\]$",
-                "title": "a bot's login, such as `dependabot[bot]`"
+                "title": "a bot's login, such as `renovate[bot]`"
               }
             ],
             "description": "A kind of author, by GitHub's `author_association`, or a bot's login, which ends in `[bot]`."
@@ -633,7 +633,7 @@
           "description": "What a session a red CI run starts, its triage session or the fix session that stands in for an archived one runs on, each key in place of the file's `runsOn`: `model` and `effort`, each defaulting to the file's."
         },
         "prompts": {
-          "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `breaker`, `triage`, `bumpTriage`.",
+          "description": "Replacement wording for the instruction in each kind of message the feature sends, keyed by kind: `breaker`, `triage`.",
           "type": "object",
           "properties": {
             "breaker": {
@@ -681,29 +681,6 @@
                 }
               ],
               "description": "Replaces the default wording of a red CI run's fresh session over several suspects. It may name no fact. The text, or { \"file\": \"<path>\" }."
-            },
-            "bumpTriage": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "file": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "The file holding the text: a path in the repo, from its root, read from the default branch beside the config file. A skill file's frontmatter is dropped."
-                    }
-                  },
-                  "required": [
-                    "file"
-                  ],
-                  "additionalProperties": false
-                }
-              ],
-              "description": "Replaces the default wording of a red CI run's fresh session over a Dependabot bump. It may name the fact {pr}, which governor writes in. The text, or { \"file\": \"<path>\" }."
             }
           },
           "additionalProperties": false
@@ -1159,15 +1136,6 @@
             "pattern": "^[^,]*$"
           }
         },
-        "dependabot": {
-          "default": [],
-          "description": "Globs of the manifests a Dependabot PR may change and pass with no model. Default none.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
         "requireChecks": {
           "default": [],
           "description": "Checks the review treats as required, beside any the default branch requires on GitHub: a name, which a check run from any App or a commit status context meets, or `{ \"name\", \"app\" }`, which only that App's check run of the name meets. One red on the PR's head fails the review for a push; one not finished, or not posted, holds the review with `governor` in progress until it ends. A name GitHub also requires counts once, and the review's own `governor` check is left out. Default none.",
@@ -1442,7 +1410,7 @@
                     ]
                   },
                   "pullsOpened": {
-                    "description": "Pull requests opened since the last fire that are still open when the check runs, each only where `trust.auto` lets its author in. A repo that wants a bot's pull requests counted names that bot in `trust.auto`. Without `authors`, this also counts the pull requests the repo's own sessions open. Under the prompt, governor lists each counted pull request's number and author, and quotes a bot's title, since it is text from outside the repo. The session reads, comments on and closes the pull requests: governor closes none. A bot in `trust.auto` gets everything that list opens, so the conflicts check also acts on its pull requests. A repo that names `dependabot[bot]` in `trust.auto` empties its `prReview.dependabot` list in the same edit. Otherwise governor's review merges a bump that the periodic's session is also raising a ticket for. A whole number of at least one, or { \"count\": <number>, \"authors\": [...] }: the number alone, or the object without its filters, counts every one.",
+                    "description": "Pull requests opened since the last fire that are still open when the check runs, each only where `trust.auto` lets its author in. A repo that wants a bot's pull requests counted names that bot in `trust.auto`. Without `authors`, this also counts the pull requests the repo's own sessions open. Under the prompt, governor lists each counted pull request's number and author, and quotes a bot's title, since it is text from outside the repo. The session reads, comments on and closes the pull requests: governor closes none. A bot in `trust.auto` gets everything that list opens, so the conflicts check also acts on its pull requests. A whole number of at least one, or { \"count\": <number>, \"authors\": [...] }: the number alone, or the object without its filters, counts every one.",
                     "anyOf": [
                       {
                         "type": "integer",
@@ -1459,7 +1427,7 @@
                             "description": "The limit, a whole number of at least one."
                           },
                           "authors": {
-                            "description": "Count only the pull requests whose author's login is on this list, a list of at least one, matched in any case. It only narrows: a pull request still counts only where `trust.auto` lets its author in. `{ \"count\": 1, \"authors\": [\"dependabot[bot]\"] }` runs for each pull request `dependabot[bot]` opens, where `trust.auto` names it.",
+                            "description": "Count only the pull requests whose author's login is on this list, a list of at least one, matched in any case. It only narrows: a pull request still counts only where `trust.auto` lets its author in. `{ \"count\": 1, \"authors\": [\"renovate[bot]\"] }` runs for each pull request `renovate[bot]` opens, where `trust.auto` names it.",
                             "minItems": 1,
                             "type": "array",
                             "items": {

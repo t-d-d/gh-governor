@@ -827,23 +827,6 @@ describe('githubReader', () => {
     assert.deepEqual(await reader.pullRequest(10), { number: 10, title: 'T', body: '', state: 'open', draft: true, base: 'main', headSha: 'h', mergeable: null, html_url: 'u', association: 'MEMBER', author: 'dependabot[bot]', bot: true });
   });
 
-  test('pullCommits pages through a PR\'s commits, each with its author\'s and committer\'s logins, null for none, and whether GitHub verified it', async () => {
-    const { fetch, calls } = fakeFetch({
-      'https://api.github.com/repos/acme/factory/pulls/10/commits': (_init: RequestInit | undefined, url: string) => {
-        const page = Number(new URL(url).searchParams.get('page'));
-        return page === 1
-          ? Array.from({ length: 100 }, (_, i) => ({ sha: `s${i}`, author: { login: 'dependabot[bot]' }, committer: { login: 'web-flow' }, commit: { verification: { verified: true, reason: 'valid' } } }))
-          : [{ sha: 'pushed', author: null, committer: null, commit: { verification: { verified: false, reason: 'unsigned' } } }, { sha: 'bare', commit: {} }];
-      },
-    });
-    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
-    const commits = await reader.pullCommits(10);
-    assert.equal(commits.length, 102);
-    assert.deepEqual(commits[0], { sha: 's0', author: 'dependabot[bot]', committer: 'web-flow', verified: true });
-    assert.deepEqual(commits.slice(-2), [{ sha: 'pushed', author: null, committer: null, verified: false }, { sha: 'bare', author: null, committer: null, verified: false }]);
-    assert.equal(calls.length, 2);
-  });
-
   test('pullFiles pages through a PR\'s changed files', async () => {
     const { fetch, calls } = fakeFetch({
       'https://api.github.com/repos/acme/factory/pulls/10/files': (_init: RequestInit | undefined, url: string) => {

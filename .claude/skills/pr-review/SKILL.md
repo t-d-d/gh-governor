@@ -71,13 +71,6 @@ its sections.
 8. **No required status check is red on its head.** Governor checks this in
    code, and a push that turns the check green meets it.
 
-## Dependabot
-
-A pull request `dependabot[bot]` opened is held to test 7 alone, with the
-Dependabot list (`prReview.dependabot` in `.github/governor.json`) in place of
-the human-only list. That list is empty here, so every Dependabot pull request
-waits for a person.
-
 ## The answer
 
 The review concludes `success`, `failure` or `neutral`. Governor merges a

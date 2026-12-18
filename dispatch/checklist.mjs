@@ -41,13 +41,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { carriedName, carries, carriesAny } from './webhook/label-names.mjs';
 import { labelRow } from '../scripts/lib/ready-work.mjs';
-import { DEPENDABOT } from './webhook/fire.mjs';
 import { cliResult, usageLimit } from './cli-answer.mjs';
 
 /**
  * @typedef {import('../scripts/lib/github-app.mjs').PullRequestRow} PullRequestRow
  * @typedef {import('../scripts/lib/github-app.mjs').FileRow} FileRow
- * @typedef {import('../scripts/lib/github-app.mjs').PullCommitRow} PullCommitRow
  * @typedef {import('../scripts/lib/github-app.mjs').TicketRow} TicketRow
  * @typedef {{ conclusion: 'success', reason: string, reused?: string }
  *   | { conclusion: 'failure', test: number, reason: string, claim?: true, push?: true, person?: { test: number, reason: string } }
@@ -139,9 +137,6 @@ export const CONSTRAINTS_LEFT = `Test 1, and test 7 for every path but the files
  */
 export const FILES_LISTED = 3000;
 
-/** The most commits GitHub lists for a pull request: one past them is not seen, so it cannot be cleared as Dependabot's. */
-export const COMMITS_LISTED = 250;
-
 /** Each glob's expression, built once: a review matches every changed path against every entry. */
 const globCache = new Map();
 
@@ -216,47 +211,6 @@ export const quoted = (quote, path) => {
     if (globMatches(out ? entry.slice(1) : entry, path)) found = !out;
   }
   return found;
-};
-
-/** The login GitHub commits as when it writes a commit itself, Dependabot's included. */
-const GITHUB_COMMITTER = 'web-flow';
-
-/**
- * A Dependabot PR's answer: test 7 alone, with the Dependabot list in
- * place of the human-only list, decided in code. Tests 1 to 6 read a
- * description and tickets, and Dependabot writes its body to its own
- * template and closes none. The bump passes when every commit is
- * Dependabot's own, committed and signed by GitHub (`web-flow`) as
- * Dependabot's are, and every file is a manifest on
- * the list that the bump modified. Anything else is a change beside the
- * bump, or one the list leaves to a person, and no edit meets it.
- *
- * @param {{ files: FileRow[], commits: PullCommitRow[], list: string[] }} facts
- * @returns {Answer}
- */
-export const dependabotAnswer = ({ files, commits, list }) => {
-  /** @param {string} reason @returns {Answer} */
-  const person = (reason) => ({ conclusion: 'neutral', test: 7, reason });
-  if (commits.length === 0) return person('GitHub lists no commit for the PR, so none can be cleared as Dependabot\'s');
-  if (files.length === 0) return person('GitHub lists no file the PR changes, so there is no bump to clear');
-  if (commits.length >= COMMITS_LISTED) return person(`the PR has ${COMMITS_LISTED} commits or more, the most GitHub lists, so one past them could be someone else's unseen`);
-  // An author is only an address: a member's own signed commit can name
-  // Dependabot's. GitHub commits and signs Dependabot's itself.
-  const foreign = commits.find((c) => c.author !== DEPENDABOT || c.committer !== GITHUB_COMMITTER || !c.verified);
-  if (foreign) {
-    const whose = foreign.author === DEPENDABOT
-      ? `Dependabot's by name, but ${foreign.committer === GITHUB_COMMITTER ? 'GitHub did not verify it' : `committed by ${foreign.committer ?? 'no GitHub account'}, not GitHub`}`
-      : `not Dependabot's (${foreign.author ?? 'no GitHub account'})`;
-    return person(`commit ${foreign.sha.slice(0, 12)} is ${whose}, so someone changed the bump`);
-  }
-  if (files.length >= FILES_LISTED) return person(`the PR changes ${FILES_LISTED} files or more, the most GitHub lists, so a path past them could be off the Dependabot list unseen`);
-  const off = files.find((f) => f.status !== 'modified' || !list.some((glob) => globMatches(glob, f.filename)));
-  if (off) {
-    return person(off.status === 'modified'
-      ? `\`${off.filename}\` is not on the Dependabot list (\`prReview.dependabot\` in \`.github/governor.json\`)`
-      : `\`${off.filename}\` is ${off.status}, and a bump only modifies a manifest on the Dependabot list (\`prReview.dependabot\` in \`.github/governor.json\`)`);
-  }
-  return { conclusion: 'success', reason: `Dependabot's bump of ${files.map((f) => `\`${f.filename}\``).join(', ')}, every file on the Dependabot list and every commit Dependabot's own` };
 };
 
 /** Labels as a reason names them. @param {string[]} labels */

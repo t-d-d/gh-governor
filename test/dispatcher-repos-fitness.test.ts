@@ -37,7 +37,7 @@ import { heldComment } from '../dispatch/held.mjs';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
 import { standingLine } from '../dispatch/deliveries.mjs';
 import { promptFor } from '../scripts/lib/dispatch-prompt.mjs';
-import { DEPENDABOT, dispatchMarker } from '../dispatch/webhook/fire.mjs';
+import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { UNATTENDED } from '../dispatch/session-lines.mjs';
 import { conflictMessage } from '../dispatch/conflicts.mjs';
 import { MESSAGE_RUN_URL as RUN_URL, MESSAGE_SHA as SHA, FACTORY_WORKFLOWS, coverageOver as coverageOf, mergedPull as pull } from './helpers/dispatch-workflows.ts';
@@ -354,7 +354,6 @@ const KINDS: Record<string, { build: (prompts: Record<string, string>) => Promis
   redScheduledRun: { build: (p) => redRunPrompt({ workflowId: 7, runId: 8, branch: 'main', name: 'Emulator', conclusion: 'failure', url: 'https://github.com/acme/factory/actions/runs/8', commit: 'a1b2c3d4e5f6' }, p), facts: ['A scheduled run of Emulator on main ended failure.', UNATTENDED] },
   ciBreaker: { build: (p) => note(red('CI'), coverageOf([pull(1)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)'] },
   ciTriage: { build: (p) => triage(red('CI'), coverageOf([pull(1), pull(2)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', '[#2 PR 2](https://github.com/acme/factory/pull/2)', UNATTENDED] },
-  ciBumpTriage: { build: (p) => triage(red('CI'), coverageOf([pull(1, DEPENDABOT)]), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', UNATTENDED] },
   prodTriage: { build: (p) => triage(red('Deliver'), coverageOf([pull(1)], { label: PROD }), p), facts: [...RUN_FACTS, '[#1 PR 1](https://github.com/acme/factory/pull/1)', UNATTENDED] },
   deployGreen: { build: (p) => note(shipped, coverageOf([pull(1)], { label: 'deployed: dev' }), p), facts: ['[#1 PR 1](https://github.com/acme/factory/pull/1)', 'Your change is deployed to `dev`'] },
   deployGreenMany: { build: (p) => note(shipped, coverageOf([pull(1), pull(2)], { label: 'deployed: dev' }), p), facts: ['[#1 PR 1](https://github.com/acme/factory/pull/1)', '[#2 PR 2](https://github.com/acme/factory/pull/2)', 'Your changes are deployed to `dev`'] },
@@ -409,7 +408,6 @@ const FACTORY_TEXTS: Record<string, [Record<string, string | number>, string]> =
   redScheduledRun: [{}, `${FACTORY_LOGS} Read the docs/constraints/ files that name the workflow file before re-running it: some tiers limit how soon one run may follow another. First search the open issues and PRs for it: if one already covers this failure, comment this run on it and stop. If the fix is in the repo, push it on a new branch from origin/main with a new PR. If it is not (a lapsed credential, a third-party outage), raise an issue saying what failed and what it needs.`],
   ciBreaker: [{ pr: 9 }, `${FACTORY_LOGS} If the cause is in your change, push the fix on a new branch from origin/main with a new PR: PR #9 is merged and its branch is done. If it is not, comment on PR #9 with what you found instead.`],
   ciTriage: [{}, `${FACTORY_LOGS} Work out which merge caused it, and push the fix on a new branch from origin/main with a new PR naming that PR. Then comment on the culprit PR with what broke and a link to your fix.`],
-  ciBumpTriage: [{ pr: 9 }, `${FACTORY_LOGS} If the bump caused it, push the fix on a new branch from origin/main with a new PR naming PR #9: the change the new version needs. Where none is in reach, revert the bump in that PR instead and raise an issue naming the bump and what broke, since Dependabot raises it again. Then comment on PR #9 with what broke and a link to your fix. If the bump did not cause it, comment on PR #9 with what you found instead.`],
   prodTriage: [{}, `${FACTORY_LOGS} If a merge caused it, push the fix on a new branch from origin/main with a new PR naming that PR, and comment on it with what broke and a link to your fix. If none did (a prod-only secret, store or quota), raise an issue saying what broke and what the operator must do.`],
   deployGreen: [{ pr: 9, target: 'dev' }, "Run what your PR's Verification table promised at `dev deploy`, if anything, and report the result on PR #9. If it promised nothing there, nothing is owed."],
   deployGreenMany: [{ pr: 9, target: 'dev' }, 'Run what their Verification tables promised at `dev deploy`, if anything, and report the results in one comment on PR #9, the newest. If none promised anything there, nothing is owed.'],

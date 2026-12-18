@@ -94,11 +94,6 @@ export const PROMPTS = Object.freeze({
     fills: [],
     replaces: "a red CI run's fresh session over several suspects",
   },
-  ciBumpTriage: {
-    text: `${LOGS} If the bump caused it, push the fix on a new branch from the default branch with a new PR naming PR #{pr}: the change the new version needs. Where none is in reach, revert the bump in that PR instead and raise an issue naming the bump and what broke, since Dependabot raises it again. Then comment on PR #{pr} with what broke and a link to your fix. If the bump did not cause it, comment on PR #{pr} with what you found instead.`,
-    fills: ['pr'],
-    replaces: "a red CI run's fresh session over a Dependabot bump",
-  },
   prodTriage: {
     text: `${LOGS} If a merge caused it, push the fix on a new branch from the default branch with a new PR naming that PR, and comment on it with what broke and a link to your fix. If none did (a prod-only secret, store or quota), raise an issue saying what broke and what the operator must do.`,
     fills: [],

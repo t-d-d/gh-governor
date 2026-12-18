@@ -410,8 +410,6 @@ const labelNames = (row) =>
  *   `author`: the login that opened it; `bot`: whether GitHub marks its account as a bot, which the `trust` lists judge by its login.
  * @typedef {{ filename: string, status: string, previous?: string, additions?: number, deletions?: number }} FileRow `previous`: the path a rename left.
  *   `additions`, `deletions`: its lines added and deleted.
- * @typedef {{ sha: string, author: string | null, committer: string | null, verified: boolean }} PullCommitRow
- *   `author`, `committer`: the logins GitHub ties them to, null for none; `verified`: GitHub verified its signature.
  * @typedef {{ number: number, id?: number, title: string, body: string, state: string, labels: string[], pull: boolean, created_at?: string, openBlockers?: number, totalBlockers?: number, wait?: import('./ready-work.mjs').Wait, author?: string, association?: string, app?: boolean }} TicketRow
  *   `author`: the login that opened it; `association`: its `author_association`.
  *   `app`: the reader's own App opened it, which a trust list judges as
@@ -1111,15 +1109,6 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
         filename: row.filename, status: row.status, ...(typeof row.previous_filename === 'string' ? { previous: row.previous_filename } : {}),
         additions: Number.isSafeInteger(row.additions) ? row.additions : 0,
         deletions: Number.isSafeInteger(row.deletions) ? row.deletions : 0,
-      })),
-
-    /** A pull request's commits, oldest first, every page (GitHub lists 250 at most). @param {number} number @returns {Promise<PullCommitRow[]>} */
-    pullCommits: async (number) =>
-      (await allPages(call, `/repos/${repo}/pulls/${number}/commits`, {})).map((row) => ({
-        sha: row.sha,
-        author: typeof row.author?.login === 'string' ? row.author.login : null,
-        committer: typeof row.committer?.login === 'string' ? row.committer.login : null,
-        verified: row.commit?.verification?.verified === true,
       })),
 
     /**

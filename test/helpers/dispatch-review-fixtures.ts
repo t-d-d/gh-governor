@@ -39,9 +39,7 @@ export const pullRow = (over: Partial<Pull> = {}): Pull => ({
   number: 767, title: 'Run the PR review from the dispatcher', body: BODY, state: 'open', draft: false, base: 'main', headSha: HEAD, mergeable: true, html_url: `https://github.com/${REPO}/pull/767`, association: 'MEMBER', author: 'a-member', ...over,
 });
 
-export type PullCommit = { sha: string; author: string | null; committer: string | null; verified: boolean };
-
-/** A bump as Dependabot raises one here: its own PR, NONE to the repository, one signed commit. */
+/** A bump as Dependabot raises one: its own PR, its own body, NONE to the repository. */
 export const dependabotRow = (over: Partial<Pull> = {}): Pull => pullRow({
   title: 'Bump the pip group across 1 directory with 3 updates',
   body: 'Bumps the pip group with 3 updates in the /normalize-lambda directory: certifi, filelock and setuptools.',
@@ -49,7 +47,6 @@ export const dependabotRow = (over: Partial<Pull> = {}): Pull => pullRow({
   author: 'dependabot[bot]',
   ...over,
 });
-export const DEPENDABOT_COMMIT: PullCommit = { sha: HEAD, author: 'dependabot[bot]', committer: 'web-flow', verified: true };
 
 const factory = readConfig(factoryFile(CONFIG_PATH));
 if (!factory.ok || factory.config.review === undefined) throw new Error(`the factory's ${CONFIG_PATH} has no review section: ${JSON.stringify(factory)}`);

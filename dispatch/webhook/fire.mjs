@@ -170,7 +170,7 @@ export const PICKUP_BY = Object.freeze([...SUMMONERS]);
 
 /**
  * A bot's login as a trust list names it: a GitHub App's slug, lower-case
- * letters, digits and inner hyphens, then `[bot]`, as in `dependabot[bot]`.
+ * letters, digits and inner hyphens, then `[bot]`, as in `renovate[bot]`.
  * GitHub matches logins in any case, so a list names them in lower case
  * and {@link authorKind} lowers a bot's login to match.
  */
@@ -276,9 +276,6 @@ export const lets = (list, row) => {
  * @param {string} text
  */
 export const quoted = (text) => text.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map((line) => (line === '' ? '>' : `> ${line}`)).join('\n');
-
-/** Dependabot's login: its bumps are reviewed by the Dependabot list, though it summons nothing, and no session owns them. */
-export const DEPENDABOT = 'dependabot[bot]';
 
 /**
  * The lane's one message group: FIFO within it is what serialises the

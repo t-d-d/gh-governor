@@ -47,10 +47,6 @@
  *   turn then passes no `ci`. A check's end at a head whose last review
  *   failed test 8 on the same red checks says nothing again, so another
  *   App answering the `governor` check cannot loop with it.
- * - A Dependabot PR is answered in code by the repo's Dependabot list
- *   (`dependabotAnswer`), not the checklist, and passes like any.
- *   Its conflict is no comment: Dependabot rebases its own PRs, and the
- *   rebase's push is reviewed.
  * - A failure is a comment naming the test and what would meet it. A
  *   neutral says that a person merges it and why, naming its test only
  *   where it has one, and a later test the model names beside it. A first test the author session meets (an edit, a
@@ -93,12 +89,12 @@
  */
 
 import { createHash } from 'node:crypto';
-import { DEPENDABOT, FIRE_BUDGET, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
+import { FIRE_BUDGET, authorKind, build, chars, fireWeight, lets, upTo } from './webhook/fire.mjs';
 import { HANDOFF, UNATTENDED } from './session-lines.mjs';
 import { asksOwner, commentKey, commentText, saysPushFail, sentence } from './webhook/review-comment.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { titleLink } from './roles.mjs';
-import { checkLabel, checklist, checksFailure, dependabotAnswer } from './checklist.mjs';
+import { checkLabel, checklist, checksFailure } from './checklist.mjs';
 import { bodyDigest, closedBy, closingTickets, foreignClosings, lastReview, namedOwners, proseClosings, reviewMarker } from './pr-body.mjs';
 import { relinkSession, sessionNamedIn } from './webhook/subscribe.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -118,7 +114,6 @@ import { RED_CONCLUSIONS } from '../scripts/lib/github-app.mjs';
  * @typedef {{
  *   pullRequest: (n: number) => Promise<PullRequestRow>,
  *   pullFiles: (n: number) => Promise<FileRow[]>,
- *   pullCommits: (n: number) => Promise<import('../scripts/lib/github-app.mjs').PullCommitRow[]>,
  *   mergeBase: (base: string, head: string) => Promise<string>,
  *   fileAt: (path: string, ref: string) => Promise<string>,
  *   openPulls: () => Promise<Array<{ number: number, body?: string }>>,
@@ -482,23 +477,6 @@ export const readFacts = async (reader, pull, started) => {
 };
 
 /**
- * A Dependabot PR's answer, from its files and its commits, then its
- * required checks.
- *
- * @param {ReviewReader} reader
- * @param {PullRequestRow} pull
- * @param {string[]} list The Dependabot list.
- * @param {RequiredCheck[]} red The required checks red on its head.
- * @param {string | null} redCi The CI workflow's file, where its run at the head is red.
- * @returns {Promise<Answer>}
- */
-const bumpAnswer = async (reader, pull, list, red, redCi) => {
-  const [files, commits] = await Promise.all([reader.pullFiles(pull.number), reader.pullCommits(pull.number)]);
-  const answer = dependabotAnswer({ files, commits, list });
-  return answer.conclusion === 'success' ? checksFailure(red, redCi) ?? answer : answer;
-};
-
-/**
  * One PR through the review, under its repo's `review` settings and
  * labels, into its default branch `base`.
  *
@@ -609,8 +587,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     if (pull.draft) return skip(`#${number} is a draft`);
     // A stacked PR's pass would merge it into the branch below, not the default branch.
     if (pull.base !== base) return skip(`#${number} is into ${pull.base}, not ${base}: its retarget to ${base} reviews it`);
-    const bump = pull.author === DEPENDABOT;
-    if (!bump && !lets(trusted, pull)) {
+    if (!lets(trusted, pull)) {
       const kind = authorKind(pull);
       if (byCommit) return skip(`#${number} is by a ${kind} author, whose PR has its neutral check from the push: a check's end at ${pull.headSha.slice(0, 12)} adds none`);
       await check('neutral', 'Not reviewed: a person merges it.', `The PR review reads no pull request by a ${kind} author: this repo's trust.review lets in only ${trusted.join(', ') || 'nobody'}. A person merges it.`);
@@ -626,9 +603,8 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // whose verdict stands at this head and body, or one the turn ran out of
     // time for, reads no body and tells nobody, so nothing is written: the
     // write would change the body and run the model again on the next fire.
-    // Dependabot's branch holds no session.
     const settled = verdict !== null && verdict.headSha === pull.headSha && verdict.bodySha === bodyDigest(pull.body) && !verdict.again;
-    const named = bump || outOfTime || settled || name === undefined ? null : await name(number);
+    const named = outOfTime || settled || name === undefined ? null : await name(number);
     if (named !== null) pull = { ...pull, body: named };
     const bodySha = bodyDigest(pull.body);
     // A red required check's or CI run's fail is read again: a re-run can turn it green on the same head.
@@ -707,9 +683,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       return { ...reviewed, outcome: /** @type {Outcome} */ ('out-of-time'), reason: why };
     }
 
-    const answer = bump
-      ? await bumpAnswer(reader, pull, review.dependabot, checks.red, redCi)
-      : await checklist({ ...await readFacts(reader, pull, started), red: checks.red, redCi, rules, system: review.checklist ?? '', earlier, read: (digest) => { readSha = digest; } }, judge);
+    const answer = await checklist({ ...await readFacts(reader, pull, started), red: checks.red, redCi, rules, system: review.checklist ?? '', earlier, read: (digest) => { readSha = digest; } }, judge);
     reviewed.answer = answer;
 
     let conflict = false;
@@ -722,7 +696,6 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       if (mergeable === 'changed') return skip(`#${number} changed while the review ran: the change's own fire reviews it`);
       if (mergeable === undefined) throw new Error(`GitHub had not computed #${number}'s mergeable state after ${MERGEABLE_READS} reads`);
       conflict = !mergeable;
-      if (conflict && bump) return skip(`#${number} conflicts with ${base}: Dependabot rebases its own PRs, and the rebase's push is reviewed`);
     }
 
     let outcome = /** @type {Outcome} */ (answer.conclusion === 'success' ? (conflict ? 'conflict' : review.merge ? 'merged' : 'passed') : 'commented');

@@ -23,8 +23,7 @@
  *   new branch, with a fallback, so an archived session's fix is still
  *   started. With several, none is told: one fresh session gets the run and
  *   the suspects, finds the culprit and owns the fix, so one break is one
- *   session's. One suspect Dependabot raised has no session, and the review
- *   merged it with nobody watching: one fresh session owns its fix too.
+ *   session's.
  * - A shipping job tells each PR it shipped whose files the target's paths
  *   pick (every PR for `all`) that its change is on the target, naming the
  *   job; a red run tells them the deploy after its merge failed. No
@@ -62,7 +61,7 @@
 import { byMerge } from './coverage.mjs';
 import { NO_WORKFLOWS, isCi } from './repo-config.mjs';
 import { short } from './runs.mjs';
-import { DEPENDABOT, FAILED, LABEL_PREFIX, deployedTarget, upTo } from './webhook/fire.mjs';
+import { FAILED, LABEL_PREFIX, deployedTarget, upTo } from './webhook/fire.mjs';
 import { UNATTENDED } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
@@ -168,27 +167,6 @@ const triageText = (run, suspects, failed, prompts) => [
   ...suspects.map((p) => `- ${prLine(p)}`),
   '',
   instruction(prompts, 'ciTriage'),
-  UNATTENDED,
-].join('\n');
-
-/**
- * The prompt for the one fresh session a red run gets when its one suspect
- * is a Dependabot bump: no session wrote it to be asked.
- *
- * @param {WorkflowFire} run
- * @param {PullRow} pr
- * @param {JobRow[]} failed
- * @param {Prompts} prompts
- */
-const bumpTriageText = (run, pr, failed, prompts) => [
-  `${run.name} on ${run.branch} failed after a Dependabot bump merged, and the ${run.name} run before it was green: the bump is the likely cause. No session wrote it: this fix is yours.`,
-  '',
-  prLine(pr),
-  runLine(run),
-  'Failed jobs:',
-  ...jobList(failed),
-  '',
-  instruction(prompts, 'ciBumpTriage', { pr: pr.number }),
   UNATTENDED,
 ].join('\n');
 
@@ -380,18 +358,6 @@ const planCi = async (run, coverage, prompts) => {
       notes: [],
       unnamed: [],
       triage: { prompt: triageText(run, pulls, failed, prompts), sessionName: upTo(oneLine(`${name} red ${short(headSha)}: ${pulls.length} merges`), 100) },
-      range,
-      stale: null,
-      advance,
-    };
-  }
-  const bump = /** @type {PullRow} */ (pulls[0]);
-  if (bump.author === DEPENDABOT) {
-    return {
-      reason: null,
-      notes: [],
-      unnamed: [],
-      triage: { prompt: bumpTriageText(run, bump, failed, prompts), sessionName: upTo(oneLine(`${name} red #${bump.number} ${bump.title}`), 100) },
       range,
       stale: null,
       advance,

@@ -27,8 +27,8 @@ import { markOwnerUnknown, relinkSession, sessionNamedIn } from '../dispatch/web
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { FIRE_BUDGET, fireWeight } from '../dispatch/webhook/fire.mjs';
 import { ownerMessage, proseDigest } from '../dispatch/review.mjs';
-import { APP_ID, BODY, DEPENDABOT_COMMIT, FILES, HEAD, IAM, MERGE_BASE, PASS, REPO, SKILL, cliOutput, dependabotRow, pullRow } from './helpers/dispatch-review-fixtures.ts';
-import type { Answer, FileRow, Pull, PullCommit, TicketRow } from './helpers/dispatch-review-fixtures.ts';
+import { APP_ID, BODY, FILES, HEAD, IAM, MERGE_BASE, PASS, REPO, SKILL, cliOutput, dependabotRow, pullRow } from './helpers/dispatch-review-fixtures.ts';
+import type { Answer, FileRow, Pull, TicketRow } from './helpers/dispatch-review-fixtures.ts';
 import { factoryFile } from './helpers/factory.ts';
 import type { PathDeps } from './helpers/test-deps.ts';
 import { switched } from './helpers/governor-file.ts';
@@ -116,8 +116,6 @@ const harness = (over: {
   sendThrows?: boolean,
   launched?: number,
   files?: FileRow[],
-  /** The PR's commits, oldest first. */
-  commits?: PullCommit[],
   /** A ticket's fields over the default open `mode: afk` one, null for an issue that does not exist, or the HTTP status its read fails with. */
   tickets?: Record<number, Partial<TicketRow> | null | number>,
   /** Each file's text by `<commit>:<path>`; a read of any other fails, as GitHub's 404 does. */
@@ -217,7 +215,6 @@ const harness = (over: {
       return written === undefined ? row : { ...row, body: written };
     },
     pullFiles: async () => over.files ?? FILES,
-    pullCommits: async () => over.commits ?? [DEPENDABOT_COMMIT],
     mergeBase: async (base: string, head: string) => { baseReads.push([base, head]); return MERGE_BASE; },
     fileAt: async (path: string, ref: string) => {
       fileReads.push(`${ref}:${path}`);
@@ -1247,119 +1244,53 @@ describe('run — what a review skips, saying nothing', () => {
 });
 
 /**
- * Dependabot's bumps: read by the Dependabot list in .github/governor.json,
- * not the checklist. Its body is its own template and its files are
- * dependency manifests the human-only list holds for a session's change.
+ * A pull request by `dependabot[bot]` has no path of its own: `trust.review`
+ * reads it as it reads any author's.
  */
-describe('run — a Dependabot PR', () => {
+describe('run — a pull request by dependabot[bot]', () => {
   const PIP: FileRow[] = [{ filename: 'normalize-lambda/requirements.txt', status: 'modified' }];
+  const naming = () => {
+    const opened = JSON.parse(factoryFile(CONFIG_PATH));
+    return JSON.stringify({ ...opened, trust: { ...opened.trust, review: ['OWNER', 'MEMBER', 'COLLABORATOR', 'dependabot[bot]'] } });
+  };
 
-  test('a bump of files on the Dependabot list, every commit Dependabot\'s, is merged pinned to its head without the model, then commented on', async () => {
+  test('where trust.review does not name it, it gets a neutral check, is not merged and reaches no model', async () => {
     const h = harness({ pulls: { 767: dependabotRow() }, files: PIP });
     const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['skipped']);
+    assert.deepEqual(h.merges, []);
+    assert.deepEqual(h.judged, []);
+    assert.deepEqual(h.checkRuns.map((c) => [c.sha, c.state]), [[HEAD, 'neutral']]);
+    assert.match(h.checkRuns[0]!.summary, /trust\.review/);
+    assert.match(h.checkRuns[0]!.summary, /A person merges it\./);
+  });
+
+  test('where trust.review names it, the checklist reads it like any author\'s: its own body fails in code, and a body that meets the code reaches the model', async () => {
+    const own = harness({ config: naming(), pulls: { 767: dependabotRow() }, files: PIP });
+    assert.deepEqual((await review({ kind: 'review', pr: 767 }, own)).reviews.map((r) => r.outcome), ['commented']);
+    assert.deepEqual(own.judged, []);
+    assert.deepEqual(own.merges, []);
+    const h = harness({ config: naming(), pulls: { 767: dependabotRow({ body: BODY }) }, files: FILES });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.equal(h.judged.length, 1, 'the model reads it');
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['merged']);
     assert.deepEqual(h.merges, [{ pr: 767, sha: HEAD }]);
-    assert.deepEqual(h.judged, [], 'the model is not asked');
-    assert.deepEqual(h.transcripts, []);
-    assert.equal(h.comments.length, 1);
-    assert.match(h.comments[0]!.body, /^Passes the PR review: /);
-    assert.match(h.comments[0]!.body, /Dependabot/);
-    assert.ok(h.comments[0]!.body.includes('normalize-lambda/requirements.txt'), h.comments[0]!.body);
-    assert.ok(h.comments[0]!.body.endsWith(reviewMarker(HEAD, bodyDigest(dependabotRow().body))));
-    assert.deepEqual(ownerFires(h).map((f) => [f.kind, (f as { byBranch?: true }).byBranch, f.fallback]), [['message', true, undefined]], 'a pass reaches whichever session holds its branch, if one does, and takes nothing over');
-    assert.equal(exitCodeFor(result as never), 0);
   });
 
-  test('the bumps Dependabot raises here merge: npm at the root, pip in each Lambda, bundler in each store shell', async () => {
-    for (const files of [
-      ['package.json', 'package-lock.json'],
-      ['package-lock.json'],
-      ['normalize-lambda/requirements.txt'],
-      ['kokoro-lambda/requirements.txt'],
-      ['clients/android/Gemfile.lock'],
-      ['clients/android/Gemfile.lock', 'clients/apple/Gemfile.lock'],
-      ['clients/apple/Gemfile', 'clients/apple/Gemfile.lock'],
-    ]) {
-      const h = harness({ pulls: { 767: dependabotRow() }, files: files.map((filename) => ({ filename, status: 'modified' })) });
-      const result = await review({ kind: 'review', pr: 767 }, h);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['merged'], files.join(', '));
-    }
-  });
-
-  test('a file off the Dependabot list waits for a person, naming it, and starts no session to take it over', async () => {
-    for (const filename of ['dispatch/package-lock.json', '.github/workflows/ci.yml', 'kokoro-lambda/Dockerfile', 'src/voices.ts']) {
-      const h = harness({ pulls: { 767: dependabotRow() }, files: [...PIP, { filename, status: 'modified' }] });
-      const result = await review({ kind: 'review', pr: 767 }, h);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['commented'], filename);
-      assert.deepEqual(h.merges, [], filename);
-      assert.deepEqual(h.judged, [], filename);
-      assert.match(h.comments[0]!.body, /^Waits for a person: /, filename);
-      assert.ok(h.comments[0]!.body.includes(filename), h.comments[0]!.body);
-      assert.match(h.comments[0]!.body, /A person merges it\./);
-      assert.deepEqual(ownerFires(h).map((f) => f.fallback), [undefined], filename);
-    }
-  });
-
-  test('a file on the list added, removed or renamed waits for a person: a bump only modifies a manifest', async () => {
-    for (const file of [
-      { filename: 'normalize-lambda/requirements.txt', status: 'added' },
-      { filename: 'package-lock.json', status: 'removed' },
-      { filename: 'package-lock.json', status: 'renamed', previous: 'npm-shrinkwrap.json' },
-    ]) {
-      const h = harness({ pulls: { 767: dependabotRow() }, files: [file] });
-      const result = await review({ kind: 'review', pr: 767 }, h);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['commented'], file.status);
-      assert.deepEqual(h.merges, [], file.status);
-      assert.ok(h.comments[0]!.body.includes(file.filename), h.comments[0]!.body);
-    }
-  });
-
-  test('a commit someone else pushed, or one GitHub did not verify, waits for a person, naming the commit', async () => {
-    const OTHER = 'c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff';
-    for (const commit of [
-      { sha: OTHER, author: 'a-member', committer: 'web-flow', verified: true },
-      { sha: OTHER, author: null, committer: null, verified: false },
-      { sha: OTHER, author: 'dependabot[bot]', committer: 'web-flow', verified: false },
-      { sha: OTHER, author: 'dependabot[bot]', committer: 'a-member', verified: true },
-    ]) {
-      const h = harness({ pulls: { 767: dependabotRow() }, files: PIP, commits: [DEPENDABOT_COMMIT, commit] });
-      const result = await review({ kind: 'review', pr: 767 }, h);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['commented'], JSON.stringify(commit));
-      assert.deepEqual(h.merges, []);
-      assert.ok(h.comments[0]!.body.includes(OTHER.slice(0, 12)), h.comments[0]!.body);
-      assert.match(h.comments[0]!.body, /A person merges it\./);
-    }
-  });
-
-  test('a hold said already edits its comment in place on Dependabot\'s rebase', async () => {
-    const files: FileRow[] = [...PIP, { filename: 'src/voices.ts', status: 'modified' }];
-    const first = harness({ pulls: { 767: dependabotRow() }, files });
-    await review({ kind: 'review', pr: 767 }, first);
-    const said = first.comments[0]!.body;
-    const h = harness({ pulls: { 767: dependabotRow({ headSha: MOVED }) }, files, ciRuns: [ciRun({ head_sha: MOVED })], thread: [{ id: 9, body: said, created_at: 't', ours: true }], verdicts: { 767: writtenBy(first) } });
+  test('where trust.review names it, a manifest on the human-only list holds it as it holds a session\'s', async () => {
+    const h = harness({ config: naming(), pulls: { 767: dependabotRow() }, files: [{ filename: 'package-lock.json', status: 'modified' }] });
     const result = await review({ kind: 'review', pr: 767 }, h);
-    assert.deepEqual(result.reviews.map((r) => r.outcome), ['marker-moved']);
-    assert.deepEqual(h.comments, []);
-    assert.equal(h.commentEdits[0]!.id, 9);
-  });
-
-  test('a conflict is Dependabot\'s to rebase: no comment and no merge, and the rebase\'s push is reviewed', async () => {
-    const h = harness({ pulls: { 767: [dependabotRow({ mergeable: null }), dependabotRow({ mergeable: false })] }, files: PIP });
-    const result = await review({ kind: 'review', pr: 767 }, h);
-    assert.deepEqual(result.reviews.map((r) => r.outcome), ['skipped']);
-    assert.match(String(result.reviews[0]!.reason), /Dependabot rebases/);
-    assert.deepEqual(h.comments, []);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['commented']);
+    assert.match(h.comments[0]!.body, /human-only list/);
     assert.deepEqual(h.merges, []);
   });
 
-  test('another bot, or a person outside the repository, is still not read: only Dependabot is', async () => {
-    for (const over of [{ author: 'renovate[bot]' }, { author: 'dependabot' }, { author: 'someone' }]) {
-      const h = harness({ pulls: { 767: dependabotRow(over) }, files: PIP });
-      const result = await review({ kind: 'review', pr: 767 }, h);
-      assert.deepEqual(result.reviews.map((r) => r.outcome), ['skipped'], over.author);
-      assert.deepEqual(h.merges, [], over.author);
-      assert.deepEqual(h.comments, [], over.author);
-    }
+  test('where trust.review names it, a conflict is commented on like any author\'s', async () => {
+    const h = harness({ config: naming(), pulls: { 767: dependabotRow({ body: BODY, mergeable: false }) }, files: FILES });
+    const result = await review({ kind: 'review', pr: 767 }, h);
+    assert.deepEqual(result.reviews.map((r) => r.outcome), ['conflict']);
+    assert.equal(h.comments.length, 1);
+    assert.deepEqual(h.merges, []);
   });
 
   test('a session\'s PR changing the same manifests is still held to the checklist and the human-only list', async () => {
@@ -2400,15 +2331,6 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     assert.deepEqual(h.writes, ['check in_progress']);
   });
 
-  test('a bump is read by the Dependabot list whatever trust.review says', async () => {
-    const opened = JSON.parse(factoryFile(CONFIG_PATH));
-    const config = JSON.stringify({ ...opened, trust: { ...opened.trust, task: ['OWNER'], review: ['OWNER'] } });
-    const h = harness({ config, pulls: { 767: dependabotRow() }, files: [{ filename: 'normalize-lambda/requirements.txt', status: 'modified' }] });
-    const result = await review({ kind: 'review', pr: 767 }, h);
-    assert.deepEqual(result.reviews.map((r) => r.outcome), ['merged']);
-    assert.deepEqual(h.merges, [{ pr: 767, sha: HEAD }]);
-  });
-
   test('an author who may not summon governor gets a neutral check saying a person merges it', async () => {
     const h = harness({ pulls: { 767: pullRow({ association: 'CONTRIBUTOR' }) } });
     const turn = await review({ kind: 'review', pr: 767 }, h);
@@ -2446,7 +2368,7 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     assert.doesNotMatch(last.summary, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, 'no lone surrogate');
   });
 
-  test('every other skip posts nothing: a closed PR, a draft, another base, a head and body reviewed already, a moved head, a Dependabot conflict', async () => {
+  test('every other skip posts nothing: a closed PR, a draft, another base, a head and body reviewed already, a moved head', async () => {
     const reviewed = [{ id: 5, body: marked('Waits for a person: x (test 3).'), created_at: 't', ours: true }];
     for (const [name, h, fire] of [
       ['closed', harness({ pulls: { 767: pullRow({ state: 'closed' }) } }), { pr: 767 }],
@@ -2454,7 +2376,6 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
       ['base', harness({ pulls: { 767: pullRow({ base: 'claude/below' }) } }), { pr: 767 }],
       ['reviewed', harness({ thread: reviewed, verdicts: { 767: itemAt() } }), { pr: 767 }],
       ['moved', harness({ pulls: { 767: pullRow({ headSha: MOVED }) } }), { pr: 767, headSha: HEAD }],
-      ['dependabot', tagalong({ pulls: { 767: dependabotRow({ mergeable: false }) }, files: [{ filename: 'package-lock.json', status: 'modified' }] }, { dependabot: ['/package-lock.json'] }), { pr: 767, repo: TAGALONG }],
     ] as const) {
       const turn = await review({ kind: 'review', ...fire }, h);
       assert.deepEqual(turn.reviews.map((r) => r.outcome), ['skipped'], name);
@@ -2574,13 +2495,6 @@ describe('fitness: the settings checks decide before the model (pr-review.md)', 
       await reviewTagalong(h);
       assert.equal(h.judged.length, 1, JSON.stringify(over));
     }
-  });
-
-  test('a Dependabot bump on the repo\'s list still fails a red required check', async () => {
-    const h = tagalong({ pulls: { 767: dependabotRow() }, files: [{ filename: 'package-lock.json', status: 'modified' }], required: ['gate'], checks: [{ name: 'gate', state: 'red' }] }, { dependabot: ['/package-lock.json'] });
-    await reviewTagalong(h);
-    assert.equal(h.judged.length, 0);
-    assert.match(h.comments[0]!.body, /^Waits for a push: .* \(test 8\)/);
   });
 });
 
@@ -2808,13 +2722,6 @@ describe('run — the CI workflow\'s run at the head (test 8)', () => {
     assert.deepEqual(pending.checkRuns.map((c) => c.state), ['in_progress']);
     const green = harness({ required: ['gate'], checks: [{ name: 'gate', state: 'green' }] });
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, green)).reviews.map((r) => r.outcome), ['merged']);
-  });
-
-  test('a Dependabot bump on the repo\'s list still fails a red CI run', async () => {
-    const h = harness({ pulls: { 767: dependabotRow() }, files: [{ filename: 'package-lock.json', status: 'modified' }], ciRuns: [ciRun({ conclusion: 'failure' })] });
-    await review({ kind: 'review', pr: 767 }, h);
-    assert.equal(h.judged.length, 0);
-    assert.match(h.comments[0]!.body, /^Waits for a push: the CI workflow .* \(test 8\)/);
   });
 });
 
