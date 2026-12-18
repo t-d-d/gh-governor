@@ -428,6 +428,12 @@ describe('fitness: a trust list names each bot it lets in by login, and BOT is n
     }
   });
 
+  test('a bot\'s login is lower case, as GitHub matches logins in any case, and a bot is judged by its login in lower case', () => {
+    assert.ok(!readConfig(file({ trust: { relay: ['OWNER', 'CodeRabbitAI[bot]'] } })).ok);
+    assert.equal(lets(['coderabbitai[bot]'], { author: 'CodeRabbitAI[bot]', association: 'NONE', bot: true }), true);
+    assert.equal(lets(['copilot[bot]'], { author: 'Copilot', association: 'NONE', bot: true }), true);
+  });
+
   test('a bot\'s login passes in every list but start', () => {
     for (const list of ['auto', 'task', 'relay', 'review']) assert.ok(readConfig(file({ trust: { [list]: ['OWNER', 'dependabot[bot]'] } })).ok, list);
     assert.ok(!readConfig(file({ trust: { start: ['OWNER', 'dependabot[bot]'] } })).ok);

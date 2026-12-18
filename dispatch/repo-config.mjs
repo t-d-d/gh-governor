@@ -516,7 +516,7 @@ const pickupSchema = z.strictObject({
  */
 const trustValueFault = /** @param {{ input?: unknown }} issue */ (issue) => (issue.input === 'BOT'
   ? 'BOT is no longer a value: name each bot by its login, such as dependabot[bot]'
-  : 'takes GitHub\'s author_association values, such as OWNER, and bots\' logins, such as dependabot[bot]');
+  : 'takes GitHub\'s author_association values, such as OWNER, and bots\' logins in lower case, such as dependabot[bot]');
 const trustValue = z.union([z.enum(ASSOCIATIONS, { error: trustValueFault }), z.string({ error: trustValueFault }).regex(BOT_LOGIN, { error: trustValueFault }).meta({ title: 'a bot\'s login, such as `dependabot[bot]`' })], { error: trustValueFault }).meta({ description: 'A kind of author, by GitHub\'s `author_association`, or a bot\'s login, which ends in `[bot]`.' });
 
 /**

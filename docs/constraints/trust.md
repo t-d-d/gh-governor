@@ -19,8 +19,8 @@ text as its task works with push access on the operator's login.
     summons (`startOf`). A repo may narrow it, never widen it.
   - `relay`: whose text may reach a running session (`relayOf`).
   - `review`: whose PRs and issues governor's reviews read (`reviewOf`).
-- A bot is let in only where a list names its login (`lets`,
-  dispatch/webhook/fire.mjs), never by its association. Every list but
+- A bot is let in only where a list names its login, in lower case
+  (`lets`, dispatch/webhook/fire.mjs), never by its association. Every list but
   `start` may name a bot; a repo that names one has chosen that, and the
   config check warns once for each bot each list names. `BOT` is no value:
   a file that names it fails, and the fault says to name the bot.

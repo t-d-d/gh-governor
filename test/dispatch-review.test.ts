@@ -1240,8 +1240,8 @@ describe('run — what a review skips, saying nothing', () => {
     const row = { number: 767, title: 't', body: '', state: 'open', draft: false, base: { ref: 'main' }, head: { sha: HEAD }, html_url: '', user: { login: 'Copilot', type: 'Bot' }, author_association: 'COLLABORATOR' };
     const fetch = (async () => new Response(JSON.stringify(row), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof globalThis.fetch;
     const pull = await githubReader({ token: 't', repo: REPO, fetch, sleep: async () => {} }).pullRequest(767);
-    assert.equal(authorKind(pull), 'Copilot[bot]');
-    assert.ok(lets(['Copilot[bot]'], pull), 'a review naming the bot reads it');
+    assert.equal(authorKind(pull), 'copilot[bot]');
+    assert.ok(lets(['copilot[bot]'], pull), 'a review naming the bot reads it');
     assert.ok(!lets([...REVIEW, 'dependabot[bot]'], pull), 'a review that names it not, though GitHub calls it a collaborator, does not');
   });
 });

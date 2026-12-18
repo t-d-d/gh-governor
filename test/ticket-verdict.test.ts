@@ -93,6 +93,7 @@ describe('fitness: one module decides whether a ticket may start (ticket-readine
   test('an author trust.task leaves out is refused, and nothing more is read', async () => {
     const { reader, asked } = readerOf();
     assert.deepEqual(await verdictOf(row({ association: 'NONE', author: 'someone', openBlockers: undefined }), reader), { verdict: 'refuse', why: 'stranger', stranger: { repo: REPO, issue: 7, association: 'NONE', author: 'someone' } });
+    assert.deepEqual(await verdictOf(row({ association: 'COLLABORATOR', author: 'helper[bot]', openBlockers: undefined }), reader), { verdict: 'refuse', why: 'stranger', stranger: { repo: REPO, issue: 7, association: 'helper[bot]', author: 'helper[bot]' } }, 'a bot is refused as itself, never by its association');
     assert.deepEqual(asked, []);
   });
 

@@ -169,10 +169,19 @@ export const ASSOCIATIONS = /** @type {const} */ (['OWNER', 'MEMBER', 'COLLABORA
 export const PICKUP_BY = Object.freeze([...SUMMONERS]);
 
 /**
- * A bot's login as a trust list names it: a GitHub App's slug, letters,
- * digits and inner hyphens, then `[bot]`, as in `dependabot[bot]`.
+ * A bot's login as a trust list names it: a GitHub App's slug, lower-case
+ * letters, digits and inner hyphens, then `[bot]`, as in `dependabot[bot]`.
+ * GitHub matches logins in any case, so a list names them in lower case
+ * and {@link authorKind} lowers a bot's login to match.
  */
-export const BOT_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\[bot\]$/;
+export const BOT_LOGIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\[bot\]$/;
+
+/**
+ * What a receiver that could not read the repo's relay list lets in for
+ * any bot, so it drops no bot's comment the file may name and the task
+ * judges it against the file. No file can name it: it is no login.
+ */
+export const ANY_BOT = '*[bot]';
 
 /**
  * Whether `kind` is a bot's, as {@link authorKind} gives it: it ends in
@@ -231,7 +240,7 @@ export const RELAY = Object.freeze([...SUMMONERS]);
 /**
  * What an author counts as in a trust list: for an account GitHub marks as
  * a bot (`bot`) or whose login ends in `[bot]`, as a GitHub App's does, its
- * login ending in `[bot]`, never its association; else its
+ * login in lower case ending in `[bot]`, never its association; else its
  * `author_association`, `NONE` where none was read. A bot with no login
  * read is `[bot]`, which no list can name.
  *
@@ -239,18 +248,22 @@ export const RELAY = Object.freeze([...SUMMONERS]);
  */
 export const authorKind = ({ author, association, bot }) => {
   const login = String(author ?? '');
-  if (bot === true || isBotKind(login)) return `${login.replace(/\[bot\]$/, '')}[bot]`;
+  if (bot === true || isBotKind(login)) return `${login.replace(/\[bot\]$/, '').toLowerCase()}[bot]`;
   return String(association ?? 'NONE');
 };
 
 /**
  * Whether `list` lets an author in. Governor's own App (`own`) is never
- * judged: every list lets it in.
+ * judged: every list lets it in. {@link ANY_BOT} lets in every bot.
  *
  * @param {readonly string[]} list
  * @param {Author} row
  */
-export const lets = (list, row) => row.own === true || list.includes(authorKind(row));
+export const lets = (list, row) => {
+  if (row.own === true) return true;
+  const kind = authorKind(row);
+  return list.includes(kind) || (isBotKind(kind) && list.includes(ANY_BOT));
+};
 
 /**
  * Text from outside governor, quoted line by line with `>`, so nothing in it

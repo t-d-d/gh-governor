@@ -2752,6 +2752,16 @@ describe('fitness: only text from an author trust.relay lets in reaches a runnin
     };
     const item = (relay: string[]) => async () => hookItem({ relay });
 
+    test('a failed read, or no item, queues a bot\'s comment, for the task to judge against the file\'s relay, and still drops a NONE author\'s', async () => {
+      const bot = remark({ user: { login: 'coderabbitai[bot]', type: 'Bot' }, author_association: 'NONE' });
+      for (const read of [async () => { throw new Error('throttled'); }, async () => null]) {
+        const { queued } = await handled(bot, read);
+        assert.deepEqual(queued.map((q) => (q.message.fire as Message).authors), [['coderabbitai[bot]', 'OWNER']]);
+        assert.deepEqual((await handled(remark(stranger), read)).queued, []);
+      }
+      assert.deepEqual((await handled(bot, item(['OWNER', 'MEMBER', 'COLLABORATOR']))).queued, [], 'an item read whose relay names no bot drops it');
+    });
+
     test('a failed read drops a NONE author\'s comment, and relays an OWNER\'s', async () => {
       const failed = async () => { throw new Error('throttled'); };
       const none = await handled(remark(stranger), failed);

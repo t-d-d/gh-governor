@@ -111,7 +111,7 @@
 
 import { carries } from './label-names.mjs';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { HOOK_KEY_STALE, HOOK_PER_HOUR, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
+import { ANY_BOT, HOOK_KEY_STALE, HOOK_PER_HOUR, FIRE_BUDGET, RELAY, REPO_NAME, RED, SUMMONERS, ownerListed, WORKFLOW_PATH, build, isCommit, fireWeight, shippingJob, upTo } from './fire.mjs';
 import { HOOK_CLOCK_AHEAD_MS, HOOK_CLOCK_BEHIND_MS, HOOK_CLOCK_REASON, HOOK_HEADER, HOOK_TEXT_LIMIT, hookPath, readSignature, verifyHook } from './hook.mjs';
 import { errorText } from './error-text.mjs';
 import { MENTION, MENTION_EVENTS, bodyChanged, bodyEditFires, bodyEdited, closingPrFires, defaultBranch, deliveryReads, issueEventFires, mentionFires, offerFires, prEditFires, pullRequestFires, ticketFires } from './mention.mjs';
@@ -1029,8 +1029,9 @@ export const handle = async (request, deps) => {
 /**
  * Whose text the receiver lets reach a running session in a repo whose
  * hook-table item names `relay` (null where it cannot say): the authors
- * with a say, whatever the item names, and the item's list, or the
- * default where it names none. The receiver drops only an author outside
+ * with a say, whatever the item names, and the item's list, or, where it
+ * cannot say, the default and every bot ({@link ANY_BOT}), since it cannot
+ * know which bots the file names. The receiver drops only an author outside
  * the three, whose refusal is silent; the task judges every fire again
  * from the file (dispatch/turn.mjs), so an item a file has since narrowed
  * past lets nothing through. It widens only whose comment is dropped: a
@@ -1041,7 +1042,7 @@ export const handle = async (request, deps) => {
  * @param {readonly string[] | null | undefined} relay
  * @returns {readonly string[]}
  */
-export const receiverRelay = (relay) => [...new Set([...SUMMONERS, ...(relay ?? RELAY)])];
+export const receiverRelay = (relay) => [...new Set([...SUMMONERS, ...(relay ?? [...RELAY, ANY_BOT])])];
 
 /**
  * The repo a delivery's payload names, where it is a repo name and its
