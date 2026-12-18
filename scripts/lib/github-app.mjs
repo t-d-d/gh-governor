@@ -561,7 +561,7 @@ const after = (rows, field, since, by, appId) => {
  * }} HeldFiles
  */
 
-/** @typedef {{ number: number, title: string, at: string, labels?: string[] }} CountedRow One merge or issue in a periodic's window, and its time; an issue's labels by name. */
+/** @typedef {{ number: number, title: string, at: string, labels?: string[], author?: string, bot?: boolean }} CountedRow One merge, issue or pull request opened in a periodic's window, and its time; an issue's labels by name; an opened pull request's author's login, and whether it is a bot. */
 
 /**
  * The reads the dispatcher makes, and its writes: a comment, and a PR body
@@ -731,6 +731,29 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
      * @returns {Promise<CountedRow[]>}
      */
     issuesClosedSince: async (since, by) => after(await allPages(call, `/repos/${repo}/issues`, { state: 'closed', since, sort: 'updated', direction: 'desc' }), 'closed_at', since, by, appId),
+
+    /**
+     * The pull requests opened after `since` that are still open, newest
+     * first until a page's last predates it, oldest first; with `by`, only
+     * those whose author it lets in. Each carries its author's login and
+     * whether that author is a bot, for the lines under a periodic's prompt.
+     *
+     * @param {string} since
+     * @param {readonly string[]} [by]
+     * @returns {Promise<CountedRow[]>}
+     */
+    pullsOpenedSince: async (since, by) => {
+      const from = Date.parse(since);
+      const rows = await pagesUntil(call, `/repos/${repo}/pulls`, { state: 'open', sort: 'created', direction: 'desc' }, (row) => Date.parse(row.created_at) <= from);
+      return rows
+        .filter((row) => typeof row.created_at === 'string' && Date.parse(row.created_at) > from)
+        .filter((row) => by === undefined || lets(by, rowAuthor(row, appId)))
+        .map((row) => {
+          const author = rowAuthor(row, appId);
+          return { number: row.number, title: String(row.title ?? ''), at: row.created_at, author: author.author ?? '', bot: author.bot };
+        })
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    },
 
     /**
      * The native `blocked by` relationships, every page, each naming its

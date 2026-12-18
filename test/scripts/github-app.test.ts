@@ -989,6 +989,36 @@ describe('githubReader', () => {
     assert.deepEqual((await unnamed.issuesOpenedSince(SINCE, by)).map((i) => i.number), [], 'a reader with no App id owns no issue');
   });
 
+  test('pullsOpenedSince lists the open pull requests opened after a time, oldest first, each with its author, reading newest created first until they predate it', async () => {
+    const { fetch, calls } = fakeFetch({
+      'https://api.github.com/repos/acme/factory/pulls': [
+        { number: 9, title: 'Bump x from 1 to 2', created_at: '2026-10-22T00:00:00Z', author_association: 'NONE', user: { login: 'dependabot[bot]', type: 'Bot' } },
+        { number: 7, title: 'A change', created_at: '2026-10-21T00:00:00Z', author_association: 'OWNER', user: { login: 't-d-d', type: 'User' } },
+        { number: 6, title: 'Before', created_at: '2026-10-19T00:00:00Z', author_association: 'OWNER', user: { login: 't-d-d', type: 'User' } },
+      ],
+    });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
+    assert.deepEqual(await reader.pullsOpenedSince(SINCE), [
+      { number: 7, title: 'A change', at: '2026-10-21T00:00:00Z', author: 't-d-d', bot: false },
+      { number: 9, title: 'Bump x from 1 to 2', at: '2026-10-22T00:00:00Z', author: 'dependabot[bot]', bot: true },
+    ]);
+    const query = new URL(calls[0]!.url).searchParams;
+    assert.deepEqual([query.get('state'), query.get('sort'), query.get('direction')], ['open', 'created', 'desc'], 'a pull request closed before the check is not read');
+  });
+
+  test('given a trust list, pullsOpenedSince keeps only the pull requests whose author it lets in, a bot\'s judged by its login', async () => {
+    const rows = [
+      { number: 9, title: 'Another bot\'s', created_at: '2026-10-22T00:00:00Z', author_association: 'NONE', user: { login: 'renovate[bot]', type: 'Bot' } },
+      { number: 8, title: 'Dependabot\'s', created_at: '2026-10-21T12:00:00Z', author_association: 'NONE', user: { login: 'dependabot[bot]', type: 'Bot' } },
+      { number: 7, title: 'A stranger\'s', created_at: '2026-10-21T06:00:00Z', author_association: 'NONE', user: { login: 'passer-by', type: 'User' } },
+      { number: 6, title: 'The owner\'s', created_at: '2026-10-21T00:00:00Z', author_association: 'OWNER', user: { login: 't-d-d', type: 'User' } },
+    ];
+    const { fetch } = fakeFetch({ 'https://api.github.com/repos/acme/factory/pulls': rows });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
+    assert.deepEqual((await reader.pullsOpenedSince(SINCE, ['OWNER', 'MEMBER', 'COLLABORATOR'])).map((p) => p.number), [6]);
+    assert.deepEqual((await reader.pullsOpenedSince(SINCE, ['OWNER', 'MEMBER', 'COLLABORATOR', 'dependabot[bot]'])).map((p) => p.number), [6, 8]);
+  });
+
   test('branchHead reads the commit a branch is at', async () => {
     const { fetch } = fakeFetch({
       'https://api.github.com/repos/acme/factory/git/ref/heads/main': { ref: 'refs/heads/main', object: { sha: 'a'.repeat(40), type: 'commit' } },

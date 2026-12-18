@@ -1440,10 +1440,44 @@
                         "additionalProperties": false
                       }
                     ]
+                  },
+                  "pullsOpened": {
+                    "description": "Pull requests opened since the last fire that are still open when the check runs, each only where `trust.auto` lets its author in. A repo that wants a bot's pull requests counted names that bot in `trust.auto`. Without `authors`, this also counts the pull requests the repo's own sessions open. Under the prompt, governor lists each counted pull request's number and author, and quotes a bot's title, since it is text from outside the repo. The session reads, comments on and closes the pull requests: governor closes none. A bot in `trust.auto` gets everything that list opens, so the conflicts check also acts on its pull requests. A repo that names `dependabot[bot]` in `trust.auto` empties its `prReview.dependabot` list in the same edit. Otherwise governor's review merges a bump that the periodic's session is also raising a ticket for. A whole number of at least one, or { \"count\": <number>, \"authors\": [...] }: the number alone, or the object without its filters, counts every one.",
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "The limit, a whole number of at least one."
+                          },
+                          "authors": {
+                            "description": "Count only the pull requests whose author's login is on this list, a list of at least one, matched in any case. It only narrows: a pull request still counts only where `trust.auto` lets its author in. `{ \"count\": 1, \"authors\": [\"dependabot[bot]\"] }` runs for each pull request `dependabot[bot]` opens, where `trust.auto` names it.",
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          }
+                        },
+                        "required": [
+                          "count"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false,
-                "description": "The periodic's limits: it comes due when any one is reached. At least one limit: at most one of `days` and `hours`, or one or both of `monthDay` and `dayHour` in their place, and any of `merges`, `issuesOpened` and `issuesClosed`. `monthDay` is a whole number from 1 to 28 and `dayHour` one from 0 to 23, both in UTC; every other limit is a whole number of at least one, or { \"count\": <number> }. A day, hour or calendar limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached."
+                "description": "The periodic's limits: it comes due when any one is reached. At least one limit: at most one of `days` and `hours`, or one or both of `monthDay` and `dayHour` in their place, and any of `merges`, `issuesOpened`, `issuesClosed` and `pullsOpened`. `monthDay` is a whole number from 1 to 28 and `dayHour` one from 0 to 23, both in UTC; every other limit is a whole number of at least one, or { \"count\": <number> }. A day, hour or calendar limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached."
               },
               "gapHours": {
                 "description": "The fewest whole hours between two of the periodic's runs, at least one. A limit reached inside the gap fires on the first event or sweep after it.",

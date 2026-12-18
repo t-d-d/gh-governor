@@ -250,8 +250,8 @@ describe('routeEvent — what a periodic counts', () => {
     assert.deepEqual(fires.map((f) => [f.fire.kind, (f.fire as { counted?: string }).counted]), [['dispatch', undefined], ['periodics', 'issuesOpened'], ['issueReview', undefined]]);
   });
 
-  test('a PR opened or an issue reopened counts nothing, and an open issue labelled checks the issues opened by their labels', () => {
-    assert.deepEqual(counted('pull_request', { action: 'opened', pull_request: { ...pullRequest, body: 'x', head: { ...pullRequest.head, sha: SHA } }, sender: member, repository: { full_name: REPO, default_branch: 'main' } }), []);
+  test('a PR opened counts toward the pull requests opened, an issue reopened counts nothing, and an open issue labelled checks the issues opened by their labels', () => {
+    assert.deepEqual(counted('pull_request', { action: 'opened', pull_request: { ...pullRequest, body: 'x', head: { ...pullRequest.head, sha: SHA } }, sender: member, repository: { full_name: REPO, default_branch: 'main' } }), [[{ kind: 'periodics', counted: 'pullsOpened', repo: REPO }, 'periodics']]);
     assert.deepEqual(counted('issues', issuesEvent('reopened')), []);
     assert.deepEqual(counted('issues', issuesEvent('labeled', { label: { name: 'workflow: ready for development' } })), [[{ kind: 'periodics', counted: 'issuesOpened', repo: REPO }, 'periodics:issuesOpened']]);
   });
