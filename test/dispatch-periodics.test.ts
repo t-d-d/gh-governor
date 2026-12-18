@@ -619,6 +619,7 @@ describe('windowOf', () => {
         mergedSince: async (base: string, since: string) => { calls.push(`merged ${base} ${since}`); return []; },
         issuesOpenedSince: async (since: string) => { calls.push(`opened ${since}`); return []; },
         issuesClosedSince: async (since: string) => { calls.push(`closed ${since}`); return []; },
+        pullsOpenedSince: async (since: string) => { calls.push(`pulls ${since}`); return []; },
       },
     };
   };
@@ -630,22 +631,25 @@ describe('windowOf', () => {
     await window('merges', 'T2');
     await window('issuesOpened', 'T1');
     await window('issuesClosed', 'T1');
-    assert.deepEqual(calls, ['defaultBranch', 'merged trunk T1', 'merged trunk T2', 'opened T1', 'closed T1']);
+    await window('pullsOpened', 'T1');
+    assert.deepEqual(calls, ['defaultBranch', 'merged trunk T1', 'merged trunk T2', 'opened T1', 'closed T1', 'pulls T1']);
   });
 
-  test('given trust.auto, the issue reads keep only the issues its authors opened; merges are not judged', async () => {
+  test('given trust.auto, the issue and opened pull request reads keep only what its authors opened; merges are not judged', async () => {
     const asked: string[] = [];
     const r = {
       defaultBranch: async () => 'trunk',
       mergedSince: async (_base: string, _since: string, ...rest: unknown[]) => { asked.push(`merged ${JSON.stringify(rest)}`); return []; },
       issuesOpenedSince: async (_since: string, by?: readonly string[]) => { asked.push(`opened ${JSON.stringify(by)}`); return []; },
       issuesClosedSince: async (_since: string, by?: readonly string[]) => { asked.push(`closed ${JSON.stringify(by)}`); return []; },
+      pullsOpenedSince: async (_since: string, by?: readonly string[]) => { asked.push(`pulls ${JSON.stringify(by)}`); return []; },
     };
     const window = windowOf(r, 'main', ['OWNER']);
     await window('merges', 'T1');
     await window('issuesOpened', 'T1');
     await window('issuesClosed', 'T1');
-    assert.deepEqual(asked, ['merged []', 'opened ["OWNER"]', 'closed ["OWNER"]']);
+    await window('pullsOpened', 'T1');
+    assert.deepEqual(asked, ['merged []', 'opened ["OWNER"]', 'closed ["OWNER"]', 'pulls ["OWNER"]']);
   });
 
   test('an issue a NONE author opened neither brings a periodic due nor appears in its prompt; merges count as before', async () => {

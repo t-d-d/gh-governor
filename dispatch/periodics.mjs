@@ -66,6 +66,7 @@
 
 import { MEASURES, measureNames, measureOf } from './webhook/measures.mjs';
 import { AUTO } from './trust.mjs';
+import { quoted } from './webhook/fire.mjs';
 import { FILES_LISTED, globMatches } from './checklist.mjs';
 import { runOf, turnsOn } from './repo-config.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
@@ -341,6 +342,22 @@ export const sharedWindow = (window, oldest) => {
 const lastFireLine = (read) => (read.baseline ? 'This is the first run of this periodic that governor has a record of.' : `This periodic last fired at ${read.at}.`);
 
 /**
+ * One counted item's line under the prompt. An item that names its author
+ * gets the author's login. A bot's title is quoted on the lines below,
+ * as a hook's text is, since a bot's title is text from outside the repo
+ * and a line break in it must start no line of governor's own. Any other
+ * title stays on the item's line, its spaces and line breaks run together.
+ *
+ * @param {Counted} item
+ */
+const itemLine = (item) => {
+  const title = item.title.replace(/\s+/g, ' ').trim();
+  if (item.author === undefined) return `- #${item.number} ${title}`;
+  const by = `- #${item.number} by \`${item.author}\``;
+  return item.bot === true ? `${by}, its title quoted:\n${quoted(item.title.trim())}` : `${by}: ${title}`;
+};
+
+/**
  * One kind's window, as the prompt lists it: its heading names what its
  * filters kept.
  *
@@ -357,7 +374,7 @@ const windowLines = (kind, items, since, filters, detail) => {
     return filter === undefined ? [] : [filter.heading(values)];
   });
   const head = `${[measure?.heading ?? kind, ...named].join(' ')} since ${since}: ${items.length === 0 ? 'none' : items.length}`;
-  const listed = items.slice(0, LISTED_MAX).map((i) => `- #${i.number} ${i.title.replace(/\s+/g, ' ').trim()}`);
+  const listed = items.slice(0, LISTED_MAX).map(itemLine);
   const more = items.length > LISTED_MAX ? [`- and ${items.length - LISTED_MAX} more`] : [];
   const block = [head, ...listed, ...more].join('\n');
   return detail.length === 0 ? block : `${block}\n\n${detail.join('\n')}`;

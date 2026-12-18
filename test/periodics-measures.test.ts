@@ -105,18 +105,20 @@ describe('fitness: a measure is one entry in the measures table, and nothing els
     }
   });
 
-  test('merges declares paths, and the issues measures labels', () => {
-    assert.deepEqual(MEASURES.map((m) => [m.name, Object.keys(m.filters)]), [['merges', ['paths']], ['issuesOpened', ['labels']], ['issuesClosed', ['labels']]]);
+  test('merges declares paths, the issues measures labels, and pullsOpened authors', () => {
+    assert.deepEqual(MEASURES.map((m) => [m.name, Object.keys(m.filters)]), [['merges', ['paths']], ['issuesOpened', ['labels']], ['issuesClosed', ['labels']], ['pullsOpened', ['authors']]]);
   });
 
   /**
    * A filter's name that another feature used for its own setting first:
    * there the word may stand, as long as nothing reads a periodic's filter
    * by it. `labels` is a pickup rule's and an issue review's key in the
-   * schema, and a subscription's event.
+   * schema, and a subscription's event. `authors` is a fire's field: the
+   * trust values the receiver judged it by.
    */
   const SHARED: Readonly<Record<string, readonly string[]>> = {
     labels: ['dispatch/repo-config.mjs', 'dispatch/webhook/fire.mjs'],
+    authors: ['dispatch/webhook/fire.mjs'],
   };
 
   test('no file that reads the table names a filter of its own, as a string or a key', () => {

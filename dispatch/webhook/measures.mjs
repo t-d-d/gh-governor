@@ -35,19 +35,23 @@
  */
 
 /**
- * @typedef {{ number: number, title: string, at: string, labels?: readonly string[] }} Counted One item a
+ * @typedef {{ number: number, title: string, at: string, labels?: readonly string[], author?: string, bot?: boolean }} Counted One item a
  *   measure counted, and when it happened. An issue carries the labels it
- *   had when the window was read.
+ *   had when the window was read. An opened pull request carries its
+ *   author's login, and whether that author is a bot: the prompt names the
+ *   author, and quotes a bot's title as text from outside the repo.
  * @typedef {{
  *   defaultBranch: () => Promise<string>,
  *   mergedSince: (base: string, since: string) => Promise<Counted[]>,
  *   issuesOpenedSince: (since: string, by?: readonly string[]) => Promise<Counted[]>,
  *   issuesClosedSince: (since: string, by?: readonly string[]) => Promise<Counted[]>,
+ *   pullsOpenedSince: (since: string, by?: readonly string[]) => Promise<Counted[]>,
  * }} WindowReader The repo's reads a measure's window takes (scripts/lib/github-app.mjs).
  * @typedef {{ branch: () => Promise<string>, auto: readonly string[] }} WindowContext
  *   `branch`: the default branch, the fire's where it names one, else read
  *   once for the turn. `auto`: the repo's `trust.auto` (dispatch/trust.mjs):
- *   an issue is counted only where it lets its author in.
+ *   an issue or an opened pull request is counted only where it lets its
+ *   author in.
  * @typedef {{ filename: string, previous?: string, additions?: number, deletions?: number }} ChangedFile
  *   A file a pull request changed, the path a rename left, and its lines
  *   added and deleted.
@@ -203,6 +207,24 @@ export const MEASURES = [
     describe: 'Issues closed since the last fire.',
     // An open issue counts toward no close, whatever its labels.
     filters: { labels: labelsFilter('closed', (payload) => payload?.issue?.state === 'closed') },
+  },
+  {
+    name: 'pullsOpened',
+    wakes: (event, payload) => (event === 'pull_request' && payload?.action === 'opened' && typeof payload?.pull_request?.number === 'number' ? {} : null),
+    read: (reader, since, { auto }) => /** @type {WindowReader} */ (reader).pullsOpenedSince(since, auto),
+    heading: 'Pull requests opened',
+    line: ['pull request opened', 'pull requests opened'],
+    describe: 'Pull requests opened since the last fire that are still open when the check runs, each only where `trust.auto` lets its author in. A repo that wants a bot\'s pull requests counted names that bot in `trust.auto`. Without `authors`, this also counts the pull requests the repo\'s own sessions open. Under the prompt, governor lists each counted pull request\'s number and author, and quotes a bot\'s title, since it is text from outside the repo. The session reads, comments on and closes the pull requests: governor closes none. A bot in `trust.auto` gets everything that list opens, so the conflicts check also acts on its pull requests. A repo that names `dependabot[bot]` in `trust.auto` empties its `prReview.dependabot` list in the same edit. Otherwise governor\'s review merges a bump that the periodic\'s session is also raising a ticket for.',
+    filters: {
+      authors: {
+        describe: 'Count only the pull requests whose author\'s login is on this list, a list of at least one, matched in any case. It only narrows: a pull request still counts only where `trust.auto` lets its author in. `{ "count": 1, "authors": ["dependabot[bot]"] }` runs for each pull request `dependabot[bot]` opens, where `trust.auto` names it.',
+        heading: (values) => `by ${values.map((v) => `\`${v}\``).join(' or ')}`,
+        keep: async (row, values) => {
+          const author = (row.author ?? '').toLowerCase();
+          return author !== '' && values.some((login) => login.toLowerCase() === author);
+        },
+      },
+    },
   },
 ];
 
