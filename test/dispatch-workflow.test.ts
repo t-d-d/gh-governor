@@ -150,22 +150,14 @@ describe('planWorkflow — a red CI run', () => {
     assert.equal(plan.advance?.runId, 500);
   });
 
-  test('one suspect Dependabot raised: no session wrote it, so one fresh session gets the run and owns the fix', async () => {
-    const bump = pr(799, { title: 'Bump the pip group across 1 directory with 3 updates', body: 'Bumps the pip group with 3 updates.', head: 'dependabot/pip/normalize-lambda/pip-5c28d0fd8d', author: 'dependabot[bot]' });
-    const plan = await planOf(fire('CI', 'failure'), reader({ pullsForCommit: async (sha: string) => (sha === SHA ? [bump] : []) }), { onBranch: async () => null });
-    assert.deepEqual(plan.notes, [], 'no session to tell');
-    assert.ok(plan.triage, 'one fresh session owns the fix');
-    for (const want of [/PR #799/, /Dependabot/, /actions\/runs\/500/, /backend/, /new branch/i, /revert/i]) assert.match(plan.triage!.prompt, want);
-    assert.ok(plan.triage!.prompt.includes(UNATTENDED), 'a triage session is one the dispatcher starts (#883)');
-    assert.match(plan.triage!.sessionName, /^CI red #799 Bump/);
-    assert.equal(plan.advance?.runId, 500);
-  });
-
-  test('one suspect a person or a gone local session raised still tells nobody: only Dependabot\'s merge has no one to ask', async () => {
-    const plan = await planOf(fire('CI', 'failure'), reader({ pullsForCommit: async (sha: string) => (sha === SHA ? [pr(799, { body: 'A person wrote this.', author: 'a-member' })] : []) }), { onBranch: async () => null });
-    assert.deepEqual(plan.notes, []);
-    assert.equal(plan.triage, null);
-    assert.equal(plan.unnamed[0]?.pr, 799);
+  test('one suspect a person, a gone local session or dependabot[bot] raised tells nobody and starts no session', async () => {
+    for (const author of ['a-member', 'dependabot[bot]']) {
+      const suspect = pr(799, { title: 'Bump the pip group across 1 directory with 3 updates', body: 'A body.', head: 'dependabot/pip/normalize-lambda/pip-5c28d0fd8d', author });
+      const plan = await planOf(fire('CI', 'failure'), reader({ pullsForCommit: async (sha: string) => (sha === SHA ? [suspect] : []) }), { onBranch: async () => null });
+      assert.deepEqual(plan.notes, [], author);
+      assert.equal(plan.triage, null, author);
+      assert.equal(plan.unnamed[0]?.pr, 799, author);
+    }
   });
 
   // A red run newer than the cursor was never planned, so its merges are suspects too.

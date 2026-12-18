@@ -154,15 +154,14 @@ describe('a pullsOpened limit', () => {
 });
 
 describe('a config file that sets no pullsOpened limit', () => {
-  test('names no new measure for the receiver, and keeps prReview.dependabot as it reads today', () => {
+  test('names no new measure for the receiver', () => {
     const config = configOf({
       runsOn: { environment: 'my-env' },
       pickup: { ready: ['mode: afk'], claim: 'claimed' },
-      prReview: { prompt: 'Review it.', dependabot: ['package.json'] },
+      prReview: { prompt: 'Review it.' },
       periodics: { sessions: { weekly: { prompt: 'Look back.', when: { days: 7, merges: 10, issuesOpened: { count: 3, labels: ['type: bug'] } } } } },
     });
     assert.deepEqual(limitedMeasures(config), ['merges', 'issuesOpened']);
     assert.deepEqual(filteredMeasures(config), { labels: ['issuesOpened'] });
-    assert.deepEqual(config.review?.dependabot, ['package.json']);
   });
 });

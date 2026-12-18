@@ -129,7 +129,7 @@ describe('readConfig', () => {
     const read = on({ prompt: 'Pass a PR that says what it changes.' });
     assert.ok(read.ok, JSON.stringify(read));
     assert.deepEqual(read.config.review, {
-      checklist: 'Pass a PR that says what it changes.', humanOnly: [], tickets: { require: [], forbid: [] }, quote: [], decides: [], dependabot: [], requireChecks: [], waitForCi: true, merge: true,
+      checklist: 'Pass a PR that says what it changes.', humanOnly: [], tickets: { require: [], forbid: [] }, quote: [], decides: [], requireChecks: [], waitForCi: true, merge: true,
     });
     assert.equal(read.config.features.prReview, true);
     const full = on({
@@ -137,7 +137,6 @@ describe('readConfig', () => {
       humanOnly: [{ glob: 'infra/**', reason: 'the stacks' }, { glob: '.claude/**', reason: 'the skills', unless: ['mode: hitl'] }],
       tickets: { require: [{ labels: ['mode: afk', 'mode: hitl'] }], forbid: [{ labels: ['type: adr'], unless: ['ready'] }] },
       quote: ['docs/rules/*.md', '!docs/rules/README.md'],
-      dependabot: ['/package-lock.json'],
       requireChecks: ['codeql', 'ci/circleci', { name: 'scan', app: 'github-code-scanning' }],
       waitForCi: false,
       merge: false,
@@ -345,7 +344,6 @@ describe('one section per feature, in .github/governor.json', () => {
       unblockedNotPlanned: 'unblocked.prompts.notPlanned',
       ciBreaker: 'ciMessages.prompts.breaker',
       ciTriage: 'ciMessages.prompts.triage',
-      ciBumpTriage: 'ciMessages.prompts.bumpTriage',
       prodTriage: 'deployMessages.prompts.triage',
       deployGreen: 'deployMessages.prompts.green',
       deployGreenMany: 'deployMessages.prompts.greenMany',
@@ -492,6 +490,9 @@ describe('one section per feature, in .github/governor.json', () => {
     }
     assert.match(fault({ ...MINIMAL, pickup: { ...PICKUP, by: ['OWNER'] } }), /pickup: Unrecognized key: "by"/);
     assert.match(fault({ ...MINIMAL, heartbeat: { issue: 1, marker: '<!-- a -->' } }), /heartbeat: Unrecognized key: "marker"/);
+    // Dependabot's own review path is gone: its list and its triage prompt with it.
+    assert.match(fault({ ...MINIMAL, pickup: PICKUP, prReview: { prompt: 'Review it.', dependabot: ['/package-lock.json'] } }), /prReview: Unrecognized key: "dependabot"/);
+    assert.match(fault({ ...MINIMAL, workflows: { ci: 'ci.yml' }, ciMessages: { prompts: { bumpTriage: 'Old.' } } }), /ciMessages\.prompts: Unrecognized key: "bumpTriage"/);
   });
 
   test('a file turning on unblocked, prReview or issueReviews with no pickup section is refused; a pickup section set off with its labels serves', () => {

@@ -11,7 +11,6 @@ import { readFileSync } from 'node:fs';
 import { CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { planWorkflow } from '../dispatch/workflow.mjs';
 import { conflictMessage } from '../dispatch/conflicts.mjs';
-import { DEPENDABOT } from '../dispatch/webhook/fire.mjs';
 import { MESSAGE_RUN_URL as RUN_URL, MESSAGE_SHA as SHA, coverageOver as coverage, mergedPull as pull } from './helpers/dispatch-workflows.ts';
 import { factoryFile } from './helpers/factory.ts';
 
@@ -34,7 +33,6 @@ const BUILT: Record<string, () => Promise<string>> = {
   ciBreaker: async () => (await plan(CI, coverage([pull(1)]))).notes[0]!.text,
   ciBreakerFallback: async () => String((await plan(CI, coverage([pull(1)]))).notes[0]!.fallback?.prompt),
   ciTriage: async () => String((await plan(CI, coverage([pull(1), pull(2)]))).triage?.prompt),
-  ciBumpTriage: async () => String((await plan(CI, coverage([pull(1, DEPENDABOT)]))).triage?.prompt),
   prodTriage: async () => String((await plan(DELIVER, coverage([pull(1)], { label: 'deployed: prod' }))).triage?.prompt),
   deployGreenDev: async () => (await plan(job('deployed: dev'), coverage([pull(1)], { label: 'deployed: dev' }))).notes[0]!.text,
   deployGreenProd: async () => (await plan(job('deployed: prod'), coverage([pull(1), pull(2)], { label: 'deployed: prod' }))).notes[0]!.text,

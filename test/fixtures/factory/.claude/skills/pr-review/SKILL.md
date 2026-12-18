@@ -31,12 +31,6 @@ in order.
    for a person. A changed file matching any entry fails, whatever the
    description says, and so does a rename away from one.
 
-## Dependabot
-
-A PR `dependabot[bot]` opened is held to test 7 alone, with the Dependabot
-list (`prReview.dependabot` in `.github/governor.json`) in place of the
-human-only list.
-
 ## The answer
 
 `success` when the PR meets every test. `failure` when an edit to the

@@ -224,7 +224,7 @@ export const SECTION_PROMPTS = Object.freeze({
   redScheduledRun: { prompt: 'redScheduledRun' },
   conflicts: { prompt: 'conflicts' },
   unblocked: { prompts: { ready: 'unblockedReady', claimed: 'unblockedClaimed', notPlanned: 'unblockedNotPlanned' } },
-  ciMessages: { prompts: { breaker: 'ciBreaker', triage: 'ciTriage', bumpTriage: 'ciBumpTriage' } },
+  ciMessages: { prompts: { breaker: 'ciBreaker', triage: 'ciTriage' } },
   deployMessages: { prompts: { triage: 'prodTriage', green: 'deployGreen', greenMany: 'deployGreenMany', red: 'deployRed', redMany: 'deployRedMany' } },
 });
 
@@ -377,8 +377,7 @@ const ticketRule = z.strictObject({
  * `quote`, the globs of changed files the model reads whole (a `!` entry
  * takes a path back out); `decides`, the labels of a ticket whose body's
  * first line, `Constraint now lives at <path>, …`, decides the quoted files
- * it names, so they pass unread; `dependabot`, the manifests a Dependabot PR may
- * change; `requireChecks`, the checks the review requires beside those
+ * it names, so they pass unread; `requireChecks`, the checks the review requires beside those
  * GitHub requires, each a name or a name and the App that must post it; `waitForCi`, whether test 8 reads the `workflows.ci`
  * run at the head; `merge`, whether a pass merges. Settings, never code: a check
  * they cannot express is the repo's CI, read as a required status check.
@@ -398,7 +397,6 @@ const prReviewSchema = z.strictObject({
   }).default({ require: [], forbid: [] }).meta({ description: 'The label rules every ticket the PR closes must meet: `require` and `forbid`.' }),
   quote: z.array(z.string().trim().regex(/^!?[^!\s]/, 'a glob, or `!` and a glob')).default([]).meta({ description: 'Globs of changed files the review model reads whole, at the merge base and at the head. Only a modified file is quoted: one added, removed or renamed waits for a person. A `!` entry takes a path back out. Default none.' }),
   decides: z.array(label).default([]).meta({ description: 'Labels of a ticket that may decide a quoted file\'s change: its body\'s first line, `Constraint now lives at <path>, …`, names the files it decides, which then pass unread. Default none.' }),
-  dependabot: z.array(glob).default([]).meta({ description: 'Globs of the manifests a Dependabot PR may change and pass with no model. Default none.' }),
   requireChecks: z.array(z.union([
     z.string().trim().min(1),
     z.strictObject({
@@ -515,9 +513,9 @@ const pickupSchema = z.strictObject({
  * is refused with a fault that says to name the bot.
  */
 const trustValueFault = /** @param {{ input?: unknown }} issue */ (issue) => (issue.input === 'BOT'
-  ? 'BOT is no longer a value: name each bot by its login, such as dependabot[bot]'
-  : 'takes GitHub\'s author_association values, such as OWNER, and bots\' logins in lower case, such as dependabot[bot]');
-const trustValue = z.union([z.enum(ASSOCIATIONS, { error: trustValueFault }), z.string({ error: trustValueFault }).regex(BOT_LOGIN, { error: trustValueFault }).meta({ title: 'a bot\'s login, such as `dependabot[bot]`' })], { error: trustValueFault }).meta({ description: 'A kind of author, by GitHub\'s `author_association`, or a bot\'s login, which ends in `[bot]`.' });
+  ? 'BOT is no longer a value: name each bot by its login, such as renovate[bot]'
+  : 'takes GitHub\'s author_association values, such as OWNER, and bots\' logins in lower case, such as renovate[bot]');
+const trustValue = z.union([z.enum(ASSOCIATIONS, { error: trustValueFault }), z.string({ error: trustValueFault }).regex(BOT_LOGIN, { error: trustValueFault }).meta({ title: 'a bot\'s login, such as `renovate[bot]`' })], { error: trustValueFault }).meta({ description: 'A kind of author, by GitHub\'s `author_association`, or a bot\'s login, which ends in `[bot]`.' });
 
 /**
  * Whose GitHub text governor acts on (dispatch/trust.mjs). `auto`: whose
@@ -547,7 +545,7 @@ const trustSchema = z.strictObject({
     .meta({ description: 'Whose text may reach a session that is already running, by `author_association`, and each bot it names by login: their comments and reviews, and a session link in the body of an issue or PR they open. An event such as a label, a close or a push is judged by the author of the issue or PR it is on. Default `OWNER`, `MEMBER` and `COLLABORATOR`, less any a `trust.review` the file sets leaves out, so no bot\'s text reaches a session unless the file names that bot. Governor\'s own App is never judged.' }),
   review: z.array(trustValue)
     .optional()
-    .meta({ description: 'Whose pull requests governor\'s PR review reads, by `author_association`, and each bot it names by login. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Dependabot\'s pull requests are read by `prReview.dependabot` whatever it says. Default `OWNER`, `MEMBER` and `COLLABORATOR`.' }),
+    .meta({ description: 'Whose pull requests governor\'s PR review reads, by `author_association`, and each bot it names by login. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Default `OWNER`, `MEMBER` and `COLLABORATOR`.' }),
 });
 
 /**
@@ -1111,7 +1109,6 @@ export const configSchema = fileSchema.transform(toConfig)
  *   tickets: { require: TicketRule[], forbid: TicketRule[] },
  *   quote: string[],
  *   decides: string[],
- *   dependabot: string[],
  *   requireChecks: RequiredCheck[],
  *   waitForCi: boolean,
  *   merge: boolean,

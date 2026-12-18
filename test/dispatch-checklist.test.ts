@@ -21,8 +21,6 @@ import {
   constraintsLeft,
   DECIDED_IN_CODE,
   decideInCode,
-  dependabotAnswer,
-  COMMITS_LISTED,
   FILES_LISTED,
   globMatches,
   humanOnlyHits,
@@ -33,10 +31,9 @@ import {
 } from '../dispatch/checklist.mjs';
 import { readFacts } from '../dispatch/review.mjs';
 import { commentKey, commentText } from '../dispatch/webhook/review-comment.mjs';
-import { DEPENDABOT } from '../dispatch/webhook/fire.mjs';
 import { ownerMessage } from '../dispatch/review.mjs';
 import { asksOwner } from '../dispatch/webhook/review-comment.mjs';
-import { BODY, FILES, HEAD, IAM, MERGE_BASE, PASS, FACTORY_REVIEW, FACTORY_RULES, REPO, SKILL, cliOutput, pullRow } from './helpers/dispatch-review-fixtures.ts';
+import { BODY, FILES, HEAD, IAM, MERGE_BASE, PASS, FACTORY_RULES, REPO, SKILL, cliOutput, pullRow } from './helpers/dispatch-review-fixtures.ts';
 import type { Answer, FileRow, Pull, TicketRow } from './helpers/dispatch-review-fixtures.ts';
 
 /**
@@ -1290,62 +1287,3 @@ describe('the human-only list', () => {
   });
 });
 
-describe('the Dependabot list', () => {
-  const COMMIT = { sha: HEAD, author: DEPENDABOT, committer: 'web-flow', verified: true };
-  const modified = (...paths: string[]): FileRow[] => paths.map((filename) => ({ filename, status: 'modified' }));
-
-  /** Each entry, and a manifest it catches. */
-  const CATCHES: Record<string, string> = {
-    '/package.json': 'package.json',
-    '/package-lock.json': 'package-lock.json',
-    'normalize-lambda/requirements.txt': 'normalize-lambda/requirements.txt',
-    'kokoro-lambda/requirements.txt': 'kokoro-lambda/requirements.txt',
-    'tools/webmainbench/requirements.txt': 'tools/webmainbench/requirements.txt',
-    'clients/*/Gemfile': 'clients/android/Gemfile',
-    'clients/*/Gemfile.lock': 'clients/apple/Gemfile.lock',
-  };
-
-  test('every entry catches the manifest pinned beside it, and none reaches the dispatcher\'s own: a bad bump there would stop the review that merges it', () => {
-    assert.deepEqual([...FACTORY_REVIEW.dependabot].sort(), Object.keys(CATCHES).sort());
-    for (const glob of FACTORY_REVIEW.dependabot) {
-      const path = CATCHES[glob]!;
-      assert.ok(globMatches(glob, path), `${glob} catches ${path}`);
-    }
-    for (const path of ['dispatch/package.json', 'dispatch/package-lock.json', '.github/governor.json', 'kokoro-lambda/Dockerfile', '.github/workflows/ci.yml', 'clients/web/package.json']) {
-      assert.ok(!FACTORY_REVIEW.dependabot.some((glob) => globMatches(glob, path)), path);
-    }
-  });
-
-  test('a bump of manifests on the list, every commit Dependabot\'s and verified, passes, naming the files', () => {
-    const answer = dependabotAnswer({ files: modified('package.json', 'package-lock.json'), commits: [COMMIT], list: FACTORY_REVIEW.dependabot });
-    assert.equal(answer.conclusion, 'success');
-    assert.match(answer.reason, /`package\.json`, `package-lock\.json`/);
-  });
-
-  test('anything beside the bump fails test 7 for a person: no edit to Dependabot\'s description meets it', () => {
-    const OTHER = 'c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff';
-    for (const [facts, named] of [
-      [{ files: modified('package-lock.json', 'src/voices.ts'), commits: [COMMIT] }, 'src/voices.ts'],
-      [{ files: [{ filename: 'package-lock.json', status: 'added' }], commits: [COMMIT] }, 'package-lock.json'],
-      [{ files: modified('package-lock.json'), commits: [COMMIT, { sha: OTHER, author: 'a-member', committer: 'web-flow', verified: true }] }, OTHER.slice(0, 12)],
-      [{ files: modified('package-lock.json'), commits: [{ sha: OTHER, author: DEPENDABOT, committer: 'web-flow', verified: false }] }, OTHER.slice(0, 12)],
-      [{ files: modified('package-lock.json'), commits: [{ sha: OTHER, author: null, committer: 'web-flow', verified: true }] }, OTHER.slice(0, 12)],
-      // A member's own signed commit, its author set to Dependabot's address: verified, but GitHub did not commit it.
-      [{ files: modified('package-lock.json'), commits: [{ sha: OTHER, author: DEPENDABOT, committer: 'a-member', verified: true }] }, OTHER.slice(0, 12)],
-      [{ files: modified('package-lock.json'), commits: [{ sha: OTHER, author: DEPENDABOT, committer: null, verified: true }] }, OTHER.slice(0, 12)],
-      [{ files: Array.from({ length: FILES_LISTED }, () => ({ filename: 'package-lock.json', status: 'modified' })), commits: [COMMIT] }, String(FILES_LISTED)],
-      [{ files: modified('package-lock.json'), commits: Array.from({ length: COMMITS_LISTED }, () => COMMIT) }, String(COMMITS_LISTED)],
-      [{ files: modified('package-lock.json'), commits: [] }, 'no commit'],
-      [{ files: [], commits: [COMMIT] }, 'no file'],
-    ] as const) {
-      const answer = dependabotAnswer({ ...facts, files: [...facts.files], commits: [...facts.commits], list: FACTORY_REVIEW.dependabot });
-      assert.deepEqual([answer.conclusion, answer.conclusion !== 'success' && answer.test], ['neutral', 7], named);
-      assert.ok(answer.reason.includes(named), answer.reason);
-      assert.match(commentText(answer, { conflict: false }), /^Waits for a person: .* A person merges it\.$/s);
-    }
-  });
-
-  test('an empty list holds every bump for a person', () => {
-    assert.equal(dependabotAnswer({ files: modified('package-lock.json'), commits: [COMMIT], list: [] }).conclusion, 'neutral');
-  });
-});

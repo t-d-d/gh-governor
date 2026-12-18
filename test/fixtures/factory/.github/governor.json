@@ -30,8 +30,7 @@
   "ciMessages": {
     "prompts": {
       "breaker": "Read the failed jobs' logs (the ops-tooling skill says how) and find the cause. If the cause is in your change, push the fix on a new branch from origin/main with a new PR: PR #{pr} is merged and its branch is done. If it is not, comment on PR #{pr} with what you found instead.",
-      "triage": "Read the failed jobs' logs (the ops-tooling skill says how) and find the cause. Work out which merge caused it, and push the fix on a new branch from origin/main with a new PR naming that PR. Then comment on the culprit PR with what broke and a link to your fix.",
-      "bumpTriage": "Read the failed jobs' logs (the ops-tooling skill says how) and find the cause. If the bump caused it, push the fix on a new branch from origin/main with a new PR naming PR #{pr}: the change the new version needs. Where none is in reach, revert the bump in that PR instead and raise an issue naming the bump and what broke, since Dependabot raises it again. Then comment on PR #{pr} with what broke and a link to your fix. If the bump did not cause it, comment on PR #{pr} with what you found instead."
+      "triage": "Read the failed jobs' logs (the ops-tooling skill says how) and find the cause. Work out which merge caused it, and push the fix on a new branch from origin/main with a new PR naming that PR. Then comment on the culprit PR with what broke and a link to your fix."
     }
   },
   "deployMessages": {
@@ -387,15 +386,6 @@
     ],
     "decides": [
       "type: adr"
-    ],
-    "dependabot": [
-      "/package.json",
-      "/package-lock.json",
-      "normalize-lambda/requirements.txt",
-      "kokoro-lambda/requirements.txt",
-      "tools/webmainbench/requirements.txt",
-      "clients/*/Gemfile",
-      "clients/*/Gemfile.lock"
     ],
     "requireChecks": [
       "lint",
