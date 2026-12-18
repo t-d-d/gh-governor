@@ -1,29 +1,31 @@
 /**
  * A repo's `trust` section: whose GitHub text governor acts on, by what that
  * text can cause. Each list takes GitHub's `author_association` values, and
- * `BOT`, which stands for any account GitHub marks as a bot.
+ * each bot it lets in by its login, which ends in `[bot]`. A bot is judged
+ * by its login alone, never by its association ({@link authorKind}).
+ * Governor's own App passes every list and is never listed ({@link OWN_APP}).
  *
  * `auto` is whose issue or PR governor may set going by itself, with no
  * person choosing that ticket: a periodic's issue counts and listings
  * (dispatch/periodics.mjs), and the conflicts check's message and its
  * fallback session (dispatch/conflicts.mjs). It defaults to the authors with
- * a say, and may never hold `BOT` (dispatch/repo-config.mjs).
+ * a say.
  *
  * `task` is whose issue or PR may become work when a person sets it going:
  * pickup starts a ready ticket (`byOf`, dispatch/pickup.mjs), and a summons
  * starts a session (dispatch/dispatch-fire.mjs), only where its author is in
- * it ({@link taskOf}). It defaults to the authors with a say, and may never
- * hold `BOT` (dispatch/repo-config.mjs).
+ * it ({@link taskOf}). It defaults to the authors with a say.
  *
  * `relay` is whose text may reach a session that is already running: a
  * comment or review, and a session link in the body of an issue or PR they
  * opened ({@link relayOf}). It defaults to the
- * authors with a say and any bot ({@link RELAY}). The receiver judges it from
+ * authors with a say ({@link RELAY}), so a bot's text reaches a session only
+ * where the repo names that bot. The receiver judges it from
  * the repo's hook-table item, and the task again from the file.
  *
  * `start` is who may set work going: whose ready label counts
  * (`judgeReady`, dispatch/start.mjs), and whose summons starts a session
- * (dispatch/dispatch-fire.mjs). It holds only the authors with a say, and a
+ * (dispatch/dispatch-fire.mjs). It holds only the authors with a say, no bot, and a
  * repo may narrow it, never widen it ({@link startOf}). It sits outside the
  * chain below: it is about who acts, not whose text the work is about.
  *
@@ -35,15 +37,21 @@
  * is in it (dispatch/issue-review.mjs).
  *
  * The lists form a chain, `auto` within `task` within `relay` within
- * `review`, `BOT` left aside. A list the file leaves unset is narrowed to
+ * `review`, a bot's login left aside. A list the file leaves unset is narrowed to
  * fit the lists it sets, never widened ({@link autoOf}); two lists the file
  * sets that break the chain are a schema fault.
  */
 
 import { MENTION } from './webhook/handle.mjs';
-import { BOT, PICKUP_BY, RELAY, SUMMONERS, TRUST_VALUES, authorKind, lets } from './webhook/fire.mjs';
+import { PICKUP_BY, RELAY, SUMMONERS, authorKind, isBotKind, lets } from './webhook/fire.mjs';
 
-export { BOT, RELAY, TRUST_VALUES, authorKind, lets };
+export { RELAY, authorKind, lets };
+
+/**
+ * What the config check says beside the lists it reports: governor's own
+ * App is told by its App id, not by a list, so no list holds or leaves it out.
+ */
+export const OWN_APP = 'Governor\'s own App passes every list and is never listed: governor tells it by its App id, so no trust list can hold it or leave it out.';
 
 /**
  * Whose issues and PRs governor sets going by itself where the file sets no
@@ -74,8 +82,7 @@ export const START = Object.freeze([...SUMMONERS]);
  */
 
 /**
- * `list` narrowed to fit inside each list in `above`, never widened. `BOT`
- * is left aside: a list that may not hold it is not narrowed for it.
+ * `list` narrowed to fit inside each list in `above`, never widened.
  *
  * @param {readonly string[]} list
  * @param {ReadonlyArray<readonly string[]>} above
@@ -120,8 +127,7 @@ export const reviewOf = (config) => config.trust?.review ?? REVIEW;
 /**
  * A repo's `trust.relay`: whose text may reach a session that is already
  * running. The list the file sets, else {@link RELAY} narrowed to fit a
- * `trust.review` the file sets. `BOT` is left aside, as the chain leaves
- * it: an unset relay keeps it whatever review says.
+ * `trust.review` the file sets.
  *
  * @param {TrustConfig} config
  * @returns {readonly string[]}
@@ -129,7 +135,7 @@ export const reviewOf = (config) => config.trust?.review ?? REVIEW;
 export const relayOf = (config) => {
   if (config.trust?.relay !== undefined) return config.trust.relay;
   const review = config.trust?.review;
-  return review === undefined ? RELAY : RELAY.filter((a) => a === BOT || review.includes(a));
+  return review === undefined ? RELAY : RELAY.filter((a) => review.includes(a));
 };
 
 /**
@@ -194,36 +200,31 @@ const OPENS = Object.freeze({
   relay: 'their text reaches a running session: their comments and reviews on a PR or issue a session owns are relayed into it, and a session link in the body of an issue or PR they open routes everyone\'s comments and events there into that session',
 });
 
-/** What `BOT` in a relay the file sets opens beyond the three. */
-const BOT_RELAY = 'a bot\'s comments reach a running session, so a bot that quotes strangers\' issues or comments, such as a triage or summary bot, carries their text into it';
+/** What naming a bot in each list opens to it. */
+const BOT_OPENS = Object.freeze({
+  auto: `${OPENS.auto}. A bot's issue or PR is a rule firing, which no person has read`,
+  task: `${OPENS.task}. A bot's issue or PR is a rule firing, which no person has read`,
+  relay: 'its comments and reviews reach a running session, so a bot that quotes strangers\' issues or comments, such as a triage or summary bot, carries their text into it',
+  review: OPENS.review,
+});
 
 /** @param {readonly string[]} values */
 const named = (values) => (values.length === 1 ? String(values[0]) : `${values.slice(0, -1).join(', ')} and ${values.at(-1)}`);
 
 /**
  * Where a list the file sets reaches beyond the authors with a say: one line
- * per list, naming the values and what they open. Such a file works, so
- * this is no fault.
+ * per list for the kinds of person it adds, and one for each bot it names,
+ * saying what the list opens to them. Such a file works, so this is no
+ * fault.
  *
  * @param {TrustConfig} config
  * @returns {string[]}
  */
-export const trustExposures = (config) => {
-  /** @type {string[]} */
-  const lines = [];
-  const auto = (config.trust?.auto ?? []).filter((a) => !SUMMONERS.has(a));
-  if (auto.length > 0) lines.push(`trust.auto: lets in ${named(auto)} authors, beyond owners, members and collaborators: ${OPENS.auto}`);
-  const task = (config.trust?.task ?? []).filter((a) => !SUMMONERS.has(a));
-  if (task.length > 0) lines.push(`trust.task: lets in ${named(task)} authors, beyond owners, members and collaborators: ${OPENS.task}`);
-  const relay = (config.trust?.relay ?? []).filter((a) => !SUMMONERS.has(a));
-  const people = relay.filter((a) => a !== BOT);
-  if (relay.length > 0) {
-    lines.push(`trust.relay: lets in ${named(relay)} authors, beyond owners, members and collaborators: ${[
-      ...(people.length > 0 ? [OPENS.relay] : []),
-      ...(relay.includes(BOT) ? [BOT_RELAY] : []),
-    ].join('; and ')}`);
-  }
-  const review = (config.trust?.review ?? []).filter((a) => !SUMMONERS.has(a));
-  if (review.length > 0) lines.push(`trust.review: lets in ${named(review)} authors, beyond owners, members and collaborators: ${OPENS.review}`);
-  return lines;
-};
+export const trustExposures = (config) => /** @type {const} */ (['auto', 'task', 'relay', 'review']).flatMap((list) => {
+  const beyond = (config.trust?.[list] ?? []).filter((a) => !SUMMONERS.has(a));
+  const people = beyond.filter((a) => !isBotKind(a));
+  return [
+    ...(people.length > 0 ? [`trust.${list}: lets in ${named(people)} authors, beyond owners, members and collaborators: ${OPENS[list]}`] : []),
+    ...beyond.filter(isBotKind).map((bot) => `trust.${list}: lets in ${bot}, a bot: ${BOT_OPENS[list]}`),
+  ];
+});

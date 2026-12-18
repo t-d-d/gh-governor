@@ -58,7 +58,7 @@
  */
 
 import { ConditionalCheckFailedException, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
-import { HOOK_PER_HOUR_MAX, TRUST_VALUES } from './fire.mjs';
+import { HOOK_PER_HOUR_MAX, isTrustValue } from './fire.mjs';
 
 // Defined in the pure leaf fire.mjs, so route.mjs need not load the SDK for it.
 export { HOOK_KEY_STALE } from './fire.mjs';
@@ -140,7 +140,7 @@ const reviewLabelsOf = (repo, value) => {
  */
 const relayOf = (repo, value) => {
   const list = value.M?.relay?.L?.map((entry) => entry.S);
-  if (list === undefined || list.some((entry) => typeof entry !== 'string' || !TRUST.has(entry))) {
+  if (list === undefined || list.some((entry) => !isTrustValue(entry))) {
     throw new Error(`the hook table's trust lists for ${repo} are malformed: ${JSON.stringify(value)}`);
   }
   return /** @type {string[]} */ (list);
@@ -194,8 +194,6 @@ const filteredOf = (repo, value) => {
   return Object.fromEntries(entries);
 };
 
-/** Every value a trust list may name. */
-const TRUST = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
 
 /**
  * @typedef {{ keyVersion: number, perHour: number }} Listed A hook as the

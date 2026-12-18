@@ -22,7 +22,8 @@ import {
   turnResends,
 } from '../../scripts/lib/github-app.mjs';
 import { RELAY } from '../../dispatch/webhook/fire.mjs';
-import { CONFIG_PATH } from '../../dispatch/repo-config.mjs';
+import { CONFIG_PATH, readConfig } from '../../dispatch/repo-config.mjs';
+import { autoOf } from '../../dispatch/trust.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
@@ -946,7 +947,7 @@ describe('githubReader', () => {
     assert.deepEqual((await reader.issuesClosedSince(SINCE)).map((i) => i.labels), [['type: bug', 'Sev: 1']]);
   });
 
-  test('given a trust list, issuesOpenedSince and issuesClosedSince keep only the issues whose author it lets in, a bot\'s judged as BOT', async () => {
+  test('given a trust list, issuesOpenedSince and issuesClosedSince keep only the issues whose author it lets in, a bot\'s judged by its login', async () => {
     const rows = [
       { number: 9, title: 'A stranger\'s', created_at: '2026-10-22T00:00:00Z', closed_at: '2026-10-22T00:00:00Z', author_association: 'NONE', user: { login: 'passer-by', type: 'User' } },
       { number: 8, title: 'No association read', created_at: '2026-10-21T12:00:00Z', closed_at: '2026-10-21T12:00:00Z', user: { login: 'someone', type: 'User' } },
@@ -959,6 +960,19 @@ describe('githubReader', () => {
     assert.deepEqual((await reader.issuesOpenedSince(SINCE, by)).map((i) => i.number), [7]);
     assert.deepEqual((await reader.issuesClosedSince(SINCE, by)).map((i) => i.number), [7]);
     assert.deepEqual((await reader.issuesOpenedSince(SINCE)).map((i) => i.number), [6, 7, 8, 9], 'with no list, every issue');
+  });
+
+  test('a trust.auto naming dependabot[bot] counts an issue that bot opened in a periodic\'s issuesOpened, and no other bot\'s', async () => {
+    const rows = [
+      { number: 9, title: 'Another bot\'s', created_at: '2026-10-22T00:00:00Z', closed_at: null, author_association: 'NONE', user: { login: 'renovate[bot]', type: 'Bot' } },
+      { number: 8, title: 'Dependabot\'s', created_at: '2026-10-21T12:00:00Z', closed_at: null, author_association: 'NONE', user: { login: 'dependabot[bot]', type: 'Bot' } },
+      { number: 7, title: 'The owner\'s', created_at: '2026-10-21T00:00:00Z', closed_at: null, author_association: 'OWNER', user: { login: 't-d-d', type: 'User' } },
+    ];
+    const { fetch } = fakeFetch({ 'https://api.github.com/repos/acme/factory/issues': rows });
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });
+    const read = readConfig(JSON.stringify({ runsOn: { environment: 'my-env' }, trust: { auto: ['OWNER', 'MEMBER', 'COLLABORATOR', 'dependabot[bot]'], task: ['OWNER', 'MEMBER', 'COLLABORATOR', 'dependabot[bot]'] } }));
+    assert.ok(read.ok, JSON.stringify(read));
+    assert.deepEqual((await reader.issuesOpenedSince(SINCE, autoOf(read.config))).map((i) => i.number), [7, 8]);
   });
 
   test('given a trust list, issuesOpenedSince and issuesClosedSince let in an issue governor\'s App filed, as the receiver does, and no other App\'s', async () => {

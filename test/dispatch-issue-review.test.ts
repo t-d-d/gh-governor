@@ -358,7 +358,7 @@ describe('fitness: issue-reviews.md and trust.md, the conclusions a config may n
     const outsiders = { review: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'NONE'] };
     await refused({ pickup: { enabled: false, ready: ['community: build'], claim: 'claimed' }, trust: outsiders, issueReviews: [{ name: 'community', when: { by: ['NONE', 'CONTRIBUTOR'] }, conclusions: { success: ['community: build'] } }] }, /community/, /NONE, CONTRIBUTOR/);
     // trust.relay narrows an unset auto as autoOf does.
-    await refused({ trust: { relay: ['OWNER', 'BOT'] }, issueReviews: [{ name: 'triage', when: { by: ['OWNER', 'MEMBER'] }, conclusions: { success: ['triage: build'] } }] }, /MEMBER/);
+    await refused({ trust: { relay: ['OWNER', 'coderabbitai[bot]'] }, issueReviews: [{ name: 'triage', when: { by: ['OWNER', 'MEMBER'] }, conclusions: { success: ['triage: build'] } }] }, /MEMBER/);
   });
 
   test('a review inside trust.auto may ready a ticket, and one beyond it may name labels that ready nothing', () => {
@@ -404,7 +404,7 @@ describe('fitness: issue-reviews.md and trust.md, the conclusions a config may n
 
   test('the outsider rule reads only trust.auto, not trust.task', () => {
     // task wider than auto lets nobody new in: the rule is about what governor sets going by itself.
-    const read = readConfig(text({ trust: { auto: ['OWNER', 'MEMBER', 'COLLABORATOR'], task: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'], relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'BOT'], review: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'BOT'] }, issueReviews: [{ name: 'triage', when: {}, conclusions: { success: ['triage: build'] } }] }));
+    const read = readConfig(text({ trust: { auto: ['OWNER', 'MEMBER', 'COLLABORATOR'], task: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'], relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'coderabbitai[bot]'], review: ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'coderabbitai[bot]'] }, issueReviews: [{ name: 'triage', when: {}, conclusions: { success: ['triage: build'] } }] }));
     assert.ok(read.ok, JSON.stringify(read));
   });
 

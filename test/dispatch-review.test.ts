@@ -33,7 +33,7 @@ import { factoryFile } from './helpers/factory.ts';
 import type { PathDeps } from './helpers/test-deps.ts';
 import { switched } from './helpers/governor-file.ts';
 import { githubReader } from '../scripts/lib/github-app.mjs';
-import { BOT, REVIEW, authorKind, lets } from '../dispatch/trust.mjs';
+import { REVIEW, authorKind, lets } from '../dispatch/trust.mjs';
 
 const NOW = Date.parse('2026-09-26T12:00:00Z');
 const MOVED = 'ffffffffffffffffffffffffffffffffffffffff';
@@ -1236,13 +1236,13 @@ describe('run — what a review skips, saying nothing', () => {
     assert.match(member.checkRuns[0]!.summary, /A person merges it\./);
   });
 
-  test('a PR GitHub marks as a bot\'s is judged as BOT by trust.review, whatever its login', async () => {
+  test('a PR GitHub marks as a bot\'s is judged by trust.review as that bot, its login ending in [bot] though GitHub gives it none', async () => {
     const row = { number: 767, title: 't', body: '', state: 'open', draft: false, base: { ref: 'main' }, head: { sha: HEAD }, html_url: '', user: { login: 'Copilot', type: 'Bot' }, author_association: 'COLLABORATOR' };
     const fetch = (async () => new Response(JSON.stringify(row), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof globalThis.fetch;
     const pull = await githubReader({ token: 't', repo: REPO, fetch, sleep: async () => {} }).pullRequest(767);
-    assert.equal(authorKind(pull), BOT);
-    assert.ok(lets([BOT], pull), 'a review listing BOT reads it');
-    assert.ok(!lets(REVIEW, pull), 'the default review, which leaves BOT out, does not');
+    assert.equal(authorKind(pull), 'Copilot[bot]');
+    assert.ok(lets(['Copilot[bot]'], pull), 'a review naming the bot reads it');
+    assert.ok(!lets([...REVIEW, 'dependabot[bot]'], pull), 'a review that names it not, though GitHub calls it a collaborator, does not');
   });
 });
 

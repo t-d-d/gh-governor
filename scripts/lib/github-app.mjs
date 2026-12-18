@@ -407,7 +407,7 @@ const labelNames = (row) =>
  *   `holds`: given the labels that hold a session, whether this row holds
  *   its sign-off ask (`openNaming`).
  * @typedef {{ number: number, title: string, body: string, state: string, draft: boolean, base: string, headSha: string, mergeable: boolean | null, html_url: string, association: string, author: string, bot?: boolean }} PullRequestRow
- *   `author`: the login that opened it; `bot`: whether GitHub marks its account as a bot, which `trust.review` judges as `BOT`.
+ *   `author`: the login that opened it; `bot`: whether GitHub marks its account as a bot, which the `trust` lists judge by its login.
  * @typedef {{ filename: string, status: string, previous?: string, additions?: number, deletions?: number }} FileRow `previous`: the path a rename left.
  *   `additions`, `deletions`: its lines added and deleted.
  * @typedef {{ sha: string, author: string | null, committer: string | null, verified: boolean }} PullCommitRow

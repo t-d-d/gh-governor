@@ -168,13 +168,32 @@ export const ASSOCIATIONS = /** @type {const} */ (['OWNER', 'MEMBER', 'COLLABORA
  */
 export const PICKUP_BY = Object.freeze([...SUMMONERS]);
 
-/** The value a trust list names for any account GitHub marks as a bot. */
-export const BOT = 'BOT';
+/**
+ * A bot's login as a trust list names it: a GitHub App's slug, letters,
+ * digits and inner hyphens, then `[bot]`, as in `dependabot[bot]`.
+ */
+export const BOT_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\[bot\]$/;
 
-/** Every value a trust list may name (dispatch/trust.mjs). */
-export const TRUST_VALUES = /** @type {const} */ ([...ASSOCIATIONS, BOT]);
+/**
+ * Whether `kind` is a bot's, as {@link authorKind} gives it: it ends in
+ * `[bot]`, which no person's login can.
+ *
+ * @param {string} kind
+ */
+export const isBotKind = (kind) => kind.endsWith('[bot]');
 
-const TRUST_SET = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
+const ASSOCIATION_SET = /** @type {ReadonlySet<string>} */ (new Set(ASSOCIATIONS));
+
+/**
+ * Whether `value` is a trust value: an `author_association` kind, or a
+ * bot's kind ({@link authorKind}). `BOT` passes too: a fire queued, or a
+ * hook-table item written, before trust lists named bots by login carries
+ * it, and no list the schema takes holds it, so it lets nothing in.
+ *
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+export const isTrustValue = (value) => typeof value === 'string' && (ASSOCIATION_SET.has(value) || isBotKind(value) || value === 'BOT');
 
 /**
  * The trust values a fire was judged by in the receiver (`authors`), which
@@ -187,18 +206,18 @@ const TRUST_SET = /** @type {ReadonlySet<string>} */ (new Set(TRUST_VALUES));
  */
 const authorsOf = (e, what) => {
   const authors = e?.authors;
-  if (!(Array.isArray(authors) && authors.every((a) => typeof a === 'string' && TRUST_SET.has(a)))) throw new Error(`${what}'s authors must be trust values, got: ${JSON.stringify(authors)}`);
+  if (!(Array.isArray(authors) && authors.every(isTrustValue))) throw new Error(`${what}'s authors must be trust values, got: ${JSON.stringify(authors)}`);
   return [...authors];
 };
 
 /**
  * Whose text may reach a session that is already running where a repo's
- * file sets no `trust.relay`: the authors with a say, and any bot, since a
- * review bot's findings are what a session waits for.
+ * file sets no `trust.relay`: the authors with a say. A repo names each bot
+ * whose comments it wants relayed.
  *
  * @type {readonly string[]}
  */
-export const RELAY = Object.freeze([...SUMMONERS, BOT]);
+export const RELAY = Object.freeze([...SUMMONERS]);
 
 /**
  * The author of an issue, a PR or a remark, as a trust list judges it:
@@ -210,13 +229,19 @@ export const RELAY = Object.freeze([...SUMMONERS, BOT]);
  */
 
 /**
- * What an author counts as in a trust list: `BOT` for an account GitHub
- * marks as a bot (`bot`) or whose login ends in `[bot]`, as a GitHub App's
- * does, else its `author_association`, `NONE` where none was read.
+ * What an author counts as in a trust list: for an account GitHub marks as
+ * a bot (`bot`) or whose login ends in `[bot]`, as a GitHub App's does, its
+ * login ending in `[bot]`, never its association; else its
+ * `author_association`, `NONE` where none was read. A bot with no login
+ * read is `[bot]`, which no list can name.
  *
  * @param {Author} row
  */
-export const authorKind = ({ author, association, bot }) => (bot === true || /\[bot\]$/.test(String(author ?? '')) ? BOT : String(association ?? 'NONE'));
+export const authorKind = ({ author, association, bot }) => {
+  const login = String(author ?? '');
+  if (bot === true || isBotKind(login)) return `${login.replace(/\[bot\]$/, '')}[bot]`;
+  return String(association ?? 'NONE');
+};
 
 /**
  * Whether `list` lets an author in. Governor's own App (`own`) is never
@@ -842,7 +867,7 @@ const positiveOn = (v) => {
  * @param {string} [field]
  */
 const trustValue = (v, field = 'author') => {
-  if (typeof v !== 'string' || !TRUST_SET.has(v)) throw new Error(`a dispatch invocation's ${field} is a trust value, got: ${JSON.stringify(v)}`);
+  if (!isTrustValue(v)) throw new Error(`a dispatch invocation's ${field} is a trust value, got: ${JSON.stringify(v)}`);
   return v;
 };
 
@@ -1552,7 +1577,7 @@ const parseAbout = (raw, what = 'a message invocation\'s about', summons = false
   /** The post's author, its URL and the excerpt of it the receiver cut. */
   const post = () => {
     const w = recordOf(a.author);
-    if (w === null || typeof w.kind !== 'string' || !TRUST_SET.has(w.kind)) throw new Error(`${what}'s author must carry a trust value, got: ${JSON.stringify(a.author)?.slice(0, 300)}`);
+    if (w === null || !isTrustValue(w.kind)) throw new Error(`${what}'s author must carry a trust value, got: ${JSON.stringify(a.author)?.slice(0, 300)}`);
     if (typeof a.excerpt !== 'string') throw new Error(`${what}'s excerpt must be a string, got: ${JSON.stringify(a.excerpt)?.slice(0, 300)}`);
     return { ...stringsOf(a, ['url'], what), author: { ...stringsOf(w, ['login'], `${what}'s author`), kind: w.kind }, excerpt: a.excerpt, ...unsigned };
   };

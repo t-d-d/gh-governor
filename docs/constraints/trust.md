@@ -9,8 +9,8 @@ text as its task works with push access on the operator's login.
 ## Rules
 
 - The `trust` section's lists take GitHub's `author_association` values and
-  `BOT`. Each has a default of `OWNER`, `MEMBER` and `COLLABORATOR`, `relay`
-  adding `BOT`:
+  bots' logins, each ending in `[bot]`. Each has a default of `OWNER`,
+  `MEMBER` and `COLLABORATOR`, and no bot:
   - `auto`: whose issues and PRs governor sets going by itself, with no
     person choosing the ticket (`autoOf`).
   - `task`: whose issue or PR may become work when a person sets it going,
@@ -19,12 +19,18 @@ text as its task works with push access on the operator's login.
     summons (`startOf`). A repo may narrow it, never widen it.
   - `relay`: whose text may reach a running session (`relayOf`).
   - `review`: whose PRs and issues governor's reviews read (`reviewOf`).
-- The lists form a chain, `auto` ⊆ `task` ⊆ `relay` ⊆ `review`, `BOT` left
-  aside. A file that sets two lists breaking it is invalid. An unset list is
+- A bot is let in only where a list names its login (`lets`,
+  dispatch/webhook/fire.mjs), never by its association. Every list but
+  `start` may name a bot; a repo that names one has chosen that, and the
+  config check warns once for each bot each list names. `BOT` is no value:
+  a file that names it fails, and the fault says to name the bot.
+- The lists form a chain, `auto` ⊆ `task` ⊆ `relay` ⊆ `review`, a bot's
+  login left aside. A file that sets two lists breaking it is invalid. An unset list is
   narrowed to fit the lists set above it, never widened.
 - No route keeps its own rule. A route that reads an author judges it by its
   list, and an association not read is `NONE`. Governor's own App passes
-  every list, and `BOT` never stands for it.
+  every list and is never listed: governor tells it by its App id, and the
+  config check says so beside the lists it reports.
 - A session link in a body names a session only where the body's author is
   in `trust.relay`, through the one gate
   `relayedBody` (dispatch/webhook/subscribe.mjs), wherever governor routes
@@ -77,6 +83,11 @@ text as its task works with push access on the operator's login.
   labelling workflow acts on rules, not on someone reading the ticket.
 - Do not let `trust.start` hold anything beyond `OWNER`, `MEMBER` and
   `COLLABORATOR`: only someone with a say may set work going.
+- Do not take a value that stands for every bot: a repo that wants one
+  review bot's comments relayed would get every bot's, its own workflows'
+  included, and could not let one bot's pull requests become work.
+- Do not judge a bot by its association: GitHub may call any App a
+  collaborator, and a list of people would then let it in.
 - Do not take a failed lookup of who readied or assigned a ticket for
   someone in `trust.start`: the act counts for nothing that turn.
 - Do not let a `byLabel` entry match on a label nobody in `trust.start`
@@ -98,4 +109,4 @@ text as its task works with push access on the operator's login.
 - Do not log an uncounted ready label at error: a stranger opening issues
   must not be able to page the operator.
 
-History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428. A `governor:subscribe` line names no session since #372, which removed the lines. A pickup `byLabel` entry's label counts by the ready label's rule since #972, and only where the owner added it when the entry names a bridge since #979. Where the entry names a bridge, it counts where someone with `admin` on the repo added it, so an organization's repo can send a ticket to a machine, since https://github.com/t-d-d/gh-governor/issues/1101.
+History: Split out of the dispatcher repos file in #698, which kept only the rules that pass the admission test; that file's history, with every earlier decision, is in git. A ready label counts only where someone with a say added it since #380 and #392. The `trust` lists came in under PRD #396: `auto` in #418, `relay` in #419, `task` in #420, `start` in #421 and `review` in #422. An issue review whose `by` reaches beyond `auto` names no ready label since #428. A `governor:subscribe` line names no session since #372, which removed the lines. A pickup `byLabel` entry's label counts by the ready label's rule since #972, and only where the owner added it when the entry names a bridge since #979. Where the entry names a bridge, it counts where someone with `admin` on the repo added it, so an organization's repo can send a ticket to a machine, since https://github.com/t-d-d/gh-governor/issues/1101. A list names each bot it lets in by login, `BOT` is gone, `auto` and `task` may name a bot, and `relay` lets no bot in by default, since https://github.com/t-d-d/gh-governor/issues/1206.

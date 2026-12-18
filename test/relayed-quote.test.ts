@@ -33,10 +33,10 @@ const comment = (body: string, over: Record<string, unknown> = {}) => ({ id: 1, 
 const review = (body: string) => ({ id: 2, body, state: 'commented', html_url: `${pr.html_url}#pullrequestreview-2`, user: alice, author_association: 'OWNER' });
 
 type Fire = { kind: string, text?: string, prompt?: string, session?: string, fallback?: { prompt: string } };
-const firesOf = (event: string, payload: Record<string, unknown>) =>
-  routeEvent({ event, payload: { repository: { full_name: REPO }, ...payload }, owners: OWNERS, appId: APP_ID }).fires.map((f) => written(f.fire) as Fire);
-const messageTo = (event: string, payload: Record<string, unknown>) => {
-  const fire = firesOf(event, payload).find((f) => f.kind === 'message' && f.session === SESSION);
+const firesOf = (event: string, payload: Record<string, unknown>, relay?: readonly string[]) =>
+  routeEvent({ event, payload: { repository: { full_name: REPO }, ...payload }, owners: OWNERS, appId: APP_ID, ...(relay === undefined ? {} : { relay }) }).fires.map((f) => written(f.fire) as Fire);
+const messageTo = (event: string, payload: Record<string, unknown>, relay?: readonly string[]) => {
+  const fire = firesOf(event, payload, relay).find((f) => f.kind === 'message' && f.session === SESSION);
   assert.ok(fire, `a message to ${SESSION}`);
   return String(fire.text);
 };
@@ -76,8 +76,8 @@ describe('a relayed body is quoted with >', () => {
   });
 
   test('a bot\'s comment names it as a bot', () => {
-    const message = messageTo('issue_comment', { action: 'created', issue: prIssue, comment: comment('Found two issues.', { user: { login: 'reviewer[bot]', type: 'Bot' }, author_association: 'NONE' }) });
-    assert.match(message, /by reviewer\[bot\] \(BOT\):\n> Found two issues\.\n/);
+    const message = messageTo('issue_comment', { action: 'created', issue: prIssue, comment: comment('Found two issues.', { user: { login: 'reviewer[bot]', type: 'Bot' }, author_association: 'NONE' }) }, ['OWNER', 'MEMBER', 'COLLABORATOR', 'reviewer[bot]']);
+    assert.match(message, /by reviewer\[bot\] \(a bot\):\n> Found two issues\.\n/);
   });
 
   test('a body cut to fit keeps the cut\'s note inside the quote', () => {

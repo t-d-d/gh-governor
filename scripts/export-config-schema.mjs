@@ -50,7 +50,7 @@ export const schemaText = () => `${JSON.stringify(configJsonSchema(), null, 2)}\
 
 /**
  * @typedef {{
- *   type?: string, description?: string, default?: unknown, enum?: unknown[],
+ *   type?: string, title?: string, description?: string, default?: unknown, enum?: unknown[],
  *   minimum?: number, maximum?: number, exclusiveMinimum?: number,
  *   properties?: Record<string, SchemaNode>, required?: string[],
  *   items?: SchemaNode, additionalProperties?: SchemaNode | boolean, anyOf?: SchemaNode[],
@@ -78,6 +78,8 @@ const listed = (values) => values.map((v) => `\`${String(v)}\``).join(', ');
 const typeOf = (node) => {
   if (isTextOrFile(node)) return 'text, or `{ "file": "<path>" }`';
   if (node.anyOf !== undefined) return node.anyOf.map(typeOf).join(', or ');
+  // A string held to a pattern names what the pattern takes, where its schema gives that a title.
+  if (node.type === 'string' && node.title !== undefined) return node.title;
   if (node.enum !== undefined) return `one of ${listed(node.enum)}`;
   if (node.type === 'array' && node.items?.enum !== undefined) return `list of any of ${listed(node.items.enum)}`;
   // A list whose items take one of several shapes: "list of string, or object" would read as a list or an object.

@@ -1281,7 +1281,7 @@ describe('deliver — to the owner of a PR', () => {
   });
 
   test('where the file\'s relay lets NONE in, the same body names its session', async () => {
-    const f = fakes({ relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT', 'NONE'], reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, author: 'drive-by', association: 'NONE' }) }), sessions: async () => { throw new Error('not asked'); } });
+    const f = fakes({ relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'NONE'], reader: unnamed({ pull: async (n: number) => ({ number: n, body: `${UNNAMED}\n\nhttps://claude.ai/code/session_01NAMED`, head: BRANCH, defaultBranch: 'main', open: true, author: 'drive-by', association: 'NONE' }) }), sessions: async () => { throw new Error('not asked'); } });
     await f.deliver({ pr: PR }, 'Why?', { on: [PR] });
     assert.deepEqual(f.sent.map((m) => m.session), ['https://claude.ai/code/session_01NAMED']);
   });
