@@ -18,8 +18,9 @@
  * without the current session rules block. Only governor can check
  * that `runsOn.environment` resolves, because that needs the claude.ai login. It
  * warns too, in wording of its own, where a `trust` list reaches beyond
- * owners, members and collaborators, and notes each unset list governor
- * narrowed (dispatch/trust.mjs).
+ * owners, members and collaborators, once for each bot a list names, and
+ * notes each unset list governor narrowed, with a note beside them that
+ * governor's own App passes every list (dispatch/trust.mjs).
  *
  * It also fails an issue template that names a ready label
  * ({@link templateFaults}). Governor would read such a repo, so this is no
@@ -38,7 +39,7 @@ import { globMatches } from '../dispatch/checklist.mjs';
 import { HEARTBEAT_MARKER } from '../dispatch/heartbeat.mjs';
 import { CONFIG_PATH, ISSUE_REVIEW_BY, OLD_CONFIG_PATH, readConfig, resolveFiles } from '../dispatch/repo-config.mjs';
 import { SESSION_RULES_VERSION, blockIn, rulesFile } from '../dispatch/session-rules.mjs';
-import { fitsInside, narrowedLists, reviewOf, trustExposures } from '../dispatch/trust.mjs';
+import { OWN_APP, fitsInside, narrowedLists, reviewOf, trustExposures } from '../dispatch/trust.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 
 /**
@@ -387,6 +388,7 @@ export const run = async ({ env, reads, log }) => {
   for (const w of warnings) log(`::warning file=${CONFIG_PATH},title=governor reads this file but it cannot work::${escaped(w)}`);
   for (const x of exposures) log(`::warning file=${CONFIG_PATH},title=this file lets more authors' text set governor going::${escaped(x)}`);
   for (const n of narrowed) log(`::notice file=${CONFIG_PATH},title=governor narrowed a trust list this file leaves unset::${escaped(n)}`);
+  if (exposures.length + narrowed.length > 0) log(`::notice file=${CONFIG_PATH},title=governor's own App and the trust lists::${escaped(OWN_APP)}`);
   // The exposures are warning annotations too, so the count holds them.
   const said = warnings.length + exposures.length;
   log(errors.length > 0

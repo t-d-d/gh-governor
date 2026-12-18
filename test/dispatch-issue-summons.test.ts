@@ -387,7 +387,7 @@ describe('a summons on an issue that reaches no session', () => {
   });
 
   test('a writer trust.relay leaves out reaches no role, and nothing starts beside a role the ticket names', async () => {
-    const config = configOf({ ...FILE, trust: { relay: ['OWNER', 'BOT'], task: ['OWNER'] } });
+    const config = configOf({ ...FILE, trust: { relay: ['OWNER', 'coderabbitai[bot]'], task: ['OWNER'] } });
     const { ctx, sent } = context({ config });
     const plan = await planDispatch(commented({}, 'MEMBER') as never, ctx) as any;
     assert.deepEqual(plan.launches, []);

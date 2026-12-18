@@ -37,10 +37,10 @@
 
 import { z } from 'zod';
 import { MEASURES, measureNames } from './webhook/measures.mjs';
-import { ASSOCIATIONS, HOOK_NAME, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, LABEL_PREFIX, SUMMONERS, WORKFLOW_PATH } from './webhook/fire.mjs';
+import { ASSOCIATIONS, BOT_LOGIN, HOOK_NAME, HOOK_PER_HOUR, HOOK_PER_HOUR_MAX, LABEL_PREFIX, SUMMONERS, WORKFLOW_PATH } from './webhook/fire.mjs';
 import { MENTION } from './webhook/handle.mjs';
 import { PROMPTS, unknownFills } from './prompts.mjs';
-import { BOT, START, TRUST_VALUES, autoOf, reviewOf } from './trust.mjs';
+import { START, autoOf, reviewOf } from './trust.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
 import { ALIAS_RULE, BRIDGE_KIND, ENVIRONMENT_VALUE } from '../scripts/lib/environment-aliases.mjs';
 
@@ -510,35 +510,44 @@ const pickupSchema = z.strictObject({
 });
 
 /**
+ * One value in a trust list: a kind of author, by GitHub's
+ * `author_association`, or a bot's login. `BOT`, which stood for every bot,
+ * is refused with a fault that says to name the bot.
+ */
+const trustValueFault = /** @param {{ input?: unknown }} issue */ (issue) => (issue.input === 'BOT'
+  ? 'BOT is no longer a value: name each bot by its login, such as dependabot[bot]'
+  : 'takes GitHub\'s author_association values, such as OWNER, and bots\' logins in lower case, such as dependabot[bot]');
+const trustValue = z.union([z.enum(ASSOCIATIONS, { error: trustValueFault }), z.string({ error: trustValueFault }).regex(BOT_LOGIN, { error: trustValueFault }).meta({ title: 'a bot\'s login, such as `dependabot[bot]`' })], { error: trustValueFault }).meta({ description: 'A kind of author, by GitHub\'s `author_association`, or a bot\'s login, which ends in `[bot]`.' });
+
+/**
  * Whose GitHub text governor acts on (dispatch/trust.mjs). `auto`: whose
  * issues and PRs governor sets going by itself, with no person choosing the
- * ticket. It may never hold `BOT`: a bot's issue is a rule firing, and no
- * one read it. `task`: whose issue or PR may become work when a person sets
- * it going, by readying it or by a summons on it; nor may it hold `BOT`.
- * `relay`: whose text may reach a session that is already running.
- * `start`: who may set work going; only the authors with a say, narrowed
- * where the file sets it. `review`: whose PRs the PR review reads.
+ * ticket. `task`: whose issue or PR may become work when a person sets it
+ * going, by readying it or by a summons on it. `relay`: whose text may
+ * reach a session that is already running. `start`: who may set work going;
+ * only the authors with a say, narrowed where the file sets it. `review`:
+ * whose PRs the PR review reads. Every list but `start` may name a bot by
+ * its login; a repo that names one has chosen that, and the config check
+ * warns of it.
  */
 const trustSchema = z.strictObject({
-  start: z.array(z.enum(TRUST_VALUES))
+  start: z.array(trustValue)
     .min(1)
     .refine((list) => list.every((a) => START.includes(a)), 'takes only OWNER, MEMBER and COLLABORATOR: only someone with a say in the repo may set work going, and a repo may narrow that, never widen it')
     .optional()
-    .meta({ description: 'Who may set work going, by `author_association`: whose ready label counts, and whose summons starts a session. Default `OWNER`, `MEMBER` and `COLLABORATOR`. A repo may narrow it, never widen it: any other value, and `BOT`, is refused.' }),
-  auto: z.array(z.enum(TRUST_VALUES))
-    .refine((list) => !list.includes(BOT), 'BOT is refused here: governor sets nothing going by itself on a bot\'s issue or PR, which no person has read')
+    .meta({ description: 'Who may set work going, by `author_association`: whose ready label counts, and whose summons starts a session. Default `OWNER`, `MEMBER` and `COLLABORATOR`. A repo may narrow it, never widen it: any other value, and any bot, is refused.' }),
+  auto: z.array(trustValue)
     .optional()
-    .meta({ description: 'Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`: a periodic\'s issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them. `BOT` is refused.' }),
-  task: z.array(z.enum(TRUST_VALUES))
-    .refine((list) => !list.includes(BOT), 'BOT is refused here: a bot\'s issue or PR is a rule firing, which no person has read, so no work may be about it')
+    .meta({ description: 'Whose issues and PRs governor sets going by itself, with no person choosing the ticket, by `author_association`, and each bot it names by login: a periodic\'s issue counts and listings, and the conflicts check. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `task`, `relay` and `review` where the file sets them.' }),
+  task: z.array(trustValue)
     .optional()
-    .meta({ description: 'Whose issue or PR may become work when a person sets it going, by `author_association`: pickup starts a ready ticket, and a summons starts a session, only where its author is listed. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `relay` and `review` where the file sets them. `BOT` is refused.' }),
-  relay: z.array(z.enum(TRUST_VALUES))
+    .meta({ description: 'Whose issue or PR may become work when a person sets it going, by `author_association`, and each bot it names by login: pickup starts a ready ticket, and a summons starts a session, only where its author is listed. Default `OWNER`, `MEMBER` and `COLLABORATOR`, narrowed to fit `relay` and `review` where the file sets them.' }),
+  relay: z.array(trustValue)
     .optional()
-    .meta({ description: 'Whose text may reach a session that is already running, by `author_association`, with `BOT` for any account GitHub marks as a bot: their comments and reviews, and a session link in the body of an issue or PR they open. An event such as a label, a close or a push is judged by the author of the issue or PR it is on. Default `OWNER`, `MEMBER`, `COLLABORATOR` and `BOT`, less any of the first three a `trust.review` the file sets leaves out. Governor\'s own App is never judged.' }),
-  review: z.array(z.enum(TRUST_VALUES))
+    .meta({ description: 'Whose text may reach a session that is already running, by `author_association`, and each bot it names by login: their comments and reviews, and a session link in the body of an issue or PR they open. An event such as a label, a close or a push is judged by the author of the issue or PR it is on. Default `OWNER`, `MEMBER` and `COLLABORATOR`, less any a `trust.review` the file sets leaves out, so no bot\'s text reaches a session unless the file names that bot. Governor\'s own App is never judged.' }),
+  review: z.array(trustValue)
     .optional()
-    .meta({ description: 'Whose pull requests governor\'s PR review reads, by `author_association`, with `BOT` for any account GitHub marks as a bot. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Dependabot\'s pull requests are read by `prReview.dependabot` whatever it says. Default `OWNER`, `MEMBER` and `COLLABORATOR`.' }),
+    .meta({ description: 'Whose pull requests governor\'s PR review reads, by `author_association`, and each bot it names by login. A pull request by an author it leaves out gets a `neutral` `governor` check, and a person merges it. Dependabot\'s pull requests are read by `prReview.dependabot` whatever it says. Default `OWNER`, `MEMBER` and `COLLABORATOR`.' }),
 });
 
 /**
@@ -809,7 +818,7 @@ const sectionSchemas = {
 const fileSchema = z.strictObject({
   $schema: z.string().optional().meta({ description: 'The URL of this file\'s JSON Schema, for an editor to describe and check each key. Governor ignores it. Use the schema at the commit the config check is pinned to, and bump both together.' }),
   runsOn: runsOnSchema(),
-  trust: trustSchema.optional().meta({ description: '`{ "start": [ … ], "auto": [ … ], "task": [ … ], "relay": [ … ], "review": [ … ] }`: whose GitHub text governor acts on, by `author_association`. `start` is who may set work going, by readying a ticket or writing a summons, default `OWNER`, `MEMBER` and `COLLABORATOR`, which a repo may narrow and never widen. `auto` is whose issues and PRs governor sets going by itself, default `OWNER`, `MEMBER` and `COLLABORATOR`. `task` is whose issue or PR may become work when a person readies it or summons a session on it, default the same three. `relay` is whose text may reach a running session, default those three and `BOT`. `review` is whose pull requests the PR review reads, default the three.' }),
+  trust: trustSchema.optional().meta({ description: '`{ "start": [ … ], "auto": [ … ], "task": [ … ], "relay": [ … ], "review": [ … ] }`: whose GitHub text governor acts on, by `author_association`, and each bot by its login, which ends in `[bot]`. Governor\'s own App passes every list and is never listed. `start` is who may set work going, by readying a ticket or writing a summons, default `OWNER`, `MEMBER` and `COLLABORATOR`, which a repo may narrow and never widen. `auto` is whose issues and PRs governor sets going by itself, default `OWNER`, `MEMBER` and `COLLABORATOR`. `task` is whose issue or PR may become work when a person readies it or summons a session on it, default the same three. `relay` is whose text may reach a running session, default the same three, so a bot\'s text reaches a session only where the file names that bot. `review` is whose pull requests the PR review reads, default the three.' }),
   workflows: workflowsSchema.optional().meta({ description: 'What the repo\'s workflows are to governor: `ci`.' }),
   ...Object.fromEntries(Object.entries(sectionSchemas).map(([name, schema]) => [name, schema.optional().meta({ description: /** @type {string} */ (SWITCH_DESCRIPTIONS[name]) })])),
   issueReviews: issueReviewsSchema.optional()
@@ -1064,7 +1073,7 @@ export const configSchema = fileSchema.transform(toConfig)
       }
     }
   })
-  // The chain auto ⊆ task ⊆ relay ⊆ review, for each two lists the file sets, BOT
+  // The chain auto ⊆ task ⊆ relay ⊆ review, for each two lists the file sets, a bot's login
   // left aside. A list
   // the file leaves unset is narrowed instead (dispatch/trust.mjs).
   .superRefine((c, ctx) => {
@@ -1072,7 +1081,7 @@ export const configSchema = fileSchema.transform(toConfig)
     const task = c.trust?.task;
     const relay = c.trust?.relay;
     /** @param {readonly string[] | undefined} inner @param {readonly string[] | undefined} outer */
-    const outside = (inner, outer) => (inner === undefined || outer === undefined ? [] : inner.filter((a) => a !== BOT && !outer.includes(a)));
+    const outside = (inner, outer) => (inner === undefined || outer === undefined ? [] : inner.filter((a) => !BOT_LOGIN.test(a) && !outer.includes(a)));
     const autoTask = outside(auto, task);
     if (autoTask.length > 0) ctx.addIssue({ code: 'custom', path: ['trust', 'auto'], message: `names ${autoTask.join(', ')}, which trust.task does not: governor would set going by itself a ticket pickup may not start. Narrow trust.auto, or widen trust.task` });
     const autoRelay = outside(auto, relay);

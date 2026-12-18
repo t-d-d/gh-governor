@@ -588,14 +588,33 @@ describe('the check says what a trust list exposes, and which unset list it narr
     assert.ok(lines.some((l) => /^::notice file=\.github\/governor\.json,title=governor narrowed a trust list this file leaves unset::trust\.auto: /.test(l)), lines.join('\n'));
   });
 
-  test('trust.relay beyond the three is an exposure that says whose text reaches a running session', async () => {
-    const got = await check(reads({ '.github/governor.json': file({ ...base(), trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT', 'NONE'] } }) }, { labels: ['mode: afk'] }));
+  test('trust.relay beyond the three is an exposure that says whose text reaches a running session, with a line for each bot it names', async () => {
+    const got = await check(reads({ '.github/governor.json': file({ ...base(), trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'coderabbitai[bot]', 'NONE'] } }) }, { labels: ['mode: afk'] }));
     assert.deepEqual([got.errors, got.templates, got.warnings], [[], [], []]);
-    const [said, ...rest] = got.exposures ?? [];
+    const [people, bot, ...rest] = got.exposures ?? [];
     assert.deepEqual(rest, []);
-    assert.match(String(said), /^trust\.relay: lets in BOT and NONE authors/);
-    assert.match(String(said), /running session/);
-    assert.match(String(said), /quotes strangers' issues/);
+    assert.match(String(people), /^trust\.relay: lets in NONE authors/);
+    assert.match(String(people), /running session/);
+    assert.match(String(bot), /^trust\.relay: lets in coderabbitai\[bot\], a bot: /);
+    assert.match(String(bot), /quotes strangers' issues/);
+  });
+
+  test('a file naming BOT fails the check, saying to name the bot', async () => {
+    const got = await check(reads({ '.github/governor.json': file({ ...base(), trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT'] } }) }, { labels: ['mode: afk'] }));
+    assert.equal(got.errors.length, 1);
+    assert.match(String(got.errors[0]), /name each bot by its login/);
+  });
+
+  test('beside the lists it reports, the check says governor\'s own App passes every list; at the defaults it says nothing of it', async () => {
+    const named = reads({ '.github/governor.json': file({ ...base(), trust: { auto: ['OWNER', 'dependabot[bot]'], task: ['OWNER', 'MEMBER', 'COLLABORATOR', 'dependabot[bot]'] } }) }, { labels: ['mode: afk'] });
+    const lines: string[] = [];
+    assert.equal(await run({ env, reads: () => named, log: (line) => lines.push(line) }), 0);
+    assert.ok(lines.some((l) => /^::warning file=\.github\/governor\.json,title=[^:]*::trust\.auto: lets in dependabot\[bot\], a bot: /.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^::warning file=\.github\/governor\.json,title=[^:]*::trust\.task: lets in dependabot\[bot\], a bot: /.test(l)), lines.join('\n'));
+    assert.ok(lines.some((l) => /^::notice file=\.github\/governor\.json,title=[^:]*::Governor's own App passes every list/.test(l)), lines.join('\n'));
+    const plain: string[] = [];
+    await run({ env, reads: () => reads({ '.github/governor.json': file(base()) }, { labels: ['mode: afk'] }), log: (line) => plain.push(line) });
+    assert.ok(!plain.some((l) => /own App/.test(l)), plain.join('\n'));
   });
 
   test('a relay the file narrows lists the unset auto and task it narrowed', async () => {

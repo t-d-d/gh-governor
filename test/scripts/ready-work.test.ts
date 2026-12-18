@@ -519,6 +519,12 @@ describe('authorPicked: pickup starts tickets only from the authors its `by` lis
     assert.equal(authorPicked({ association: 'MEMBER' }, ['OWNER']), false);
   });
 
+  test('a bot\'s ticket is picked only where by names its login, whatever its association', () => {
+    assert.equal(authorPicked({ author: 'dependabot[bot]', association: 'NONE' }, ['OWNER', 'dependabot[bot]']), true);
+    assert.equal(authorPicked({ author: 'renovate[bot]', association: 'NONE' }, ['OWNER', 'dependabot[bot]']), false);
+    assert.equal(authorPicked({ author: 'helper[bot]', association: 'COLLABORATOR' }), false, 'a bot GitHub calls a collaborator is no collaborator');
+  });
+
   test('every value GitHub reports as an author_association is listed', () => {
     assert.deepEqual([...ASSOCIATIONS].sort(), ['COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN', 'MEMBER', 'NONE', 'OWNER']);
   });

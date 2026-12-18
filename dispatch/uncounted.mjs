@@ -28,7 +28,7 @@ import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.m
 import { authorHasSay, uncountedReady } from '../scripts/lib/ready-work.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { CONFIG_PATH } from './repo-config.mjs';
-import { BOT, SUMMONERS } from './webhook/fire.mjs';
+import { SUMMONERS } from './webhook/fire.mjs';
 import { judgeReady } from './start.mjs';
 import { narrows, START } from './trust.mjs';
 import { sayOnce } from './waits.mjs';
@@ -104,14 +104,10 @@ export const reportUncounted = async ({ reader, outsider, log }) => {
 export const untaskedComment = ({ author, association, what }) => [
   `Governor has not ${what === 'readied' ? 'started this ticket' : 'started a session on this'}. Work is about an issue or pull request only when the repo's ${code('trust.task')} lets its author in, and its author${author === '' ? '' : `, ${code(author)},`} is ${code(association)}, which ${code('trust.task')} leaves out.`,
   '',
-  ...(association === BOT
-    ? [`A bot opened it, and ${code('trust.task')} never lets a bot in: no person has read what a bot writes. To have this built, restate the work in a ticket of your own, in your own words, linking this one, and ${what === 'readied' ? 'ready' : 'summon a session on'} that.`]
-    : [
-      'To have this built, either:',
-      '',
-      `- restate the work in a ticket of your own, in your own words, linking this one, and ${what === 'readied' ? 'ready' : 'summon a session on'} that; or`,
-      `- widen ${code('trust.task')} in ${code(CONFIG_PATH)}, if the repo means to build such authors' issues and pull requests as they stand.`,
-    ]),
+  'To have this built, either:',
+  '',
+  `- restate the work in a ticket of your own, in your own words, linking this one, and ${what === 'readied' ? 'ready' : 'summon a session on'} that; or`,
+  `- widen ${code('trust.task')} in ${code(CONFIG_PATH)}, if the repo means to build such authors' issues and pull requests as they stand.`,
   '',
   UNCOUNTED_READY_MARKER,
 ].join('\n');
@@ -205,7 +201,7 @@ export const unstartedComment = ({ start, by, what, untasked }) => [
   }),
   '',
   untasked !== undefined
-    ? `Its author is ${code(untasked)}, which the repo's ${code('trust.task')} leaves out as well, so readying it again starts nothing. To have this built, someone ${code('trust.start')} lets in can restate the work in a ticket of their own, linking this one, and ready that${untasked === BOT ? '' : `, or the repo can widen ${code('trust.task')} in ${code(CONFIG_PATH)}`}.`
+    ? `Its author is ${code(untasked)}, which the repo's ${code('trust.task')} leaves out as well, so readying it again starts nothing. To have this built, someone ${code('trust.start')} lets in can restate the work in a ticket of their own, linking this one, and ready that, or the repo can widen ${code('trust.task')} in ${code(CONFIG_PATH)}.`
     : what === 'readied'
     ? `Someone ${code('trust.start')} lets in who takes the labels off and adds them again starts the ticket.`
     : `Someone ${code('trust.start')} lets in can summon a session here.`,

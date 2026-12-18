@@ -7791,7 +7791,7 @@ describe('run — a PR whose body names no session', () => {
     });
 
     test('a writer trust.relay leaves out reaches nobody where a live session holds the branch, and nothing fresh starts', async () => {
-      const h = withFile(fileWith({ relay: ['OWNER', 'BOT'], task: ['OWNER'] }), sessionsApi([local], onBranch).sessions);
+      const h = withFile(fileWith({ relay: ['OWNER', 'coderabbitai[bot]'], task: ['OWNER'] }), sessionsApi([local], onBranch).sessions);
       const pr = { ...summonsOn('MEMBER') } as Record<string, unknown>;
       // The PR's author is the owner here, so trust.task would let a fresh session start.
       await run({ ...pr, author: 'OWNER' } as never, h.deps as never);
@@ -7836,7 +7836,7 @@ describe('run — a PR whose body names no session', () => {
     // trust.task is not read where a live session owns the PR, so its
     // refusal is not posted either: the owner is already on the work.
     test('a writer trust.relay leaves out does not reach the session on the branch, and trust.task posts no refusal', async () => {
-      const file = fileWith({ task: ['OWNER'], relay: ['OWNER', 'BOT'] });
+      const file = fileWith({ task: ['OWNER'], relay: ['OWNER', 'coderabbitai[bot]'] });
       const h = withFile(file, sessionsApi([local], onBranch).sessions);
       await run(summonsOn('MEMBER'), h.deps as never);
       assert.deepEqual(h.messages, []);
@@ -8911,15 +8911,15 @@ describe('run — every served repo', () => {
       assert.ok(line.level === undefined || line.level === 'info', String(line.level));
     });
 
-    test('a summons on a bot\'s PR is refused, and the comment does not offer to widen trust.task, which never holds BOT', async () => {
+    test('a summons on a bot\'s PR trust.task does not name is refused, and the comment names the bot and offers to widen trust.task, which may name it', async () => {
       const h = withThread([]);
-      await run({ ...on, author: 'BOT' }, h.deps as never);
+      await run({ ...on, author: 'dependabot[bot]' }, h.deps as never);
       assert.deepEqual(h.launches, []);
       const told = h.comments.filter((c) => c.issue === 3);
       assert.equal(told.length, 1);
       assert.match(told[0]!.body, /ticket of your own/);
-      assert.doesNotMatch(told[0]!.body, /widen/);
-      assert.match(told[0]!.body, /bot/);
+      assert.match(told[0]!.body, /widen `trust\.task`/);
+      assert.match(told[0]!.body, /`dependabot\[bot\]`/);
     });
 
     test('a second summons finds the marker on the thread and comments no more', async () => {
@@ -10828,24 +10828,35 @@ describe('fitness: a message fire reaches its session only where the file\'s tru
   const withRelay = (relay: string[]) => (repo: string) => async () => (repo === REPO ? JSON.stringify({ ...JSON.parse(FACTORY_FILE), trust: { relay } }) : null);
   const message = (authors?: string[]) => ({ kind: 'message', session: 'session_01ABC', text: 'A remark.', on: 724, event: 'comments', ...(authors === undefined ? {} : { authors }) });
 
-  test('at the defaults, a fire judged by an owner and a bot is sent', async () => {
+  test('at the defaults, a fire judged by an owner and a bot is refused: no bot is named', async () => {
     const h = harness();
-    await run(message(['BOT', 'OWNER']), h.deps as never);
+    await run(message(['coderabbitai[bot]', 'OWNER']), h.deps as never);
+    assert.equal(h.messages.length, 0);
+    await run(message(['OWNER']), h.deps as never);
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01ABC']);
+  });
+
+  test('a relay naming coderabbitai[bot] sends a fire judged by that bot, and refuses one judged by another bot', async () => {
+    const h = harness({ github: { repo: (repo: string) => ({ configFile: withRelay(['OWNER', 'MEMBER', 'COLLABORATOR', 'coderabbitai[bot]'])(repo) }) } });
+    await run(message(['coderabbitai[bot]', 'OWNER']), h.deps as never);
+    assert.deepEqual(h.messages.map((m) => m.session), ['session_01ABC']);
+    const other = await run(message(['renovate[bot]', 'OWNER']), h.deps as never) as Record<string, any>;
+    assert.equal(h.messages.length, 1);
+    assert.match(String(other.refusal), /renovate\[bot\]/);
   });
 
   test('a fire judged by an author the file\'s relay leaves out is refused at info, sends nothing and exits 0', async () => {
     const h = harness({ github: { repo: (repo: string) => ({ configFile: withRelay(['OWNER', 'MEMBER', 'COLLABORATOR'])(repo) }) } });
-    const result = await run(message(['BOT', 'OWNER']), h.deps as never) as Record<string, any>;
+    const result = await run(message(['coderabbitai[bot]', 'OWNER']), h.deps as never) as Record<string, any>;
     assert.deepEqual(h.messages, []);
     assert.match(String(result.refusal), /trust\.relay/);
-    assert.match(String(result.refusal), /BOT/);
+    assert.match(String(result.refusal), /coderabbitai\[bot\]/);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-refused' && l.level === 'info'), JSON.stringify(h.logged));
     assert.equal(exitCodeFor(result as never), 0);
   });
 
   test('a relay that lists NONE lets a NONE author\'s fire through', async () => {
-    const h = harness({ github: { repo: (repo: string) => ({ configFile: withRelay(['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT', 'NONE'])(repo) }) } });
+    const h = harness({ github: { repo: (repo: string) => ({ configFile: withRelay(['OWNER', 'MEMBER', 'COLLABORATOR', 'NONE'])(repo) }) } });
     await run(message(['NONE', 'OWNER']), h.deps as never);
     assert.deepEqual(h.messages.map((m) => m.session), ['session_01ABC']);
   });
@@ -10853,7 +10864,7 @@ describe('fitness: a message fire reaches its session only where the file\'s tru
   test('every turn writes the file\'s relay to the repo\'s hook-table item, the default where it sets none', async () => {
     const plain = harness();
     await run(message(['OWNER']), plain.deps as never);
-    assert.deepEqual(plain.publishedTrust, [{ repo: REPO, trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR', 'BOT'] } }]);
+    assert.deepEqual(plain.publishedTrust, [{ repo: REPO, trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR'] } }]);
     const narrow = harness({ github: { repo: (repo: string) => ({ configFile: withRelay(['OWNER', 'MEMBER', 'COLLABORATOR'])(repo) }) } });
     await run(message(['OWNER']), narrow.deps as never);
     assert.deepEqual(narrow.publishedTrust, [{ repo: REPO, trust: { relay: ['OWNER', 'MEMBER', 'COLLABORATOR'] } }]);

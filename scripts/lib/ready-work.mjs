@@ -21,7 +21,7 @@
  */
 
 import { carries, sameLabel } from '../../dispatch/webhook/label-names.mjs';
-import { PICKUP_BY, SUMMONERS, waitLine } from '../../dispatch/webhook/fire.mjs';
+import { PICKUP_BY, SUMMONERS, lets, waitLine } from '../../dispatch/webhook/fire.mjs';
 
 /**
  * @typedef {object} IssueRow
@@ -365,16 +365,16 @@ export const mayPickUp = (status) => status.open && status.labels === 'ready' &&
 export const authorHasSay = (ticket) => SUMMONERS.has(String(ticket.association ?? 'NONE'));
 
 /**
- * Whether pickup may start a ticket by who opened it: its author's
- * association is one `by` lists, the repo's `trust.task` (`byOf`,
- * dispatch/pickup.mjs), `PICKUP_BY` where unset. An association not read is
- * `NONE`. The verdict (`rowVerdict`, dispatch/ticket-verdict.mjs) asks
+ * Whether pickup may start a ticket by who opened it: `by`, the repo's
+ * `trust.task` (`byOf`, dispatch/pickup.mjs), `PICKUP_BY` where unset, lets
+ * its author in (`lets`): a bot by its login, anyone else by association,
+ * `NONE` where none was read. The verdict (`rowVerdict`, dispatch/ticket-verdict.mjs) asks
  * this, before it reads any label event.
  *
- * @param {{ association?: string }} ticket
+ * @param {{ author?: string, association?: string }} ticket
  * @param {readonly string[]} [by]
  */
-export const authorPicked = (ticket, by = PICKUP_BY) => by.includes(String(ticket.association ?? 'NONE'));
+export const authorPicked = (ticket, by = PICKUP_BY) => lets(by, { ...(ticket.author === undefined ? {} : { author: ticket.author }), ...(ticket.association === undefined ? {} : { association: ticket.association }) });
 
 /**
  * One label addition, from the ticket's events: the label, the login that

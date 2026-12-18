@@ -17,7 +17,7 @@
  */
 
 import { askedOf, linkWords, rolesText } from './webhook/roles-text.mjs';
-import { quoted } from './webhook/fire.mjs';
+import { isBotKind, quoted } from './webhook/fire.mjs';
 import { EDIT_BUILDER, HANDOFF, UNATTENDED, UNSIGNED, editClosedBuilder } from './session-lines.mjs';
 import { oneLine } from './webhook/wording.mjs';
 import { deployNote } from './merge-notice.mjs';
@@ -128,11 +128,12 @@ const checkOut = (head) => (head ? `Check out branch "${head}"` : 'Check out its
 const labelWords = (label) => (label ? `"${label}"` : 'a label');
 
 /**
- * Who wrote a post, as the line above its quote names them.
+ * Who wrote a post, as the line above its quote names them: a bot's kind is
+ * its login, so it is named as a bot.
  *
  * @param {Writer} author
  */
-const byLine = (author) => `${author.login ?? 'someone'} (${author.kind})`;
+const byLine = (author) => `${author.login ?? 'someone'} (${isBotKind(author.kind) ? 'a bot' : author.kind})`;
 
 /**
  * The excerpt of a post as the message carries it, quoted line by line. An

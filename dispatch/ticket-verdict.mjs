@@ -31,7 +31,7 @@
 import { authorPicked, carryOf, ticketStatus } from '../scripts/lib/ready-work.mjs';
 import { outsiderReason, strangerReason } from '../scripts/lib/dispatch-router.mjs';
 import { judgeReady } from './start.mjs';
-import { START, startOf } from './trust.mjs';
+import { START, authorKind, startOf } from './trust.mjs';
 import { DROPPED_REASON, PICKUP_ROUTE_DROPPED, byOf, failedReason } from './pickup.mjs';
 import { carriedName } from './webhook/label-names.mjs';
 import { reportUncounted, reportUnlooked, reportUnstarted, reportUntasked } from './uncounted.mjs';
@@ -121,7 +121,7 @@ export const rowVerdict = (ticket, { labels, by, failed, dropped }, now, repo = 
   const held = [...new Set((dropped ?? []).flatMap((l) => carriedName(ticket.labels ?? [], l) ?? []))];
   if (held.length > 0) return { verdict: 'hold', why: 'dropped', labels: held };
   if (!authorPicked(ticket, by)) {
-    return { verdict: 'refuse', why: 'stranger', stranger: { repo, issue: ticket.number, association: ticket.association ?? 'NONE', ...(ticket.author === undefined ? {} : { author: ticket.author }) } };
+    return { verdict: 'refuse', why: 'stranger', stranger: { repo, issue: ticket.number, association: authorKind(ticket), ...(ticket.author === undefined ? {} : { author: ticket.author }) } };
   }
   return null;
 };
