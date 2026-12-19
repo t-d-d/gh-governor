@@ -226,11 +226,14 @@ export const planTicket = async (invocation, ctx) => {
  * open ticket its body closes, where the PR's owner, as `ownerOf` finds it,
  * is not among the ticket's builders without this PR, governor posts its
  * dispatch comment naming the owner. Where the builder it replaces was
- * found by the newest dispatch comment or the owner link, the comment names
- * that builder as displaced. The turn then tells the spec owner, and the
- * displaced builder, which is asked to stop ({@link tellBuilderChange}),
- * since the relay sends governor's comment to nobody. Where another
- * open PR closes the ticket, both owners build it, and nobody is displaced.
+ * found by the newest dispatch comment, the comment names that builder as
+ * displaced. A claimed ticket that no PR and no dispatch comment names a
+ * builder for displaces nobody: its spec owner never built it. The turn
+ * then tells the spec owner, the displaced builder, which is asked to stop,
+ * and the PR's owner, which governor never dispatched to the ticket and so
+ * is pointed at its thread ({@link tellBuilderChange}), since the relay
+ * sends governor's comment to nobody. Where another open PR closes the
+ * ticket, both owners build it, and nobody is displaced.
  * Only a dispatch comment governor's App posted names a builder, as the
  * lookup reads it. A read or a comment that fails fails the turn.
  *
@@ -281,7 +284,7 @@ export const planClosingPr = async (invocation, ctx) => {
       ctx.log('dispatch-builder', { ...at, outcome: 'nothing announced', reason: `it builds the ticket already, by its ${found.by}` });
       continue;
     }
-    const displaced = found.by === 'dispatch comment' || found.by === 'owner link' ? found.builders[0] ?? null : null;
+    const displaced = found.by === 'dispatch comment' ? found.builders[0] ?? null : null;
     await reader.comment(issue, dispatchMarker({ at: new Date(ctx.now()).toISOString(), sessionUrl: session, displaced }));
     announced.push(issue);
     ctx.log('dispatch-builder', { ...at, displaced, outcome: 'announced the new builder on the ticket' });
@@ -297,6 +300,9 @@ export const planClosingPr = async (invocation, ctx) => {
       owner: found.owner,
       builder: session,
       displaced,
+      pr,
+      // Another open PR's owner still builds it beside the new one.
+      others: found.by === 'open PR' ? found.builders : [],
     });
   }
   return { answer: { kind: invocation.kind, dispatched: [], announced } };

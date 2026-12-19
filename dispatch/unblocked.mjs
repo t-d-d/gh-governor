@@ -272,9 +272,10 @@ const joined = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0
  * trusted devices, either of which leaves the role vacant. `unreached`:
  * those a send failed to reach. `what`: what the builders were asked to
  * check their work against. `notReady`: the ticket is not ready, so nobody
- * was asked or started.
+ * was asked or started. `unknown`: the ticket is claimed, and no PR and no
+ * dispatch comment names its builder, so nobody was asked.
  *
- * @typedef {{ notReady: true } | { started: string | null } | { asked: readonly string[], archived: readonly string[], kept?: readonly string[], unreached: readonly string[], what: string }} NoticeAsk
+ * @typedef {{ notReady: true } | { unknown: true } | { started: string | null } | { asked: readonly string[], archived: readonly string[], kept?: readonly string[], unreached: readonly string[], what: string }} NoticeAsk
  */
 
 /**
@@ -293,6 +294,8 @@ export const unblockedNotice = (fire, ask, title) => {
   let who;
   if ('notReady' in ask) {
     who = 'The ticket is not ready, so governor started nobody and asked nobody to build it.';
+  } else if ('unknown' in ask) {
+    who = 'Governor knows of no builder for the ticket, so nobody was asked.';
   } else if ('started' in ask) {
     who = `Governor started ${ask.started === null ? 'a builder' : `[a builder](${ask.started})`} for the ticket and asked it to check the spec against ${fire.pr === undefined ? 'this close' : 'what merged'} before it builds.`;
   } else {

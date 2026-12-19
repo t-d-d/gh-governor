@@ -218,15 +218,21 @@ export const planUnblocked = async (invocation, ctx) => {
     }
     // The claimed ticket's roles, found one way (dispatch/roles.mjs): its
     // builders, the owner of each open PR that closes it, else the session
-    // the newest dispatch comment names, else the body's owner link, and its
-    // spec owner, which counts only where the repo's trust.relay lets the
-    // body's author in. A read that fails fails the turn.
+    // the newest dispatch comment names, and its spec owner, which counts
+    // only where the repo's trust.relay lets the body's author in. A read
+    // that fails fails the turn.
     const relay = relayOf(config);
     const roles = await rolesOf({ issue, relay, claim: config.labels.claim, ticket, reader, ownerOf: (pr) => ctx.delivery().ownerOf(pr) });
     const builders = roles.holders.filter((h) => h.role !== 'spec owner');
+    // No PR and no dispatch comment names a builder: the spec owner, which
+    // never counts as the builder, hears the close as a notice.
     if (builders.length === 0) {
-      ctx.log('dispatch-unblocked', { ...about, outcome: 'nobody told: no open PR closing it, and no dispatch marker or owner link on the ticket names its session' });
-      return { answer: { kind: invocation.kind, row, commented, messaged: null, dispatched: [] } };
+      if (roles.owner === null) {
+        ctx.log('dispatch-unblocked', { ...about, outcome: 'nobody told: no builder is known, and its body names no spec owner' });
+        return { answer: { kind: invocation.kind, row, commented, messaged: null, dispatched: [] } };
+      }
+      const told = await sendNotice(ctx, invocation, about, roles.owner, { unknown: true }, ticket.title);
+      return { answer: { kind: invocation.kind, row, commented, messaged: told, dispatched: [] } };
     }
     // The spec owner, where it is also a builder, gets the ask alone;
     // otherwise a notice.

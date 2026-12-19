@@ -282,10 +282,17 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: null });
   });
 
-  test('a spec session that claimed and built its own ticket is the builder displaced', async () => {
-    const { ctx, posted } = prContext({ thread: [] });
+  // A builder can claim a ticket governor never dispatched it to, such as
+  // an ADR its PR also lands. The spec owner did not build it, so it is
+  // not displaced, and is not told to stop.
+  test('a claimed ticket with no dispatch comment: the PR names nobody as displaced, and the spec owner is not told to stop', async () => {
+    const { ctx, posted, sent } = prContext({ thread: [] });
     await planClosingPr(closingPr, ctx);
-    assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: SPEC });
+    assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: null });
+    const owner = sent.filter((m) => m.session === SPEC);
+    assert.equal(owner.length, 1);
+    assert.ok(owner[0]!.text.includes(`You are its spec owner; [its builder](${OTHER}) is another session.\nNothing is asked of you.`), owner[0]!.text);
+    assert.doesNotMatch(owner[0]!.text, /no longer build|Stop building/);
   });
 
   test('a dispatch marker governor\'s App did not post names no builder to displace', async () => {
@@ -302,7 +309,7 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     ] });
     await planClosingPr(closingPr, ctx);
     assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: OTHER, displaced: null });
-    assert.deepEqual(sent.map((m) => m.session), [SPEC]);
+    assert.deepEqual(sent.map((m) => m.session), [SPEC, OTHER]);
     assert.ok(sent[0]!.text.includes(`\n\nYou are its spec owner; [its builder](${OTHER}) is another session.\nNothing is asked of you.`), sent[0]!.text);
     assert.doesNotMatch(sent[0]!.text, /no longer build|sign off/);
   });
@@ -349,30 +356,67 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
   test('the turn that posts the comment tells the spec owner, and asks the displaced builder to stop and sign off', async () => {
     const { ctx, sent } = prContext();
     await planClosingPr(closingPr, ctx);
-    assert.deepEqual(sent.map((m) => m.session), [SPEC, BUILDER]);
+    assert.deepEqual(sent.map((m) => m.session), [SPEC, BUILDER, OTHER]);
     assert.ok(sent[0]!.text.includes(`[#7 A ticket](https://github.com/${REPO}/issues/7) has [a new builder](${OTHER}).`), sent[0]!.text);
     assert.ok(sent[0]!.text.includes(`You are its spec owner; [its builder](${OTHER}) is another session.`), sent[0]!.text);
     assert.doesNotMatch(sent[0]!.text, /sign off/);
     assert.match(sent[1]!.text, /no longer build #7: \[another session\]\(https:\/\/claude.ai\/code\/session_01OTHER\) does/);
     assert.match(sent[1]!.text, /sign off unless you know a reason not to/);
     assert.equal(sent[1]!.opts.closing, true);
-    assert.deepEqual(sent.map((m) => m.opts.on), [[7], [7]]);
+    assert.deepEqual(sent.map((m) => m.opts.on), [[7], [7], [7]]);
+  });
+
+  test('the PR\'s owner, which governor did not dispatch to the ticket, gets one message pointing it at the thread', async () => {
+    for (const over of [{}, { thread: [] as Thread }, { closing: [8, 9], owners: { 8: BUILDER, 9: OTHER } }]) {
+      const { ctx, sent } = prContext(over);
+      await planClosingPr(closingPr, ctx);
+      const late = sent.filter((m) => m.session === OTHER);
+      assert.equal(late.length, 1, JSON.stringify(over));
+      assert.ok(late[0]!.text.startsWith(`[#7 A ticket](https://github.com/${REPO}/issues/7) now counts you as its builder, since your PR #9 closes it. Governor sent you nothing about it before your PR opened, so read its thread for comments you missed.\n\nYou are its builder; [its spec owner](${SPEC}) writes its body.`), late[0]!.text);
+      assert.equal(late[0]!.opts.closing, false);
+      assert.deepEqual(late[0]!.opts.on, [7]);
+    }
+  });
+
+  test('where another open PR closes the ticket, the new builder and the spec owner are told of both builders', async () => {
+    const { ctx, sent } = prContext({ closing: [8, 9], owners: { 8: BUILDER, 9: OTHER } });
+    await planClosingPr(closingPr, ctx);
+    const [owner, late] = [sent.find((m) => m.session === SPEC)!, sent.find((m) => m.session === OTHER)!];
+    assert.ok(late.text.endsWith(`You are its builder; [its spec owner](${SPEC}) writes its body. It also has [another builder](${BUILDER}).`), late.text);
+    assert.ok(owner.text.includes('You are its spec owner; [builder 1]'), owner.text);
+    assert.ok(owner.text.includes(BUILDER) && owner.text.includes(OTHER), owner.text);
+  });
+
+  test('a builder that a dispatch comment names hears nothing of its own PR', async () => {
+    const own = prContext({ owners: { 9: BUILDER } });
+    await planClosingPr(closingPr, own.ctx);
+    assert.deepEqual(own.sent, []);
+    const named = prContext({ thread: [{ body: dispatchMarker({ at: stamp(NOW - 60_000), sessionUrl: OTHER }), ours: true }] });
+    await planClosingPr(closingPr, named.ctx);
+    assert.deepEqual(named.sent, []);
+  });
+
+  test('a spec owner whose own PR closes its ticket hears every event already, and gets no late message', async () => {
+    const { ctx, posted, sent } = prContext({ thread: [], owners: { 9: SPEC } });
+    await planClosingPr(closingPr, ctx);
+    assert.deepEqual(dispatchedTo(posted[0]!.body), { builder: SPEC, displaced: null });
+    assert.deepEqual(sent, []);
   });
 
   test('where nobody is displaced only the spec owner hears; a spec owner that built it hears both in one message', async () => {
     const beside = prContext({ closing: [8, 9], owners: { 8: BUILDER, 9: OTHER } });
     await planClosingPr(closingPr, beside.ctx);
-    assert.deepEqual(beside.sent.map((m) => m.session), [SPEC]);
-    const own = prContext({ thread: [] });
+    assert.deepEqual(beside.sent.map((m) => m.session), [SPEC, OTHER]);
+    const own = prContext({ thread: [{ body: dispatchMarker({ at: stamp(NOW - 3_600_000), sessionUrl: SPEC }), ours: true }] });
     await planClosingPr(closingPr, own.ctx);
-    assert.deepEqual(own.sent.map((m) => m.session), [SPEC]);
+    assert.deepEqual(own.sent.map((m) => m.session), [SPEC, OTHER]);
     assert.match(own.sent[0]!.text, /remain its spec owner/);
   });
 
-  test('a ticket body trust.relay leaves out names no spec owner: only the displaced builder hears', async () => {
+  test('a ticket body trust.relay leaves out names no spec owner: only the displaced builder and the new one hear', async () => {
     const { ctx, sent } = prContext({ ticketAuthor: { author: 'stranger', association: 'NONE' } });
     await planClosingPr(closingPr, ctx);
-    assert.deepEqual(sent.map((m) => m.session), [BUILDER]);
+    assert.deepEqual(sent.map((m) => m.session), [BUILDER, OTHER]);
   });
 
   test('nothing is posted, nobody is told', async () => {
