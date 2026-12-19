@@ -613,7 +613,7 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
       },
     },
     state: {
-      // No table named: every read and write fails, so a workflow turn refuses, and a conflicts turn tells nobody, no periodic starts, no repo is swept, and every PR review fails, rather than guess.
+      // No table named: every read and write fails, so every turn the login's pause holds refuses (a sweep, a workflow, a review), and a conflicts turn tells nobody, rather than guess.
       table: env.DISPATCH_STATE_TABLE
         ? dynamoState(new DynamoDBClient({}), env.DISPATCH_STATE_TABLE)
         : {
@@ -638,6 +638,9 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
           recordHeld: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
           recordTold: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
           startedSession: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          loginPause: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          recordPause: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
+          clearPause: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
           countMessage: async () => { throw new Error('DISPATCH_STATE_TABLE is unset'); },
         },
       // No table named: every write fails and is logged at error, and the

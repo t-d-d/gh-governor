@@ -28,7 +28,7 @@ export const handleWorkflow = async (invocation, ctx) => {
   const deliveries = [];
   /** @type {string | null} */
   let reason = null;
-  /** @type {{ outcome: import('./turn.mjs').Dispatched['outcome'], sessionUrl: string | null } | null} */
+  /** `paused`: the login's pause held it, and it started nothing. @type {{ outcome: import('./turn.mjs').Dispatched['outcome'] | 'paused', sessionUrl: string | null } | null} */
   let triage = null;
   /** @type {Omit<NonNullable<Awaited<ReturnType<typeof labelTickets>>>, 'commented'> | null} */
   let labels = null;
@@ -141,7 +141,12 @@ export const handleWorkflow = async (invocation, ctx) => {
     plan = withTickets(plan, looked.found);
   }
   if (before !== null) {
-    if (plan.triage !== null) {
+    if (plan.triage !== null && ctx.paused != null) {
+      // The login's pause starts no session: the cursor holds, so the next
+      // run after it ends starts the triage.
+      triage = { outcome: 'paused', sessionUrl: null };
+      ctx.log('dispatch-workflow', { ...about, triage, reason: ctx.paused });
+    } else if (plan.triage !== null) {
       const launched = await ctx.start({ prompt: fromDispatcher(plan.triage.prompt, GITHUB_SOURCE), sessionName: plan.triage.sessionName, ...runOf(config, switchOf(invocation, workflows) ?? '') });
       triage = { outcome: launched.outcome, sessionUrl: launched.sessionUrl };
       ctx.log('dispatch-workflow', { ...about, triage, reason: 'no one session to tell: one fresh session owns the fix' });
@@ -183,7 +188,9 @@ export const handleWorkflow = async (invocation, ctx) => {
     // a triage session that started nothing: its suspects were never told.
     // A note left untold holds it, and the record says what the range has
     // had, so the next run sends only the rest.
-    if (plan.advance !== null && triage?.outcome !== 'failed' && untold > 0) {
+    // A triage the pause held holds the cursor as one that started nothing.
+    const started = triage?.outcome !== 'failed' && triage?.outcome !== 'paused';
+    if (plan.advance !== null && started && untold > 0) {
       try {
         if (pin !== null) await ctx.state.advance(ctx.fireRepo(), workflow, label, pin);
         await ctx.state.record(ctx.fireRepo(), workflow, label, from?.runId ?? null, now);
@@ -192,7 +199,7 @@ export const handleWorkflow = async (invocation, ctx) => {
         cursor = { error: messageOf(error) };
       }
       ctx.log('dispatch-workflow', { ...about, cursor: 'error' in cursor ? `held, but what was delivered is unrecorded: ${cursor.error}` : `held: ${untold} note(s) untold` });
-    } else if (plan.advance !== null && triage?.outcome !== 'failed') {
+    } else if (plan.advance !== null && started) {
       try {
         cursor = { moved: await ctx.state.advance(ctx.fireRepo(), workflow, label, plan.advance) };
       } catch (error) {

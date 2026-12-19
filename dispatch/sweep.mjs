@@ -175,13 +175,19 @@ export const planSweep = async (invocation, ctx) => {
   ]);
   waitsUnread.push(...added.flat());
   if (only !== undefined && planned.length === 0) {
-    const why = ctx.cap === 0 ? { outcome: 'not started', reason: CAP_ZERO_REASON } : { outcome: 'not started: not ready, blocked, or held by its Blocked until: line' };
+    const why = ctx.cap === 0 ? { outcome: 'not started', reason: ctx.paused ?? CAP_ZERO_REASON } : { outcome: 'not started: not ready, blocked, or held by its Blocked until: line' };
     // A ticket skipped for its author, its ready labels or its failed launch has its own line above.
     const said = new Set(refused.filter(({ verdict }) => saysOwn(verdict)).map((t) => `${t.repo}#${t.issue}`));
     for (const { repo, issue, ...read } of seen) {
       if (said.has(`${repo}#${issue}`)) continue;
       ctx.log('dispatch-pickup', { level: 'info', repo, issue, ...why, reads: [read] });
     }
+  }
+  // The login's pause holds the sweep's tickets: each repo it read says so
+  // once, and a ready ticket left marks the repo cut, so its sweep is not
+  // recorded and the next fire sweeps it.
+  if (only === undefined && ctx.paused != null) {
+    for (const repo of new Set(sources.map((s) => s.repo))) ctx.log('dispatch-pickup', { level: 'info', repo, outcome: 'not started', reason: ctx.paused });
   }
   for (const { repo, error } of unread) ctx.log('dispatch-backlog-unread', { level: 'error', repo, error });
   // Only when no repo was left out of the sweep: one due repo failing
@@ -219,7 +225,7 @@ export const planSweep = async (invocation, ctx) => {
       // A cap of 0 starts no periodic. The repo's due periodics get the
       // line an event logs under the cap, and their records stay, so each
       // stays due.
-      if (ctx.cap === 0 && read.due.length > 0) logNotStarted(ctx.log, repo, read.due, CAP_ZERO_REASON);
+      if (ctx.cap === 0 && read.due.length > 0) logNotStarted(ctx.log, repo, read.due, ctx.paused ?? CAP_ZERO_REASON);
       periodicsUnread.push(...read.unread);
       if (read.beats.length > 0) ctx.beats.push({ repo, beat: { periodics: read.beats } });
     }

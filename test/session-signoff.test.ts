@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ARCHIVE_TIMEOUT_MS, SIGNOFF_PAGES, SIGNOFF_WINDOW_MS, SWEEP_COST_MS, TRUSTED_DEVICE, awaitReplies, heldMessage, replyDecision, signsOff, sweepSignoffs } from '../scripts/lib/session-signoff.mjs';
-import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
+import { BRIDGE_REPLY, CLOUD_REPLY, NOT_SIGNED, bridgeAfterRequest, bridgeNotSigned, bridgeSignedOff, cloudSignedOff, cloudSignedOffThenNot, event, LIMIT_TEXT, limitStopped, pagedHistory, signedOffBehind, stateEvents } from './fixtures/session-events.ts';
 import { turnClock } from '../dispatch/clock.mjs';
 
 describe('signsOff: the sign-off line, as a served repo\'s session writes it', () => {
@@ -395,6 +395,31 @@ describe('fitness: a sign-off is read from the session (session-signoff.md)', ()
  * A session's word is not enough while it still owns an open PR: a later
  * conflict, review or red run needs the session that wrote the PR.
  */
+describe('a session the login\'s usage limit stopped', () => {
+  test('is not signed off, and the sweep hands it back with the limit, its text and when it was met', async () => {
+    const { archived, sweep, logged } = await sweepOver([row('cse_01LIMIT'), row('cse_01CLOUD')], { cse_01LIMIT: limitStopped(), cse_01CLOUD: cloudSignedOff });
+    assert.deepEqual(archived, ['session_01CLOUD']);
+    assert.deepEqual(sweep.limited, [{ session: 'session_01LIMIT', limit: 'session', text: LIMIT_TEXT, at: Date.parse('2026-12-19T22:32:05Z') }]);
+    const line = logged.find((l) => l.session === 'session_01LIMIT');
+    assert.equal(line?.decision, 'not signed off');
+    assert.equal(line?.limit, 'session');
+    assert.ok(!JSON.stringify(logged).includes('resets'), 'no line carries the result\'s text');
+  });
+
+  test('the weekly limit is handed back as weekly', async () => {
+    const { sweep } = await sweepOver([row('cse_01LIMIT')], { cse_01LIMIT: limitStopped('2026-12-19T22:32:05Z', 'You\'ve hit your weekly limit · resets Dec 24, 10am (UTC)') });
+    assert.equal(sweep.limited[0]?.limit, 'weekly');
+  });
+
+  test('a person\'s prompt after the limit\'s result, or a later result, means the limit is no longer its last word', async () => {
+    const stopped = limitStopped().data;
+    const prompted = { data: [event('user', '2026-12-19T22:47:00Z', { message: { role: 'user', content: 'continue' } }), ...stopped] };
+    const answered = { data: [event('result', '2026-12-19T22:48:00Z', { is_error: false, result: 'Done.', subtype: 'success' }), ...prompted.data] };
+    const { sweep } = await sweepOver([row('cse_01PROMPTED'), row('cse_01ANSWERED')], { cse_01PROMPTED: prompted, cse_01ANSWERED: answered });
+    assert.deepEqual(sweep.limited, []);
+  });
+});
+
 describe('fitness: a session that owns an open PR is held, whatever its reply says (session-signoff.md)', () => {
   test('a signed-off session an open PR\'s body names is not archived, and the hold is logged with the PR\'s repo and number', async () => {
     const asked: Array<{ session: string; repos: string[] }> = [];

@@ -308,7 +308,7 @@ export const planUnblocked = async (invocation, ctx) => {
     await sendNotice(ctx, invocation, about, specOwner, { started: builder.sessionUrl }, ticket.title);
   };
   if (ctx.cap === 0) {
-    ctx.log('dispatch-unblocked', { ...about, outcome: 'not started', reason: CAP_ZERO_REASON });
+    ctx.log('dispatch-unblocked', { ...about, outcome: 'not started', reason: ctx.paused ?? CAP_ZERO_REASON });
   } else {
     // As pickup does: the selection's own verdict. A ticket whose last
     // launch started nothing is held for the hour; a read that fails

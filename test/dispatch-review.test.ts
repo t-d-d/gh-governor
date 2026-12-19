@@ -139,6 +139,8 @@ const harness = (over: {
   comment?: () => Promise<void>,
   /** The sessions the state table says governor started; a string is the error its read fails with. */
   started?: string[] | string,
+  /** The login's pause the state table holds, or the error its read fails with: none by default. */
+  pause?: { until: number, limit: 'session' | 'weekly', next: boolean } | null | string,
   /**
    * Each PR's verdict item in the state table, null for none. A PR not
    * named has the item the review that wrote its thread's last marker
@@ -181,6 +183,7 @@ const harness = (over: {
   const sessionsRead: string[] = [];
   const threadReads: number[] = [];
   const verdictWrites: Array<{ repo: string, pr: number, read: Verdict | null, verdict: Omit<Verdict, 'at'> }> = [];
+  const pauseWrites: Array<{ until: number, limit: 'session' | 'weekly', next: boolean }> = [];
   const ciReads: Array<[string, string]> = [];
   /** Each PR body governor wrote, in order. */
   const bodyWrites: Array<{ pr: number, body: string }> = [];
@@ -307,6 +310,11 @@ const harness = (over: {
           verdictWrites.push({ repo, pr, read, verdict });
           return true;
         },
+        loginPause: async () => {
+          if (typeof over.pause === 'string') throw new Error(over.pause);
+          return over.pause ?? null;
+        },
+        recordPause: async (pause: { until: number, limit: 'session' | 'weekly', next: boolean }) => { pauseWrites.push(pause); return true; },
       },
       // Every turn writes its repo's hooks for the receiver; a failed write fails the turn.
       hooks: { publish: async () => true },
@@ -330,7 +338,7 @@ const harness = (over: {
     limits: { cap: 2, messageCeiling: MESSAGE_CEILING },
     log: (event: string, context: Record<string, unknown> = {}) => { logged.push({ event, ...context }); },
   };
-  return { deps, bodyWrites, bodies, sessionsRead, threadReads, verdictWrites, ciReads, checkRuns, writes, comments, commentEdits, merges, judged, transcripts, messages, launches, queued, logged, reads, requiredReads, baseReads, fileReads, readerRepos };
+  return { deps, pauseWrites, bodyWrites, bodies, sessionsRead, threadReads, verdictWrites, ciReads, checkRuns, writes, comments, commentEdits, merges, judged, transcripts, messages, launches, queued, logged, reads, requiredReads, baseReads, fileReads, readerRepos };
 };
 
 type Review = { pr: number, outcome: string, reason?: string | null, error?: string | null, test?: number };
@@ -2144,6 +2152,49 @@ describe('run — a review of every open PR', () => {
     assert.deepEqual(logged(767).usage, spent);
     // #773 was decided in code and #780's run never started: neither spent anything.
     assert.ok(!('usage' in logged(773)) && !('usage' in logged(780)), JSON.stringify(limited.logged));
+  });
+
+  test('a run the 5-hour limit stops pauses the login until the reset its text names', async () => {
+    const h = harness({ ...three(), answers: () => SESSION });
+    await review({ kind: 'review' }, h);
+    assert.deepEqual(h.pauseWrites, [{ until: Date.parse('2026-09-26T22:40:00Z'), limit: 'session', next: false }]);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused' && l.from === 'review' && l.until === '2026-09-26T22:40:00.000Z'), JSON.stringify(h.logged));
+  });
+
+  test('a run whose limit names no reset it can read pauses the login until the next hourly fire', async () => {
+    const h = harness({ ...three(), answers: () => limited('You\'ve hit your 5-hour limit') });
+    await review({ kind: 'review' }, h);
+    assert.deepEqual(h.pauseWrites, [{ until: NOW + 60 * 60 * 1000, limit: 'session', next: true }]);
+  });
+
+  test('the weekly limit pauses the login too, under its own event', async () => {
+    const h = harness({ ...three(), answers: () => WEEKLY });
+    await review({ kind: 'review' }, h);
+    assert.deepEqual(h.pauseWrites, [{ until: Date.parse('2026-12-22T00:00:00Z'), limit: 'weekly', next: false }]);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused-weekly'), JSON.stringify(h.logged));
+  });
+
+  test('while the login is paused a review that comes due does not run: it is limited, no fault, and settles what code decides', async () => {
+    const h = harness({ ...three(), pause: { until: NOW + 60_000, limit: 'session', next: false } });
+    const result = await review({ kind: 'review' }, h);
+    assert.deepEqual(result.reviews.map((r) => [r.pr, r.outcome]), [[767, 'limited'], [773, 'commented'], [780, 'limited']]);
+    assert.equal(h.judged.length, 0, 'no model run');
+    assert.match(String(result.reviews[0]!.error), /paused by its 5-hour usage limit/);
+    assert.deepEqual(h.pauseWrites, [], 'the pause is not written again');
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('a pause that has ended holds nothing, and a missing one is no pause', async () => {
+    const ended = harness({ open: [{ number: 767, draft: false }], pulls: { 767: pullRow() }, pause: { until: NOW, limit: 'session', next: false } });
+    assert.equal((await review({ kind: 'review' }, ended)).reviews[0]!.outcome, 'merged');
+    const none = harness({ open: [{ number: 767, draft: false }], pulls: { 767: pullRow() }, pause: null });
+    assert.equal((await review({ kind: 'review' }, none)).reviews[0]!.outcome, 'merged');
+  });
+
+  test('a read of the pause that fails refuses the turn: no review runs', async () => {
+    const h = harness({ ...three(), pause: 'ProvisionedThroughputExceededException' });
+    await assert.rejects(review({ kind: 'review' }, h), /the login's pause could not be read.*ProvisionedThroughputExceededException/);
+    assert.equal(h.judged.length, 0);
   });
 
   test('a weekly limit is still a fault, and starts no further run either', async () => {

@@ -1261,7 +1261,8 @@ describe('cliResult: the CLI result line both reviews read', () => {
 
 describe('run: an issueReview fire through the turn', () => {
   const LOGIN = JSON.stringify({ claudeAiOauth: { accessToken: 'sk-ant-oat01-a', refreshToken: 'sk-ant-ort01-r', expiresAt: Date.parse('2026-11-04T13:00:00Z'), refreshTokenExpiresAt: Date.parse('2026-12-04T12:00:00Z'), scopes: ['user:profile', 'user:inference', 'user:sessions:claude_code'] } });
-  const turn = async (config: string) => {
+  /** The login's pause the state table holds: none unless a test sets one. */
+  const turn = async (config: string, pause: { until: number, limit: 'session' | 'weekly', next: boolean } | null = null) => {
     const comments: Array<{ issue: number, body: string }> = [];
     const added: string[] = [];
     const runs: unknown[] = [];
@@ -1299,7 +1300,7 @@ describe('run: an issueReview fire through the turn', () => {
         review: async (r: unknown) => { runs.push(r); return { status: 0, output: cliOutput(PASSES) }; },
         transcript: async () => ({ skipped: 'none' }),
       },
-      state: { table: {}, hooks: { publish: async () => true } },
+      state: { table: { loginPause: async () => pause }, hooks: { publish: async () => true } },
       lane: {},
       task: {},
       time: { now: () => Date.parse('2026-11-04T12:00:00Z'), sleep: async () => {}, launchTimeoutMs: LAUNCH_TIMEOUT_MS, messageTimeoutMs: MESSAGE_TIMEOUT_MS },
@@ -1332,6 +1333,15 @@ describe('run: an issueReview fire through the turn', () => {
     file.issueReviews.reviews[name] = { ...file.issueReviews.reviews[name], runsOn: { effort: 'low' } };
     const own = await turn(JSON.stringify({ ...file, runsOn }));
     assert.deepEqual((own.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, r.effort]), [['file-model', 'low']]);
+  });
+
+  test('while the login is paused, a review that comes due does not run: it is limited, and no fault', async () => {
+    const { result, comments, runs, added } = await turn(factoryFile(CONFIG_PATH), { until: Date.parse('2026-11-04T13:00:00Z'), limit: 'session', next: false });
+    assert.deepEqual(runs, [], 'no model run');
+    assert.deepEqual(result.reviews?.map((r) => r.outcome), ['limited']);
+    assert.deepEqual(comments, []);
+    assert.deepEqual(added, []);
+    assert.equal(turnExitCode(result as never), 0);
   });
 
   test('with the section\'s enabled false, no review runs', async () => {
