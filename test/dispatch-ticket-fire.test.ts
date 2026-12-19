@@ -137,12 +137,22 @@ describe('planTicket: a ticket fire reaches the spec owner and the builders', ()
     assert.match(sent[0]!.text, /\n\nYou are its builder; a person owns its body\./);
   });
 
+  // The spec session builds its own ticket here through a PR that closes
+  // it: the owner link alone names no builder.
   test('one session holding both roles, a spec session building its own ticket: one message, saying so', async () => {
-    const { ctx, sent } = context({ comments: [] });
+    const { ctx, sent } = context({ comments: [], closing: [60], owners: { 60: SPEC } });
     await planTicket(fire(), ctx);
     assert.deepEqual(to(sent), [SPEC]);
     assert.match(sent[0]!.text, /\n\nYou are its spec owner and its builder\.\nIf the comment calls for a change.* Build it on its branch and PR/);
     assert.doesNotMatch(sent[0]!.text, /do not edit/);
+  });
+
+  test('a claimed ticket with no closing PR and no dispatch comment: its spec owner hears only as its spec owner', async () => {
+    const { ctx, sent } = context({ comments: [] });
+    await planTicket(fire(), ctx);
+    assert.deepEqual(to(sent), [SPEC]);
+    assert.ok(sent[0]!.text.includes(`\n\nYou are its spec owner.\n${SPEC_DUTY}`), sent[0]!.text);
+    assert.doesNotMatch(sent[0]!.text, /builder/);
   });
 
   test('a close or a reopen of a claimed ticket reaches both', async () => {

@@ -105,7 +105,7 @@ export const rolesOf = async ({ issue, relay, claim = '', ticket, owner, reader,
   const labels = row.labels ?? [];
   if (!carries(labels, claim)) return rolesFrom({ issue, owner: spec });
   if (reader === undefined || ownerOf === undefined) throw new Error(`rolesOf: #${issue} is claimed, and no reader was handed in to find its builders`);
-  const found = await buildersOf({ reader, ownerOf, issue, ticket: { state: String(row.state ?? 'open'), labels }, claim, relay, owner: spec });
+  const found = await buildersOf({ reader, ownerOf, issue, ticket: { state: String(row.state ?? 'open') } });
   return rolesFrom({ issue, owner: spec, builders: found.sessions, owns: found.owns, by: found.by });
 };
 

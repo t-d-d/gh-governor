@@ -97,13 +97,16 @@ export const sendAll = async ({ deliver, log, issue, about, sends }) => {
  * not the new one, that it no longer builds the ticket, asked to stop and
  * sign off unless it knows a reason not to. A spec owner that was the
  * displaced builder hears both in one message, and stays the spec owner.
- * The builder named never hears of its own start. `text`: what happened,
+ * A builder governor dispatched never hears of its own start. A builder
+ * found by its PR, which governor never dispatched to the ticket, gets
+ * `late`, so it reads the thread it heard nothing of. A spec owner heard
+ * the ticket's events already, and gets no `late`. `text`: what happened,
  * the first line of each message.
  *
- * @param {{ issue: number, text: string, owner: string | null, builder: string | null, displaced: string | null }} args
+ * @param {{ issue: number, text: string, owner: string | null, builder: string | null, displaced: string | null, late?: string | null }} args
  * @returns {{ sends: Array<{ session: string, text: string, role: TicketRole, closing: boolean }>, skipped: string[] }}
  */
-export const builderChangeSends = ({ issue, text, owner, builder, displaced }) => {
+export const builderChangeSends = ({ issue, text, owner, builder, displaced, late = null }) => {
   /** @type {Array<{ session: string, text: string, role: TicketRole, closing: boolean }>} */
   const sends = [];
   /** @type {string[]} */
@@ -129,6 +132,10 @@ export const builderChangeSends = ({ issue, text, owner, builder, displaced }) =
       closing: true,
     });
   }
+  if (late !== null && builder !== null && !(owner !== null && named(owner))) {
+    const roles = rolesText(rolesFrom({ issue, owner, builders: [builder] }), { role: 'builder', merged: false, session: builder });
+    sends.push({ session: builder, text: `${late}\n\n${roles}`, role: 'builder', closing: false });
+  }
   return { sends, skipped };
 };
 
@@ -141,15 +148,28 @@ export const builderChangeText = ({ issue, title, url, builder }) =>
   `${titleLink(`#${issue}`, title, url)} has ${builder === null ? 'a new builder, a cloud session the launcher printed no link for' : sessionLink('a new builder', builder)}.`;
 
 /**
- * Tell a change of builder from the turn that posted its dispatch comment
- * ({@link builderChangeSends}), each send logged.
+ * What a builder governor never dispatched to a ticket is told once its PR,
+ * `pr`, comes to close it: that it builds the ticket now, and that it
+ * heard nothing of the ticket before.
  *
- * @param {{ deliver: Deliver, log: Log, repo: string, issue: number, title: string, url: string, owner: string | null, builder: string | null, displaced: string | null }} args
+ * @param {{ issue: number, title: string, url: string, pr: number }} args
+ */
+export const lateBuilderText = ({ issue, title, url, pr }) =>
+  `${titleLink(`#${issue}`, title, url)} now counts you as its builder, since your PR #${pr} closes it. Governor sent you nothing about it before your PR opened, so read its thread for comments you missed.`;
+
+/**
+ * Tell a change of builder from the turn that posted its dispatch comment
+ * ({@link builderChangeSends}), each send logged. `pr`: the PR whose owner
+ * the new builder is, where it was found by that PR and not dispatched, so
+ * it is told to read the thread ({@link lateBuilderText}).
+ *
+ * @param {{ deliver: Deliver, log: Log, repo: string, issue: number, title: string, url: string, owner: string | null, builder: string | null, displaced: string | null, pr?: number | null }} args
  * @returns {Promise<import('./deliveries.mjs').Delivery[]>}
  */
-export const tellBuilderChange = async ({ deliver, log, repo, issue, title, url, owner, builder, displaced }) => {
+export const tellBuilderChange = async ({ deliver, log, repo, issue, title, url, owner, builder, displaced, pr = null }) => {
   const about = { repo, issue, change: 'dispatched', builder, displaced };
-  const { sends, skipped } = builderChangeSends({ issue, text: builderChangeText({ issue, title, url, builder }), owner, builder, displaced });
+  const late = pr === null ? null : lateBuilderText({ issue, title, url, pr });
+  const { sends, skipped } = builderChangeSends({ issue, text: builderChangeText({ issue, title, url, builder }), owner, builder, displaced, late });
   if (sends.length === 0) {
     log(TOLD, { ...about, outcome: 'nobody told', ...(skipped.length === 0 ? { reason: 'no session holds the spec owner role, and nobody was displaced' } : { skipped }) });
     return [];

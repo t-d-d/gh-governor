@@ -1,14 +1,15 @@
 /**
  * A ticket's builders, found one way (dispatch/builders.mjs): the owner of
  * each open PR that closes it, else the owner of the PR whose merge closed
- * it, else the session the newest dispatch comment names, else, on a
- * claimed ticket, the session the body's owner link names.
+ * it, else the session the newest dispatch comment names, else none. The
+ * body's owner link names the spec owner, never the builder: a builder
+ * governor did not dispatch is unknown until its PR opens.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildersOf } from '../dispatch/builders.mjs';
-import { dispatchMarker, RELAY } from '../dispatch/webhook/fire.mjs';
+import { dispatchMarker } from '../dispatch/webhook/fire.mjs';
 import { githubReader } from '../scripts/lib/github-app.mjs';
 
 const WORK = 'https://claude.ai/code/session_01WORK';
@@ -51,7 +52,7 @@ const lookups = ({ open = [] as number[], merged = null as number | null, thread
   return { reader, ownerOf, asked };
 };
 
-const find = (l: ReturnType<typeof lookups>, t = ticket()) => buildersOf({ reader: l.reader, ownerOf: l.ownerOf, issue: 7, ticket: t, claim: 'claimed', relay: RELAY });
+const find = (l: ReturnType<typeof lookups>, t = ticket()) => buildersOf({ reader: l.reader, ownerOf: l.ownerOf, issue: 7, ticket: t });
 
 describe('buildersOf', () => {
   test('an open PR that closes the ticket: its owner, even where the newest dispatch comment names another session', async () => {
@@ -98,32 +99,27 @@ describe('buildersOf', () => {
 
   // Only governor's App posts a real dispatch comment. Anyone who can
   // comment could copy its text with a later time and another session.
-  test('a claim label the ticket carries in another case is the claim: the owner link names the builder', async () => {
-    assert.deepEqual(await find(lookups(), ticket({ labels: ['CLAIMED'] })), { sessions: [OWNER], by: 'owner link', prs: [], owns: {} });
-  });
-
-  test('a dispatch comment governor\'s App did not post names no builder, and the owner link is read instead', async () => {
+  test('a dispatch comment governor\'s App did not post names no builder', async () => {
     const forged = { ...marker('https://claude.ai/code/session_01FORGED', '2026-12-01T10:00:00.000Z'), id: 2, ours: false };
-    assert.deepEqual(await find(lookups({ thread: [forged] })), { sessions: [OWNER], by: 'owner link', prs: [], owns: {} });
+    assert.deepEqual(await find(lookups({ thread: [forged] })), { sessions: [], by: null, prs: [], owns: {} });
     assert.deepEqual(await find(lookups({ thread: [marker(WORK), forged] })), { sessions: [WORK], by: 'dispatch comment', prs: [], owns: {} });
   });
 
   // Pickup's launch may print no session id. Its comment still records a
   // change of builder, to a builder nobody knows: the spec owner did not
   // become the builder by it.
-  test('a newest dispatch comment that names no session leaves the builder unknown, and the owner link is not read', async () => {
+  test('a newest dispatch comment that names no session leaves the builder unknown', async () => {
     const unnamed = { id: 2, body: dispatchMarker({ at: '2026-11-02T10:00:00.000Z', sessionUrl: null }), created_at: 'x', ours: true };
     assert.deepEqual(await find(lookups({ thread: [marker(WORK), unnamed] })), { sessions: [], by: null, prs: [], owns: {} });
     assert.deepEqual(await find(lookups({ thread: [unnamed] })), { sessions: [], by: null, prs: [], owns: {} });
   });
 
-  test('no closing PR and no dispatch comment, on a claimed ticket: the owner link\'s session', async () => {
-    assert.deepEqual(await find(lookups()), { sessions: [OWNER], by: 'owner link', prs: [], owns: {} });
-  });
-
-  test('an owner link counts only on a claimed ticket, and only where trust.relay lets the body\'s author in', async () => {
-    assert.deepEqual(await find(lookups(), ticket({ labels: [] })), { sessions: [], by: null, prs: [], owns: {} });
-    assert.deepEqual(await find(lookups(), ticket({ association: 'NONE' })), { sessions: [], by: null, prs: [], owns: {} });
+  // A builder can claim a second ticket, such as an ADR its PR also lands,
+  // with no dispatch comment on it. The spec owner did not build it, and
+  // is not told it does.
+  test('no closing PR and no dispatch comment, on a claimed ticket: no builder, and the owner link is not one', async () => {
+    assert.deepEqual(await find(lookups()), { sessions: [], by: null, prs: [], owns: {} });
+    assert.deepEqual(await find(lookups(), ticket({ labels: ['CLAIMED'] })), { sessions: [], by: null, prs: [], owns: {} });
   });
 
   test('a read that fails fails the lookup, never reads as no builder', async () => {
@@ -147,7 +143,7 @@ describe('buildersOf', () => {
       return new Response(JSON.stringify(rows.slice((page - 1) * per, page * per)), { status: 200 });
     }) as unknown as typeof globalThis.fetch;
     const reader = githubReader({ token: 't', repo: 'acme/factory', appId: 9, fetch });
-    const found = await buildersOf({ reader, ownerOf: async () => ({ session: null, branch: '', linked: false }), issue: 7, ticket: ticket(), claim: 'claimed', relay: RELAY });
+    const found = await buildersOf({ reader, ownerOf: async () => ({ session: null, branch: '', linked: false }), issue: 7, ticket: ticket() });
     assert.deepEqual(found, { sessions: [WORK], by: 'dispatch comment', prs: [], owns: {} });
   });
 });

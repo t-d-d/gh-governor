@@ -15,21 +15,18 @@
  *    (`lastDispatch`), read over the whole thread, so a thread past one
  *    page of comments still finds its newest. Only a comment governor's App
  *    posted counts. A newest dispatch comment that names no session, where
- *    pickup's launch printed none, leaves the builder unknown: the lookup
- *    stops there with none, and never goes on to the owner link.
- * 4. Otherwise, on a claimed ticket, the session the body's owner link
- *    names, read through the repo's `trust.relay`: a spec owner that
- *    claimed its own ticket, such as the session a summons on the issue
- *    started, builds it.
- * 5. Otherwise, none.
+ *    pickup's launch printed none, leaves the builder unknown.
+ * 4. Otherwise, none. The body's owner link names the spec owner, never
+ *    the builder: a builder can claim a ticket governor never dispatched
+ *    it to, such as an ADR its PR also lands, and nothing names it until
+ *    its PR opens. A spec owner that builds its own ticket is found by its
+ *    PR the same way.
  *
  * A read that fails rejects. It never reads as no builder.
  */
 
-import { carries } from './webhook/label-names.mjs';
 import { lastDispatch } from './webhook/fire.mjs';
 import { sameSession } from './webhook/subscribe.mjs';
-import { ownerNamed } from './webhook/owner.mjs';
 
 /**
  * @typedef {{
@@ -38,7 +35,7 @@ import { ownerNamed } from './webhook/owner.mjs';
  *   allComments: (n: number) => Promise<Array<{ body: string, ours: boolean }>>,
  * }} BuilderReader
  *
- * @typedef {'open PR' | 'merged PR' | 'dispatch comment' | 'owner link'} BuilderSource
+ * @typedef {'open PR' | 'merged PR' | 'dispatch comment'} BuilderSource
  *
  * @typedef {{ sessions: string[], by: BuilderSource | null, prs: number[], owns: Record<string, number[]> }} Builders
  *   `sessions`: each builder once. `by`: the step that found them, null for
@@ -82,19 +79,13 @@ const ownersOf = async (prs, ownerOf) => {
  *   reader: BuilderReader,
  *   ownerOf: (pr: number) => Promise<{ session: string | null }>,
  *   issue: number,
- *   ticket: { state: string, labels: readonly string[], body?: string } & import('./webhook/fire.mjs').Author,
- *   claim: string,
- *   relay: readonly string[],
- *   owner?: string | null,
+ *   ticket: { state: string },
  * }} args
- *   `ticket`: the ticket as just read, or as a delivery carried it.
- *   `claim`: the repo's claim label. `relay`: its `trust.relay`. `owner`:
- *   the session the body's owner link names, where the caller already
- *   read it under `relay`, as the receiver does for a ticket fire
- *   (dispatch/ticket-fire.mjs); the body is then not read.
+ *   `ticket`: the ticket as just read, or as a delivery carried it. The
+ *   caller, `rolesOf`, has found it claimed.
  * @returns {Promise<Builders>}
  */
-export const buildersOf = async ({ reader, ownerOf, issue, ticket, claim, relay, owner: named }) => {
+export const buildersOf = async ({ reader, ownerOf, issue, ticket }) => {
   const open = (await reader.openClosing(issue)).map((p) => p.number);
   if (open.length > 0) {
     const found = await ownersOf(open, ownerOf);
@@ -115,7 +106,5 @@ export const buildersOf = async ({ reader, ownerOf, issue, ticket, claim, relay,
       ? { sessions: [], by: null, prs: [], owns: {} }
       : { sessions: [newest.sessionUrl], by: 'dispatch comment', prs: [], owns: {} };
   }
-  const owner = !carries(ticket.labels, claim) ? null : named === undefined ? ownerNamed(ticket, relay) : named;
-  if (owner !== null) return { sessions: [owner], by: 'owner link', prs: [], owns: {} };
   return { sessions: [], by: null, prs: [], owns: {} };
 };
