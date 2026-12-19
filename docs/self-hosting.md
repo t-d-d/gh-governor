@@ -195,7 +195,7 @@ Where `.github/governor.json` lists an `operator` hook, each alarm also fires it
 
 The email stays subscribed beside the hook. Some alarms mean governor cannot start a session, and the hook's fire then waits until governor is back, so the email is what reaches you in time.
 
-A message an archived session refused is not an error, and neither is a review the login's session limit refused. Neither pages.
+A message an archived session refused is not an error, and neither is a review the login's 5-hour usage limit stopped. Neither pages.
 
 ## Troubleshooting
 

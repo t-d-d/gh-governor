@@ -60,15 +60,30 @@ const objectIn = (text) => {
 };
 
 /**
- * Which of the account's allowances a refusal of the CLI's names, or null.
- * The session allowance resets within hours, and the review runs again on
- * its next trigger, so no operator acts: the review is `limited`, not
- * `failed`. A weekly one stays a fault.
+ * Which of the login's usage limits stopped a run, from the CLI's result
+ * line, or null. The line's own fields say whether it was a limit:
+ * `api_error` is `usage_limit_reached`, or `api_error_status` is 429 with
+ * `api_error_type` `rate_limit_error`. Its text says which: "weekly" is the
+ * weekly limit, and anything else the 5-hour one, which resets by itself. A
+ * line with neither field, as the CLI printed before it had them, is read by
+ * its text alone: "weekly limit", or "session limit" or "5-hour limit".
  *
- * @param {string} text the CLI's error result
+ * The 5-hour limit resets within hours, and the review runs again on its
+ * next trigger, so no operator acts: the review is `limited`, not `failed`.
+ * A weekly one stays a fault.
+ *
+ * @param {any} result the CLI's result line
  * @returns {'session' | 'weekly' | null}
  */
-export const usageLimit = (text) => (/\bweekly limit\b/i.test(text) ? 'weekly' : /\bsession limit\b/i.test(text) ? 'session' : null);
+export const usageLimit = (result) => {
+  const text = String(result.result ?? result.subtype ?? '');
+  if (result.api_error === 'usage_limit_reached' || (result.api_error_status === 429 && result.api_error_type === 'rate_limit_error')) {
+    return /\bweekly\b/i.test(text) ? 'weekly' : 'session';
+  }
+  if (result.api_error !== undefined || result.api_error_status !== undefined) return null;
+  if (/\bweekly limit\b/i.test(text)) return 'weekly';
+  return /\b(?:session|5-hour) limit\b/i.test(text) ? 'session' : null;
+};
 
 /**
  * The run's result line read: its session id for the transcript, what it
@@ -100,7 +115,7 @@ export const cliResult = (output) => {
   const reported = usage === null ? {} : { usage };
   if (result.is_error) {
     const text = String(result.result ?? result.subtype);
-    const limit = usageLimit(text);
+    const limit = usageLimit(result);
     throw Object.assign(new Error(`the CLI's run failed: ${text.slice(0, 500)}`), { sessionId, ...reported, ...(limit === null ? {} : { limit }) });
   }
   return { sessionId, ...reported, answer: result.structured_output ?? objectIn(String(result.result ?? '')) };

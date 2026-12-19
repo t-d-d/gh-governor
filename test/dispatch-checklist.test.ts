@@ -968,7 +968,7 @@ describe('the checklist\'s parts', () => {
     assert.deepEqual(parseReview(line({ total_cost_usd: 0.5 })).usage, { costUsd: 0.5 });
     assert.ok(!('usage' in parseReview(line({ usage: null, total_cost_usd: 'free' }))), 'a line with no numbers gives no usage');
     // A failed run still says what it spent.
-    const failed = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your session limit', session_id: 's', usage, total_cost_usd: 0.01 });
+    const failed = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your 5-hour limit · resets 10:40pm (UTC)', session_id: 's', api_error: 'usage_limit_reached', api_error_status: 429, api_error_type: 'rate_limit_error', usage, total_cost_usd: 0.01 });
     assert.throws(() => parseReview(failed), (error: { usage?: unknown, limit?: string }) => {
       assert.deepEqual(error.usage, { inputTokens: 12, outputTokens: 340, cacheReadTokens: 5600, cacheCreationTokens: 780, costUsd: 0.01 });
       assert.equal(error.limit, 'session');

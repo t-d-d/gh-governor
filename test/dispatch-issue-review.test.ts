@@ -48,6 +48,10 @@ const cliOutput = (answer: unknown, sessionId = 'sess-1') => JSON.stringify({
 
 /** What the CLI prints for a run it refused. */
 const cliError = (text: string, sessionId = 'sess-x') => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: text, session_id: sessionId });
+/** The fields the CLI's result line carries when the login's usage limit stops a run. */
+const LIMIT_FIELDS = { api_error: 'usage_limit_reached', api_error_status: 429, api_error_type: 'rate_limit_error' };
+/** The line the CLI printed when the login's 5-hour limit stopped a run on 2026-12-19. */
+const LIMITED = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your 5-hour limit · resets 10:40pm (UTC)', session_id: 'sess-x', ...LIMIT_FIELDS });
 
 const PASSES: Conclusion = { conclusion: 'success', text: 'It states the problem and what done looks like.' };
 const GAPS: Conclusion = { conclusion: 'failure', text: 'No problem is stated, and nothing says when it is done.' };
@@ -862,8 +866,8 @@ describe('reviewIssue: a run that does not answer', () => {
     assert.equal(turnExitCode({ kind: 'issueReview', reviews: result.reviews } as never), 1);
   });
 
-  test('a run the session limit stops posts nothing, does not alarm, and no later review runs', async () => {
-    const h = harness({ reviews: [{ name: 'triage', when: {} }, { name: 'second', when: {} }], answers: [cliError('Claude AI usage limit reached: you have hit your session limit')] });
+  test('a run the login\'s 5-hour limit stops posts nothing, does not alarm, and no later review runs', async () => {
+    const h = harness({ reviews: [{ name: 'triage', when: {} }, { name: 'second', when: {} }], answers: [LIMITED] });
     const result = await h.review();
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['limited', 'limited']);
     assert.equal(h.runs.length, 1);
@@ -873,7 +877,7 @@ describe('reviewIssue: a run that does not answer', () => {
   });
 
   test('the weekly limit is a fault', async () => {
-    const h = harness({ answers: [cliError('You have hit your weekly limit')] });
+    const h = harness({ answers: [JSON.stringify({ ...JSON.parse(LIMITED), result: 'You\'ve hit your weekly limit · resets Dec 22, 12am (UTC)' })] });
     const result = await h.review();
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
   });
@@ -1222,7 +1226,36 @@ describe('cliResult: the CLI result line both reviews read', () => {
     assert.equal(read.sessionId, 'sess-1');
     assert.deepEqual(read.answer, { conclusion: 'success', text: 't' });
     assert.throws(() => cliResult('nothing'), /printed no answer/);
-    assert.throws(() => cliResult(cliError('you hit your session limit')), (e: { limit?: string, sessionId?: string }) => e.limit === 'session' && e.sessionId === 'sess-x');
+    assert.throws(() => cliResult(LIMITED), (e: { limit?: string, sessionId?: string }) => e.limit === 'session' && e.sessionId === 'sess-x');
+  });
+
+  // The line the CLI printed when the login's 5-hour limit stopped a run on
+  // 2026-12-19. Its fields say it was the limit; its text says which one.
+  const limitLine = (result: string, fields: Record<string, unknown>) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result, session_id: 'sess-x', ...fields });
+  const limitOf = (line: string) => {
+    try {
+      cliResult(line);
+    } catch (error) {
+      return (error as { limit?: string }).limit ?? null;
+    }
+    throw new Error('cliResult did not throw');
+  };
+
+  test('reads the limit from the result line\'s fields, and which limit from its text', () => {
+    assert.equal(limitOf(LIMITED), 'session');
+    assert.equal(limitOf(limitLine('You\'ve hit your 5-hour limit · resets 10:40pm (UTC)', { api_error_status: 429, api_error_type: 'rate_limit_error' })), 'session');
+    assert.equal(limitOf(limitLine('You\'ve hit your weekly limit · resets Dec 22, 12am (UTC)', LIMIT_FIELDS)), 'weekly');
+    // A limit whose text names neither kind is the one that resets by itself.
+    assert.equal(limitOf(limitLine('Usage limit reached', LIMIT_FIELDS)), 'session');
+  });
+
+  test('falls back to the text only where the line has no limit field', () => {
+    assert.equal(limitOf(cliError('You\'ve hit your session limit · resets 12:40am (UTC)')), 'session');
+    assert.equal(limitOf(cliError('You\'ve hit your weekly limit')), 'weekly');
+    assert.equal(limitOf(cliError('overloaded')), null);
+    assert.equal(limitOf(cliError('You\'ve hit your 5-hour limit')), 'session');
+    // A line whose fields name another error is not a limit, whatever its text quotes.
+    assert.equal(limitOf(limitLine('API Error: 529 overloaded; you\'ve hit your session limit', { api_error: 'overloaded_error', api_error_status: 529, api_error_type: 'overloaded_error' })), null);
   });
 });
 

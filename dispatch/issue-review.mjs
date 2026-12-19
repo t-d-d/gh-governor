@@ -40,7 +40,7 @@
  *
  * A run that fails, or answers outside the schema, a label write GitHub
  * refuses, and a comment GitHub refuses, post no marker: the review is
- * `failed`, the turn's other reviews still run, and the turn exits 1. A run the login's session limit
+ * `failed`, the turn's other reviews still run, and the turn exits 1. A run the login's 5-hour usage limit
  * stops is `limited`, and no later review in the turn runs. With no
  * marker, the ticket is reviewed again at its next edit.
  *
