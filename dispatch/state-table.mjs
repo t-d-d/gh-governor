@@ -23,7 +23,7 @@ import { sessionId } from './webhook/subscribe.mjs';
  *   recordVerdict: (repo: string, pr: number, read: (import('./review.mjs').Verdict & { at: string }) | null, verdict: import('./review.mjs').Verdict) => Promise<boolean>,
  *   countMessage: (session: string, subject: string | null, kind: string, at: number, ceiling: number) => Promise<import('./deliveries.mjs').Count>,
  *   loginPause: () => Promise<import('./login-pause.mjs').Pause | null>,
- *   recordPause: (pause: import('./login-pause.mjs').Pause) => Promise<boolean>,
+ *   recordPause: (pause: import('./login-pause.mjs').Pause, met: { at: number, now: number }) => Promise<boolean>,
  *   clearPause: (read: import('./login-pause.mjs').Pause, now: number) => Promise<boolean>,
  * } & import('./periodics.mjs').PeriodicState & import('./periodics.mjs').FilesState & import('./pickup.mjs').PickupState & import('./hooks.mjs').HookState} DispatchState
  *   Each label's cursor, by its repo, its workflow's file name and the
@@ -52,9 +52,11 @@ import { sessionId } from './webhook/subscribe.mjs';
  *   while under `ceiling`, or refused at it with the counts by kind and
  *   whether this is the hour's first refusal (dispatch/deliveries.mjs).
  *   The login's pause (dispatch/login-pause.mjs): read (null where none
- *   stands), put unless a later end stood (false then), and cleared to end
- *   at `now`, over the pause the turn read alone (false where another
- *   stood).
+ *   stands); put, from a limit met at `at`, unless the pause standing
+ *   outlasts it, a readable end is never hidden by one with no readable
+ *   reset, and a limit met before the pause it would replace ended is stale
+ *   (false then); and cleared to end at `now`, over the pause the turn read
+ *   alone (false where another stood).
  *   A read or write that fails throws.
  *
  * @typedef {{ told: string[], failed: string[], tickets?: number[] }} Delivered
@@ -495,14 +497,24 @@ export const dynamoState = (client, table) => {
       if (Number.isNaN(until) || (limit !== 'session' && limit !== 'weekly')) throw new Error(`the login's pause item is malformed: ${JSON.stringify(item)}`);
       return { until, limit, next: item.next?.BOOL === true };
     },
-    recordPause: async (pause) => {
+    recordPause: async (pause, { at, now }) => {
+      const iso = (/** @type {number} */ ms) => ({ S: new Date(ms).toISOString() });
+      // A readable reset replaces a guess, and an earlier end. A guess
+      // replaces only an ended pause whose end came before its limit was
+      // met (so a cleared pause is not put back from the same old result),
+      // or an earlier guess.
+      const readable = !pause.next;
       try {
         await client.send(new PutItemCommand({
           TableName: table,
           Item: pauseItem(pause),
-          ConditionExpression: 'attribute_not_exists(pk) OR #until < :until',
-          ExpressionAttributeNames: { '#until': 'until' },
-          ExpressionAttributeValues: { ':until': { S: new Date(pause.until).toISOString() } },
+          ConditionExpression: readable
+            ? 'attribute_not_exists(pk) OR #next = :yes OR #until < :until'
+            : 'attribute_not_exists(pk) OR (#until <= :now AND #until < :at) OR (#next = :yes AND #until < :until)',
+          ExpressionAttributeNames: { '#until': 'until', '#next': 'next' },
+          ExpressionAttributeValues: readable
+            ? { ':until': iso(pause.until), ':yes': { BOOL: true } }
+            : { ':until': iso(pause.until), ':yes': { BOOL: true }, ':now': iso(now), ':at': iso(at) },
         }));
         return true;
       } catch (error) {

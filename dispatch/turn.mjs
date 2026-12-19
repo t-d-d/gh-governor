@@ -870,14 +870,15 @@ const pauseFor = async (deps, bare) => {
  * @param {TurnDeps} deps
  * @param {Paused} paused
  * @param {import('./login-pause.mjs').Pause} pause
+ * @param {number} at When the limit was met.
  * @param {Record<string, unknown>} about What set it, for the line.
  */
-const notePause = async (deps, paused, pause, about) => {
+const notePause = async (deps, paused, pause, at, about) => {
   const event = pause.limit === 'weekly' ? LOGIN_PAUSED_WEEKLY : LOGIN_PAUSED;
   const line = { ...about, limit: pause.limit, until: new Date(pause.until).toISOString(), ...(pause.next ? { next: true } : {}) };
   if (stands(pause, deps.time.now(), false) && (paused.holding === null || paused.holding.until < pause.until)) paused.holding = pause;
   try {
-    if (await deps.state.table.recordPause(pause)) deps.log(event, { level: pause.limit === 'weekly' ? 'warn' : 'info', ...line, reason: pausedReason(pause) });
+    if (await deps.state.table.recordPause(pause, { at, now: deps.time.now() })) deps.log(event, { level: pause.limit === 'weekly' ? 'warn' : 'info', ...line, reason: pausedReason(pause) });
   } catch (error) {
     deps.log(event, { level: 'error', ...line, error: messageOf(error), reason: 'the pause could not be written: later fires start work, which the limit stops again' });
   }
@@ -903,7 +904,10 @@ const pausedReview = (deps, paused, review) => async (run) => {
     cliResult(ran.output);
   } catch (error) {
     const limit = /** @type {{ limit?: unknown }} */ (error)?.limit;
-    if (limit === 'session' || limit === 'weekly') await notePause(deps, paused, pauseFrom({ limit, text: messageOf(error), at: deps.time.now() }), { from: 'review' });
+    if (limit === 'session' || limit === 'weekly') {
+      const at = deps.time.now();
+      await notePause(deps, paused, pauseFrom({ limit, text: messageOf(error), at }), at, { from: 'review' });
+    }
   }
   return ran;
 };
@@ -912,7 +916,8 @@ const pausedReview = (deps, paused, review) => async (run) => {
  * What the sweep found of sessions the login's usage limit stopped. One
  * whose reset is still to come sets the pause. The hourly fire (`bare`)
  * sends `continue` to each whose reset has passed, or whose text named
- * none governor could read, where governor started it: a person's session
+ * none governor could read, where governor started it and no pause still
+ * holds the turn: a person's session
  * is theirs to continue. The send counts against the message ceiling, as
  * every message into a session does. A read of the session record that
  * fails sends nothing, logged at warn, and the next hourly fire tries
@@ -928,10 +933,16 @@ const afterLimits = async (deps, paused, limited, bare, send) => {
   for (const met of limited) {
     const pause = pauseFrom(met);
     if (stands(pause, deps.time.now(), bare)) {
-      await notePause(deps, paused, pause, { from: 'session', session: met.session });
+      await notePause(deps, paused, pause, met.at, { from: 'session', session: met.session });
       continue;
     }
     if (!bare) continue;
+    // Another limit still standing holds every session: one continued now
+    // would stop on it at once.
+    if (paused.holding !== null && stands(paused.holding, deps.time.now(), bare)) {
+      deps.log(LOGIN_CONTINUE, { session: met.session, continued: false, reason: pausedReason(paused.holding) });
+      continue;
+    }
     /** @type {boolean} */
     let started;
     try {

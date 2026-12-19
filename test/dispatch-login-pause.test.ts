@@ -45,6 +45,12 @@ describe('pauseFrom: the pause a limit sets', () => {
     assert.deepEqual(pauseFrom({ limit: 'weekly', text: 'resets Dec 24, 10am (UTC)', at: HIT }), { until: Date.parse('2026-12-24T10:00:00Z'), limit: 'weekly', next: false });
   });
 
+  test('a 5-hour reset more than five hours on is the one that just passed: the CLI rounds the time it names', () => {
+    const at = Date.parse('2026-12-19T15:00:20Z');
+    assert.deepEqual(pauseFrom({ limit: 'session', text: 'resets 3pm (UTC)', at }), { until: Date.parse('2026-12-19T15:00:00Z'), limit: 'session', next: false });
+    assert.equal(stands(pauseFrom({ limit: 'session', text: 'resets 3pm (UTC)', at }), at, false), false);
+  });
+
   test('an unreadable one ends at the next hourly fire, and stands no longer than an hour', () => {
     assert.deepEqual(pauseFrom({ limit: 'session', text: 'You\'ve hit your 5-hour limit', at: HIT }), { until: HIT + NEXT_FIRE_MS, limit: 'session', next: true });
   });

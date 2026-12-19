@@ -197,7 +197,7 @@ The email stays subscribed beside the hook. Some alarms mean governor cannot sta
 
 A message an archived session refused is not an error, and neither is a review the login's 5-hour usage limit stopped. Neither pages.
 
-When the login reaches a usage limit, governor pauses until the reset the CLI names. It notices from a review that stopped, or from a session whose last turn stopped, in a repo whose file turns `signOff` on. While paused it starts no session and runs no review, but it still relays messages. The first hourly fire after the reset sends `continue` to each session it started that the limit stopped. A person's session is left for the person. The `dispatch-login-paused` line in `/governor` says when the 5-hour limit paused it, `dispatch-login-paused-weekly` the weekly one, and `dispatch-login-continue` which sessions it continued. None of them pages.
+When the login reaches a usage limit, governor pauses until the reset the CLI names. It notices from a review that stopped, or from a session whose last turn stopped, in a repo whose file turns `signOff` on. While paused, pickup, a blocker's close, a periodic and a workflow's triage start no session, and no review runs. Messages are still relayed, and a hook, a summons or a relay's fallback still starts its session, which the limit then stops. The first hourly fire after the reset sends `continue` to each session it started that the limit stopped. A person's session is left for the person. The `dispatch-login-paused` line in `/governor` says when the 5-hour limit paused it, `dispatch-login-paused-weekly` the weekly one, and `dispatch-login-continue` which sessions it continued. None of them pages.
 
 ## Troubleshooting
 

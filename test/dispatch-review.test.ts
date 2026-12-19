@@ -2155,7 +2155,8 @@ describe('run — a review of every open PR', () => {
   });
 
   test('a run the 5-hour limit stops pauses the login until the reset its text names', async () => {
-    const h = harness({ ...three(), answers: () => SESSION });
+    // Within five hours of the reset, as a 5-hour limit is.
+    const h = harness({ ...three(), answers: () => SESSION, now: () => Date.parse('2026-09-26T20:00:00Z') });
     await review({ kind: 'review' }, h);
     assert.deepEqual(h.pauseWrites, [{ until: Date.parse('2026-09-26T22:40:00Z'), limit: 'session', next: false }]);
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused' && l.from === 'review' && l.until === '2026-09-26T22:40:00.000Z'), JSON.stringify(h.logged));

@@ -514,8 +514,12 @@ const harness = (...overs: Over[]) => {
         // the table's: put only over an earlier end, cleared only over the
         // pause read.
         loginPause: async () => pause.held,
-        recordPause: async (next: Pause) => {
-          if (pause.held !== null && pause.held.until >= next.until) return false;
+        recordPause: async (next: Pause, { at, now }: { at: number; now: number }) => {
+          const held = pause.held;
+          const writes = held === null || (next.next
+            ? (held.until <= now && held.until < at) || (held.next && held.until < next.until)
+            : held.next || held.until < next.until);
+          if (!writes) return false;
           pause.held = next;
           pause.writes.push(next);
           return true;
@@ -6799,6 +6803,29 @@ describe('run — sessions the login\'s usage limit stopped', () => {
     assert.equal(h.pause.held?.until, NOW, 'the pause now ends at the fire');
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.pause === 'cleared'), JSON.stringify(h.logged));
     assert.equal(h.launches.length, 1, 'the sweep starts its ticket');
+  });
+
+  test('another limit still standing holds the continue: a session whose own reset passed is not sent it', async () => {
+    const h = harness();
+    h.pause.held = { until: NOW + 5 * 24 * HOUR, limit: 'weekly', next: false };
+    stopped(h, 'cse_01OURS');
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(continued(h), []);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.session === 'session_01OURS' && l.continued === false && /weekly usage limit/.test(String(l.reason))), JSON.stringify(h.logged));
+  });
+
+  test('once the hourly fire clears a pause with no readable reset, a later fire does not put it back from the same result', async () => {
+    const h = harness();
+    h.deps.state.table.startedSession = async () => false;
+    h.rows.push(sessionRow('cse_01THEIRS'));
+    h.pages.set('cse_01THEIRS', limitStopped('2026-09-25T11:30:00Z', 'You\'ve hit your 5-hour limit'));
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.pause.writes.length, 1);
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.equal(h.pause.cleared.length, 1);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.pause.writes.length, 1, 'not written again');
+    assert.equal(h.pause.held?.until, NOW, 'it still ends at the hourly fire');
   });
 
   test('a timed pause still standing holds the hourly fire too: no ticket starts, and no session is sent continue', async () => {

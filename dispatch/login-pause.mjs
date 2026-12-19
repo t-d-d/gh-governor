@@ -3,9 +3,11 @@
  * login reaches a usage limit, work that needs the model cannot run until
  * the limit resets. Governor keeps one pause for the login in the state
  * table (`loginPause`, dispatch/state-table.mjs): the time the limit resets.
- * While it stands, no fire starts a session or runs a review
- * (dispatch/turn.mjs). Relays and everything else that only calls GitHub
- * go on.
+ * While it stands, pickup, a blocker's close, a periodic and a workflow's
+ * triage start no session, and no review runs (dispatch/turn.mjs). Relays
+ * and everything else that only calls GitHub go on. A hook, a summons and
+ * a relay's fallback still start theirs: a session that then stops on the
+ * limit is continued after the reset like any other governor started.
  *
  * A pause is set by a review run the limit stopped, and by the sign-off
  * sweep reading a session whose newest result is the limit. Its end is the
@@ -20,6 +22,16 @@
  * schedule fire runs hourly and clears it before then.
  */
 export const NEXT_FIRE_MS = 60 * 60 * 1000;
+
+/**
+ * The longest the 5-hour limit holds: a reset the text names further on is
+ * the one that has just passed, since the CLI names the time to the minute
+ * or the hour. Five minutes over, for that rounding.
+ */
+const SESSION_LIMIT_MS = (5 * 60 + 5) * 60 * 1000;
+
+/** A day, by which a time of day named with no date moves. */
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The event a pause the 5-hour limit set logs. */
 export const LOGIN_PAUSED = 'dispatch-login-paused';
@@ -126,14 +138,19 @@ export const resetAfter = (text, at) => {
 
 /**
  * The pause a limit sets: until its reset, or, where the text names none
- * governor can read, until the next hourly fire.
+ * governor can read, until the next hourly fire. A 5-hour reset more than
+ * five hours after `at` is the day before's, which has passed: the pause
+ * it makes stands no more.
  *
  * @param {{ limit: Limit, text: string, at: number }} met `at`: when the limit was met, in ms.
  * @returns {Pause}
  */
 export const pauseFrom = ({ limit, text, at }) => {
   const reset = resetAfter(text, at);
-  return reset === null ? { until: at + NEXT_FIRE_MS, limit, next: true } : { until: reset, limit, next: false };
+  if (reset === null) return { until: at + NEXT_FIRE_MS, limit, next: true };
+  // "resets 3pm" read a few seconds after 3pm is today's, which has passed.
+  const until = limit === 'session' && reset - at > SESSION_LIMIT_MS ? reset - DAY_MS : reset;
+  return { until, limit, next: false };
 };
 
 /**
@@ -154,5 +171,5 @@ export const stands = (pause, now, bare) => pause !== null && now < pause.until 
 export const pausedReason = (pause) => {
   const limit = pause.limit === 'weekly' ? 'weekly' : '5-hour';
   const end = pause.next ? `the next hourly fire, by ${new Date(pause.until).toISOString()} at the latest` : new Date(pause.until).toISOString();
-  return `the claude.ai login is paused by its ${limit} usage limit until ${end}: nothing starts a session or runs a review until then`;
+  return `the claude.ai login is paused by its ${limit} usage limit until ${end}: no ticket, periodic or triage starts and no review runs until then`;
 };
