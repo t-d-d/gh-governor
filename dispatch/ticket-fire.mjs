@@ -301,6 +301,8 @@ export const planClosingPr = async (invocation, ctx) => {
       builder: session,
       displaced,
       pr,
+      // Another open PR's owner still builds it beside the new one.
+      others: found.by === 'open PR' ? found.builders : [],
     });
   }
   return { answer: { kind: invocation.kind, dispatched: [], announced } };

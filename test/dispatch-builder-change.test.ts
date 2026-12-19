@@ -378,6 +378,15 @@ describe('planClosingPr: a PR by another session that closes a claimed ticket na
     }
   });
 
+  test('where another open PR closes the ticket, the new builder and the spec owner are told of both builders', async () => {
+    const { ctx, sent } = prContext({ closing: [8, 9], owners: { 8: BUILDER, 9: OTHER } });
+    await planClosingPr(closingPr, ctx);
+    const [owner, late] = [sent.find((m) => m.session === SPEC)!, sent.find((m) => m.session === OTHER)!];
+    assert.ok(late.text.endsWith(`You are its builder; [its spec owner](${SPEC}) writes its body. It also has [another builder](${BUILDER}).`), late.text);
+    assert.ok(owner.text.includes('You are its spec owner; [builder 1]'), owner.text);
+    assert.ok(owner.text.includes(BUILDER) && owner.text.includes(OTHER), owner.text);
+  });
+
   test('a builder that a dispatch comment names hears nothing of its own PR', async () => {
     const own = prContext({ owners: { 9: BUILDER } });
     await planClosingPr(closingPr, own.ctx);
