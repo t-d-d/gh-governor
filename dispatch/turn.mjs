@@ -1871,7 +1871,7 @@ const messagedOrLaunched = (result) => (result.messaged != null ? sendFaults('th
 /**
  * A PR review's or an issue review's faults: a failed run, an answer outside
  * the checklist or the schema, a failed read, a merge GitHub refused or a
- * refused comment. A run the login's session limit refused is none. A loop
+ * refused comment. A run the login's 5-hour usage limit stopped is none. A loop
  * guard's comment that did not post leaves the review standing, and the
  * operator is told; so does a PR review's message to the PR's owner that
  * could not be queued: its comment stands, and nobody heard it.

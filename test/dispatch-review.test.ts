@@ -2096,8 +2096,12 @@ describe('run — a review of every open PR', () => {
   // operator acts, so the turn does not fail (it paged the errors alarm
   // twice on 2026-09-30 before this).
   const refusal = (text: string) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: text, session_id: 's' });
-  const SESSION = refusal('You\'ve hit your session limit · resets 12:40am (UTC)');
-  const WEEKLY = refusal('You\'ve hit your weekly limit · resets Oct 6, 12am (UTC)');
+  // The line the CLI printed when the login's 5-hour limit stopped a run on
+  // 2026-12-19: its fields say it was the limit, its text which one.
+  const LIMIT_FIELDS = { api_error: 'usage_limit_reached', api_error_status: 429, api_error_type: 'rate_limit_error' };
+  const limited = (text: string) => JSON.stringify({ ...JSON.parse(refusal(text)), ...LIMIT_FIELDS });
+  const SESSION = limited('You\'ve hit your 5-hour limit · resets 10:40pm (UTC)');
+  const WEEKLY = limited('You\'ve hit your weekly limit · resets Dec 22, 12am (UTC)');
   const three = () => ({
     open: [{ number: 767, draft: false }, { number: 773, draft: false }, { number: 780, draft: false }],
     // #773 closes a closed ticket: decided in code, no run.
@@ -2109,7 +2113,7 @@ describe('run — a review of every open PR', () => {
     const h = harness({ ...three(), answers: () => SESSION });
     const result = await review({ kind: 'review' }, h);
     assert.deepEqual(result.reviews.map((r) => [r.pr, r.outcome]), [[767, 'limited'], [773, 'commented'], [780, 'limited']]);
-    assert.match(String(result.reviews[2]!.error), /session limit/);
+    assert.match(String(result.reviews[2]!.error), /5-hour limit/);
     // #780's own run never started: its error says so, not that a run of it failed.
     assert.match(String(result.reviews[2]!.error), /no run started for #780/);
     assert.match(String(result.reviews[2]!.error), /#767/);
@@ -2157,11 +2161,13 @@ describe('run — a review of every open PR', () => {
     assert.deepEqual(result.reviews.map((r) => r.outcome), ['failed']);
   });
 
-  test('the refusal is read whatever its apostrophe or case', () => {
-    for (const text of ['You’ve hit your session limit · resets 1am', 'Session limit reached']) {
+  test('the older refusal, with no limit field, is read by its text whatever its apostrophe or case', () => {
+    for (const text of ['You\'ve hit your session limit · resets 12:40am (UTC)', 'You’ve hit your session limit · resets 1am', 'Session limit reached']) {
       assert.throws(() => parseReview(refusal(text)), (error: { limit?: string }) => error.limit === 'session', text);
     }
+    assert.throws(() => parseReview(SESSION), (error: { limit?: string }) => error.limit === 'session');
     assert.throws(() => parseReview(WEEKLY), (error: { limit?: string }) => error.limit === 'weekly');
+    assert.throws(() => parseReview(refusal('You\'ve hit your weekly limit')), (error: { limit?: string }) => error.limit === 'weekly');
     assert.throws(() => parseReview(refusal('overloaded')), (error: { limit?: string }) => error.limit === undefined);
   });
 });
@@ -2341,12 +2347,12 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
   });
 
   test('a review that does not finish posts failure, saying it did not run or its merge failed, why, and that a push or an edit runs it again', async () => {
-    const refusal = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your session limit · resets 12:40am (UTC)', session_id: 's' });
+    const refusal = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'You\'ve hit your 5-hour limit · resets 10:40pm (UTC)', session_id: 's', api_error: 'usage_limit_reached', api_error_status: 429, api_error_type: 'rate_limit_error' });
     const limited = harness({ answers: () => refusal });
     const refused = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed'), { status: 405 }); } });
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, limited)).reviews.map((r) => r.outcome), ['limited']);
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, refused)).reviews.map((r) => r.outcome), ['failed']);
-    for (const [h, why, title] of [[limited, /session limit/, /did not run/], [refused, /405/, /^The merge failed\.$/]] as const) {
+    for (const [h, why, title] of [[limited, /5-hour limit/, /did not run/], [refused, /405/, /^The merge failed\.$/]] as const) {
       const last = h.checkRuns.at(-1)!;
       assert.deepEqual([last.name, last.sha, last.state], ['governor', HEAD, 'failure']);
       assert.match(last.title, title);
