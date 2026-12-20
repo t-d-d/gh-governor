@@ -838,7 +838,8 @@ const turnOf = async (event, deps, built) => {
  * null. A missing item is no pause; a read that fails refuses the turn,
  * never reads as none. The hourly fire (`bare`) clears a pause whose reset
  * governor could not read, so it ends there: a clear that fails is logged
- * at error, and that pause lapses within the hour by itself.
+ * at error, and that pause lapses within the hour by itself. It also sets
+ * again the wake for a pause whose reset governor read.
  *
  * @param {TurnDeps} deps
  * @param {boolean} bare
@@ -863,7 +864,11 @@ const pauseFor = async (deps, bare) => {
       deps.log(LOGIN_CONTINUE, { level: 'error', pause: 'not cleared', limit: read.limit, until: new Date(read.until).toISOString(), error: messageOf(error), reason: 'other fires stay paused until its end, within the hour' });
     }
   }
-  return stands(read, now, bare) ? read : null;
+  const holding = stands(read, now, bare) ? read : null;
+  // The hourly fire sets the wake again, so one a turn could not set is
+  // tried each hour until the reset. The same time again is no change.
+  if (bare && holding !== null) await wakeFor(deps, holding);
+  return holding;
 };
 
 /**

@@ -1293,14 +1293,19 @@ const handleHook = async ({ repo, hook }, header, raw, deps) => {
 };
 
 /**
- * The schedule fire, invoked by the EventBridge rule with `{"kind":"schedule"}`.
- * Nothing signed it and nothing routes it: it is the fire, and it waits its
- * turn on the same lane a delivery's does.
+ * The schedule fire, invoked by the EventBridge rule with `{"kind":"schedule"}`,
+ * or by the wake at the login's reset (dispatch/wake.mjs) with the same and
+ * `wake`. Nothing signed it and nothing routes it: it is the fire, and it
+ * waits its turn on the same lane a delivery's does. The wake's fire is the
+ * same, under its own reason: the lane deduplicates on content for five
+ * minutes, and a wake soon after the hourly fire would be dropped as its
+ * copy.
  *
  * @param {Deps} deps
+ * @param {{ wake?: boolean }} [from]
  * @returns {Promise<{ queued: boolean }>}
  */
-export const handleSchedule = async (deps) => {
-  await queueFire({ fire: build.schedule({}), reason: 'schedule fire' }, undefined, deps);
+export const handleSchedule = async (deps, { wake = false } = {}) => {
+  await queueFire({ fire: build.schedule({}), reason: wake ? 'wake at the login\'s reset' : 'schedule fire' }, undefined, deps);
   return { queued: true };
 };

@@ -5,10 +5,12 @@
  * continued then and not at the next hourly fire, which can come up to an
  * hour later.
  *
- * The schedule sends the receiver the payload the hourly rule does
- * (`ScheduleRule`, infra/governor.cfn.yml), so the wake is an ordinary
- * schedule fire: it finds the pause over, continues the stopped sessions
- * and sweeps. It has one fixed name, so a later pause replaces it and there
+ * The schedule sends the receiver the hourly rule's payload
+ * (`ScheduleRule`, infra/governor.cfn.yml), marked `wake`, so the wake is
+ * an ordinary schedule fire: it finds the pause over, continues the
+ * stopped sessions and sweeps. The mark gives the fire its own reason on
+ * the lane, which deduplicates on content, so a wake a few minutes after
+ * the hourly fire is not dropped as its copy (dispatch/webhook/route.mjs). It has one fixed name, so a later pause replaces it and there
  * is never a second, and Scheduler deletes it once it has fired. A wake
  * that cannot be set changes nothing else: the hourly fire still ends the
  * pause.
@@ -65,7 +67,14 @@ export const schedulerWake = (client, { target, role }) => async (at) => {
     ScheduleExpressionTimezone: 'UTC',
     FlexibleTimeWindow: { Mode: /** @type {const} */ ('OFF') },
     ActionAfterCompletion: /** @type {const} */ ('DELETE'),
-    Target: { Arn: target, RoleArn: role, Input: JSON.stringify({ kind: 'schedule' }) },
+    Target: {
+      Arn: target,
+      RoleArn: role,
+      Input: JSON.stringify({ kind: 'schedule', wake: true }),
+      // As the hourly rule's: a retry past the lane's five-minute
+      // deduplication window could queue a second fire.
+      RetryPolicy: { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 300 },
+    },
   };
   try {
     await client.send(new CreateScheduleCommand(input));

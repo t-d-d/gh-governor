@@ -6815,6 +6815,25 @@ describe('run — sessions the login\'s usage limit stopped', () => {
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused'), JSON.stringify(h.logged));
   });
 
+  test('the hourly fire while a pause with a readable reset stands sets its wake again, so one that could not be set is tried again', async () => {
+    const wakes: number[] = [];
+    let refuse = true;
+    const h = harness({ lane: { wake: async (at: number) => {
+      if (refuse) throw new Error('ThrottlingException: rate exceeded');
+      wakes.push(at);
+      return 'replaced';
+    } } });
+    stopped(h, 'cse_01OURS', '3pm');
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.deepEqual(wakes, []);
+    refuse = false;
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(wakes, [Date.parse('2026-09-25T15:02:00Z')]);
+    // Another fire leaves it: only the hourly one tries again.
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(wakes.length, 1);
+  });
+
   test('a pause with no readable reset asks for no wake: the hourly fire ends it', async () => {
     const wakes: number[] = [];
     const h = harness({ lane: { wake: async (at: number) => { wakes.push(at); return 'created'; } } });

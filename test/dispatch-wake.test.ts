@@ -41,7 +41,7 @@ describe('wakeAt', () => {
 });
 
 describe('schedulerWake', () => {
-  test('creates the one named schedule at the time, sending the hourly fire\'s payload to the receiver, and deleted once fired', async () => {
+  test('creates the one named schedule at the time, sending the receiver the hourly fire\'s kind, marked as the wake, and deleted once fired', async () => {
     const { client, sent } = fakeClient();
     const outcome = await schedulerWake(client as never, { target: TARGET, role: ROLE })(Date.parse('2026-12-19T22:42:00Z'));
     assert.equal(outcome, 'created');
@@ -56,7 +56,10 @@ describe('schedulerWake', () => {
     assert.equal(input.ActionAfterCompletion, 'DELETE');
     assert.equal(input.Target.Arn, TARGET);
     assert.equal(input.Target.RoleArn, ROLE);
-    assert.deepEqual(JSON.parse(input.Target.Input), { kind: 'schedule' });
+    assert.deepEqual(JSON.parse(input.Target.Input), { kind: 'schedule', wake: true });
+    // As the hourly rule's: a retry past the lane's five-minute deduplication
+    // window could queue a second fire, and a wake hours late is no wake.
+    assert.deepEqual(input.Target.RetryPolicy, { MaximumRetryAttempts: 2, MaximumEventAgeInSeconds: 300 });
   });
 
   test('replaces the schedule where one by that name is already there, so there is never a second', async () => {

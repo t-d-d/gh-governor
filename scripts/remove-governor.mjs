@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Remove a governor deployment from its AWS account: the three stacks, every
- * parameter under /governor/, and the ECR repository and build bucket the
- * deploy makes outside the stacks. The operator wrote the parameters, so no
- * stack owns them.
+ * Remove a governor deployment from its AWS account: the three stacks, the
+ * wake schedule the task sets, every parameter under /governor/, and the
+ * ECR repository and build bucket the deploy makes outside the stacks. The
+ * operator wrote the parameters, and the task the schedule, so no stack
+ * owns them.
  *
  *   node scripts/remove-governor.mjs [--profile <aws profile>] [--remove]
  *
  * Run plain, it lists what it found and removes nothing. With `--remove` it
  * removes each in turn: the stacks one at a time, waiting on each, then the
- * parameters, the ECR repository and the bucket. It stops at the first that fails,
+ * schedule, the parameters, the ECR repository and the bucket. It stops at the first that fails,
  * and a second run removes what is left. It acts on the account and region
  * the aws CLI reaches with the profile, and names both first. It reads no
  * parameter's value. Its last lines name what it cannot reach. Node
@@ -24,6 +25,12 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 /** In the order they are removed: the alarm hook subscribes to the main stack's topic, and the bootstrap stack holds the deploy's role. */
 export const STACKS = Object.freeze(['governor-alarm-hook', 'governor', 'governor-bootstrap']);
 export const PARAMETER_PATH = '/governor';
+/**
+ * The wake at the login's reset, which the task sets outside every stack
+ * (dispatch/wake.mjs). Removed after the stacks, so no task still running
+ * sets it again.
+ */
+export const WAKE_SCHEDULE = 'governor-wake';
 /** The deploy's image action makes it. */
 export const ECR_REPOSITORY = 'governor';
 /** As the deploy names it. */
@@ -56,12 +63,13 @@ export const parseArgs = (argv) => {
 
 /**
  * @typedef {{ kind: 'stack', name: string }
+ *   | { kind: 'schedule', name: string }
  *   | { kind: 'parameter', name: string }
  *   | { kind: 'repository', name: string }
  *   | { kind: 'bucket', name: string }} Item
  */
 
-const LABEL = { stack: 'stack', parameter: 'parameter', repository: 'ECR repository', bucket: 'bucket' };
+const LABEL = { stack: 'stack', schedule: 'schedule', parameter: 'parameter', repository: 'ECR repository', bucket: 'bucket' };
 
 /** @param {Exit} exit */
 const stderrOf = (exit) => String(exit.stderr ?? '').trim() || `aws exited ${exit.status}`;
@@ -99,6 +107,9 @@ export const removeGovernor = (args, io) => {
     const described = describedStatus({ status: exit.status ?? 1, stdout: String(exit.stdout ?? '').trim(), stderr: String(exit.stderr ?? '') });
     if (described.kind === 'unreadable') throw new Error(`aws cloudformation describe-stacks failed, so nothing was removed: ${stderrOf(exit)}`);
     if (described.kind === 'status') found.push({ kind: 'stack', name });
+  }
+  if (exists(['scheduler', 'get-schedule', '--name', WAKE_SCHEDULE, '--query', 'Name', '--output', 'text'], /ResourceNotFoundException/)) {
+    found.push({ kind: 'schedule', name: WAKE_SCHEDULE });
   }
   // Names only: describe-parameters returns no value.
   const names = /** @type {unknown} */ (JSON.parse(read([
@@ -151,6 +162,10 @@ const remove = (item, args, io) => {
       }
       break;
     }
+    case 'schedule':
+      // It deletes itself once it has fired.
+      run(['scheduler', 'delete-schedule', '--name', item.name], /ResourceNotFoundException/);
+      break;
     case 'parameter':
       run(['ssm', 'delete-parameter', '--name', item.name], /ParameterNotFound/);
       break;

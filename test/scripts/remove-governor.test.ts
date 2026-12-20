@@ -7,7 +7,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BUILD_BUCKET, ECR_REPOSITORY, STACKS, parseArgs, removeGovernor } from '../../scripts/remove-governor.mjs';
+import { BUILD_BUCKET, ECR_REPOSITORY, STACKS, WAKE_SCHEDULE, parseArgs, removeGovernor } from '../../scripts/remove-governor.mjs';
+import { WAKE_SCHEDULE as TASK_WAKE_SCHEDULE } from '../../dispatch/wake.mjs';
 
 const ACCOUNT = '123456789012';
 const REGION = 'us-east-1';
@@ -22,15 +23,15 @@ const VALUES = {
 };
 
 /** The verbs that change an account. A plain run sends none of them. */
-const CHANGES = ['delete-stack', 'wait', 'delete-parameter', 'delete-repository', 'rm', 'delete-bucket'];
+const CHANGES = ['delete-stack', 'wait', 'delete-schedule', 'delete-parameter', 'delete-repository', 'rm', 'delete-bucket'];
 
 type Options = { stuck?: Record<string, string>; deny?: string[] };
 
 /** A stand-in for the aws CLI over one account in one region. */
-const account = (held: { stacks?: Record<string, string>; parameters?: Record<string, string>; repository?: boolean; bucket?: boolean }, options: Options = {}) => {
+const account = (held: { stacks?: Record<string, string>; parameters?: Record<string, string>; schedule?: boolean; repository?: boolean; bucket?: boolean }, options: Options = {}) => {
   const stacks = new Map(Object.entries(held.stacks ?? {}));
   const parameters = new Map(Object.entries(held.parameters ?? {}));
-  const state = { repository: held.repository ?? false, bucket: held.bucket ?? false };
+  const state = { schedule: held.schedule ?? false, repository: held.repository ?? false, bucket: held.bucket ?? false };
   const reasons = new Map<string, string>();
   const calls: Array<{ argv: string[]; profile: string | undefined }> = [];
   const lines: string[] = [];
@@ -75,6 +76,14 @@ const account = (held: { stacks?: Record<string, string>; parameters?: Record<st
           case 'ssm delete-parameter':
             if (!parameters.delete(flag(argv, '--name'))) return fail('An error occurred (ParameterNotFound) when calling the DeleteParameter operation');
             return ok();
+          case 'scheduler get-schedule':
+            assert.equal(flag(argv, '--name'), 'governor-wake');
+            return state.schedule ? ok('governor-wake\n') : fail('An error occurred (ResourceNotFoundException) when calling the GetSchedule operation: Schedule governor-wake does not exist.');
+          case 'scheduler delete-schedule':
+            assert.equal(flag(argv, '--name'), 'governor-wake');
+            if (!state.schedule) return fail('An error occurred (ResourceNotFoundException) when calling the DeleteSchedule operation: Schedule governor-wake does not exist.');
+            state.schedule = false;
+            return ok();
           case 'ecr describe-repositories':
             assert.equal(flag(argv, '--repository-names'), 'governor');
             return state.repository ? ok('governor\n') : fail('An error occurred (RepositoryNotFoundException) when calling the DescribeRepositories operation');
@@ -104,6 +113,7 @@ const account = (held: { stacks?: Record<string, string>; parameters?: Record<st
 const deployment = (options: Options = {}) => account({
   stacks: { 'governor-alarm-hook': 'UPDATE_COMPLETE', governor: 'UPDATE_COMPLETE', 'governor-bootstrap': 'UPDATE_COMPLETE' },
   parameters: VALUES,
+  schedule: true,
   repository: true,
   bucket: true,
 }, options);
@@ -113,7 +123,7 @@ const changes = (calls: Array<{ argv: string[] }>) => calls.filter((c) => CHANGE
 const holdsNothing = (a: ReturnType<typeof account>) => {
   assert.deepEqual([...a.stacks.keys()], []);
   assert.deepEqual([...a.parameters.keys()], []);
-  assert.deepEqual(a.state, { repository: false, bucket: false });
+  assert.deepEqual(a.state, { schedule: false, repository: false, bucket: false });
 };
 
 describe('remove-governor', () => {
@@ -121,7 +131,7 @@ describe('remove-governor', () => {
     const a = deployment();
     removeGovernor(parseArgs([]), a.io);
     const listed = [
-      ...STACKS.map((name) => `stack ${name}`), ...Object.keys(VALUES).map((name) => `parameter ${name}`),
+      ...STACKS.map((name) => `stack ${name}`), `schedule ${WAKE_SCHEDULE}`, ...Object.keys(VALUES).map((name) => `parameter ${name}`),
       `ECR repository ${ECR_REPOSITORY}`, `bucket ${BUCKET}`,
     ];
     assert.deepEqual(listed.filter((item) => !a.lines.some((l) => l.trim() === item)), []);
@@ -129,10 +139,10 @@ describe('remove-governor', () => {
     assert.deepEqual(changes(a.calls), []);
     assert.equal(a.stacks.size, 3);
     assert.equal(a.parameters.size, Object.keys(VALUES).length);
-    assert.deepEqual(a.state, { repository: true, bucket: true });
+    assert.deepEqual(a.state, { schedule: true, repository: true, bucket: true });
   });
 
-  test('with --remove, leaves no stack, no parameter under /governor/, no build bucket and no ECR repository', () => {
+  test('with --remove, leaves no stack, no wake schedule, no parameter under /governor/, no build bucket and no ECR repository', () => {
     const a = deployment();
     removeGovernor(parseArgs(['--remove']), a.io);
     holdsNothing(a);
@@ -149,7 +159,28 @@ describe('remove-governor', () => {
       'delete-stack governor', 'wait governor',
       'delete-stack governor-bootstrap', 'wait governor-bootstrap',
     ]);
-    assert.equal(order.length, 6 + Object.keys(VALUES).length + 3);
+    assert.equal(order.length, 6 + 1 + Object.keys(VALUES).length + 3);
+  });
+
+  // The task sets the wake at the login's reset outside every stack
+  // (dispatch/wake.mjs). Removed after the stacks, so no task left running
+  // sets it again.
+  test('removes the wake schedule the task set, after the stacks', () => {
+    const a = deployment();
+    removeGovernor(parseArgs(['--remove']), a.io);
+    assert.deepEqual(changes(a.calls)[6]?.argv.slice(0, 4), ['scheduler', 'delete-schedule', '--name', 'governor-wake']);
+    assert.equal(WAKE_SCHEDULE, TASK_WAKE_SCHEDULE, 'it looks for the schedule under the name the task gives it');
+  });
+
+  test('a wake schedule that fired and deleted itself before the removal reached it is not an error', () => {
+    const a = deployment();
+    const aws = a.io.aws;
+    a.io.aws = (argv: string[], profile: string | undefined) => {
+      if (argv[1] === 'delete-schedule') a.state.schedule = false;
+      return aws(argv, profile);
+    };
+    removeGovernor(parseArgs(['--remove']), a.io);
+    holdsNothing(a);
   });
 
   test('removes what a deployment that never got far left behind', () => {
@@ -196,9 +227,9 @@ describe('remove-governor', () => {
     assert.throws(() => removeGovernor(parseArgs(['--remove']), a.io), /stack governor was not removed: it is DELETE_FAILED: The following resource\(s\) failed to delete: \[Cluster\]\. Its events.*run this again/s);
     assert.ok(a.stacks.has('governor-bootstrap'));
     assert.equal(a.parameters.size, Object.keys(VALUES).length);
-    assert.deepEqual(a.state, { repository: true, bucket: true });
+    assert.deepEqual(a.state, { schedule: true, repository: true, bucket: true });
 
-    const fixed = account({ stacks: Object.fromEntries(a.stacks), parameters: Object.fromEntries(a.parameters), repository: true, bucket: true });
+    const fixed = account({ stacks: Object.fromEntries(a.stacks), parameters: Object.fromEntries(a.parameters), schedule: true, repository: true, bucket: true });
     removeGovernor(parseArgs(['--remove']), fixed.io);
     holdsNothing(fixed);
   });
