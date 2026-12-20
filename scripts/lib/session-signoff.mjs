@@ -34,6 +34,7 @@ import { z } from 'zod';
 import { parseLogin } from './claude-login.mjs';
 import { messageOf } from './error-message.mjs';
 import { MAX_PAGES, archived, newestFirst, reposOf } from './session-branch.mjs';
+import { usageLimit } from '../../dispatch/cli-answer.mjs';
 
 /**
  * The backend's words for a session elevated to its owner's trusted
@@ -200,7 +201,7 @@ const prompts = ({ kind, payload }) => {
  * unreadable, and the reason quotes none of the session's text.
  *
  * @param {unknown} answer
- * @returns {{ signedOff: boolean } | { unreadable: string }}
+ * @returns {Decided}
  */
 export const replyDecision = (answer) => {
   const page = EVENTS_PAGE.safeParse(answer);
@@ -209,6 +210,12 @@ export const replyDecision = (answer) => {
   if (!('more' in decided)) return decided;
   return { unreadable: decided.more === 'result' ? `no result event on the newest page (${pageShape(page.data.data)})` : `${EMPTY} on the page` };
 };
+
+/**
+ * @typedef {{ signedOff: boolean, limited?: { limit: 'session' | 'weekly', text: string, at: number } } | { unreadable: string }} Decided
+ *   `limited`: the newest result is the login's usage limit, met at `at`
+ *   (NaN where its `created_at` does not parse).
+ */
 
 /** Why a reply read empty, short of the page it would be on. */
 const EMPTY = 'the last result is empty and no assistant text precedes it in its turn';
@@ -219,7 +226,7 @@ const EMPTY = 'the last result is empty and no assistant text precedes it in its
  * one whose turn runs past the oldest of them (`'text'`).
  *
  * @param {Array<Record<string, unknown>>} data
- * @returns {{ signedOff: boolean } | { unreadable: string } | { more: 'result' | 'text' }}
+ * @returns {Decided | { more: 'result' | 'text' }}
  */
 const decide = (data) => {
   const events = data.map(kindOf);
@@ -232,6 +239,14 @@ const decide = (data) => {
   const result = RESULT_PAYLOAD.safeParse(events[last]?.payload);
   if (!result.success) return { unreadable: outside(result.error) };
   const text = result.data.result ?? '';
+  // The login's usage limit stopped the turn: it signed nothing off, and
+  // waits for the limit to reset.
+  const payload = /** @type {Record<string, unknown>} */ (events[last]?.payload);
+  const limit = payload.is_error === true ? usageLimit(payload) : null;
+  if (limit !== null) {
+    const at = Date.parse(String(data[last]?.created_at ?? ''));
+    return { signedOff: false, limited: { limit, text, at } };
+  }
   if (text.trim() !== '') return { signedOff: signsOff(text) };
   for (const event of events.slice(last + 1)) {
     // The turn before ends at its own result: its text is not this turn's reply.
@@ -268,7 +283,7 @@ const decide = (data) => {
  * @param {Events} events
  * @param {string} id `cse_…`
  * @param {string} token
- * @returns {Promise<{ read: { signedOff: boolean } | { unreadable: string }, data: Array<Record<string, unknown>> }>}
+ * @returns {Promise<{ read: Decided, data: Array<Record<string, unknown>> }>}
  */
 export const readReply = async (events, id, token) => {
   /** @type {Array<Record<string, unknown>>} */
@@ -436,7 +451,15 @@ const CSE_ID = /^cse_([A-Za-z0-9]+)$/;
  *   unsigned: number,
  *   deferred: number,
  *   skipped: string | null,
+ *   limited: Limited[],
  * }} Sweep
+ *   `limited`: each candidate whose newest result is the login's usage
+ *   limit (`usageLimit`, dispatch/cli-answer.mjs), with nothing after it,
+ *   so it waits for the limit to reset (dispatch/login-pause.mjs).
+ *
+ * @typedef {{ session: string, limit: 'session' | 'weekly', text: string, at: number }} Limited
+ *   `text`: the result's, which names the reset. `at`: when the result was
+ *   written, in ms.
  */
 
 /**
@@ -512,7 +535,7 @@ export const accessToken = (login, now) => {
  */
 export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, woken = new Map(), repos, holds, onHeld, list, known = async () => [], lookup, events }) => {
   /** @type {Sweep} */
-  const sweep = { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null };
+  const sweep = { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null, limited: [] };
   /** @param {string} reason */
   const skip = (reason) => {
     log('dispatch-signoff', { skipped: reason });
@@ -589,7 +612,7 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
     const session = `session_${CSE_ID.exec(id)?.[1]}`;
     /** @type {unknown} */
     let page;
-    /** @type {{ signedOff: boolean } | { unreadable: string }} */
+    /** @type {Decided} */
     let read;
     try {
       const replied = await readReply(events, id, token);
@@ -619,7 +642,9 @@ export const sweepSignoffs = async ({ archive, token: tokenOf, clock, now, log, 
     }
     if (!read.signedOff) {
       sweep.unsigned += 1;
-      log('dispatch-signoff', { session, decision: 'not signed off' });
+      const limited = read.limited;
+      if (limited !== undefined && !Number.isNaN(limited.at)) sweep.limited.push({ session, ...limited });
+      log('dispatch-signoff', { session, decision: 'not signed off', ...(limited === undefined ? {} : { limit: limited.limit }) });
       continue;
     }
     /** @type {HeldBy[]} */

@@ -38,7 +38,7 @@ import { WORKFLOW_PATHS, headMerge, workflowFile, workflowFile as workflowFixtur
 import { SIGN_OFF, SWEEP_COST_MS, SIGNOFF_PAGES, SIGNOFF_REPLY_POLL_MS, SIGNOFF_REPLY_WAIT_MS, SIGNOFF_WINDOW_MS, ARCHIVE_TIMEOUT_MS, TRUSTED_DEVICE_REFUSAL } from '../scripts/lib/session-signoff.mjs';
 import { LOGIN_EXPIRY_WARNING_MS, storedLogin } from '../scripts/lib/claude-login.mjs';
 import { HEARTBEAT_END, HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat } from '../dispatch/heartbeat.mjs';
-import { cloudSignedOff, cloudSignedOffThenNot, event } from './fixtures/session-events.ts';
+import { cloudSignedOff, cloudSignedOffThenNot, event, limitStopped } from './fixtures/session-events.ts';
 import { factoryFile } from './helpers/factory.ts';
 import { withAbout } from './helpers/ticket-about.ts';
 import { HOOK_KEY_STALE, hookPrompt } from '../dispatch/hooks.mjs';
@@ -163,6 +163,9 @@ const issue = (number: number) => ({
   association: 'MEMBER',
 });
 
+/** The login's pause, as the state table holds it (dispatch/login-pause.mjs). */
+type Pause = { until: number; limit: 'session' | 'weekly'; next: boolean };
+
 type Launch = { prompt: string; sessionName: string; model: string; effort?: string; repo?: string; environment?: string; branch?: string };
 
 /**
@@ -229,6 +232,8 @@ const withReader = (deps: TestDeps, change: (reader: any, repo: string) => any) 
 /** Every dependency, recording what it saw; each test's `overs` laid over them in turn. */
 const harness = (...overs: Over[]) => {
   const calls: string[] = [];
+  /** The login's pause the table holds, and each write to it. */
+  const pause: { held: Pause | null; writes: Pause[]; cleared: Pause[] } = { held: null, writes: [], cleared: [] };
   const launches: Launch[] = [];
   const messages: Array<{ session: string; text: string }> = [];
   const comments: Array<{ issue: number; body: string }> = [];
@@ -505,6 +510,26 @@ const harness = (...overs: Over[]) => {
         // Every session reads as one governor started, so a close asks it to
         // sign off, unless a test says otherwise.
         startedSession: async () => true,
+        // The login's pause: none, unless a test sets one. Conditional, as
+        // the table's: put only over an earlier end, cleared only over the
+        // pause read.
+        loginPause: async () => pause.held,
+        recordPause: async (next: Pause, { at, now }: { at: number; now: number }) => {
+          const held = pause.held;
+          const writes = held === null || (next.next
+            ? (held.until <= now && held.until < at) || (held.next && held.until < next.until)
+            : held.next || held.until < next.until);
+          if (!writes) return false;
+          pause.held = next;
+          pause.writes.push(next);
+          return true;
+        },
+        clearPause: async (read: Pause, now: number) => {
+          if (pause.held?.until !== read.until) return false;
+          pause.held = { ...read, until: Math.min(now, read.until), next: false };
+          pause.cleared.push(read);
+          return true;
+        },
         verdict: async () => null,
         recordVerdict: async () => true,
         countMessage: async (session: string, subject: string | null, kind: string, at: number, ceiling: number) => {
@@ -557,7 +582,7 @@ const harness = (...overs: Over[]) => {
       logged.push({ event, ...context });
     },
   };
-  return { deps: overs.reduce(overlaid, deps), reader, heldTold, correctionsTold, countsAsked, messageCounts, failedLaunches, routineCalls, routinesHeld, recorded, published, publishedTrust, publishedClaim, publishedMeasures, publishedFiltered, cursors, periodics, periodicWrites, sweeps, sweepWrites, hooks, hookWrites, calls, accounts, launches, comments, edits, issueEdits, searches, stored, slept, logged, messages, archives, rows, pages, eventsRead, setLoginOnDisk: (t: string) => { loginOnDisk = t; } };
+  return { deps: overs.reduce(overlaid, deps), pause, reader, heldTold, correctionsTold, countsAsked, messageCounts, failedLaunches, routineCalls, routinesHeld, recorded, published, publishedTrust, publishedClaim, publishedMeasures, publishedFiltered, cursors, periodics, periodicWrites, sweeps, sweepWrites, hooks, hookWrites, calls, accounts, launches, comments, edits, issueEdits, searches, stored, slept, logged, messages, archives, rows, pages, eventsRead, setLoginOnDisk: (t: string) => { loginOnDisk = t; } };
 };
 
 /**
@@ -2087,6 +2112,15 @@ describe('run — the login\'s account', () => {
     await run({ kind: 'dispatch', prompt: 'x' }, h.deps as never);
     assert.equal(written, LOGIN);
     assert.deepEqual(h.stored, [], 'an unchanged login was written back');
+  });
+
+  test('while the login is paused a relay is still sent, and its turn does not read the pause', async () => {
+    const h = harness();
+    let read = 0;
+    h.deps.state.table.loginPause = async () => { read += 1; throw new Error('not to be read'); };
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.messages.length, 1);
+    assert.equal(read, 0);
   });
 
   test('a login minted before the ids still sends and launches, and the turn says it lacks them', async () => {
@@ -4909,7 +4943,7 @@ describe('run — a message into a session', () => {
     const result = await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'the reviewer asked for a test' }, deps as never);
     assert.ok(calls.indexOf('workspace.writeLogin') < calls.indexOf('message session_01ABC'), calls.join(', '));
     assert.deepEqual(messages, [{ session: 'session_01ABC', text: fromDispatcher('the reviewer asked for a test', GITHUB_SOURCE) }]);
-    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null } });
+    assert.deepEqual(result, { kind: 'message', ok: true, answered: true, refused: false, sessionUrl: 'https://claude.ai/code/session_01ABC', error: null, fallback: null, skipped: null, relinked: null, archived: false, signoffs: { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null, limited: [] } });
     assert.deepEqual(launches, []);
     assert.deepEqual(comments, []);
     assert.ok(!calls.includes('heartbeat'));
@@ -5350,6 +5384,21 @@ describe('run — a workflow run on main', () => {
     assert.equal(launches[0]!.prompt.split('\n')[0], DISPATCHER_LABEL);
     assert.match(launches[0]!.sessionName, /^Prod deploy red /);
     assert.deepEqual(r.triage, { outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01ABC' });
+  });
+
+  test('while the login is paused a triage the plan names starts no session, is no fault, and holds the cursor for the next run', async () => {
+    const { reader } = delivered({
+      runJobs: async (id: number) => [stage(DEV), stage(PROD, id === 500 ? 'failure' : 'success')],
+      workflowRuns: async () => [runRow(500, 'failure', { head_sha: SHA }), runRow(498, 'success', { head_sha: 'shaB' })],
+    });
+    const h = harness({ github: { repo: () => ({ reader: reader }) } });
+    h.pause.held = { until: NOW + 60 * 60 * 1000, limit: 'session', next: false };
+    const r = result(await run(fire('Deliver', 'failure'), h.deps as never));
+    assert.deepEqual(h.launches, []);
+    assert.deepEqual(r.triage, { outcome: 'paused', sessionUrl: null });
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-workflow' && /the claude\.ai login is paused/.test(String(l.reason))), JSON.stringify(h.logged));
+    assert.deepEqual([...h.cursors.values()], [], 'the cursor is not moved past the run');
+    assert.equal(exitCodeFor(r as never), 0);
   });
 
   test('a triage session runs on its own section\'s model and effort: deployMessages\' for a red deploy, ciMessages\' for a red CI run', async () => {
@@ -6693,6 +6742,113 @@ describe('run — a merge to main leaves PRs conflicted', () => {
  * stored login. The rule itself is pinned in
  * test/session-signoff.test.ts; these pin the turn's wiring.
  */
+describe('run — sessions the login\'s usage limit stopped', () => {
+  const HOUR = 60 * 60 * 1000;
+  /** A session whose last turn the limit stopped at 10:00, resetting at `resets`. */
+  const stopped = (h: ReturnType<typeof harness>, id: string, resets = '11am') => {
+    h.rows.push(sessionRow(id));
+    h.pages.set(id, limitStopped('2026-09-25T10:00:00Z', `You've hit your 5-hour limit · resets ${resets} (UTC)`));
+  };
+  const continued = (h: ReturnType<typeof harness>) => h.messages.filter((m) => m.text === 'continue').map((m) => m.session);
+
+  test('the hourly fire after the reset sends continue to each session governor started, and nothing to one a person started', async () => {
+    const h = harness();
+    stopped(h, 'cse_01OURS');
+    stopped(h, 'cse_01THEIRS');
+    h.deps.state.table.startedSession = async (session: string) => session === 'session_01OURS';
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(continued(h), ['session_01OURS']);
+    assert.deepEqual(h.countsAsked.filter((c) => c.kind === 'continue').map((c) => [c.session, c.subject]), [['session_01OURS', null]], 'counted as every message into a session is');
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.session === 'session_01OURS' && l.continued === true), JSON.stringify(h.logged));
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.session === 'session_01THEIRS' && l.continued === false), JSON.stringify(h.logged));
+    assert.deepEqual(h.pause.writes, [], 'a reset that has passed sets no pause');
+    assert.deepEqual(h.archives, [], 'a stopped session signed nothing off');
+  });
+
+  test('a session whose limit has not reset sets the pause, and is not sent continue', async () => {
+    const h = harness();
+    stopped(h, 'cse_01OURS', '3pm');
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(continued(h), []);
+    assert.deepEqual(h.pause.writes, [{ until: Date.parse('2026-09-25T15:00:00Z'), limit: 'session', next: false }]);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused' && l.from === 'session' && l.session === 'session_01OURS'), JSON.stringify(h.logged));
+  });
+
+  test('only the hourly fire sends continue: another fire\'s sweep leaves a session whose reset has passed', async () => {
+    const h = harness();
+    stopped(h, 'cse_01OURS');
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.deepEqual(continued(h), []);
+    assert.deepEqual(h.pause.writes, []);
+  });
+
+  test('a session whose limit names no reset governor can read pauses every fire but the hourly one, which sends it continue', async () => {
+    const h = harness();
+    h.rows.push(sessionRow('cse_01OURS'));
+    h.pages.set('cse_01OURS', limitStopped('2026-09-25T11:30:00Z', 'You\'ve hit your 5-hour limit'));
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.deepEqual(h.pause.writes, [{ until: Date.parse('2026-09-25T12:30:00Z'), limit: 'session', next: true }]);
+    h.messages.length = 0;
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(continued(h), ['session_01OURS']);
+  });
+
+  test('the hourly fire clears a pause with no readable reset, then sweeps as usual', async () => {
+    const h = harness();
+    const held = { until: NOW + HOUR / 2, limit: 'session' as const, next: true };
+    h.pause.held = held;
+    withReader(h.deps, (reader) => ({ ...reader, readyIssues: async () => [issue(7)] }));
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(h.pause.cleared, [held]);
+    assert.equal(h.pause.held?.until, NOW, 'the pause now ends at the fire');
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.pause === 'cleared'), JSON.stringify(h.logged));
+    assert.equal(h.launches.length, 1, 'the sweep starts its ticket');
+  });
+
+  test('another limit still standing holds the continue: a session whose own reset passed is not sent it', async () => {
+    const h = harness();
+    h.pause.held = { until: NOW + 5 * 24 * HOUR, limit: 'weekly', next: false };
+    stopped(h, 'cse_01OURS');
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(continued(h), []);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-continue' && l.session === 'session_01OURS' && l.continued === false && /weekly usage limit/.test(String(l.reason))), JSON.stringify(h.logged));
+  });
+
+  test('once the hourly fire clears a pause with no readable reset, a later fire does not put it back from the same result', async () => {
+    const h = harness();
+    h.deps.state.table.startedSession = async () => false;
+    h.rows.push(sessionRow('cse_01THEIRS'));
+    h.pages.set('cse_01THEIRS', limitStopped('2026-09-25T11:30:00Z', 'You\'ve hit your 5-hour limit'));
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.pause.writes.length, 1);
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.equal(h.pause.cleared.length, 1);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.pause.writes.length, 1, 'not written again');
+    assert.equal(h.pause.held?.until, NOW, 'it still ends at the hourly fire');
+  });
+
+  test('a timed pause still standing holds the hourly fire too: no ticket starts, and no session is sent continue', async () => {
+    const h = harness();
+    h.pause.held = { until: NOW + HOUR, limit: 'session', next: false };
+    stopped(h, 'cse_01OURS', '1pm');
+    withReader(h.deps, (reader) => ({ ...reader, readyIssues: async () => [issue(7)] }));
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(h.launches, []);
+    assert.deepEqual(labelCalls(h.calls), [], 'no ticket is claimed');
+    assert.deepEqual(continued(h), []);
+    assert.deepEqual(h.pause.cleared, []);
+  });
+
+  test('a read of the pause that fails refuses the turn, and starts nothing', async () => {
+    const h = harness();
+    h.deps.state.table.loginPause = async () => { throw new Error('ProvisionedThroughputExceededException'); };
+    withReader(h.deps, (reader) => ({ ...reader, readyIssues: async () => [issue(7)] }));
+    await assert.rejects(run({ kind: 'schedule' }, h.deps as never), /the login's pause could not be read/);
+    assert.deepEqual(h.launches, []);
+  });
+});
+
 describe('run — sessions that signed off', () => {
   const MESSAGE = { kind: 'message', authors: [], session: 'session_01ABC', text: 'A comment.' };
   type Sweep = { archived: string[]; held: string[]; kept: Array<{ session: string; error: string }>; unsigned: number; deferred: number; skipped: string | null };
@@ -7028,7 +7184,7 @@ describe('run — sessions that signed off', () => {
     h.pages.set('cse_01ELSE', cloudSignedOff);
     const result = await run(MESSAGE, h.deps as never);
     assert.deepEqual(h.archives, [{ session: 'session_01DONE', token: 'sk-ant-oat01-a' }]);
-    assert.deepEqual(sweepOf(result), { archived: ['session_01DONE'], held: [], kept: [], unsigned: 1, deferred: 0, skipped: null });
+    assert.deepEqual(sweepOf(result), { archived: ['session_01DONE'], held: [], kept: [], unsigned: 1, deferred: 0, skipped: null, limited: [] });
     assert.ok(h.calls.indexOf('message session_01ABC') < h.calls.indexOf('archive session_01DONE'), 'the turn\'s own work comes first');
     assert.ok(h.logged.some((l) => l.event === 'dispatch-signoff' && l.session === 'session_01DONE' && l.archived === true));
     assert.ok(!h.eventsRead.some((r) => r.id === 'cse_01ELSE'), 'a session in another repo is not read');
@@ -7153,7 +7309,7 @@ describe('run — sessions that signed off', () => {
       return sweepOf(await run(MESSAGE, h.deps as never));
     };
     for (const status of [200, 202, 204, 409]) assert.deepEqual((await outcome(async () => ({ status, body: '' }))).archived, ['session_01DONE'], String(status));
-    assert.deepEqual(await outcome(async () => ({ status: 404, body: '' })), { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null });
+    assert.deepEqual(await outcome(async () => ({ status: 404, body: '' })), { archived: [], held: [], kept: [], unsigned: 0, deferred: 0, skipped: null, limited: [] });
     const refused = await outcome(async () => ({ status: 401, body: '{"error":{"message":"invalid token"}}' }));
     assert.equal(refused.kept[0]!.session, 'session_01DONE');
     assert.match(refused.kept[0]!.error, /401.*invalid token/);
@@ -10638,6 +10794,8 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
     /** `launch`: each launch moves the clock past the window; `read`: the fire's own read does, before its launch. */
     late?: 'launch' | 'read';
     cap?: number;
+    /** The login's pause stands for the turn: its usage limit resets in an hour. */
+    paused?: true;
     /** The tickets the sweep finds ready. */
     ready?: number[];
     /** Periodics due, by how many days ago each last fired. */
@@ -10683,6 +10841,11 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
     { kind: 'dispatch', title: 'a red scheduled run\'s dispatch that fails', fire: 'red', launch: 'fails', expect: { exit: 1 } },
     { kind: 'dispatch', title: 'a red scheduled run\'s dispatch the window cuts', fire: 'red', launch: 'starts', late: 'read', expect: {} },
     { kind: 'dispatch', title: 'a dispatch under a cap of 0', fire: 'dispatch', launch: 'starts', cap: 0, expect: { sessions: [NEW] } },
+    // The login's pause: as a cap of 0 for pickup, a blocker's close and the periodics, so nothing is claimed.
+    { kind: 'schedule', title: 'a ticket while the login is paused', fire: 'bare', launch: 'starts', paused: true, ready: [7], expect: { heartbeat: pickup(0) } },
+    { kind: 'schedule', title: 'a periodic while the login is paused', fire: 'bare', launch: 'starts', paused: true, due: { [RETRO]: 8 }, expect: { sweeps: [AT], heartbeat: pickup(0) } },
+    { kind: 'schedule', title: 'a label fire while the login is paused', fire: 'label', launch: 'starts', paused: true, expect: {} },
+    { kind: 'unblocked', title: 'a ready ticket while the login is paused', fire: 'unblocked', launch: 'starts', paused: true, expect: {} },
   ];
 
   for (const row of rows) {
@@ -10717,6 +10880,7 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
         },
         ...(row.cap === undefined ? {} : { limits: { cap: row.cap } }),
       });
+      if (row.paused) h.pause.held = { until: NOW + HOUR, limit: 'session', next: false };
       // The harness's own reader, so every write it does not replace lands in this harness's records.
       withReader(h.deps, (reader) => ({
         ...reader,
@@ -10772,8 +10936,13 @@ describe('run: each launching kind\'s outcomes, with every record each writes', 
       }
       // The window, not some earlier refusal, is what cut the row's launch.
       if (row.late !== undefined) assert.ok(h.logged.some((l) => /out of time/.test(String(l.reason))), seen);
-      // A window or cap that cut a launch started nothing for it.
-      if (row.late !== undefined || row.cap !== undefined) {
+      // The pause, not some other refusal, is what held the row's launch.
+      if (row.paused) {
+        assert.ok(h.logged.some((l) => /the claude\.ai login is paused by its 5-hour usage limit/.test(String(l.reason))), seen);
+        assert.ok(!seen.includes(CAP_ZERO_REASON), seen);
+      }
+      // A window, cap or pause that cut a launch started nothing for it.
+      if (row.late !== undefined || row.cap !== undefined || row.paused) {
         const started = row.expect.sessions?.length ?? 0;
         assert.equal(h.launches.length, started, h.launches.map((l) => l.sessionName).join(', '));
       }

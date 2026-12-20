@@ -22,6 +22,9 @@ import { sessionId } from './webhook/subscribe.mjs';
  *   verdict: (repo: string, pr: number) => Promise<(import('./review.mjs').Verdict & { at: string }) | null>,
  *   recordVerdict: (repo: string, pr: number, read: (import('./review.mjs').Verdict & { at: string }) | null, verdict: import('./review.mjs').Verdict) => Promise<boolean>,
  *   countMessage: (session: string, subject: string | null, kind: string, at: number, ceiling: number) => Promise<import('./deliveries.mjs').Count>,
+ *   loginPause: () => Promise<import('./login-pause.mjs').Pause | null>,
+ *   recordPause: (pause: import('./login-pause.mjs').Pause, met: { at: number, now: number }) => Promise<boolean>,
+ *   clearPause: (read: import('./login-pause.mjs').Pause, now: number) => Promise<boolean>,
  * } & import('./periodics.mjs').PeriodicState & import('./periodics.mjs').FilesState & import('./pickup.mjs').PickupState & import('./hooks.mjs').HookState} DispatchState
  *   Each label's cursor, by its repo, its workflow's file name and the
  *   label (null for CI's, which earns none): read (null when it has none),
@@ -48,6 +51,12 @@ import { sessionId } from './webhook/subscribe.mjs';
  *   or null for none) in the clock hour holding `at`: raised by `kind`
  *   while under `ceiling`, or refused at it with the counts by kind and
  *   whether this is the hour's first refusal (dispatch/deliveries.mjs).
+ *   The login's pause (dispatch/login-pause.mjs): read (null where none
+ *   stands); put, from a limit met at `at`, unless the pause standing
+ *   outlasts it, a readable end is never hidden by one with no readable
+ *   reset, and a limit met before the pause it would replace ended is stale
+ *   (false then); and cleared to end at `now`, over the pause the turn read
+ *   alone (false where another stood).
  *   A read or write that fails throws.
  *
  * @typedef {{ told: string[], failed: string[], tickets?: number[] }} Delivered
@@ -84,6 +93,9 @@ export const FILES_TTL_S = 90 * 24 * 60 * 60;
 
 /** The most a files record's list may take (dispatch/periodics.mjs). */
 export { FILES_RECORD_MAX_BYTES };
+
+/** How long the login's pause outlives its end: past it, the item is no pause either way. */
+const PAUSE_TTL_S = 24 * 60 * 60;
 
 /** The attribute the state table's TTL expires on (infra/governor.cfn.yml). */
 export const STATE_TTL_ATTRIBUTE = 'ttl';
@@ -124,6 +136,11 @@ export const STATE_TTL_ATTRIBUTE = 'ttl';
  * are the item `files#<repo>` / `<number>`, its list as JSON and its
  * cut-short mark, put with no condition, since two writes hold the same
  * facts, and expired three months on: a lost one costs one files read.
+ * The login's pause is the item `pause#login` / `until`, under no repo,
+ * since one login serves every repo: its end, the limit that set it and
+ * whether the next hourly fire ends it. It is put only over an earlier end,
+ * cleared only over the pause the turn read, and expired a day after its
+ * end: a lost one lets work start, which the limit stops again.
  *
  * @param {Pick<import('@aws-sdk/client-dynamodb').DynamoDBClient, 'send'>} client
  * @param {string} table
@@ -158,6 +175,9 @@ export const dynamoState = (client, table) => {
     }
   };
   const verdictKey = (/** @type {string} */ repo, /** @type {number} */ pr) => ({ pk: { S: `review#${repo}` }, sk: { S: String(pr) } });
+  const pauseKey = { pk: { S: 'pause#login' }, sk: { S: 'until' } };
+  /** @param {import('./login-pause.mjs').Pause} pause */
+  const pauseItem = ({ until, limit, next }) => ({ ...pauseKey, until: { S: new Date(until).toISOString() }, limit: { S: limit }, next: { BOOL: next }, [STATE_TTL_ATTRIBUTE]: { N: String(Math.ceil(until / 1000) + PAUSE_TTL_S) } });
   const sessionKey = (/** @type {string} */ session) => ({ pk: { S: `session#${sessionId(session)}` }, sk: { S: 'started' } });
   const sent = (/** @type {string} */ repo, /** @type {string} */ workflow, /** @type {string | null} */ label, /** @type {number | null} */ from) => ({ pk: pk(repo, workflow), sk: { S: `delivered#${label === null ? '' : `${label}#`}${from ?? 'none'}` } });
   return {
@@ -466,6 +486,55 @@ export const dynamoState = (client, table) => {
           }
         }
         return { raised: false, first, count, counts };
+      }
+    },
+    loginPause: async () => {
+      const { Item: item } = await client.send(new GetItemCommand({ TableName: table, Key: pauseKey, ConsistentRead: true }));
+      if (item === undefined) return null;
+      const until = Date.parse(item.until?.S ?? '');
+      const limit = item.limit?.S;
+      // A malformed item is a failed read, never a missing one.
+      if (Number.isNaN(until) || (limit !== 'session' && limit !== 'weekly')) throw new Error(`the login's pause item is malformed: ${JSON.stringify(item)}`);
+      return { until, limit, next: item.next?.BOOL === true };
+    },
+    recordPause: async (pause, { at, now }) => {
+      const iso = (/** @type {number} */ ms) => ({ S: new Date(ms).toISOString() });
+      // A readable reset replaces a guess, and an earlier end. A guess
+      // replaces only an ended pause whose end came before its limit was
+      // met (so a cleared pause is not put back from the same old result),
+      // or an earlier guess.
+      const readable = !pause.next;
+      try {
+        await client.send(new PutItemCommand({
+          TableName: table,
+          Item: pauseItem(pause),
+          ConditionExpression: readable
+            ? 'attribute_not_exists(pk) OR #next = :yes OR #until < :until'
+            : 'attribute_not_exists(pk) OR (#until <= :now AND #until < :at) OR (#next = :yes AND #until < :until)',
+          ExpressionAttributeNames: { '#until': 'until', '#next': 'next' },
+          ExpressionAttributeValues: readable
+            ? { ':until': iso(pause.until), ':yes': { BOOL: true } }
+            : { ':until': iso(pause.until), ':yes': { BOOL: true }, ':now': iso(now), ':at': iso(at) },
+        }));
+        return true;
+      } catch (error) {
+        if (refused(error)) return false;
+        throw error;
+      }
+    },
+    clearPause: async (read, now) => {
+      try {
+        await client.send(new PutItemCommand({
+          TableName: table,
+          Item: pauseItem({ until: Math.min(now, read.until), limit: read.limit, next: false }),
+          ConditionExpression: '#until = :read',
+          ExpressionAttributeNames: { '#until': 'until' },
+          ExpressionAttributeValues: { ':read': { S: new Date(read.until).toISOString() } },
+        }));
+        return true;
+      } catch (error) {
+        if (refused(error)) return false;
+        throw error;
       }
     },
     // A later failure moves the record on: the same put again, nothing to race.

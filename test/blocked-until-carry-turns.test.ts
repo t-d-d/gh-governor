@@ -130,6 +130,7 @@ const turn = async (fire: unknown, w: World) => {
         sweep: async () => null, recordSweep: async () => true, hookSession: async () => null, recordHookSession: async () => true,
         failedLaunches: async () => [], recordFailedLaunch: async () => {},
         recordSession: async () => {}, startedSession: async () => false, verdict: async () => null, recordVerdict: async () => true,
+        loginPause: async () => null,
       },
       hooks: { publish: async () => true },
     },

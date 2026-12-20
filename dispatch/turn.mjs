@@ -126,6 +126,8 @@ import { HOOK_PER_HOUR, ownerListed, parseFire } from './webhook/fire.mjs';
 import { SIGN_POSTS, ownLink } from './session-lines.mjs';
 import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
+import { cliResult } from './cli-answer.mjs';
+import { CONTINUE_TEXT, LOGIN_CONTINUE, LOGIN_PAUSED, LOGIN_PAUSED_WEEKLY, pauseFrom, pausedReason, stands } from './login-pause.mjs';
 import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } from './heartbeat.mjs';
 import { launcher, routineLaunch } from './launcher.mjs';
 import { RELAY, autoOf, relayOf, reviewOf } from './trust.mjs';
@@ -682,6 +684,10 @@ const turnOf = async (event, deps, built) => {
     }
     served = [one];
   }
+  // The login's pause, read only for a kind it holds (`pauses`): a turn
+  // that only relays or calls GitHub goes on whatever it says.
+  /** @type {Paused} */
+  const paused = { holding: refusal === null && kindOf(fire).pauses === true ? await pauseFor(deps, bare) : null };
   /** The sessions this turn messaged, and when: a result from before is not the reply. @type {Map<string, number>} */
   const woken = new Map();
   /** One read of the sessions list a turn, per token. @type {Map<string, import('../scripts/lib/session-branch.mjs').FindOnBranch>} */
@@ -747,7 +753,7 @@ const turnOf = async (event, deps, built) => {
       cli: {
         ...deps.cli,
         secret,
-        review: children.review,
+        review: pausedReview(deps, paused, children.review),
         // The launcher in place of the CLI, so nothing below starts a session past it.
         launch: launches.start,
         message: async (message, limits) => {
@@ -761,7 +767,7 @@ const turnOf = async (event, deps, built) => {
           return sent;
         },
       },
-    }, finder, { served, bare, refusal, repo, beats: turnBeats, start: launches.start, budgeted, reach, login });
+    }, finder, { served, bare, refusal, repo, beats: turnBeats, start: launches.start, budgeted, reach, login, paused: paused.holding === null ? null : pausedReason(paused.holding) });
   } catch (error) {
     // A periodic that launched has moved its record, so no later fire
     // writes its line: it goes before the turn fails.
@@ -795,6 +801,9 @@ const turnOf = async (event, deps, built) => {
     lookup: sweepLookup(deps),
     events,
   });
+  // A session the login's usage limit stopped sets the pause until its
+  // reset, and the hourly fire after the reset sends it `continue`.
+  if (signoffs.limited.length > 0) await afterLimits(deps, paused, signoffs.limited, bare, sendLimited);
   // A pickup session the sweep archived may leave its ticket claimed with
   // no PR: the release ends that claim in each signing repo turning pickup
   // on (dispatch/stopped.mjs). The sweep archived these sessions, so they
@@ -811,6 +820,150 @@ const turnOf = async (event, deps, built) => {
     ...(heartbeatUnwritten.length === 0 ? {} : { heartbeatUnwritten }),
     signoffs,
   };
+};
+
+/**
+ * @typedef {{ holding: import('./login-pause.mjs').Pause | null }} Paused
+ *   The login's pause where it holds this turn, or null. A review the
+ *   limit stops mid-turn sets it, so the turn's later reviews do not run.
+ */
+
+/**
+ * The login's pause as it holds this turn (dispatch/login-pause.mjs), or
+ * null. A missing item is no pause; a read that fails refuses the turn,
+ * never reads as none. The hourly fire (`bare`) clears a pause whose reset
+ * governor could not read, so it ends there: a clear that fails is logged
+ * at error, and that pause lapses within the hour by itself.
+ *
+ * @param {TurnDeps} deps
+ * @param {boolean} bare
+ * @returns {Promise<import('./login-pause.mjs').Pause | null>}
+ */
+const pauseFor = async (deps, bare) => {
+  /** @type {import('./login-pause.mjs').Pause | null} */
+  let read;
+  try {
+    read = await deps.state.table.loginPause();
+  } catch (error) {
+    throw new Error(`the login's pause could not be read, so the turn starts nothing and runs no review: ${messageOf(error)}`);
+  }
+  // The clock is read only for a pause: a turn with none reads nothing more.
+  if (read === null) return null;
+  const now = deps.time.now();
+  if (bare && read.next && now < read.until) {
+    try {
+      const cleared = await deps.state.table.clearPause(read, now);
+      deps.log(LOGIN_CONTINUE, { pause: cleared ? 'cleared' : 'moved by another turn', limit: read.limit, until: new Date(read.until).toISOString(), reason: 'the limit named no reset governor could read, so the hourly fire ends the pause' });
+    } catch (error) {
+      deps.log(LOGIN_CONTINUE, { level: 'error', pause: 'not cleared', limit: read.limit, until: new Date(read.until).toISOString(), error: messageOf(error), reason: 'other fires stay paused until its end, within the hour' });
+    }
+  }
+  return stands(read, now, bare) ? read : null;
+};
+
+/**
+ * Puts the login's pause, and holds the rest of the turn by it where it
+ * stands. One a later pause already outlasts is not written, and logs
+ * nothing. A write that fails is logged at error: work starts again, and
+ * the limit stops it again.
+ *
+ * @param {TurnDeps} deps
+ * @param {Paused} paused
+ * @param {import('./login-pause.mjs').Pause} pause
+ * @param {number} at When the limit was met.
+ * @param {Record<string, unknown>} about What set it, for the line.
+ */
+const notePause = async (deps, paused, pause, at, about) => {
+  const event = pause.limit === 'weekly' ? LOGIN_PAUSED_WEEKLY : LOGIN_PAUSED;
+  const line = { ...about, limit: pause.limit, until: new Date(pause.until).toISOString(), ...(pause.next ? { next: true } : {}) };
+  if (stands(pause, deps.time.now(), false) && (paused.holding === null || paused.holding.until < pause.until)) paused.holding = pause;
+  try {
+    if (await deps.state.table.recordPause(pause, { at, now: deps.time.now() })) deps.log(event, { level: pause.limit === 'weekly' ? 'warn' : 'info', ...line, reason: pausedReason(pause) });
+  } catch (error) {
+    deps.log(event, { level: 'error', ...line, error: messageOf(error), reason: 'the pause could not be written: later fires start work, which the limit stops again' });
+  }
+};
+
+/**
+ * The turn's review runs under the login's pause: while it holds, a run
+ * does not start and throws as the 5-hour limit does, so the review is
+ * `limited` (dispatch/review.mjs, dispatch/issue-review.mjs). A run the
+ * login's usage limit stopped, as its result line reads (`cliResult`,
+ * dispatch/cli-answer.mjs), sets the pause until the reset its text names;
+ * the review reads the same line for itself.
+ *
+ * @param {TurnDeps} deps
+ * @param {Paused} paused
+ * @param {CliDeps['review']} review
+ * @returns {CliDeps['review']}
+ */
+const pausedReview = (deps, paused, review) => async (run) => {
+  if (paused.holding !== null) throw Object.assign(new Error(`the review did not run: ${pausedReason(paused.holding)}`), { limit: 'session' });
+  const ran = await review(run);
+  try {
+    cliResult(ran.output);
+  } catch (error) {
+    const limit = /** @type {{ limit?: unknown }} */ (error)?.limit;
+    if (limit === 'session' || limit === 'weekly') {
+      const at = deps.time.now();
+      await notePause(deps, paused, pauseFrom({ limit, text: messageOf(error), at }), at, { from: 'review' });
+    }
+  }
+  return ran;
+};
+
+/**
+ * What the sweep found of sessions the login's usage limit stopped. One
+ * whose reset is still to come sets the pause. The hourly fire (`bare`)
+ * sends `continue` to each whose reset has passed, or whose text named
+ * none governor could read, where governor started it and no pause still
+ * holds the turn: a person's session
+ * is theirs to continue. The send counts against the message ceiling, as
+ * every message into a session does. A read of the session record that
+ * fails sends nothing, logged at warn, and the next hourly fire tries
+ * again.
+ *
+ * @param {TurnDeps} deps
+ * @param {Paused} paused
+ * @param {import('../scripts/lib/session-signoff.mjs').Limited[]} limited
+ * @param {boolean} bare
+ * @param {SendLimited} send
+ */
+const afterLimits = async (deps, paused, limited, bare, send) => {
+  for (const met of limited) {
+    const pause = pauseFrom(met);
+    if (stands(pause, deps.time.now(), bare)) {
+      await notePause(deps, paused, pause, met.at, { from: 'session', session: met.session });
+      continue;
+    }
+    if (!bare) continue;
+    // Another limit still standing holds every session: one continued now
+    // would stop on it at once.
+    if (paused.holding !== null && stands(paused.holding, deps.time.now(), bare)) {
+      deps.log(LOGIN_CONTINUE, { session: met.session, continued: false, reason: pausedReason(paused.holding) });
+      continue;
+    }
+    /** @type {boolean} */
+    let started;
+    try {
+      started = await deps.state.table.startedSession(met.session);
+    } catch (error) {
+      deps.log(LOGIN_CONTINUE, { level: 'warn', session: met.session, continued: false, error: messageOf(error), reason: 'its session record could not be read: the next hourly fire tries again' });
+      continue;
+    }
+    if (!started) {
+      deps.log(LOGIN_CONTINUE, { session: met.session, continued: false, reason: 'a person started it: theirs to continue' });
+      continue;
+    }
+    // Counted as every message into a session is, about no issue or PR.
+    const capped = await countAgainst({ count: ({ subject, kind }) => deps.state.table.countMessage(met.session, subject, kind, deps.time.now(), deps.limits.messageCeiling), log: deps.log }, met.session, [], 'continue');
+    if (capped !== null) {
+      deps.log(LOGIN_CONTINUE, { session: met.session, continued: false, reason: capped });
+      continue;
+    }
+    const sent = readSend(await send({ session: met.session, text: CONTINUE_TEXT }));
+    deps.log(LOGIN_CONTINUE, { ...(sent.ok ? {} : { level: 'warn', error: sent.error }), session: met.session, continued: sent.ok, limit: met.limit });
+  }
 };
 
 /**
@@ -1245,6 +1398,7 @@ const sessionStopped = (deps, login) => {
  *   log: Deps['log'],
  *   sleep: TimeDeps['sleep'],
  *   cap: number,
+ *   paused?: string | null,
  *   findEditor: import('./editor.mjs').FindEditor,
  * }} TurnContext
  *   `readerFor`: a repo's reader, one a turn. `configOf`: a served repo's
@@ -1257,7 +1411,9 @@ const sessionStopped = (deps, login) => {
  *   no marker covers yet ({@link Deps}). `beats`: where the bare fire adds
  *   its heartbeat lines, for `run` to write. `findEditor`: the search for
  *   who made a body edit on an issue in the fire's repo, its owner first
- *   (dispatch/editor.mjs).
+ *   (dispatch/editor.mjs). `paused`: why the login's pause holds the turn
+ *   (dispatch/login-pause.mjs), its cap then 0; null or absent where it
+ *   does not.
  */
 
 /**
@@ -1308,7 +1464,7 @@ const sessionStopped = (deps, login) => {
  * @param {import('./webhook/fire.mjs').Fire} invocation
  * @param {TurnDeps} deps
  * @param {(token: string) => import('../scripts/lib/session-branch.mjs').FindOnBranch} finder
- * @param {{ served: import('./repos.mjs').Served[], bare: boolean, refusal: string | null, repo: string | undefined, beats: RepoBeat[], start: import('./launcher.mjs').Launcher['start'], budgeted: import('./launcher.mjs').Budgeted, reach?: Reach, login: import('./turn-login.mjs').TurnLogin }} scope
+ * @param {{ served: import('./repos.mjs').Served[], bare: boolean, refusal: string | null, repo: string | undefined, beats: RepoBeat[], start: import('./launcher.mjs').Launcher['start'], budgeted: import('./launcher.mjs').Budgeted, reach?: Reach, login: import('./turn-login.mjs').TurnLogin, paused: string | null }} scope
  *   `repo`: the fire's, none for the bare schedule fire. `beats`: where the
  *   bare fire adds what it changes in each repo's governor heartbeat block,
  *   for `run` to write, whether the turn returns or throws. `start`: the
@@ -1318,8 +1474,10 @@ const sessionStopped = (deps, login) => {
  *   puts the spec owner's teller for a served repo, for the release after
  *   the sign-off sweep. `login`: the turn's login (dispatch/turn-login.mjs),
  *   which restores, refreshes and stores it, so nothing here does.
+ *   `paused`: why the login's pause holds the turn, or null: it starts
+ *   nothing, as under a cap of 0, and says why in that reason.
  */
-const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, beats, start, budgeted, reach, login }) => {
+const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, beats, start, budgeted, reach, login, paused }) => {
   /**
    * The fire's repo. The bare schedule fire names none, and reads
    * only the served repos it found; nothing falls back to a default repo.
@@ -1501,7 +1659,9 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
     now: deps.time.now,
     log: deps.log,
     sleep: deps.time.sleep,
-    cap: deps.limits.cap,
+    // The login's pause starts nothing, as a cap of 0 does, and says why.
+    cap: paused === null ? deps.limits.cap : 0,
+    paused,
     findEditor,
     repo,
     fireRepo,
@@ -1826,12 +1986,15 @@ const planned = (plan) => async (/** @type {F} */ fire, /** @type {KindContext} 
  *   instead?: (fire: FireOf<K>, off: (fire: import('./webhook/fire.mjs').Fire) => string | null) => import('./webhook/fire.mjs').Fire | null,
  *   handle: (fire: FireOf<K>, ctx: KindContext) => Promise<{ kind: string }>,
  *   faults: (result: any) => import('./faults.mjs').Fault[],
+ *   pauses?: true,
  * }} FireKind
  *   One fire kind. `admit`: whether the fire's repo takes it, past the
  *   switches its file turns on; with none, the switches alone. `instead`:
  *   another fire to run in its place. `handle`: the turn's work for it.
  *   `faults`: given what `handle` handed back, what in it the turn was asked to do and did not, which
- *   the exit code counts (dispatch/cli.mjs).
+ *   the exit code counts (dispatch/cli.mjs). `pauses`: the login's pause
+ *   holds it (dispatch/login-pause.mjs), so its turn reads the pause, a
+ *   read that fails refusing the turn.
  */
 
 /**
@@ -1900,6 +2063,7 @@ export const FIRE_KINDS = {
     },
     handle: (fire, ctx) => (fire.freed === undefined ? planned(planSweep)(fire, ctx) : handleFreed({ ...fire, freed: fire.freed }, ctx)),
     faults: launchFaults,
+    pauses: true,
   },
   // A hook fired into a repo that turned hooks off is a caller someone
   // forgot: worth a look, not a page. The receiver read no file: a hook it
@@ -1924,11 +2088,12 @@ export const FIRE_KINDS = {
   periodics: {
     handle: planned(planPeriodics),
     faults: (result) => (/** @type {Dispatched[]} */ (result.dispatched ?? [])).filter((d) => d.outcome === 'failed').map(() => ({ reason: 'a periodic\'s launch failed' })),
+    pauses: true,
   },
   // An unblocked fire's message to a claimed ticket's session, or to a
   // not-ready ticket's owner: a gone session is told enough, unless the spec
   // session in its place started nothing. With no message, its launches.
-  unblocked: { handle: planned(planUnblocked), faults: messagedOrLaunched },
+  unblocked: { handle: planned(planUnblocked), faults: messagedOrLaunched, pauses: true },
   // A ticket fire's messages to a claimed ticket's spec owner and builders:
   // the planner hands back a send that faulted where one did, so the turn
   // fails on it, and a gone session is told enough.
@@ -1957,16 +2122,16 @@ export const FIRE_KINDS = {
     faults: (result) => [...(result.messaged != null && result.messaged.skipped == null ? sendFaults('the summons sent to its PR\'s session', result.messaged) : []), ...launchFaults(result)],
   },
   message: { admit: relayed((fire) => fire.on ?? null), handle: handleMessage, faults: messageFaults },
-  workflow: { handle: handleWorkflow, faults: workflowFaults },
-  job: { handle: handleWorkflow, faults: workflowFaults },
+  workflow: { handle: handleWorkflow, faults: workflowFaults, pauses: true },
+  job: { handle: handleWorkflow, faults: workflowFaults, pauses: true },
   'branch-run': { handle: handleBranchRun, faults: workflowFaults },
   // A conflicts check fails on each PR it could not check.
   conflicts: {
     handle: handleConflicts,
     faults: (result) => (/** @type {Array<{ outcome: string, pr?: number }>} */ (result.checks ?? [])).filter((c) => c.outcome === 'failed').map((c) => ({ reason: `PR #${c.pr ?? '?'} was not checked` })),
   },
-  review: { handle: handleReview, faults: reviewFaults },
-  issueReview: { handle: handleIssueReview, faults: reviewFaults },
+  review: { handle: handleReview, faults: reviewFaults, pauses: true },
+  issueReview: { handle: handleIssueReview, faults: reviewFaults, pauses: true },
 };
 
 /**

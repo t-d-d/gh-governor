@@ -74,6 +74,24 @@ export const cloudSignedOffThenNot = page([
   result('2026-10-17T19:40:02Z', NOT_SIGNED),
 ]);
 
+/** What the CLI printed on 2026-12-19 when the login's 5-hour limit stopped a turn. */
+export const LIMIT_TEXT = 'You\'ve hit your 5-hour limit · resets 10:40pm (UTC)';
+
+/**
+ * A session whose last turn the login's usage limit stopped: its result is
+ * the error the CLI's result line carries, at `created`. Inferred,
+ * not measured: the events endpoint's result payload carries the line's
+ * `api_error` fields.
+ */
+export const limitStopped = (created = '2026-12-19T22:32:05Z', text = LIMIT_TEXT) => page([
+  assistant('2026-12-19T22:20:00Z', [{ text: 'Running the review now.', type: 'text' }]),
+  result('2026-12-19T22:20:02Z', 'Running the review now.'),
+  event('result', created, {
+    duration_ms: 300, is_error: true, num_turns: 1, result: text, session_id: 'cse_01X', stop_reason: null, subtype: 'success', total_cost_usd: 0,
+    api_error: 'usage_limit_reached', api_error_status: 429, api_error_type: 'rate_limit_error',
+  }),
+]);
+
 export const BRIDGE_REPLY = 'I switched the default AI Task to Claude, and a test request through it worked.\n\n**Signing off.**';
 
 /** A Remote Control session whose last turn signed off. */

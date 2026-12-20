@@ -529,5 +529,59 @@ describe('dynamoState: the state table', () => {
     await state.recordPeriodic(REPO, 'Code review', null, { at: AT, session: null, baseline: false });
     assert.deepEqual(sent[0]?.Item, { pk: { S: 'periodic#acme/factory' }, sk: { S: 'Code review' }, at: { S: AT } });
   });
-});
+  // The login's pause survives a lost item: no item means no pause, and a
+  // failed read refuses the turn. A later pause is never moved back.
+  test('the login\'s pause is one item, read consistently, put only over an earlier end, cleared only over the one read, and expired after its end', async () => {
+    const sent: Array<{ name: string; input: Record<string, any> }> = [];
+    let refuse = false;
+    let item: Record<string, any> | undefined;
+    const UNTIL = Date.parse('2026-12-19T22:40:00.000Z');
+    const client = {
+      send: async (command: { constructor: { name: string }; input: Record<string, any> }) => {
+        sent.push({ name: command.constructor.name, input: command.input });
+        if (refuse) throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
+        return command.constructor.name === 'GetItemCommand' && item !== undefined ? { Item: item } : {};
+      },
+    };
+    const state = dynamoState(client as never, 'T');
+    assert.equal(await state.loginPause(), null, 'a missing item is no pause');
+    assert.deepEqual(sent[0]?.input.Key, { pk: { S: 'pause#login' }, sk: { S: 'until' } });
+    assert.equal(sent[0]?.input.ConsistentRead, true);
 
+    item = { pk: { S: 'pause#login' }, sk: { S: 'until' }, until: { S: new Date(UNTIL).toISOString() }, limit: { S: 'session' }, next: { BOOL: false } };
+    assert.deepEqual(await state.loginPause(), { until: UNTIL, limit: 'session', next: false });
+
+    sent.length = 0;
+    const MET = UNTIL - 60 * 60 * 1000;
+    assert.equal(await state.recordPause({ until: UNTIL, limit: 'weekly', next: true }, { at: MET, now: MET }), true);
+    const put = sent[0]!;
+    assert.equal(put.name, 'PutItemCommand', 'one conditional put, never a read then a write');
+    assert.deepEqual(put.input.Item, { pk: { S: 'pause#login' }, sk: { S: 'until' }, until: { S: '2026-12-19T22:40:00.000Z' }, limit: { S: 'weekly' }, next: { BOOL: true }, ttl: { N: String(UNTIL / 1000 + 24 * 60 * 60) } });
+    // A pause with no readable reset never hides a readable one still to
+    // come, and one met before the pause it would replace ended is stale.
+    assert.match(String(put.input.ConditionExpression), /^attribute_not_exists\(pk\) OR \(#until <= :now AND #until < :at\) OR \(#next = :yes AND #until < :until\)$/);
+    assert.deepEqual(put.input.ExpressionAttributeValues[':at'], { S: new Date(MET).toISOString() });
+    sent.length = 0;
+    await state.recordPause({ until: UNTIL, limit: 'session', next: false }, { at: MET, now: MET });
+    // A readable reset replaces a guess, and an earlier readable end.
+    assert.match(String(sent[0]!.input.ConditionExpression), /^attribute_not_exists\(pk\) OR #next = :yes OR #until < :until$/);
+
+    sent.length = 0;
+    assert.equal(await state.clearPause({ until: UNTIL, limit: 'session', next: true }, UNTIL - 1000), true);
+    const clear = sent[0]!;
+    assert.equal(clear.name, 'PutItemCommand');
+    assert.deepEqual(clear.input.Item.until, { S: new Date(UNTIL - 1000).toISOString() });
+    assert.deepEqual(clear.input.Item.next, { BOOL: false });
+    assert.match(String(clear.input.ConditionExpression), /#until = :read/);
+    assert.deepEqual(clear.input.ExpressionAttributeValues[':read'], { S: '2026-12-19T22:40:00.000Z' });
+
+    refuse = true;
+    assert.equal(await state.recordPause({ until: UNTIL, limit: 'session', next: false }, { at: MET, now: MET }), false, 'a later pause standing is no fault');
+    assert.equal(await state.clearPause({ until: UNTIL, limit: 'session', next: true }, UNTIL - 1000), false, 'a pause another turn moved is left');
+    const failing = dynamoState({ send: async () => { throw new Error('AccessDeniedException'); } } as never, 'T');
+    await assert.rejects(failing.loginPause(), /AccessDeniedException/);
+    await assert.rejects(failing.recordPause({ until: UNTIL, limit: 'session', next: false }, { at: MET, now: MET }), /AccessDeniedException/);
+    const malformed = dynamoState({ send: async () => ({ Item: { pk: { S: 'pause#login' }, sk: { S: 'until' }, until: { S: 'soon' }, limit: { S: 'session' } } }) } as never, 'T');
+    await assert.rejects(malformed.loginPause(), /malformed/);
+  });
+});

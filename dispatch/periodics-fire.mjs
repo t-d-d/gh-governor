@@ -56,7 +56,7 @@ export const planPeriodics = async (invocation, ctx) => {
   if (read.beats.length > 0) ctx.beats.push({ repo, beat: { periodics: read.beats } });
   if (read.due.length === 0) return { launches: [], unread };
   if (ctx.cap === 0) {
-    logNotStarted(ctx.log, repo, read.due, CAP_ZERO_REASON);
+    logNotStarted(ctx.log, repo, read.due, ctx.paused ?? CAP_ZERO_REASON);
     return { launches: [], unread };
   }
   const ordered = [...read.due].sort((a, b) => a.due - b.due);

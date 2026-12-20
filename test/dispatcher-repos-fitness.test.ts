@@ -144,7 +144,7 @@ const depsOver = (fetch: typeof globalThis.fetch): PathDeps => {
       transcript: async () => ({ skipped: 'none' }),
     },
     state: {
-      table: { cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {}, sweep: async () => null, recordSweep: async () => true, failedLaunches: async () => [], recordFailedLaunch: async () => {} },
+      table: { cursor: async () => null, advance: async () => true, delivered: async () => ({ told: [], failed: [] }), record: async () => {}, sweep: async () => null, recordSweep: async () => true, failedLaunches: async () => [], recordFailedLaunch: async () => {}, loginPause: async () => null },
     },
     lane: {} as { enqueue?: (message: { fire: Record<string, unknown> }) => Promise<string> },
     task: {},
