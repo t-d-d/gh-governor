@@ -185,7 +185,8 @@ Resources:
   # The task role: what the turn itself may do. The login read and written,
   # the App key and the drop-box writer read, the state table's items, the
   # fire lane taken from, counted and sent to, a refused fire moved to the
-  # dead-letter queue, nothing else; the logs are the execution role's.
+  # dead-letter queue, the wake at the login's reset set, nothing else; the
+  # logs are the execution role's.
   DispatchRole:
     Type: AWS::IAM::Role
     Properties:
@@ -274,6 +275,24 @@ Resources:
                 Effect: Allow
                 Action: dynamodb:PutItem
                 Resource: !GetAtt DispatchHookTable.Arn
+              # The wake at the login's reset (dispatch/wake.mjs): one
+              # schedule, under one name, created or replaced each time a
+              # pause with a readable reset is set. Scheduler deletes it
+              # once it has fired.
+              - Sid: SetTheWake
+                Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:UpdateSchedule
+                Resource: !Sub 'arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/governor-wake'
+              # The schedule names the role Scheduler invokes the receiver as.
+              - Sid: PassTheWakeRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt WakeRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
 
   # The execution role: what ECS does on the task's behalf before and around
   # it. Pull the one image, write the one log group.
@@ -378,6 +397,14 @@ Resources:
             # Where a fire the task refuses goes.
             - Name: DISPATCH_FIRES_DEAD_QUEUE_URL
               Value: !Ref DispatchFiresDeadQueue
+            # The wake at the login's reset (dispatch/wake.mjs): the
+            # receiver it fires, named rather than referred to, since the
+            # receiver's chain refers back to this task, and the role
+            # Scheduler invokes it as.
+            - Name: DISPATCH_WAKE_TARGET
+              Value: !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:governor-webhook'
+            - Name: DISPATCH_WAKE_ROLE
+              Value: !GetAtt WakeRole.Arn
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -416,6 +443,46 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt ScheduleRule.Arn
+
+  # The wake at the login's reset: a one-time Scheduler schedule the task
+  # sets (dispatch/wake.mjs), `governor-wake`, that sends the receiver the
+  # rule's payload a couple of minutes after the reset, so stopped sessions
+  # are continued then and not at the next hourly fire. Scheduler invokes
+  # the receiver as this role. Its policy names the receiver by its name,
+  # not a reference: the task role passes this role, the starter passes the
+  # task role, and the receiver calls the starter, so a reference would
+  # close a loop.
+  WakeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: What EventBridge Scheduler invokes the receiver as for the wake at the login's reset
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: wake
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: FireTheReceiver
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:governor-webhook'
+
+  WakePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WebhookFunction
+      Action: lambda:InvokeFunction
+      Principal: scheduler.amazonaws.com
+      SourceArn: !Sub 'arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/governor-wake'
 
   # ── The alarms ─────────────────────────────────────────────────────────────
   # A turn that could not dispatch says so on one log line, `dispatch-failed`

@@ -6774,6 +6774,57 @@ describe('run — sessions the login\'s usage limit stopped', () => {
     assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused' && l.from === 'session' && l.session === 'session_01OURS'), JSON.stringify(h.logged));
   });
 
+  test('a pause with a readable reset asks for a wake two minutes after it, and logs it', async () => {
+    const wakes: number[] = [];
+    const h = harness({ lane: { wake: async (at: number) => { wakes.push(at); return 'created'; } } });
+    stopped(h, 'cse_01OURS', '3pm');
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(wakes, [Date.parse('2026-09-25T15:02:00Z')]);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-wake' && l.at === '2026-09-25T15:02:00.000Z' && l.schedule === 'created'), JSON.stringify(h.logged));
+  });
+
+  test('a later pause set before the wake asks for the wake again, at its own reset', async () => {
+    const wakes: number[] = [];
+    const h = harness({ lane: { wake: async (at: number) => { wakes.push(at); return wakes.length === 1 ? 'created' : 'replaced'; } } });
+    stopped(h, 'cse_01OURS', '3pm');
+    await run({ kind: 'schedule' }, h.deps as never);
+    h.pages.set('cse_01OURS', limitStopped('2026-09-25T10:30:00Z', 'You\'ve hit your 5-hour limit · resets 3:30pm (UTC)'));
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.deepEqual(wakes, [Date.parse('2026-09-25T15:02:00Z'), Date.parse('2026-09-25T15:32:00Z')]);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-wake' && l.schedule === 'replaced'), JSON.stringify(h.logged));
+  });
+
+  test('a pause the table already holds asks for no second wake', async () => {
+    const wakes: number[] = [];
+    const h = harness({ lane: { wake: async (at: number) => { wakes.push(at); return 'created'; } } });
+    stopped(h, 'cse_01OURS', '3pm');
+    await run({ kind: 'schedule' }, h.deps as never);
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.deepEqual(wakes, [Date.parse('2026-09-25T15:02:00Z')]);
+  });
+
+  test('a wake that cannot be set is logged at warn, and the pause and the turn go on', async () => {
+    const h = harness({ lane: { wake: async () => { throw new Error('AccessDeniedException: not authorized'); } } });
+    stopped(h, 'cse_01OURS', '3pm');
+    // The turn resolves: a wake it could not set throws nothing out of it.
+    await run({ kind: 'schedule' }, h.deps as never);
+    assert.deepEqual(h.pause.writes, [{ until: Date.parse('2026-09-25T15:00:00Z'), limit: 'session', next: false }]);
+    const line = h.logged.find((l) => l.event === 'dispatch-login-wake');
+    assert.equal(line?.level, 'warn', JSON.stringify(h.logged));
+    assert.match(String(line?.error), /AccessDenied/);
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-login-paused'), JSON.stringify(h.logged));
+  });
+
+  test('a pause with no readable reset asks for no wake: the hourly fire ends it', async () => {
+    const wakes: number[] = [];
+    const h = harness({ lane: { wake: async (at: number) => { wakes.push(at); return 'created'; } } });
+    h.rows.push(sessionRow('cse_01OURS'));
+    h.pages.set('cse_01OURS', limitStopped('2026-09-25T11:30:00Z', 'You\'ve hit your 5-hour limit'));
+    await run({ kind: 'message', authors: [], session: 'session_01ABC', text: 'hi' }, h.deps as never);
+    assert.equal(h.pause.writes.length, 1);
+    assert.deepEqual(wakes, []);
+  });
+
   test('only the hourly fire sends continue: another fire\'s sweep leaves a session whose reset has passed', async () => {
     const h = harness();
     stopped(h, 'cse_01OURS');

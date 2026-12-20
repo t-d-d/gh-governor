@@ -15,7 +15,7 @@ export type TestDeps = {
   parameters: { environmentAliases?: any };
   cli: { workspace: any; secret: any; launch: any; message: any; review?: any; refreshLogin?: any; probe: any; transcript?: any };
   state: { table: any; hooks: any };
-  lane: { fires?: any; enqueue?: any };
+  lane: { fires?: any; enqueue?: any; wake?: any };
   task: { claims?: any; unrecorded?: any; threw?: any };
   time: { now: any; sleep: any; launchTimeoutMs: number; messageTimeoutMs: number };
   limits: { cap: number; messageCeiling: number };
