@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCRIPT, tempDir, config, makeRepo, stamp, stampOf, hasStamp, PASS, refusedReads, enforceNeeds, runUnenforced, committedOf } from './stamp.helpers.mjs';
+import { createHash } from 'node:crypto';
+import { SCRIPT, tempDir, config, makeRepo, stamp, stampOf, hasStamp, PASS, refusedReads, enforceNeeds, runUnenforced, committedOf, localStore } from './stamp.helpers.mjs';
 
 // stamp.mjs: tasks run with the kernel enforcing their globs, end to end, first half. The
 // cases skip where this machine cannot enforce: they need Linux with Landlock ABI 2 or later,
@@ -63,11 +64,13 @@ describe('stamp.mjs: an enforced run', () => {
     assert.ok(!existsSync(join(repo, '__pycache__')));
   });
 
-  test('a task that writes a "result" file that was not there is STAMPED with the result in the stamp', { skip }, () => {
-    const repo = makeRepo({ t: { run: `cat src/a.txt; echo '{"score": 1}' > score.json`, inputs: ['src/**'], result: 'score.json' } }, { '.gitignore': 'score.json\n' });
+  test('a task that writes a "results" file that was not there is STAMPED with its hash in the stamp, and the file kept aside', { skip }, () => {
+    const repo = makeRepo({ t: { run: `cat src/a.txt; echo '{"score": 1}' > score.json`, inputs: ['src/**'], results: ['score.json'] } });
     const r = stamp(repo, ['run']);
     assert.equal(r.status, 0, r.out);
-    assert.deepEqual(stampOf(repo, 't').result, { score: 1 });
+    assert.deepEqual(Object.keys(stampOf(repo, 't').results), ['score.json']);
+    assert.ok(!existsSync(join(repo, 'score.json')), 'a plain run leaves the tree as it found it');
+    assert.equal(readFileSync(join(localStore(repo), 'results', 't', 'score.json'), 'utf-8'), '{"score": 1}\n');
   });
 
   test('a task with an undeclared file hard linked from outside the repo ends LINKED and does not run', { skip }, () => {
@@ -218,13 +221,14 @@ describe('stamp.mjs: an enforced run, end to end', () => {
     assert.deepEqual(refusedReads(r.out), ['lat\ufffdn.txt']);
   });
 
-  test('a new file under scratch, and the result file, need no declaring', { skip }, () => {
+  test('a new file under scratch, and a results file, need no declaring', { skip }, () => {
     const run = 'mkdir -p build && cp src/a.txt build/x && echo 1 > score.json && cat src/a.txt';
-    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'], scratch: ['build/**'], result: 'score.json' } });
+    const repo = makeRepo({ t: { run, inputs: ['src/a.txt'], scratch: ['build/**'], results: ['score.json'] } });
     const r = stamp(repo, ['run', '--write']);
     assert.equal(r.status, 0, r.out);
     assert.doesNotMatch(r.out, /refused/);
-    assert.equal(committedOf(repo, 't').result, 1);
+    assert.deepEqual(Object.keys(committedOf(repo, 't').results), ['score.json']);
+    assert.equal(readFileSync(join(repo, 'score.json'), 'utf-8'), '1\n');
   });
 
   test('a run that cannot enforce is held to nothing', () => {
@@ -266,27 +270,105 @@ describe('stamp.mjs: an enforced run, end to end', () => {
     assert.ok(!hasStamp(repo, 't'));
   });
 
-  test('a result file from before the run may be written again', { skip }, () => {
-    const task = { run: `cat src/a.txt; echo '{"score": 0.9}' > result.json`, inputs: ['src/a.txt'], result: 'result.json' };
+  test('a results file from before the run may be written again', { skip }, () => {
+    const task = { run: `cat src/a.txt; echo '{"score": 0.9}' > result.json`, inputs: ['src/a.txt'], results: ['result.json'] };
     const repo = makeRepo({ t: task }, { 'result.json': '{"score": 0.1}\n' });
     const r = stamp(repo, ['run']);
     assert.equal(r.status, 0, r.out);
-    assert.deepEqual(stampOf(repo, 't').result, { score: 0.9 });
+    assert.equal(stampOf(repo, 't').results['result.json'], createHash('sha256').update('{"score": 0.9}\n').digest('hex').slice(0, 12));
+    assert.equal(readFileSync(join(repo, 'result.json'), 'utf-8'), '{"score": 0.1}\n');
   });
 
-  test('a result file given as "./out/r.txt" may be written again', { skip }, () => {
-    const task = { run: 'cat src/a.txt; mkdir -p out; echo 1 > out/r.txt', inputs: ['src/a.txt'], result: './out/r.txt' };
-    const repo = makeRepo({ t: task }, { '.gitignore': 'out/\n' });
+  test('a results file given as "./out/r.txt" may be written again', { skip }, () => {
+    const task = { run: 'cat src/a.txt; mkdir -p out; echo 1 > out/r.txt', inputs: ['src/a.txt'], results: ['./out/r.txt'] };
+    const repo = makeRepo({ t: task });
     assert.equal(stamp(repo, ['run']).status, 0);
     const again = stamp(repo, ['run', '--force']);
     assert.equal(again.status, 0, again.out);
   });
 
-  test('a task cannot set up io_uring, whose opens strace does not show', { skip: skip || (!python && 'python3 is absent') }, () => {
-    const py = "import ctypes, sys; r = ctypes.CDLL(None, use_errno=True).syscall(425, 4, ctypes.create_string_buffer(120)); sys.exit(0 if r < 0 and ctypes.get_errno() == 38 else 1)";
-    const repo = makeRepo({ t: { run: `cat src/a.txt; python3 -c "${py}"`, inputs: ['src/a.txt'] } });
-    const r = stamp(repo, ['run']);
+  // The task calls io_uring_setup and passes if the call fails with one of the errnos given.
+  // On any other result it prints what came back, so a failure's log says what happened.
+  const ioUringRun = (errnos) => `cat src/a.txt; python3 -c "import ctypes, sys; r = ctypes.CDLL(None, use_errno=True).syscall(425, 4, ctypes.create_string_buffer(120)); e = ctypes.get_errno(); ok = r < 0 and e in (${errnos.join(', ')},); ok or print('io_uring_setup returned', r, 'errno', e); sys.exit(0 if ok else 1)"`;
+  const ioUringRepo = (errnos) => makeRepo({ t: { run: ioUringRun(errnos), inputs: ['src/a.txt'] } });
+  // What io_uring_setup gives here before strace sees it, the process's seccomp mode, and the
+  // kernel.io_uring_disabled sysctl. Either a seccomp filter, such as a container runtime's, or
+  // the sysctl gives an untraced call EPERM. A filter outranks strace, so the task sees EPERM.
+  // The sysctl does not: with it at 2 and no filter, the task saw strace's ENOSYS.
+  const PROBE = String.raw`
+import ctypes
+r = ctypes.CDLL(None, use_errno=True).syscall(425, 4, ctypes.create_string_buffer(120))
+def read(path, key=None):
+    try:
+        text = open(path).read()
+    except FileNotFoundError:
+        return 'missing'
+    except OSError:
+        return '?'
+    if key is None:
+        return text.strip()
+    return next((l.split()[1] for l in text.splitlines() if l.startswith(key + ':')), '?')
+print(ctypes.get_errno() if r < 0 else 0, read('/proc/self/status', 'Seccomp'), read('/proc/sys/kernel/io_uring_disabled'))
+`;
+  /**
+   * The errnos the io_uring task passes on: ENOSYS, and EPERM only where a seccomp filter is
+   * what refused the call. Where the cause of an EPERM cannot be told, a string saying why.
+   */
+  const ioUringErrnos = () => {
+    const [errno, seccomp, sysctl] = spawnSync('python3', ['-c', PROBE], { encoding: 'utf-8' }).stdout.trim().split(' ');
+    if (errno !== '1') return [38];
+    if (seccomp === '0' && sysctl !== '?') return [38];
+    if (seccomp === '2' && (sysctl === '0' || sysctl === 'missing')) return [1, 38];
+    return `io_uring_setup gets EPERM here, and its cause cannot be told (Seccomp ${seccomp}, io_uring_disabled ${sysctl})`;
+  };
+
+  test('a task cannot set up io_uring, whose opens strace does not show', { skip: skip || (!python && 'python3 is absent') }, (t) => {
+    const errnos = ioUringErrnos();
+    if (typeof errnos === 'string') return t.skip(errnos);
+    const r = stamp(ioUringRepo(errnos), ['run']);
     assert.equal(r.status, 0, r.out);
+  });
+
+  // With no seccomp filter refusing the call before strace, an EPERM means the inject did not
+  // happen, so the io_uring test's task fails on it. strace stands in for whatever returned it.
+  test('with no seccomp filter refusing io_uring_setup, the io_uring task fails on EPERM and prints the errno', { skip: skip || (!python && 'python3 is absent') }, (t) => {
+    const errnos = ioUringErrnos();
+    if (typeof errnos === 'string') return t.skip(errnos);
+    if (errnos.includes(1)) return t.skip('a seccomp filter already refuses io_uring_setup here');
+    const repo = makeRepo({});
+    const r = spawnSync('strace', ['-f', '-qq', '-o', '/dev/null', '-e', 'trace=io_uring_setup', '-e', 'inject=io_uring_setup:error=EPERM', 'sh', '-c', ioUringRun(errnos)], { cwd: repo, encoding: 'utf-8', env: ENV });
+    assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /^io_uring_setup returned -1 errno 1$/m);
+  });
+
+  // A container runtime's seccomp filter that fails io_uring_setup with EPERM outranks strace's,
+  // so the task sees EPERM, not the ENOSYS strace injects. This filter stands in for the runtime's.
+  const EPERM_FILTER = `# Installs a seccomp filter that fails io_uring_setup with EPERM, as a container runtime's profile does, then runs the command.
+import ctypes, os, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+f = b''.join(struct.pack('HBBI', *i) for i in [
+    (0x20, 0, 0, 0),            # load the syscall number
+    (0x15, 0, 1, 425),          # io_uring_setup?
+    (0x06, 0, 0, 0x00050001),   # fail with EPERM
+    (0x06, 0, 0, 0x7fff0000),   # allow
+])
+buf = ctypes.create_string_buffer(f)
+class Prog(ctypes.Structure):
+    _fields_ = [('len', ctypes.c_ushort), ('filter', ctypes.c_void_p)]
+prog = Prog(4, ctypes.cast(buf, ctypes.c_void_p))
+assert libc.prctl(38, 1, 0, 0, 0) == 0
+assert libc.prctl(22, 2, ctypes.byref(prog), 0, 0) == 0, ctypes.get_errno()
+os.execvp(sys.argv[1], sys.argv[1:])
+`;
+
+  test('a task cannot set up io_uring where a seccomp filter already fails the call with EPERM, and is STAMPED', { skip: skip || (!python && 'python3 is absent') }, () => {
+    const repo = ioUringRepo([1]);
+    const filter = join(realpathSync(tempDir('filter-')), 'eperm.py');
+    writeFileSync(filter, EPERM_FILTER);
+    const r = spawnSync('python3', [filter, process.execPath, SCRIPT, 'run'], { cwd: repo, encoding: 'utf-8', env: { ...ENV, HOME: repo } });
+    const out = `${r.stdout}${r.stderr}`;
+    assert.equal(r.status, 0, out);
+    assert.match(out, /^STAMPED  t  \(1 files, enforced, \d+s\)$/m);
   });
 
   // Root lists any folder, so this case needs another user.

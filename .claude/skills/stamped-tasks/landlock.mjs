@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { matcher, wholeFolders as writableFolders } from './stamp.mjs';
+import { OWN_IGNORES, lstatIfThere, matcher, wholeFolders as writableFolders } from './stamp.mjs';
 
 /** The absolute path of landlock.py beside this file. */
 export const HELPER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'landlock.py');
@@ -85,18 +85,19 @@ function coveredFolders(globs) {
   return out;
 }
 
-const isFolder = (abs) => fs.lstatSync(abs, { throwIfNoEntry: false })?.isDirectory() ?? false;
+const isFolder = (abs, shown) => lstatIfThere(abs, shown)?.isDirectory() ?? false;
 
 /**
  * The policy landlock.py applies for `task` in the repo at `root`. `task` holds the globs as
- * the config writes them, with a leading ./ taken off, and `result`, a path or null. A
- * "scratch" or "outputs" entry is `P/**`, `P/` or a path with no wildcard, as buildTask
+ * the config writes them, with a leading ./ taken off. A "scratch", "outputs" or "results"
+ * entry is `P/**`, `P/` or a path with no wildcard, as buildTask
  * checks. Makes each such folder P, so it can be granted whole.
  *
  * Gives `{ root, report, rules, linked }`. `rules` holds `{ path, rights }`, with `path`
- * relative to `root` unless it starts with `/`. `linked` lists the repo files with more than
+ * relative to `root` unless it starts with `/`. The helper grants nothing for a path with a
+ * link in any folder on the way, an absolute one included. `linked` lists the repo files with more than
  * one name that no rule lets the task read: such a file can be read through a name made
- * outside the repo before the run. It leaves out a file the repo's git ignores, which can never
+ * outside the repo before the run. It leaves out a file the repo's .gitignore files ignore, which can never
  * be an input. pnpm's store links in node_modules are such files. git's listing of ignored files
  * stops at a submodule or a nested repo, so the files those ignore still count.
  */
@@ -104,12 +105,12 @@ export function buildPolicy(root0, task, { report }) {
   const root = fs.realpathSync(root0);
   const inputs = task.inputs ?? [];
   const covered = task.covered ?? [];
-  const writable = [...(task.scratch ?? []), ...(task.outputs ?? [])];
+  const writable = [...(task.scratch ?? []), ...(task.outputs ?? []), ...(task.results ?? [])];
   const isDeclared = matcher(inputs);
   const isCovered = matcher(covered);
   // The files named with no wildcard. Under a folder P/** names, the folder's rule writes them.
   const named = new Set(writable.filter((g) => !g.endsWith('/') && !/[*?]/.test(g)));
-  const isWritable = (f) => named.has(f) || f === task.result;
+  const isWritable = (f) => named.has(f);
 
   // A folder rule lands on the folder a path names, so none goes through a link in the repo,
   // where it would grant the link's target.
@@ -119,21 +120,20 @@ export function buildPolicy(root0, task, { report }) {
   };
   // Where a repo path, as `escaped` gives it, is on disk.
   const at = (f) => Buffer.concat([Buffer.from(`${root}/`), unescaped(f)]);
-  const coveredDirs = coveredFolders(covered).filter((p) => isFolder(path.join(root, p)) && real(path.join(root, p)));
+  const coveredDirs = coveredFolders(covered).filter((p) => isFolder(path.join(root, p), p) && real(path.join(root, p)));
   const writableDirs = [];
   for (const p of writableFolders(writable)) {
     const abs = path.join(root, p);
     let have = abs;
-    while (!fs.lstatSync(have, { throwIfNoEntry: false })) have = path.dirname(have);
-    if (!isFolder(have) || !real(have)) continue;
+    while (!lstatIfThere(have, path.relative(root, have))) have = path.dirname(have);
+    if (!isFolder(have, path.relative(root, have)) || !real(have)) continue;
     fs.mkdirSync(abs, { recursive: true }); // a rule needs the folder to exist
     writableDirs.push(p);
   }
-  // A covered folder whose one rule only reads, but where a writable glob or the result may name
-  // a file. Its files are walked for those.
+  // A covered folder whose one rule only reads, but where a writable glob may name a file. Its
+  // files are walked for those.
   const prefix = (g) => g.slice(0, g.search(/[*?[]|$/));
-  const mayWrite = (d) => d === task.result || (task.result ?? '').startsWith(`${d}/`)
-    || writable.some((g) => prefix(g).startsWith(`${d}/`) || `${d}/`.startsWith(prefix(g)));
+  const mayWrite = (d) => writable.some((g) => prefix(g).startsWith(`${d}/`) || `${d}/`.startsWith(prefix(g)));
   const readDirs = coveredDirs.filter((d) => !mayWrite(d));
   const writeInRead = coveredDirs.filter(mayWrite);
 
@@ -164,8 +164,9 @@ export function buildPolicy(root0, task, { report }) {
     return realFolders.get(dir);
   };
 
-  // Files git sees.
-  const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, maxBuffer: 1 << 30 });
+  // Files git sees, by the repo's .gitignore files alone, as stamp.mjs lists them: not by
+  // .git/info/exclude or the user's core.excludesFile, which differ from machine to machine.
+  const listed = execFileSync('git', ['ls-files', '-co', OWN_IGNORES, '-z'], { cwd: root, maxBuffer: 1 << 30 });
   const visible = new Set();
   let start = 0;
   for (let i = 0; i < listed.length; i++) {
@@ -174,7 +175,7 @@ export function buildPolicy(root0, task, { report }) {
     start = i + 1;
     visible.add(f);
     if (skipped(f)) continue;
-    const st = fs.lstatSync(at(f), { throwIfNoEntry: false });
+    const st = lstatIfThere(at(f), f);
     // A link gets no rule, so its target has to be declared itself. A folder git lists, such as
     // a nested repo, is walked below like an ignored one. A path whose folder is now a link
     // would land on the link's target.
@@ -183,7 +184,7 @@ export function buildPolicy(root0, task, { report }) {
   }
 
   // What git ignores: a folder, ending in "/", or a file. A file git lists is never ignored.
-  const ignoredList = execFileSync('git', ['ls-files', '-oi', '--exclude-standard', '--directory', '-z'], { cwd: root, maxBuffer: 1 << 30 });
+  const ignoredList = execFileSync('git', ['ls-files', '-oi', OWN_IGNORES, '--directory', '-z'], { cwd: root, maxBuffer: 1 << 30 });
   const ignoredFiles = new Set();
   const ignoredDirs = new Set();
   start = 0;
@@ -195,7 +196,7 @@ export function buildPolicy(root0, task, { report }) {
     else ignoredFiles.add(f);
   }
 
-  // Files git ignores, and a second name of any file git does not ignore.
+  // Files the repo's .gitignore files ignore, and a second name of any other file.
   const linked = [];
   // `inIgnored`: whether `rel` is in a folder git ignores.
   (function walk(rel, inIgnored) {
@@ -216,7 +217,7 @@ export function buildPolicy(root0, task, { report }) {
       if (e.isSymbolicLink()) continue;
       if (!visible.has(f)) grant(f, true);
       if (ruled.has(f) || (!visible.has(f) && (inIgnored || ignoredFiles.has(f)))) continue;
-      const st = fs.lstatSync(at(f), { throwIfNoEntry: false });
+      const st = lstatIfThere(at(f), f);
       if (st && st.nlink > 1) linked.push(unescaped(f).toString('utf8'));
     }
   })('', false);

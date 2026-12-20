@@ -250,10 +250,13 @@ describe('stamp.mjs: when a stamp is not written', () => {
     assert.equal(readFileSync(join(repo, 'log.txt'), 'utf-8'), 'ran\n');
   });
 
-  test("a result file's contents are copied into the stamp", () => {
-    const repo = makeRepo({ t: { run: `echo '{"score": 0.9}' > result.json`, inputs: ['src/**'], result: 'result.json' } });
+  test("a results file's hash is in the stamp, and its contents are not", () => {
+    const repo = makeRepo({ t: { run: `echo '{"score": 0.9}' > result.json`, inputs: ['src/**'], results: ['result.json'] } });
     runUnenforced(repo);
-    assert.deepEqual(stampOf(repo, 't').result, { score: 0.9 });
+    const s = stampOf(repo, 't');
+    assert.deepEqual(Object.keys(s.results), ['result.json']);
+    assert.match(s.resultHash, /^[0-9a-f]{64}$/);
+    assert.ok(!Object.hasOwn(s, 'result'));
   });
 });
 
@@ -653,6 +656,21 @@ describe('stamp.mjs: what a file, a tool and a submodule are hashed by', async (
     stale(repo, /changed\s+lib/);
   });
 
+  test('an untracked file in a submodule inside a submodule makes the stamp stale', () => {
+    const repo = withNested();
+    stamped(repo);
+    write(join(repo, 'lib/nest'), 'untracked.txt', 'u\n');
+    stale(repo, /changed\s+lib/);
+  });
+
+  test('a file renamed and staged in a submodule, then edited, makes the stamp stale', () => {
+    const repo = withSubmodule({ run: 'true', inputs: ['lib'] });
+    git(join(repo, 'lib'), 'mv', 'l.txt', 'm.txt');
+    stamped(repo);
+    write(join(repo, 'lib'), 'm.txt', 'edited\n');
+    stale(repo, /changed\s+lib/);
+  });
+
   test('a submodule not checked out is hashed by the commit git records', () => {
     const repo = withSubmodule(SUB);
     const copy = tempDir('stamped-clone-');
@@ -665,6 +683,57 @@ describe('stamp.mjs: what a file, a tool and a submodule are hashed by', async (
     assert.equal(stamp(c, ['check']).status, 0);
   });
 
+  // withSubmodule's lib, with a clean submodule of its own at lib/nest, and its index.
+  const withNested = () => {
+    const nest = tempDir('stamped-nest-');
+    initRepo(nest);
+    write(nest, 'n.txt', 'n\n');
+    git(nest, 'add', '-A');
+    git(nest, 'commit', '-q', '-m', 'nest');
+    const repo = withSubmodule({ run: 'true', inputs: ['lib'] });
+    const lib = join(repo, 'lib');
+    git(lib, 'config', 'user.name', 'someone');
+    git(lib, 'config', 'user.email', 'someone@example.com');
+    git(lib, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', nest, 'nest');
+    git(lib, 'commit', '-q', '-m', 'nest');
+    git(repo, 'add', 'lib');
+    git(repo, 'commit', '-q', '-m', 'lib with nest');
+    return repo;
+  };
+
+  test('a submodule inside the submodule moved to a new commit, and staged, makes the stamp stale', () => {
+    const repo = withNested();
+    stamped(repo);
+    const nest = join(repo, 'lib/nest');
+    git(nest, 'config', 'user.name', 'someone');
+    git(nest, 'config', 'user.email', 'someone@example.com');
+    git(nest, 'commit', '-q', '--allow-empty', '-m', 'next');
+    git(join(repo, 'lib'), 'add', 'nest');
+    stale(repo, /changed\s+lib/);
+  });
+
+  test('a stamp written with a clean submodule inside the submodule checked out is fresh where neither is', () => {
+    const repo = withNested();
+    stamped(repo);
+    const copy = tempDir('stamped-clone-');
+    git(copy, 'clone', '-q', repo, 'c');
+    const r = stamp(join(copy, 'c'), ['check']);
+    assert.equal(r.status, 0, r.out);
+  });
+
+  test('a submodule inside the submodule whose name is not UTF-8 is hashed by the commit recorded for it', { skip: noOddName }, () => {
+    const repo = withNested();
+    const lib = join(repo, 'lib');
+    const object = git(lib, 'rev-parse', 'HEAD:nest');
+    // Node passes arguments as UTF-8, so the name's bytes go to git through its input.
+    const r = spawnSync('git', ['update-index', '--index-info'], { cwd: lib, input: Buffer.concat([Buffer.from(`160000 ${object}\t`), Buffer.from([0x6e, 0xe9]), Buffer.from('\n')]) });
+    assert.equal(r.status, 0, r.stderr?.toString());
+    git(lib, 'commit', '-q', '-m', 'odd');
+    git(repo, 'add', 'lib');
+    git(repo, 'commit', '-q', '-m', 'lib with an odd name');
+    stamped(repo);
+  });
+
   test('a stamp written with the submodule checked out is fresh where it is not', () => {
     const repo = withSubmodule({ run: 'true', inputs: ['lib'] });
     stamped(repo);
@@ -672,6 +741,47 @@ describe('stamp.mjs: what a file, a tool and a submodule are hashed by', async (
     git(copy, 'clone', '-q', repo, 'c');
     const r = stamp(join(copy, 'c'), ['check']);
     assert.equal(r.status, 0, r.out);
+  });
+
+  test('a folder in a submodule that has become a file makes the stamp stale', () => {
+    const repo = withSubmodule(SUB);
+    const lib = join(repo, 'lib');
+    git(lib, 'config', 'user.name', 'someone');
+    git(lib, 'config', 'user.email', 'someone@example.com');
+    write(lib, 'd/x.txt', 'x\n');
+    git(lib, 'add', '-A');
+    git(lib, 'commit', '-q', '-m', 'd');
+    git(repo, 'add', 'lib');
+    git(repo, 'commit', '-q', '-m', 'lib with d');
+    stamped(repo);
+    rmSync(join(lib, 'd'), { recursive: true });
+    write(lib, 'd', 'now a file\n');
+    stale(repo, /changed\s+lib/);
+  });
+
+  test('an input that cannot be read ends check with a line that names it', {
+    skip: process.getuid?.() === 0 && 'root reads a file whatever its mode',
+  }, () => {
+    const repo = makeRepo({ t: { run: 'true', inputs: ['a.txt'] } }, { 'a.txt': 'a\n' });
+    stamped(repo);
+    chmodSync(join(repo, 'a.txt'), 0o000);
+    const r = stamp(repo, ['check']);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /^stamp: .*\ba\.txt\b.*EACCES/m);
+    assert.doesNotMatch(r.out, /\n\s+at /);
+  });
+
+  test('a changed file in a submodule that cannot be read ends check with a line that names it', {
+    skip: process.getuid?.() === 0 && 'root reads a file whatever its mode',
+  }, () => {
+    const repo = withSubmodule(SUB);
+    stamped(repo);
+    write(join(repo, 'lib'), 'l.txt', 'edited\n');
+    chmodSync(join(repo, 'lib/l.txt'), 0o000);
+    const r = stamp(repo, ['check']);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /^stamp: .*lib\/l\.txt\b.*EACCES/m);
+    assert.doesNotMatch(r.out, /\n\s+at /);
   });
 
   test('a submodule named in "inputs" with its files in "covered" stamps an enforced run', { skip: noEnforce }, () => {
@@ -684,6 +794,39 @@ describe('stamp.mjs: what a file, a tool and a submodule are hashed by', async (
 
 describe('stamp.mjs: a failure that is reported, not hidden', async () => {
   const { skip } = await enforceNeeds();
+  test('a tracked folder that has become a file does not stop an enforced run', { skip }, () => {
+    const repo = makeRepo({ t: { run: 'cat a.txt >/dev/null', inputs: ['a.txt'] } }, { 'a.txt': 'a\n', 'docs/pages/a.html': '<p>\n' });
+    rmSync(join(repo, 'docs/pages'), { recursive: true });
+    write(repo, 'docs/pages', 'f\n');
+    const r = stamp(repo, ['run', 't', '--write']);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /STAMPED\s+t/);
+    assert.doesNotMatch(r.out, /ENOTDIR/);
+  });
+  test('a tracked folder that has become a link to itself does not stop an enforced run', { skip }, () => {
+    const repo = makeRepo({ t: { run: 'cat a.txt >/dev/null', inputs: ['a.txt'] } }, { 'a.txt': 'a\n', 'docs/pages/a.html': '<p>\n' });
+    rmSync(join(repo, 'docs/pages'), { recursive: true });
+    symlinkSync('pages', join(repo, 'docs/pages'));
+    const r = stamp(repo, ['run', 't', '--write']);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /STAMPED\s+t/);
+    assert.doesNotMatch(r.out, /ELOOP/);
+  });
+  test('a tracked folder that cannot be searched ends an enforced run with a line that names it', {
+    skip: skip || (process.getuid?.() === 0 && 'root searches every folder'),
+  }, () => {
+    const repo = makeRepo({ t: { run: 'cat a.txt >/dev/null', inputs: ['a.txt'] } }, { 'a.txt': 'a\n', 'docs/pages/a.html': '<p>\n' });
+    chmodSync(join(repo, 'docs/pages'), 0o000);
+    try {
+      const r = stamp(repo, ['run', 't', '--write']);
+      assert.notEqual(r.status, 0, r.out);
+      assert.match(r.out, /docs\/pages/);
+      assert.doesNotMatch(r.out, /\n\s+at /);
+      assert.equal(hasStamp(repo, 't'), false);
+    } finally {
+      chmodSync(join(repo, 'docs/pages'), 0o755);
+    }
+  });
   test('a stamp that is not a JSON object is UNREADABLE: check, list and audit say so, and a plain run leaves it as it is', () => {
     const repo = makeRepo({ t: PASS });
     write(repo, '.stamps/t.json', '[]\n');
@@ -772,27 +915,31 @@ describe('stamp.mjs: a failure that is reported, not hidden', async () => {
     assert.ok(!existsSync(join(repo, 'log.txt')), 'the task did not run');
   });
 
-  test('a "result" that is there and cannot be read gets a note', () => {
-    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], result: 'result.json' } });
+  test('a folder where "results" names a file ends NO RESULT, not a crash, and the folder stays', () => {
+    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], results: ['result.json'] } });
     mkdirSync(join(repo, 'result.json'));
     const r = runUnenforced(repo);
-    assert.equal(r.status, 0, r.out);
-    assert.match(r.out, /note: .*\bt\b.*result\.json.*cannot be read/);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /NO RESULT t\b/);
+    assert.doesNotMatch(r.out, /\n\s+at /);
+    assert.ok(existsSync(join(repo, 'result.json')));
   });
 
-  test('a "result" under a path that is a file gets a note, not a crash', () => {
-    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], result: 'out/result.json' }, }, { out: 'a file\n' });
+  test('a "results" file under a path that is a file ends NO RESULT, not a crash', () => {
+    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], results: ['out/result.json'] }, }, { out: 'a file\n' });
     const r = runUnenforced(repo);
-    assert.equal(r.status, 0, r.out);
-    assert.match(r.out, /note: .*\bt\b.*out\/result\.json/);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /NO RESULT t\b/);
+    assert.doesNotMatch(r.out, /\n\s+at /);
   });
 
-  test('a task that passes without writing the "result" it names gets a note, and its stamp', () => {
-    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], result: 'result.json' } });
+  test('a task that passes without writing the "results" it names gets no stamp, and the empty file made for it is gone', () => {
+    const repo = makeRepo({ t: { run: 'true', inputs: ['src/**'], results: ['result.json'] } });
     const r = runUnenforced(repo);
-    assert.equal(r.status, 0, r.out);
-    assert.match(r.out, /note: .*\bt\b.*result\.json/);
-    assert.equal(stampOf(repo, 't').result, null);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /NO RESULT t\b/);
+    assert.ok(!hasStamp(repo, 't'));
+    assert.ok(!existsSync(join(repo, 'result.json')));
   });
 });
 
@@ -854,4 +1001,90 @@ describe('stamp.mjs: one command reads the tree once until a task runs', () => {
     assert.equal(run(['check']).listings, 1);
     assert.equal(run(['list']).listings, 1);
   });
+});
+
+// git also ignores what .git/info/exclude and the user's core.excludesFile name. Those differ
+// from machine to machine, so the files a stamp counts follow the repo's .gitignore files alone.
+describe("stamp.mjs: the files counted follow the repo's own ignore rules, not the machine's", () => {
+  // Makes `pattern` ignored on this machine only, as `where` says: through a global excludes
+  // file, which the environment it gives names, or through .git/info/exclude.
+  const machineRule = (repo, where, pattern) => {
+    if (where === 'info/exclude') {
+      write(join(git(repo, 'rev-parse', '--absolute-git-dir')), 'info/exclude', `${pattern}\n`);
+      return {};
+    }
+    const dir = tempDir('stamped-home-');
+    write(dir, 'ignore', `${pattern}\n`);
+    write(dir, 'gitconfig', `[core]\n\texcludesFile = ${join(dir, 'ignore')}\n`);
+    return { GIT_CONFIG_GLOBAL: join(dir, 'gitconfig') };
+  };
+  const WHERE = ['a global excludes file', 'info/exclude'];
+
+  for (const where of WHERE) {
+    test(`an input that only ${where} ignores is hashed, and the stamp is the one a machine without the rule writes`, () => {
+      const repo = makeRepo({ t: PASS });
+      write(repo, 'src/c.log', 'c\n');
+      assert.equal(runUnenforced(repo).status, 0);
+      const without = stampOf(repo, 't');
+      assert.ok(Object.hasOwn(without.files, 'src/c.log'), JSON.stringify(without.files));
+      const env = machineRule(repo, where, '*.log');
+      git(repo, 'check-ignore', '-q', 'src/c.log', { env });
+      assert.equal(stamp(repo, ['check'], env).status, 0, stamp(repo, ['check'], env).out);
+      assert.equal(runUnenforced(repo, ['--force'], env).status, 0);
+      assert.equal(stampOf(repo, 't').inputHash, without.inputHash);
+      write(repo, 'src/c.log', 'edited\n');
+      const r = stamp(repo, ['check'], env);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /changed\s+src\/c\.log/);
+    });
+
+    test(`an output and a result that only ${where} ignores are hashed as on a machine without the rule`, () => {
+      const task = { run: 'mkdir -p out reports && cp src/a.txt out/build.log && echo 1 > reports/r.log', inputs: ['src/**'], outputs: ['out/**'], results: ['reports/**'] };
+      const plain = makeRepo({ t: task });
+      assert.equal(runUnenforced(plain).status, 0);
+      const without = stampOf(plain, 't');
+      assert.deepEqual(Object.keys(without.outputs), ['out/build.log']);
+      const repo = makeRepo({ t: task });
+      const env = machineRule(repo, where, '*.log');
+      for (const f of ['out/build.log', 'reports/r.log']) git(repo, 'check-ignore', '-q', f, { env });
+      const r = runUnenforced(repo, [], env);
+      assert.equal(r.status, 0, r.out);
+      const s = stampOf(repo, 't');
+      assert.deepEqual(Object.keys(s.outputs), ['out/build.log']);
+      assert.equal(s.outputHash, without.outputHash);
+      assert.deepEqual(s.results, without.results);
+      assert.equal(stamp(repo, ['check'], env).status, 0);
+    });
+
+    test(`\`outputs\` prints an output that only ${where} ignores`, () => {
+      const repo = makeRepo({ t: { ...BUILD, run: 'mkdir -p out && cp src/a.txt out/build.log' } });
+      const env = machineRule(repo, where, '*.log');
+      git(repo, 'check-ignore', '-q', 'out/build.log', { env });
+      const r = runToStamps(repo, [], env);
+      assert.equal(r.status, 0, r.out);
+      assert.equal(stamp(repo, ['outputs'], env).out, 'out/build.log\n');
+    });
+
+    test(`an untracked file in a submodule that only ${where} ignores is hashed`, () => {
+      const sub = tempDir('stamped-sub-');
+      initRepo(sub);
+      write(sub, 'l.txt', 'one\n');
+      git(sub, 'add', '-A');
+      git(sub, 'commit', '-q', '-m', 'one');
+      const repo = makeRepo({ t: { run: 'true', inputs: ['lib'] } });
+      git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'lib');
+      git(repo, 'commit', '-q', '-m', 'lib');
+      const dir = join(repo, 'lib');
+      write(dir, 'new.log', 'n\n');
+      assert.equal(runUnenforced(repo).status, 0);
+      const env = machineRule(dir, where, '*.log');
+      git(dir, 'check-ignore', '-q', 'new.log', { env });
+      const c = stamp(repo, ['check'], env);
+      assert.equal(c.status, 0, c.out);
+      write(dir, 'new.log', 'edited\n');
+      const r = stamp(repo, ['check'], env);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, /changed\s+lib/);
+    });
+  }
 });

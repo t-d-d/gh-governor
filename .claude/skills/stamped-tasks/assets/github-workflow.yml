@@ -2,7 +2,8 @@
 #
 # Four jobs:
 #   stamp  pull requests and manual runs: run stale tasks with the kernel
-#          enforcing their globs, and commit the stamps to the same branch.
+#          enforcing their globs, and commit the stamps, with the files a
+#          task's `results` match, to the same branch.
 #          A task whose outputs differ from the commit ends DIFFERS and gets
 #          no stamp: its author commits what the task writes.
 #   fork   pull requests from a fork: check every stamp, read-only.
@@ -48,9 +49,12 @@ on:
 
 # A newer run on a branch cancels the older one. The event name keeps the
 # gate's push and the nightly audit on main from cancelling each other. The
-# stamp job, which pushes, has a group of its own below.
+# stamp job, which pushes, has a group of its own below. The head repository
+# keeps a fork's pull request apart from a branch of the same name here or in
+# another fork, which it would otherwise cancel. A pull request whose fork was
+# deleted has no head repository, and falls back to this repo's name.
 concurrency:
-  group: stamp-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
+  group: stamp-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -67,14 +71,21 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest   # ADJUST: a self-hosted runner needs a kernel with Landlock, and must allow ptrace, for strace
-    # Keyed by the branch alone. A manual run and a pull-request run on one
-    # branch fall in different groups above, and without this both would push
-    # stamps to the branch at once. The second job waits, and checks out the
-    # branch after the first has pushed. GitHub keeps one waiting job per
-    # group, so a third run's job replaces the waiting one, which ends
-    # cancelled. Run the replaced one again if its check is required.
+    # A job that reaches this ends cancelled, and commits no stamp. The "Run
+    # stale tasks" step has a shorter timeout of its own, so the job does not
+    # get here while tasks run.
+    timeout-minutes: 360   # ADJUST: no more than the runner allows a job
+    # Keyed by the head repository and the branch, not the event. A manual
+    # run and a pull-request run on one branch fall in different groups
+    # above, and without this both would push stamps to the branch at once.
+    # The second job waits, and checks out the branch after the first has
+    # pushed. GitHub keeps one waiting job per group, so a third run's job
+    # replaces the waiting one, which ends cancelled. Run the replaced one
+    # again if its check is required. The head repository keeps a fork's
+    # run, whose stamp job is skipped, out of this group: nobody has checked
+    # whether a skipped job can replace the waiting one, so this is a guard.
     concurrency:
-      group: stamp-job-${{ github.head_ref || github.ref_name }}
+      group: stamp-job-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -97,10 +108,38 @@ jobs:
         run: |
           command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
           command -v python3 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3; }
+      # The checkout wrote the index in the same second as the files, so git
+      # cannot trust an entry and reads every tracked file, and an enforced
+      # task that runs `git diff` reads files it did not declare. A refresh a
+      # second after the last setup step that writes tracked files makes the
+      # index newer than the files, in each submodule too. A file an earlier
+      # task rewrites is read again. The other jobs run no task enforced.
+      - name: Refresh the index
+        run: |
+          sleep 1
+          git update-index -q --refresh
+          git submodule foreach --recursive --quiet git update-index -q --refresh
       # The exit status is kept for the step after the commit, so the tasks
       # that passed keep their stamps when another task failed.
+      #
+      # A step that reaches its timeout fails, and the job runs on, so the
+      # commit step keeps the stamps of the tasks that finished, and the next
+      # run, on the next push or a manual run, does the rest. A job that
+      # reaches its own timeout ends cancelled and keeps none, so a repo whose
+      # stale tasks take longer together than the job allows would never get
+      # its stamps. At the timeout the runner signals this step's shell alone,
+      # and runs the next step once the shell ends. So the script runs in a
+      # process group of its own, and the shell signals that group, waits up to
+      # 5 seconds for every process in it to end, and kills what is left, so
+      # no stamp or task writes while the commit step runs. A process a task
+      # started in a group of its own runs on. Leave job control off, as a
+      # step has it: where it is on, setsid forks, and $pid names a process
+      # that has already ended.
       - name: Run stale tasks
         id: run
+        # ADJUST: the longest the stale tasks may run together, leaving the
+        # job's timeout room for the steps before and after this one.
+        timeout-minutes: 330
         # ADJUST: secrets the tasks need, such as a model API key for evals.
         # A variable set only here is not seen by check, so it must not be
         # one a task names in `env`. Those go in the top-level env.
@@ -109,25 +148,68 @@ jobs:
           # MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: |
           status=0
-          node "$STAMP" run --write || status=$?
+          pid=
+          stop=
+          # The script itself too, in case setsid has not run yet.
+          end_group() { [ -z "$pid" ] || kill -TERM -- "-$pid" "$pid" 2>/dev/null || true; }
+          # The first signal stops the run. The runner's second does nothing more.
+          trap '[ -n "$stop" ] || { stop=1; end_group; }' INT TERM
+          setsid node "$STAMP" run --write & pid=$!
+          [ -z "$stop" ] || end_group
+          wait "$pid" || status=$?
+          # A signal ends the wait above. The script and its tasks get 5
+          # seconds from then to end, and what is left is killed: the runner
+          # kills this shell 10 seconds after its first signal, and leaves the
+          # group running.
+          if [ -n "$stop" ]; then
+            end=$((SECONDS + 5))
+            while [ "$SECONDS" -lt "$end" ] && kill -0 -- "-$pid" 2>/dev/null; do sleep 0.1; done
+            kill -KILL -- "-$pid" 2>/dev/null || true
+          fi
+          wait "$pid" 2>/dev/null || true
           echo "status=$status" >> "$GITHUB_OUTPUT"
       # Runs after a failed step, so the tasks that passed keep their stamps,
-      # and not in a cancelled job, which would push stamps from a run
-      # stopped partway. A job that times out is cancelled too, and keeps no
-      # stamps: give it a timeout-minutes long enough for its stale tasks.
+      # and after "Run stale tasks" reaches its timeout. Not in a cancelled
+      # job, which would push stamps from a run stopped partway.
       - name: Commit stamps
         if: ${{ !cancelled() }}
-        # The stamps alone: run --write stamps a task only where its outputs
-        # are the files the last commit holds.
+        # The stamps, and the files the "results" of the tasks fresh in .stamps
+        # match, which differ on each run. Not the outputs: run --write stamps
+        # a task only where its outputs are the bytes a checkout of the last
+        # commit writes.
+        env:
+          STAMP_KEY: ${{ secrets.STAMP_KEY }}
+        # The paths go to git through a file, read literally, so a name git
+        # would read as a glob is that file alone, and any number fit. A
+        # results file changes only with its stamp, so an unchanged .stamps
+        # means nothing to commit. The script lists the results, and ls-files
+        # the stamps, by the repo's .gitignore files alone, and both are added
+        # with --force, since the runner's own ignore rules (info/exclude, a
+        # global excludes file) may hide one. A file under .stamps that the
+        # repo's .gitignore ignores is not listed, so it stays out, but a stamp
+        # it ignores fails the step, which would otherwise never commit it.
         run: |
           [ -d .stamps ] || exit 0
-          git add -A -- .stamps
+          ignored="$(git ls-files -o -i --exclude-per-directory=.gitignore -- '.stamps/*.json')"
+          if [ -n "$ignored" ]; then
+            echo "The repo's .gitignore ignores these stamps. Take .stamps out of it:" >&2
+            echo "$ignored" >&2
+            exit 1
+          fi
+          paths="$(git rev-parse --absolute-git-dir)/stamp-paths"
+          node "$STAMP" outputs --results --nul > "$paths"
+          git ls-files -z -co --exclude-per-directory=.gitignore -- .stamps >> "$paths"
+          export GIT_LITERAL_PATHSPECS=1
+          if [ -s "$paths" ]; then
+            git add -A --force --pathspec-from-file="$paths" --pathspec-file-nul
+          fi
+          printf '.stamps\0' >> "$paths"
           if git diff --cached --quiet -- .stamps; then
             echo "No stamp changed."
             exit 0
           fi
           git -c user.name=stamp-bot -c user.email=stamp-bot@users.noreply.github.com \
-            commit -q -m "stamp: update stamps" -- .stamps
+            commit -q -m "stamp: update stamps" --pathspec-from-file="$paths" --pathspec-file-nul
           git push -q
       - name: Report the run's status
         env:
@@ -188,6 +270,16 @@ jobs:
   audit:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    # The audit reruns every task in one step of this job, so the tasks must
+    # fit in one job together. A job that reaches this ends cancelled, which
+    # GitHub does not show as a failure. The "Audit" step has a shorter
+    # timeout of its own, so an audit that runs too long fails that step
+    # instead, and the run fails. The runner signals only the step's shell,
+    # so the audit's tasks run on until the job ends. No later step runs
+    # after the failed one unless its `if:` says so: give a step after
+    # "Audit" no `always()`, `!cancelled()` or `failure()`, or it runs while
+    # the audit's task still writes.
+    timeout-minutes: 360   # ADJUST: no more than the runner allows a job
     permissions:
       contents: read
     steps:
@@ -201,10 +293,16 @@ jobs:
           command -v strace >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
           command -v python3 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3; }
       - name: Audit
+        # ADJUST: the longest the tasks may run together, leaving the job's
+        # timeout room for the steps before this one and any after it.
+        timeout-minutes: 330
         # ADJUST: the same secrets as the stamp job's "Run stale tasks" step.
         env:
           STAMP_KEY: ${{ secrets.STAMP_KEY }}
           # MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
         run: node "$STAMP" audit
       # Exploratory twins (fresh seeds, the newest model, the newest browser)
-      # go here as further steps. They report, and write no stamp.
+      # go here as further steps. They report, and write no stamp. Give each
+      # a timeout of its own, and none an `if:` that runs it after a failure.
+
+# This repo runs no copy of this workflow: SKILL.md, "Running it here", says why.
