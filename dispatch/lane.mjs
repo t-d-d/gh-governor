@@ -18,13 +18,18 @@
  * The task exits once a long poll has come back empty for the whole idle
  * grace since its last turn, or once it has taken fires for
  * TAKE_FIRES_FOR_MS, so a long burst does not keep running the image it
- * started with after a deploy. Either way its stop event calls the starter,
- * which starts the next task if a fire is waiting.
+ * started with after a deploy. It also exits, before it reads the lane
+ * again, once a deploy has replaced its task definition: a deploy marks its
+ * tickets `deployed: governor` once its probe passes, and a served repo may
+ * then change its file to what the new schema allows, which the old image
+ * refuses. Every way out, its stop event calls the starter, which starts the
+ * next task, on the new definition, if a fire is waiting.
  *
  * Pure: `work` takes its I/O as `deps`. `sqsLane` binds the queue, and
  * dispatch/cli.mjs the turn.
  */
 
+import { DescribeTaskDefinitionCommand } from '@aws-sdk/client-ecs';
 import { DeleteMessageCommand, ReceiveMessageCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { LANE, parseFire, upTo } from './webhook/fire.mjs';
 
@@ -39,6 +44,9 @@ import { LANE, parseFire, upTo } from './webhook/fire.mjs';
  * of its whole grace on the image from before the deploy.
  */
 export const IDLE_GRACE_MS = 5 * 60 * 1000;
+
+/** How long each call of the check for a newer task definition may take. */
+export const CHECK_TIMEOUT_MS = 10 * 1000;
 
 /** The longest long poll SQS takes. */
 export const RECEIVE_WAIT_SECONDS = 20;
@@ -57,6 +65,7 @@ export const TAKE_FIRES_FOR_MS = 30 * 60 * 1000;
  *   remove: (receiptHandle: string) => Promise<void>,
  *   deadLetter: (body: string, reason: string, messageId: string) => Promise<void>,
  *   reset: () => void,
+ *   superseded: () => Promise<boolean>,
  *   turn: (fire: unknown, messageId: string) => Promise<void>,
  *   now: () => number,
  *   log: (event: string, context?: Record<string, unknown>) => void,
@@ -149,6 +158,7 @@ export const work = async (deps) => {
   const begun = deps.now();
   let idleSince = begun;
   let taken = 0;
+  let checkFailed = false;
   for (;;) {
     if (deps.now() - begun >= TAKE_FIRES_FOR_MS) {
       deps.log('lane-left', { taken, reason: `took fires for ${TAKE_FIRES_FOR_MS} ms; the next task takes the rest` });
@@ -158,6 +168,17 @@ export const work = async (deps) => {
     if (left <= 0) {
       deps.log('lane-idle', { taken, idleMs: IDLE_GRACE_MS });
       return 0;
+    }
+    try {
+      if (await deps.superseded()) {
+        deps.log('lane-left', { taken, reason: 'a deploy replaced this task\'s definition; the next task takes the rest on the new image' });
+        return 0;
+      }
+    } catch (error) {
+      // The check guards against a stale image, and must not stop the lane:
+      // the task goes on as it did before the check, until TAKE_FIRES_FOR_MS.
+      if (!checkFailed) deps.log('lane-revision-unread', { level: 'warn', error: messageOf(error) });
+      checkFailed = true;
     }
     /** @type {LaneMessage | null} */
     let message;
@@ -205,3 +226,44 @@ export const sqsLane = (client, { lane, dead }) => ({
     }));
   },
 });
+
+/**
+ * Whether a deploy has replaced the running task's definition: the family's
+ * newest active revision, the one the starter runs
+ * (dispatch/webhook/starter-handler.mjs), is not the task's own. It is
+ * newer after a deploy, and older after a stack update CloudFormation rolled
+ * back itself, which deregisters the revision the update registered. The
+ * task reads its own family and revision once, from the ECS task metadata
+ * endpoint. A task run outside ECS, with no endpoint, is never superseded.
+ * Each call is bounded by CHECK_TIMEOUT_MS, so a hung endpoint fails the
+ * check rather than holding the lane.
+ *
+ * @param {Pick<import('@aws-sdk/client-ecs').ECSClient, 'send'>} client
+ * @param {string | undefined} metadataUri ECS_CONTAINER_METADATA_URI_V4
+ * @param {(url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean, status: number, json: () => Promise<any> }>} fetcher
+ * @returns {() => Promise<boolean>}
+ */
+export const ecsSuperseded = (client, metadataUri, fetcher) => {
+  /** @type {{ family: string, revision: number } | undefined} */
+  let own;
+  return async () => {
+    if (metadataUri === undefined || metadataUri === '') return false;
+    if (own === undefined) {
+      const answer = await fetcher(`${metadataUri}/task`, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+      if (!answer.ok) throw new Error(`the task metadata endpoint answered ${answer.status}`);
+      const task = await answer.json();
+      own = { family: String(task?.Family ?? ''), revision: Number(task?.Revision) };
+      if (own.family === '' || !Number.isInteger(own.revision)) {
+        const read = own;
+        own = undefined;
+        throw new Error(`the task metadata names no definition: ${JSON.stringify(read)}`);
+      }
+    }
+    const { taskDefinition } = await client.send(
+      new DescribeTaskDefinitionCommand({ taskDefinition: own.family }),
+      { abortSignal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
+    );
+    const newest = taskDefinition?.revision;
+    return typeof newest === 'number' && newest !== own.revision;
+  };
+};

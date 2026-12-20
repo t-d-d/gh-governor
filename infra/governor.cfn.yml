@@ -255,6 +255,13 @@ Resources:
                 Effect: Allow
                 Action: sqs:SendMessage
                 Resource: !GetAtt DispatchFiresQueue.Arn
+              # The lane leaves once a deploy has replaced the task's
+              # definition (dispatch/lane.mjs ecsSuperseded): it asks for the
+              # family's newest revision. The call takes no resource.
+              - Sid: SeeTheNewestTaskDefinition
+                Effect: Allow
+                Action: ecs:DescribeTaskDefinition
+                Resource: '*'
               # Each label's cursor under its workflow (dispatch/state-table.mjs
               # dynamoState): read once a turn, written forward
               # after its sends. What a held cursor's range delivered: read,

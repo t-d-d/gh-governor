@@ -417,7 +417,8 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
   <section class="notes" aria-labelledby="notes-h">
     <h2 id="notes-h">Limits the animation does not show</h2>
     <ul>
-      <li><strong>Thirty minutes a task.</strong> A task stops taking fires 30 minutes after it starts and leaves the rest to a fresh task, so a deploy's new image is picked up. A turn started before then runs to its end.</li>
+      <li><strong>Thirty minutes a task.</strong> A task stops taking fires 30 minutes after it starts and leaves the rest to a fresh task. A turn started before then runs to its end.</li>
+      <li><strong>A deploy ends the task.</strong> Before each read of the lane, a task asks ECS for its family's newest task definition. Once a deploy has registered a newer one, the task takes no more fires and leaves the rest to a fresh task on the new image. A turn it is running when the deploy lands runs to its end.</li>
       <li><strong>Eighteen minutes a turn.</strong> Each turn has its own deadline. Past it the task logs <code>dispatch-failed</code> with reason <code>deadline</code> and exits. Fires behind that turn were never received, so they wait on the lane for the next task.</li>
       <li><strong>Between fires.</strong> The task clears the CLI's state under HOME and its working directories, so one turn leaves nothing for the next.</li>
       <li><strong>The dead-letter queue.</strong> A fire the task's parser refuses goes to <code>governor-fires-dead.fifo</code> at once. A turn that fails is logged and not retried.</li>
