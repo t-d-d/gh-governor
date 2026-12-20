@@ -2,8 +2,8 @@
  * Periodics: recurring sessions a repo lists in its config file
  * (dispatch/repo-config.mjs), each with a name, a prompt, at least one
  * limit and optionally a minimum gap. A limit is a time limit in days or
- * hours, a calendar limit (a day of the month, an hour of the day, or
- * both, in UTC), or a count of events. The file holds its limits in `when`;
+ * hours, a calendar limit (a day of the month or of the week, an hour of
+ * the day, or a day at an hour, in UTC), or a count of events. The file holds its limits in `when`;
  * `toConfig` reads them into the time or calendar limit and the counts this
  * module takes. Below, "day limit" means the time or calendar limit.
  *
@@ -453,18 +453,20 @@ export const filteredMeasures = (config) => {
 
 /**
  * The latest time a calendar limit names that has come by `now`, in UTC: on
- * day `monthDay` of this month or the one before, or today or yesterday,
- * at `dayHour`, or 00:00 where that is unset.
+ * day `monthDay` of this month or the one before, or on the latest day
+ * `weekDay` of the week (0 is Sunday) in the last seven days, or today or
+ * yesterday, at `dayHour`, or 00:00 where that is unset.
  *
- * @param {{ monthDay?: number, dayHour?: number }} limit
+ * @param {{ monthDay?: number, weekDay?: number, dayHour?: number }} limit
  * @param {number} now
  */
-export const latestCalendarTime = ({ monthDay, dayHour }, now) => {
+export const latestCalendarTime = ({ monthDay, weekDay, dayHour }, now) => {
   const d = new Date(now);
   const hour = dayHour ?? 0;
   if (monthDay === undefined) {
-    const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hour);
-    return today <= now ? today : today - DAY_MS;
+    const back = weekDay === undefined ? 0 : (d.getUTCDay() - weekDay + 7) % 7;
+    const day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back, hour);
+    return day <= now ? day : day - (weekDay === undefined ? DAY_MS : 7 * DAY_MS);
   }
   const thisMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), monthDay, hour);
   return thisMonth <= now ? thisMonth : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, monthDay, hour);
@@ -484,13 +486,13 @@ export const latestCalendarTime = ({ monthDay, dayHour }, now) => {
  * @param {import('./repo-config.mjs').Periodic} periodic
  * @returns {{ reached: (at: number, now: number) => boolean, due: (at: number, now: number) => number, by: import('./heartbeat.mjs').Limit } | null}
  */
-const timeLimitOf = ({ days, hours, monthDay, dayHour }) => {
+const timeLimitOf = ({ days, hours, monthDay, weekDay, dayHour }) => {
   /** @param {number} ms @param {import('./heartbeat.mjs').Limit} by */
   const span = (ms, by) => ({ reached: (/** @type {number} */ at, /** @type {number} */ now) => now - at >= ms - SWEEP_GRACE_MS, due: (/** @type {number} */ at) => at + ms, by });
   if (hours !== undefined) return span(hours * HOUR_MS, { hours });
   if (days !== undefined) return span(days * DAY_MS, { days });
-  if (monthDay === undefined && dayHour === undefined) return null;
-  const limit = { ...(monthDay === undefined ? {} : { monthDay }), ...(dayHour === undefined ? {} : { dayHour }) };
+  if (monthDay === undefined && weekDay === undefined && dayHour === undefined) return null;
+  const limit = { ...(monthDay === undefined ? {} : { monthDay }), ...(weekDay === undefined ? {} : { weekDay }), ...(dayHour === undefined ? {} : { dayHour }) };
   return {
     reached: (at, now) => latestCalendarTime(limit, now) > at,
     // Not reached, it comes due no sooner than now.

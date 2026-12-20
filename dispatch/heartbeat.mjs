@@ -94,7 +94,7 @@ export const HEARTBEAT_END = '<!-- governor:heartbeat-end -->';
 
 /**
  * @typedef {import('./webhook/fire.mjs').Count} Count
- * @typedef {{ monthDay: number, dayHour?: number } | { dayHour: number }} CalendarLimit
+ * @typedef {{ monthDay: number, dayHour?: number } | { weekDay: number, dayHour?: number } | { dayHour: number }} CalendarLimit
  *   A calendar limit, as its file gives it, in UTC.
  * @typedef {{ days: number } | { hours: number } | CalendarLimit | { count: Count, number: number }} Limit
  *   What fired a periodic: its time limit, in the unit its file gives, its
@@ -162,10 +162,13 @@ const PICKUP = /^- pickup: last sweep (\S+), started (\d+) sessions?$/;
 /** A periodic's line, its measures' words read from the table when it runs (dispatch/webhook/measures.mjs). */
 const periodicLine = () => new RegExp([
   '^- periodic ("(?:[^"\\\\]|\\\\.)*"): (last fire|first read) (\\S+)',
-  `(?:, by (?:its day limit of (\\d+) days?|its hour limit of (\\d+) hours?|its month day limit of day (\\d+)(?: at (\\d{2}):00 UTC)?|its day hour limit of (\\d{2}):00 UTC|(\\d+) (${MEASURES.flatMap((m) => m.line).map(escaped).join('|')})))?`,
+  `(?:, by (?:its day limit of (\\d+) days?|its hour limit of (\\d+) hours?|its month day limit of day (\\d+)(?: at (\\d{2}):00 UTC)?|its week day limit of (${WEEK_DAYS.join('|')})(?: at (\\d{2}):00 UTC)?|its day hour limit of (\\d{2}):00 UTC|(\\d+) (${MEASURES.flatMap((m) => m.line).map(escaped).join('|')})))?`,
   `, session (\\S+), (${Object.values(STATES).join('|')})$`,
 ].join(''));
 const RULES = new RegExp(`^- session rules: ("(?:[^"\\\\]|\\\\.)*") (${Object.values(RULES_BLOCKS).join('|')})$`);
+
+/** The days of the week as a line names them, by `weekDay`: 0 is Sunday. */
+const WEEK_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** @param {number} hour */
 const hourText = (hour) => `${String(hour).padStart(2, '0')}:00 UTC`;
@@ -175,6 +178,7 @@ export const limitText = (by) => {
   if ('days' in by) return `its day limit of ${plural(by.days, 'day', 'days')}`;
   if ('hours' in by) return `its hour limit of ${plural(by.hours, 'hour', 'hours')}`;
   if ('monthDay' in by) return `its month day limit of day ${by.monthDay}${by.dayHour === undefined ? '' : ` at ${hourText(by.dayHour)}`}`;
+  if ('weekDay' in by) return `its week day limit of ${WEEK_DAYS[by.weekDay]}${by.dayHour === undefined ? '' : ` at ${hourText(by.dayHour)}`}`;
   if ('dayHour' in by) return `its day hour limit of ${hourText(by.dayHour)}`;
   const [one, many] = measureOf(by.count)?.line ?? [by.count, by.count];
   return plural(by.number, one, many);
@@ -203,7 +207,7 @@ const lineOf = (text) => {
   if (rules !== null) return { rules: { file: JSON.parse(String(rules[1])), block: /** @type {RulesLine['block']} */ (RULES_BLOCK_OF[String(rules[2])]) } };
   const m = periodicLine().exec(text);
   if (m === null) return null;
-  const [, name, read, at, days, hours, monthDay, monthHour, dayHour, number, counted, session, state] = m;
+  const [, name, read, at, days, hours, monthDay, monthHour, weekDay, weekHour, dayHour, number, counted, session, state] = m;
   // Governor writes `first read` only with `not fired yet`, and `last fire`
   // only with a fire's state: a line mixing them is not governor's.
   if ((read === 'first read') !== (state === STATES['not fired'])) return null;
@@ -212,7 +216,8 @@ const lineOf = (text) => {
   const by = days !== undefined ? { days: Number(days) }
     : hours !== undefined ? { hours: Number(hours) }
       : monthDay !== undefined ? { monthDay: Number(monthDay), ...(monthHour === undefined ? {} : { dayHour: Number(monthHour) }) }
-        : dayHour !== undefined ? { dayHour: Number(dayHour) }
+        : weekDay !== undefined ? { weekDay: WEEK_DAYS.indexOf(weekDay), ...(weekHour === undefined ? {} : { dayHour: Number(weekHour) }) }
+          : dayHour !== undefined ? { dayHour: Number(dayHour) }
           : count !== undefined ? { count, number: Number(number) } : undefined;
   return {
     periodic: {

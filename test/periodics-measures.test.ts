@@ -69,7 +69,7 @@ describe('fitness: a measure is one entry in the measures table, and nothing els
       return value;
     });
     assert.ok(whens.length > 0, 'the schema has a periodic\'s when');
-    for (const keys of whens) assert.deepEqual(keys, ['days', 'hours', 'monthDay', 'dayHour', ...measureNames()].sort());
+    for (const keys of whens) assert.deepEqual(keys, ['days', 'hours', 'monthDay', 'weekDay', 'dayHour', ...measureNames()].sort());
   });
 
   test('the fire\'s parser takes the table\'s measures as counted, and refuses any other', () => {

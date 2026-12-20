@@ -53,7 +53,7 @@ const DAY_MS = 24 * HOUR_MS;
  * What the check needs of a config file, read by governor's `readConfig`:
  * the heartbeat issue, pickup's interval where pickup is on, and each
  * periodic's time limit, in days or in hours as its `when` gives it, or its
- * calendar limit, `monthDay`, `dayHour` or both, where
+ * calendar limit, `monthDay` or `weekDay`, `dayHour`, or a day with `dayHour`, where
  * the periodics are on and it has one. A file governor refuses,
  * or one that leaves the heartbeat off, is a fault.
  *
@@ -71,9 +71,9 @@ export const checkConfigOf = (text) => {
       issue: config.heartbeat.issue,
       pickupHours: turnsOn(config, 'pickup') ? sweepHoursOf(config) : null,
       periodics: turnsOn(config, 'periodics')
-        ? config.periodics.flatMap(({ name, days, hours, monthDay, dayHour }) => /** @type {CheckConfig['periodics']} */ (hours !== undefined ? [{ name, hours }]
+        ? config.periodics.flatMap(({ name, days, hours, monthDay, weekDay, dayHour }) => /** @type {CheckConfig['periodics']} */ (hours !== undefined ? [{ name, hours }]
           : days !== undefined ? [{ name, days }]
-            : monthDay !== undefined || dayHour !== undefined ? [{ name, ...(monthDay === undefined ? {} : { monthDay }), ...(dayHour === undefined ? {} : { dayHour }) }]
+            : monthDay !== undefined || weekDay !== undefined || dayHour !== undefined ? [{ name, ...(monthDay === undefined ? {} : { monthDay }), ...(weekDay === undefined ? {} : { weekDay }), ...(dayHour === undefined ? {} : { dayHour }) }]
               : []))
         : [],
     },
@@ -90,7 +90,7 @@ export const checkConfigOf = (text) => {
 const countsAloneOf = (text) => {
   const read = readConfig(text);
   if (!read.ok || !turnsOn(read.config, 'periodics')) return [];
-  return read.config.periodics.filter(({ days, hours, monthDay, dayHour }) => [days, hours, monthDay, dayHour].every((limit) => limit === undefined)).map(({ name }) => name);
+  return read.config.periodics.filter(({ days, hours, monthDay, weekDay, dayHour }) => [days, hours, monthDay, weekDay, dayHour].every((limit) => limit === undefined)).map(({ name }) => name);
 };
 
 /** @param {number} n @param {string} one @param {string} many */
@@ -128,7 +128,9 @@ const nextMonthDay = ({ monthDay, dayHour }, from) => {
  * How long after `from` a periodic's next fire is late, before the
  * tolerance: its time limit; one calendar month for a limit naming
  * `monthDay`, or until its next time where that comes later, as it does
- * where a short month cuts the calendar month; one day for `dayHour` alone.
+ * where a short month cuts the calendar month; one week for a limit naming
+ * `weekDay`, since its next time always comes within a week; one day for
+ * `dayHour` alone.
  *
  * @param {CheckLimit} limit
  * @param {number} from
@@ -137,6 +139,7 @@ const spanOf = (limit, from) => {
   if ('hours' in limit) return limit.hours * HOUR_MS;
   if ('days' in limit) return limit.days * DAY_MS;
   if ('monthDay' in limit) return Math.max(monthAfter(from), nextMonthDay(limit, from)) - from;
+  if ('weekDay' in limit) return 7 * DAY_MS;
   return DAY_MS;
 };
 
