@@ -45,6 +45,9 @@ import { LANE, parseFire, upTo } from './webhook/fire.mjs';
  */
 export const IDLE_GRACE_MS = 5 * 60 * 1000;
 
+/** How long each call of the check for a newer task definition may take. */
+export const CHECK_TIMEOUT_MS = 10 * 1000;
+
 /** The longest long poll SQS takes. */
 export const RECEIVE_WAIT_SECONDS = 20;
 
@@ -227,13 +230,17 @@ export const sqsLane = (client, { lane, dead }) => ({
 /**
  * Whether a deploy has replaced the running task's definition: the family's
  * newest active revision, the one the starter runs
- * (dispatch/webhook/starter-handler.mjs), is newer than the task's own. The
+ * (dispatch/webhook/starter-handler.mjs), is not the task's own. It is
+ * newer after a deploy, and older after a stack update CloudFormation rolled
+ * back itself, which deregisters the revision the update registered. The
  * task reads its own family and revision once, from the ECS task metadata
  * endpoint. A task run outside ECS, with no endpoint, is never superseded.
+ * Each call is bounded by CHECK_TIMEOUT_MS, so a hung endpoint fails the
+ * check rather than holding the lane.
  *
  * @param {Pick<import('@aws-sdk/client-ecs').ECSClient, 'send'>} client
  * @param {string | undefined} metadataUri ECS_CONTAINER_METADATA_URI_V4
- * @param {(url: string) => Promise<{ ok: boolean, status: number, json: () => Promise<any> }>} fetcher
+ * @param {(url: string, init: { signal: AbortSignal }) => Promise<{ ok: boolean, status: number, json: () => Promise<any> }>} fetcher
  * @returns {() => Promise<boolean>}
  */
 export const ecsSuperseded = (client, metadataUri, fetcher) => {
@@ -242,7 +249,7 @@ export const ecsSuperseded = (client, metadataUri, fetcher) => {
   return async () => {
     if (metadataUri === undefined || metadataUri === '') return false;
     if (own === undefined) {
-      const answer = await fetcher(`${metadataUri}/task`);
+      const answer = await fetcher(`${metadataUri}/task`, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
       if (!answer.ok) throw new Error(`the task metadata endpoint answered ${answer.status}`);
       const task = await answer.json();
       own = { family: String(task?.Family ?? ''), revision: Number(task?.Revision) };
@@ -252,8 +259,11 @@ export const ecsSuperseded = (client, metadataUri, fetcher) => {
         throw new Error(`the task metadata names no definition: ${JSON.stringify(read)}`);
       }
     }
-    const { taskDefinition } = await client.send(new DescribeTaskDefinitionCommand({ taskDefinition: own.family }));
+    const { taskDefinition } = await client.send(
+      new DescribeTaskDefinitionCommand({ taskDefinition: own.family }),
+      { abortSignal: AbortSignal.timeout(CHECK_TIMEOUT_MS) },
+    );
     const newest = taskDefinition?.revision;
-    return typeof newest === 'number' && newest > own.revision;
+    return typeof newest === 'number' && newest !== own.revision;
   };
 };

@@ -273,6 +273,29 @@ describe('ecsSuperseded', () => {
     assert.deepEqual(sent, [{ taskDefinition: 'governor' }, { taskDefinition: 'governor' }]);
   });
 
+  // A stack update CloudFormation rolls back itself deregisters the revision
+  // it registered, so the newest active one is then older than a task the
+  // update started.
+  test('superseded once the newest active revision is older than its own, after a rollback', async () => {
+    const { fetcher } = metadata('governor', '42');
+    const { client } = ecs([41]);
+    assert.equal(await ecsSuperseded(client as never, 'http://meta', fetcher as never)(), true);
+  });
+
+  // A call that never answers would hold the lane: the task would neither
+  // take a fire nor exit, and the starter starts none while it runs.
+  test('bounds both calls, so a hung endpoint fails the check rather than holding the lane', async () => {
+    const signals: unknown[] = [];
+    const fetcher = async (_url: string, init?: { signal?: AbortSignal }) => {
+      signals.push(init?.signal);
+      return { ok: true, status: 200, json: async () => ({ Family: 'governor', Revision: '41' }) };
+    };
+    const client = { send: async (_command: unknown, options?: { abortSignal?: AbortSignal }) => { signals.push(options?.abortSignal); return { taskDefinition: { revision: 41 } }; } };
+    await ecsSuperseded(client as never, 'http://meta', fetcher as never)();
+    assert.equal(signals.length, 2);
+    for (const signal of signals) assert.ok(signal instanceof AbortSignal, 'each call carries an abort signal');
+  });
+
   test('a task outside ECS, run by hand, is never superseded and asks nothing', async () => {
     const { client, sent } = ecs([99]);
     const superseded = ecsSuperseded(client as never, undefined, (async () => { throw new Error('no fetch'); }) as never);
