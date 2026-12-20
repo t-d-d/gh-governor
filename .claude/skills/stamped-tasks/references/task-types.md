@@ -8,8 +8,8 @@ Good fit, and usually the most expensive thing in the repo.
 
 - **Inputs:** prompts, eval cases, graders, the harness code, the lockfile.
 - **Pin:** the exact model version, through an env var listed in `env` or a config file in `inputs`. An alias such as "latest" drifts without any file changing, so the stamp would go on claiming a result that no longer reproduces.
-- **Result:** write scores to the `result` file. Gate on a threshold inside the task (exit non-zero below it) so the stamp records the number and the git diff shows drift over time.
-- **Nondeterminism:** sampling makes reruns differ. Use temperature 0 where the provider allows, enough cases that the aggregate is stable, and a threshold with margin. `audit` compares exit status and prints result differences without failing on them, which suits scores that wobble slightly.
+- **Results:** list the scores and the report under `results`, as `"results": ["evals/x/scores.json", "evals/x/report/**"]`. CI commits them with the stamp. Gate on a threshold inside the task (exit non-zero below it), so a stamp means the scores cleared it and the git diff shows drift over time.
+- **Nondeterminism:** sampling makes reruns differ. Use temperature 0 where the provider allows, enough cases that the aggregate is stable, and a threshold with margin. `audit` compares exit status and prints each results file that differs without failing on it, which suits scores that wobble slightly.
 - **Twin:** the same eval against the newest model version, scheduled, non-gating.
 
 ## Property-based tests
@@ -28,8 +28,8 @@ Good fit when the page is tested in isolation with data stubbed. End-to-end test
 - **Dependency source:** `stamp discover` is weak here, and enforcement needs wide globs, because a dev server or bundler reads far more than one page uses. Take the per-page module list from the bundler (for example the module graph a Vite or Rollup build can emit) and either generate the `inputs` globs from it or diff it against them as a second coverage check. One task per page keeps reruns narrow.
 - **Pin:** browser version and fonts, by running in a fixed container image and listing the browser version command in `tools`. Rendering differences between machines otherwise look like regressions.
 - **Fan-out:** a change to a shared component or token reruns every page that uses it. That is correct.
-- **Screenshots:** visual baselines are already checked-in evidence and sit naturally beside the stamp. Keep baselines in `inputs`, and write new captures to a folder named in `scratch`, since a second run writes over the first run's captures.
-- **Rendered assets that ship:** images that differ between machines by fonts and rendering cannot be stamped as `outputs` for now: CI's rebuild of them ends `DIFFERS`. Build them in an ordinary CI step.
+- **Screenshots:** visual baselines are already checked-in evidence and sit naturally beside the stamp. Keep baselines in `inputs`. Captures that the repo commits, as CI's run took them, go in a folder named in `results`. Otherwise write them to a folder named in `scratch` and have the task compare them with the baselines, so CI does not commit new bytes on every input change.
+- **Rendered assets that ship:** images that differ between machines by fonts and rendering cannot be `outputs`, since CI's rebuild of them ends `DIFFERS`. List them under `results`, and CI commits the ones its run wrote.
 - **Twin:** the same pages on the newest browser release.
 
 ## Model checking and proofs
@@ -49,7 +49,7 @@ Generated code, a compiled bundle the repo ships from git, rendered images, a lo
 - **Outputs:** list every committed file the build writes in `outputs`. `check` then fails on an output edited by hand, and on one committed without its stamp. Keep them out of `.gitignore`: an ignored file cannot be an output. The kernel refuses an enforced task's write to any other file in the repo.
 - **Pin:** the compiler or generator version in `tools`.
 - **Same bytes:** take the time, the host name, absolute paths and unordered listings out of the output. Sort what the build walks, and set `SOURCE_DATE_EPOCH` in the task's `run` where the tool reads it. `audit` fails on a rerun whose bytes differ, and a build that cannot give the same bytes twice does not belong.
-- **In CI:** `run --write` builds again, and stamps the task only where its outputs are the files the commit holds. Otherwise it ends `DIFFERS`. See "Outputs" in `SKILL.md`.
+- **In CI:** `run --write` builds again, and stamps the task only where its outputs are the bytes a checkout of the commit writes. Otherwise it ends `DIFFERS`. See "Outputs" in `SKILL.md`.
 - **Old outputs:** have the build clear its output folder first, where it writes whole folders. A file an earlier build left there stays in the stamp, and `run` prints it as matched and not written.
 - **Its own last output:** a build that reads what it wrote last time has an input no hash pins, and enforcement does not refuse the read, since a task may read its outputs. Build from the sources alone. A build that reads back what it writes can build in a folder git ignores, named in `scratch` as `build/**`, which `run` empties first, and copy the files into place. To clear an output folder, use `find dist -mindepth 1 -delete`: an enforced task may not remove the folder itself.
 - **Used by another task:** a task that reads the outputs lists them in its `inputs`, and sits after the build in the config. Where the output is not committed, have each task that needs it build it as part of its own `run`, or that task depends on a git-ignored file the hash cannot see.
