@@ -21,9 +21,10 @@
  */
 
 import { isCliEntry } from '../scripts/lib/cli-entry.mjs';
+import { ECSClient } from '@aws-sdk/client-ecs';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { DEADLINE_MS } from './clock.mjs';
-import { work, sqsLane } from './lane.mjs';
+import { work, sqsLane, ecsSuperseded } from './lane.mjs';
 import { CLAIM_STRANDED, run, ticketOf } from './turn.mjs';
 import { clearTurnState, realDeps } from './real-deps.mjs';
 import { taskMemory } from './task-memory.mjs';
@@ -180,7 +181,12 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
     cancel: (handle) => clearTimeout(/** @type {NodeJS.Timeout} */ (handle)),
     lane: () => {
       const urls = { lane: String(process.env.DISPATCH_FIRES_QUEUE_URL), dead: String(process.env.DISPATCH_FIRES_DEAD_QUEUE_URL) };
-      return { ...sqsLane(new SQSClient({}), urls), reset: () => clearTurnState(process.env), now: Date.now };
+      return {
+        ...sqsLane(new SQSClient({}), urls),
+        superseded: ecsSuperseded(new ECSClient({}), process.env.ECS_CONTAINER_METADATA_URI_V4, fetch),
+        reset: () => clearTurnState(process.env),
+        now: Date.now,
+      };
     },
   });
 }

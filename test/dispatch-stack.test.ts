@@ -258,7 +258,7 @@ describe('infra/governor.cfn.yml — the grants', () => {
   test('the task reads its three secrets and the environment aliases, writes the login alone, and nothing else', () => {
     assert.deepEqual(
       [...new Set(taskStatements.flatMap(actionsOf))].sort(),
-      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'iam:PassRole', 'scheduler:CreateSchedule', 'scheduler:UpdateSchedule', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
+      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'ecs:DescribeTaskDefinition', 'iam:PassRole', 'scheduler:CreateSchedule', 'scheduler:UpdateSchedule', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
     );
     const puts = taskStatements.filter((s) => actionsOf(s).includes('ssm:PutParameter'));
     assert.equal(puts.length, 1);
@@ -291,11 +291,13 @@ describe('infra/governor.cfn.yml — the grants', () => {
     assert.deepEqual(resourcesOf(logs[0]!), ['${DispatchLogGroup.Arn}']);
   });
 
-  test('no statement is a wildcard, except the two list-style calls that take no resource', () => {
+  test('no statement is a wildcard, except the three calls that take no resource', () => {
     for (const s of [...taskStatements, ...executionStatements, ...webhookStatements, ...inlinePolicyStatements(template, 'WakeRole')]) {
       assert.ok(!actionsOf(s).some((a) => a === '*' || a.endsWith(':*')), `wildcard action in ${sidOf(s)}`);
       if (resourcesOf(s).includes('*')) {
-        assert.ok(['ecr:GetAuthorizationToken', 'ecs:ListTasks'].includes(actionsOf(s).join()), `wildcard resource in ${sidOf(s)}`);
+        // DescribeTaskDefinition: the lane asks for its family's newest
+        // revision, to leave once a deploy has replaced it (dispatch/lane.mjs).
+        assert.ok(['ecr:GetAuthorizationToken', 'ecs:ListTasks', 'ecs:DescribeTaskDefinition'].includes(actionsOf(s).join()), `wildcard resource in ${sidOf(s)}`);
         if (actionsOf(s).join() === 'ecs:ListTasks') assert.ok(s.Condition?.ArnEquals?.['ecs:cluster'], 'ListTasks on every cluster');
       }
     }

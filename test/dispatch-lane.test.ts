@@ -6,7 +6,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE_GRACE_MS, RECEIVE_WAIT_SECONDS, TAKE_FIRES_FOR_MS, sqsLane, work } from '../dispatch/lane.mjs';
+import { IDLE_GRACE_MS, RECEIVE_WAIT_SECONDS, TAKE_FIRES_FOR_MS, ecsSuperseded, sqsLane, work } from '../dispatch/lane.mjs';
 
 type Logged = { event: string; [key: string]: unknown };
 type Message = { messageId: string; receiptHandle: string; body: string };
@@ -50,6 +50,7 @@ const harness = (script: Array<Message | null>, over: Record<string, unknown> = 
     reset: () => {
       calls.push('reset');
     },
+    superseded: async () => false,
     turn: async (fire: unknown, messageId: string) => {
       calls.push(`turn ${messageId}`);
       turns.push({ fire, messageId });
@@ -134,6 +135,45 @@ describe('work', () => {
     assert.ok(TAKE_FIRES_FOR_MS <= 60 * 60 * 1000, 'an hour is the most a deploy waits on a burst');
   });
 
+  // A deploy marks its tickets `deployed: governor` once its probe passes,
+  // and served repos act on it at once. A task the deploy found running kept
+  // the old image for up to TAKE_FIRES_FOR_MS, and refused a file the new
+  // schema allows, dropping that repo's fires.
+  test('leaves before its next fire once a deploy has replaced its task definition, leaving that fire to the next task', async () => {
+    let deployed = false;
+    const { deps, turns, logged, calls } = harness([fireMessage('m1', { kind: 'schedule' }), fireMessage('m2', { kind: 'schedule' })], {
+      superseded: async () => deployed,
+      turn: async (_fire: unknown, messageId: string) => {
+        calls.push(`turn ${messageId}`);
+        turns.push({ fire: _fire, messageId });
+        deployed = true;
+      },
+    });
+    const code = await work(deps as never);
+    assert.equal(code, 0);
+    assert.deepEqual(turns.map((t) => t.messageId), ['m1']);
+    assert.equal(calls.filter((c) => c === 'receive').length, 1, 'it never received m2, so m2 waits on the lane');
+    assert.equal(logged.at(-1)?.event, 'lane-left');
+    assert.equal(logged.at(-1)?.taken, 1);
+    assert.match(String(logged.at(-1)?.reason), /deploy/);
+  });
+
+  test('a check it cannot make is logged at warn once, and the task goes on taking fires', async () => {
+    const { deps, turns, logged } = harness([fireMessage('m1', { kind: 'schedule' }), fireMessage('m2', { kind: 'schedule' })], {
+      superseded: async () => {
+        throw new Error('AccessDenied: ecs:DescribeTaskDefinition');
+      },
+    });
+    const code = await work(deps as never);
+    assert.equal(code, 0);
+    assert.deepEqual(turns.map((t) => t.messageId), ['m1', 'm2']);
+    const unread = logged.filter((l) => l.event === 'lane-revision-unread');
+    assert.equal(unread.length, 1, JSON.stringify(unread));
+    assert.equal(unread[0]?.level, 'warn');
+    assert.match(String(unread[0]?.error), /AccessDenied/);
+    assert.equal(logged.at(-1)?.event, 'lane-idle');
+  });
+
   test('a fire the parser refuses goes to the dead-letter queue at once, as it came, and the task goes on', async () => {
     const bad = fireMessage('m1', { kind: 'stars' });
     const notJson = { messageId: 'm2', receiptHandle: 'rh-m2', body: 'not json' };
@@ -201,6 +241,49 @@ describe('work', () => {
     assert.equal(code, 1);
     assert.equal(logged.at(-1)?.event, 'dispatch-failed');
     assert.equal(logged.at(-1)?.reason, 'lane-unread');
+  });
+});
+
+describe('ecsSuperseded', () => {
+  const metadata = (family: string, revision: string) => {
+    const asked: string[] = [];
+    const fetcher = async (url: string) => {
+      asked.push(url);
+      return { ok: true, status: 200, json: async () => ({ Family: family, Revision: revision }) };
+    };
+    return { asked, fetcher };
+  };
+  const ecs = (revisions: number[]) => {
+    const sent: unknown[] = [];
+    return {
+      sent,
+      client: { send: async (command: { input: unknown }) => { sent.push(command.input); return { taskDefinition: { family: 'governor', revision: revisions.shift() } }; } },
+    };
+  };
+
+  test('superseded once the family\'s newest active revision is newer than the task\'s own', async () => {
+    const { fetcher, asked } = metadata('governor', '41');
+    const { client, sent } = ecs([41, 42]);
+    const superseded = ecsSuperseded(client as never, 'http://169.254.170.2/v4/abc', fetcher as never);
+    assert.equal(await superseded(), false);
+    assert.equal(await superseded(), true);
+    assert.deepEqual(asked, ['http://169.254.170.2/v4/abc/task'], 'the task reads its own definition once');
+    // The family alone: ECS answers with its newest active revision, the one
+    // the starter runs (dispatch/webhook/starter-handler.mjs).
+    assert.deepEqual(sent, [{ taskDefinition: 'governor' }, { taskDefinition: 'governor' }]);
+  });
+
+  test('a task outside ECS, run by hand, is never superseded and asks nothing', async () => {
+    const { client, sent } = ecs([99]);
+    const superseded = ecsSuperseded(client as never, undefined, (async () => { throw new Error('no fetch'); }) as never);
+    assert.equal(await superseded(), false);
+    assert.deepEqual(sent, []);
+  });
+
+  test('a metadata endpoint that answers an error fails the check, by status', async () => {
+    const { client } = ecs([42]);
+    const superseded = ecsSuperseded(client as never, 'http://meta', (async () => ({ ok: false, status: 500, json: async () => ({}) })) as never);
+    await assert.rejects(superseded(), /500/);
   });
 });
 
