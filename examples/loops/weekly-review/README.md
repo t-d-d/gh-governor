@@ -18,7 +18,7 @@ Every 7 days. `when` in `entry.json` sets this.
 ## Fitting it to a repo
 
 - Put the entry under `periodics.sessions` in `.github/governor.json`. The key, `Weekly review`, names the session and governor's record of its runs.
-- `when.days` sets the period. `"dayHour": 6` in place of `"days": 7` runs it at 06:00 UTC each day, and `"monthDay": 1` once a month.
+- `when.days` sets the period. `"weekDay": 1, "dayHour": 6` in place of `"days": 7` runs it each Monday at 06:00 UTC, `"dayHour": 6` at 06:00 UTC each day, and `"monthDay": 1` once a month.
 - Name in the prompt anything else the repo learns from, such as its deploys or its alarms.
 - Keep the last line of the prompt, which tells the session to sign off.
 
