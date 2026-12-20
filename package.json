@@ -18,6 +18,7 @@
     "@aws-sdk/client-dynamodb": "3.1006.0",
     "@aws-sdk/client-ecs": "3.1044.0",
     "@aws-sdk/client-lambda": "3.1044.0",
+    "@aws-sdk/client-scheduler": "3.1194.0",
     "@aws-sdk/client-sqs": "3.1044.0",
     "@aws-sdk/client-ssm": "3.1184.0",
     "@eslint/js": "9.39.4",

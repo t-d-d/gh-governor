@@ -84,15 +84,16 @@ const invokeStarter = async (payload) => {
 
 /**
  * Two callers: the EventBridge schedule rule, whose Input is the bare
- * `{"kind":"schedule"}`, and the Function URL, whose event carries its path,
+ * `{"kind":"schedule"}`, or the wake at the login's reset's with `wake`
+ * (dispatch/wake.mjs), and the Function URL, whose event carries its path,
  * headers and a body: a hook's path, or any other for GitHub's deliveries.
  *
- * @param {{ kind?: string, rawPath?: string, headers?: Record<string, string>, body?: string, isBase64Encoded?: boolean }} request
+ * @param {{ kind?: string, wake?: unknown, rawPath?: string, headers?: Record<string, string>, body?: string, isBase64Encoded?: boolean }} request
  */
 export const handler = async (request) => {
   const { deps: queueing, poke } = poking(deps, invokeStarter);
   if (request.kind === 'schedule') {
-    const answer = await handleSchedule(queueing);
+    const answer = await handleSchedule(queueing, { wake: request.wake === true });
     await poke();
     return answer;
   }

@@ -15,7 +15,7 @@ import { HOOK_EVENTS, appIdOf, cachedSecret, handle, handleSchedule, routeEvent,
 import { relinkSession, sessionNamedIn } from '../dispatch/webhook/subscribe.mjs';
 import { subscribeLine } from './helpers/subscribe-line.ts';
 import { reviewMarker } from '../dispatch/pr-body.mjs';
-import { FIRE_BUDGET, RELAY, dispatchMarker, fireWeight, parseFire } from '../dispatch/webhook/fire.mjs';
+import { FIRE_BUDGET, RELAY, dispatchMarker, fireWeight, laneBody, parseFire } from '../dispatch/webhook/fire.mjs';
 import { SIGN_POSTS, UNATTENDED, UNSIGNED } from '../dispatch/session-lines.mjs';
 import { written } from './helpers/message-text.ts';
 import { deployedComment } from '../dispatch/webhook/deployed-comment.mjs';
@@ -1842,6 +1842,18 @@ describe('handleSchedule', () => {
   test('reads no secret: nothing signed it', async () => {
     const { deps } = harness({ secret: async () => { throw new Error('should not be read'); } });
     await handleSchedule(deps);
+  });
+
+  // The lane deduplicates on content for five minutes: a wake at the login's
+  // reset (dispatch/wake.mjs) a minute or two after the hourly fire would be
+  // dropped as that fire's copy unless its message differs.
+  test('the wake at the login\'s reset queues the same fire under its own reason, so the lane does not drop it as the hourly fire\'s copy', async () => {
+    const { deps, queued } = harness();
+    await handleSchedule(deps);
+    await handleSchedule(deps, { wake: true });
+    assert.deepEqual(queued.map((q) => q.message.fire), [{ kind: 'schedule' }, { kind: 'schedule' }]);
+    assert.equal(queued[1]!.message.reason, 'wake at the login\'s reset');
+    assert.notEqual(laneBody(queued[1]!.message), laneBody(queued[0]!.message));
   });
 });
 

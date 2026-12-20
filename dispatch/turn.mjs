@@ -128,6 +128,7 @@ import { SESSION_RULES, blockIn, rulesFile } from './session-rules.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { cliResult } from './cli-answer.mjs';
 import { CONTINUE_TEXT, LOGIN_CONTINUE, LOGIN_PAUSED, LOGIN_PAUSED_WEEKLY, pauseFrom, pausedReason, stands } from './login-pause.mjs';
+import { LOGIN_WAKE, wakeAt } from './wake.mjs';
 import { HEARTBEAT_MARKER, readHeartbeat, stampHeartbeat, writeHeartbeatIssue } from './heartbeat.mjs';
 import { launcher, routineLaunch } from './launcher.mjs';
 import { RELAY, autoOf, relayOf, reviewOf } from './trust.mjs';
@@ -255,11 +256,15 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  * @typedef {{
  *   fires?: import('../scripts/lib/session-signoff.mjs').Fires | undefined,
  *   enqueue?: ((message: import('./webhook/fire.mjs').FireMessage, dedupId: string) => Promise<string>) | undefined,
+ *   wake?: import('./wake.mjs').Wake | undefined,
  * }} LaneDeps
  *   `fires`: the fire lane (`sqsFires`, dispatch/real-deps.mjs); without
  *   it, a turn never waits for replies. `enqueue`: a fire onto that lane,
  *   deduplicated by the id given (`sqsEnqueue`): a close's `unblocked`
- *   fires. Without it, a close that blocked an open ticket fails.
+ *   fires. Without it, a close that blocked an open ticket fails. `wake`:
+ *   one schedule fire at a set time, replacing any earlier one
+ *   (`schedulerWake`, dispatch/wake.mjs), for the login's reset. Without
+ *   it, the hourly fire alone ends a pause.
  *
  * @typedef {{
  *   claims?: Set<string> | undefined,
@@ -833,7 +838,8 @@ const turnOf = async (event, deps, built) => {
  * null. A missing item is no pause; a read that fails refuses the turn,
  * never reads as none. The hourly fire (`bare`) clears a pause whose reset
  * governor could not read, so it ends there: a clear that fails is logged
- * at error, and that pause lapses within the hour by itself.
+ * at error, and that pause lapses within the hour by itself. It also sets
+ * again the wake for a pause whose reset governor read.
  *
  * @param {TurnDeps} deps
  * @param {boolean} bare
@@ -858,7 +864,11 @@ const pauseFor = async (deps, bare) => {
       deps.log(LOGIN_CONTINUE, { level: 'error', pause: 'not cleared', limit: read.limit, until: new Date(read.until).toISOString(), error: messageOf(error), reason: 'other fires stay paused until its end, within the hour' });
     }
   }
-  return stands(read, now, bare) ? read : null;
+  const holding = stands(read, now, bare) ? read : null;
+  // The hourly fire sets the wake again, so one a turn could not set is
+  // tried each hour until the reset. The same time again is no change.
+  if (bare && holding !== null) await wakeFor(deps, holding);
+  return holding;
 };
 
 /**
@@ -877,10 +887,34 @@ const notePause = async (deps, paused, pause, at, about) => {
   const event = pause.limit === 'weekly' ? LOGIN_PAUSED_WEEKLY : LOGIN_PAUSED;
   const line = { ...about, limit: pause.limit, until: new Date(pause.until).toISOString(), ...(pause.next ? { next: true } : {}) };
   if (stands(pause, deps.time.now(), false) && (paused.holding === null || paused.holding.until < pause.until)) paused.holding = pause;
+  let written = false;
   try {
-    if (await deps.state.table.recordPause(pause, { at, now: deps.time.now() })) deps.log(event, { level: pause.limit === 'weekly' ? 'warn' : 'info', ...line, reason: pausedReason(pause) });
+    written = await deps.state.table.recordPause(pause, { at, now: deps.time.now() });
+    if (written) deps.log(event, { level: pause.limit === 'weekly' ? 'warn' : 'info', ...line, reason: pausedReason(pause) });
   } catch (error) {
     deps.log(event, { level: 'error', ...line, error: messageOf(error), reason: 'the pause could not be written: later fires start work, which the limit stops again' });
+  }
+  if (written) await wakeFor(deps, pause);
+};
+
+/**
+ * Asks for a schedule fire just after the pause's reset
+ * (dispatch/wake.mjs), for a pause the table took whose reset governor
+ * read. A pause with no readable reset asks for none: the hourly fire ends
+ * it. A wake that cannot be set is logged at warn and changes nothing else.
+ *
+ * @param {TurnDeps} deps
+ * @param {import('./login-pause.mjs').Pause} pause
+ */
+const wakeFor = async (deps, pause) => {
+  const wake = deps.lane.wake;
+  if (wake === undefined || pause.next || pause.until <= deps.time.now()) return;
+  const at = wakeAt(pause.until);
+  const line = { limit: pause.limit, until: new Date(pause.until).toISOString(), at: new Date(at).toISOString() };
+  try {
+    deps.log(LOGIN_WAKE, { ...line, schedule: await wake(at) });
+  } catch (error) {
+    deps.log(LOGIN_WAKE, { level: 'warn', ...line, error: messageOf(error), reason: 'the wake could not be set: the hourly fire after the reset ends the pause' });
   }
 };
 

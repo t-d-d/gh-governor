@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { SchedulerClient } from '@aws-sdk/client-scheduler';
 import { GetQueueAttributesCommand, SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 
 import { RoutinesApiError } from './routines.mjs';
@@ -27,6 +28,7 @@ import { outputTail } from './deliveries.mjs';
 import { BUILT_IN_RUN } from './repo-config.mjs';
 import { LAUNCH_TIMEOUT_MS } from './clock.mjs';
 import { dynamoState } from './state-table.mjs';
+import { schedulerWake } from './wake.mjs';
 import { MESSAGE_TIMEOUT_MS, dispatchCap, messageCeiling } from './turn.mjs';
 
 /**
@@ -652,6 +654,11 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
     lane: {
       fires: env.DISPATCH_FIRES_QUEUE_URL ? sqsFires(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
       enqueue: env.DISPATCH_FIRES_QUEUE_URL ? sqsEnqueue(sqs, env.DISPATCH_FIRES_QUEUE_URL) : undefined,
+      // The wake at the login's reset (dispatch/wake.mjs). Unset, a wake
+      // fails and is logged at warn, and the hourly fire ends the pause.
+      wake: env.DISPATCH_WAKE_TARGET && env.DISPATCH_WAKE_ROLE
+        ? schedulerWake(new SchedulerClient({}), { target: env.DISPATCH_WAKE_TARGET, role: env.DISPATCH_WAKE_ROLE })
+        : async () => { throw new Error('DISPATCH_WAKE_TARGET or DISPATCH_WAKE_ROLE is unset'); },
     },
     task: {},
     time: {

@@ -34,6 +34,7 @@ import { STATE_TTL_ATTRIBUTE } from '../dispatch/state-table.mjs';
 import { SESSION_LATE, SESSION_UNRECORDED } from '../dispatch/launcher.mjs';
 import { MESSAGE_CAPPED, MESSAGE_HELD } from '../dispatch/deliveries.mjs';
 import { MESSAGE_CEILING } from '../dispatch/turn.mjs';
+import { WAKE_SCHEDULE } from '../dispatch/wake.mjs';
 import { MAX_START_ATTEMPTS } from '../dispatch/webhook/starter.mjs';
 import { HOOK_EVENTS } from '../dispatch/webhook/route.mjs';
 import { HOOK_KEY_STALE } from '../dispatch/webhook/hook-table.mjs';
@@ -225,7 +226,7 @@ describe('infra/governor.cfn.yml — the grants', () => {
   const webhookStatements = inlinePolicyStatements(template, 'WebhookRole');
 
   test('every role holds its policy inline, where this test can read all of it', () => {
-    for (const id of ['DispatchRole', 'DispatchExecutionRole', 'WebhookRole', 'StarterRole']) {
+    for (const id of ['DispatchRole', 'DispatchExecutionRole', 'WebhookRole', 'StarterRole', 'WakeRole']) {
       assert.equal(template.Resources[id]?.Properties?.ManagedPolicyArns, undefined, `${id} attaches a managed policy`);
       assert.ok(inlinePolicyStatements(template, id).length > 0, `no inline statements on ${id}`);
     }
@@ -257,7 +258,7 @@ describe('infra/governor.cfn.yml — the grants', () => {
   test('the task reads its three secrets and the environment aliases, writes the login alone, and nothing else', () => {
     assert.deepEqual(
       [...new Set(taskStatements.flatMap(actionsOf))].sort(),
-      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
+      ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem', 'iam:PassRole', 'scheduler:CreateSchedule', 'scheduler:UpdateSchedule', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:SendMessage', 'ssm:GetParameter', 'ssm:PutParameter'],
     );
     const puts = taskStatements.filter((s) => actionsOf(s).includes('ssm:PutParameter'));
     assert.equal(puts.length, 1);
@@ -291,7 +292,7 @@ describe('infra/governor.cfn.yml — the grants', () => {
   });
 
   test('no statement is a wildcard, except the two list-style calls that take no resource', () => {
-    for (const s of [...taskStatements, ...executionStatements, ...webhookStatements]) {
+    for (const s of [...taskStatements, ...executionStatements, ...webhookStatements, ...inlinePolicyStatements(template, 'WakeRole')]) {
       assert.ok(!actionsOf(s).some((a) => a === '*' || a.endsWith(':*')), `wildcard action in ${sidOf(s)}`);
       if (resourcesOf(s).includes('*')) {
         assert.ok(['ecr:GetAuthorizationToken', 'ecs:ListTasks'].includes(actionsOf(s).join()), `wildcard resource in ${sidOf(s)}`);
@@ -373,6 +374,75 @@ describe('infra/governor.cfn.yml — the schedule', () => {
     assert.equal(apply?.env?.SCHEDULE_EXPRESSION, hourly, 'the deploy passes the template\'s default');
   });
 
+});
+
+/**
+ * The wake at the login's reset (dispatch/wake.mjs): the task sets one
+ * Scheduler schedule, under one name, that fires the receiver as the
+ * hourly rule does. Scheduler invokes the receiver as a role of its own,
+ * which the task may pass and nothing else may.
+ */
+describe('infra/governor.cfn.yml — the wake at the login\'s reset', () => {
+  const taskStatements = inlinePolicyStatements(template, 'DispatchRole');
+  const wakeStatements = inlinePolicyStatements(template, 'WakeRole');
+  const scheduleArn = `arn:aws:scheduler:us-east-1:${ACCOUNT}:schedule/default/${WAKE_SCHEDULE}`;
+  const receiverArn = `arn:aws:lambda:us-east-1:${ACCOUNT}:function:${template.Resources.WebhookFunction?.Properties?.FunctionName}`;
+
+  test('the task may create and update the one named schedule, and pass the wake role alone', () => {
+    const scheduler = taskStatements.filter((s) => actionsOf(s).some((a) => a.startsWith('scheduler:')));
+    assert.deepEqual(scheduler.flatMap(actionsOf).sort(), ['scheduler:CreateSchedule', 'scheduler:UpdateSchedule']);
+    assert.deepEqual(scheduler.flatMap(resourcesOf), [scheduleArn]);
+    const pass = taskStatements.filter((s) => actionsOf(s).includes('iam:PassRole'));
+    assert.equal(pass.length, 1);
+    assert.deepEqual(actionsOf(pass[0]!), ['iam:PassRole']);
+    assert.deepEqual(resourcesOf(pass[0]!), ['${WakeRole.Arn}']);
+    assert.equal(pass[0]!.Condition?.StringEquals?.['iam:PassedToService'], 'scheduler.amazonaws.com');
+  });
+
+  test('the wake role is Scheduler\'s, and may invoke the receiver and nothing else', () => {
+    const role = template.Resources.WakeRole;
+    assert.equal(role?.Type, 'AWS::IAM::Role');
+    assert.equal(role?.Properties?.AssumeRolePolicyDocument?.Statement?.[0]?.Principal?.Service, 'scheduler.amazonaws.com');
+    assert.equal(role?.Properties?.ManagedPolicyArns, undefined);
+    assert.deepEqual(wakeStatements.flatMap(actionsOf), ['lambda:InvokeFunction']);
+    assert.deepEqual(wakeStatements.flatMap(resourcesOf), [receiverArn]);
+  });
+
+  test('the receiver allows Scheduler to invoke it for that schedule alone', () => {
+    const permission = template.Resources.WakePermission?.Properties;
+    assert.equal(permission?.Action, 'lambda:InvokeFunction');
+    assert.equal(permission?.Principal, 'scheduler.amazonaws.com');
+    assert.equal(permission?.FunctionName, '${WebhookFunction}');
+    assert.equal(permission?.SourceArn, scheduleArn);
+  });
+
+  test('the task is told the receiver and the wake role', () => {
+    const env = new Map<string, unknown>((container?.Environment ?? []).map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]));
+    assert.equal(env.get('DISPATCH_WAKE_TARGET'), receiverArn);
+    assert.equal(env.get('DISPATCH_WAKE_ROLE'), '${WakeRole.Arn}');
+  });
+
+  // The task names the receiver and passes the wake role; the starter
+  // passes the task's role; the receiver calls the starter. A reference
+  // across any of those that closes the loop fails the deploy.
+  test('no resource refers back to itself through the others', () => {
+    const ids = new Set(Object.keys(template.Resources));
+    const edges = new Map<string, string[]>();
+    for (const [id, resource] of Object.entries(template.Resources)) {
+      const text = JSON.stringify(resource);
+      const named = [...text.matchAll(/\$\{([A-Za-z0-9]+)(?:\.[A-Za-z.]+)?\}/g)].map((m) => m[1]!).filter((n) => ids.has(n));
+      edges.set(id, [...new Set([...named, ...asList((resource as { DependsOn?: unknown }).DependsOn)])]);
+    }
+    const state = new Map<string, 'open' | 'done'>();
+    const visit = (id: string, path: string[]): void => {
+      if (state.get(id) === 'done') return;
+      assert.notEqual(state.get(id), 'open', `a reference cycle: ${[...path, id].join(' -> ')}`);
+      state.set(id, 'open');
+      for (const next of edges.get(id) ?? []) visit(next, [...path, id]);
+      state.set(id, 'done');
+    };
+    for (const id of ids) visit(id, []);
+  });
 });
 
 describe('infra/governor.cfn.yml — the alarms', () => {
