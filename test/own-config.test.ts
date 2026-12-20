@@ -17,8 +17,8 @@
  * `needs: mac` starts on the Remote Control machine the operator maps the
  * `~mac` alias to for this repo (docs/serving-from-a-machine.md). The mode
  * review skips such a ticket, so a person readies each one. A weekly
- * periodic, the skills sync loop as its example holds it, keeps this repo's
- * copied skills current (examples/loops/skills-sync/).
+ * periodic, the skills sync loop with its example's prompt, keeps this
+ * repo's copied skills current each Wednesday (examples/loops/skills-sync/).
  */
 
 import { test } from 'node:test';
@@ -167,11 +167,18 @@ test('this repo\'s mode review never readies a needs: mac ticket, so a person re
   assert.ok((review.when.exclude ?? []).some((label) => label.toLowerCase() === 'needs: mac'));
 });
 
-test('this repo runs the skills sync loop as written in its example, so governor\'s own copies are kept current', () => {
+test('this repo runs the skills sync loop with its example\'s prompt each Wednesday at 06:00 UTC, so governor\'s own copies are kept current', () => {
   const read = readConfig(own(CONFIG_PATH));
   assert.ok(read.ok, JSON.stringify(read));
   assert.equal(read.config.features.periodics, true);
-  const file = JSON.parse(own(CONFIG_PATH)) as { periodics?: { sessions: Record<string, unknown> } };
-  const example = JSON.parse(own('examples/loops/skills-sync/entry.json')) as { periodics: { sessions: Record<string, unknown> } };
-  assert.deepEqual(file.periodics?.sessions['Skills sync'], example.periodics.sessions['Skills sync']);
+  type Sessions = Record<string, { prompt: unknown; when: unknown } | undefined>;
+  const file = JSON.parse(own(CONFIG_PATH)) as { periodics?: { sessions: Sessions } };
+  const example = JSON.parse(own('examples/loops/skills-sync/entry.json')) as { periodics: { sessions: Sessions } };
+  const periodic = file.periodics?.sessions['Skills sync'];
+  assert.deepEqual(Object.keys(periodic ?? {}).sort(), ['prompt', 'when']);
+  assert.equal(periodic?.prompt, example.periodics.sessions['Skills sync']?.prompt);
+  // The served repos' syncs copy from one another, so each takes its own
+  // day: the skills repo runs on Monday, and this one two days later, after
+  // the owner has had time to merge the skills repo's pull request.
+  assert.deepEqual(periodic?.when, { weekDay: 3, dayHour: 6 });
 });
