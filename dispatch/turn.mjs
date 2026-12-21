@@ -1433,6 +1433,7 @@ const sessionStopped = (deps, login) => {
  *   sleep: TimeDeps['sleep'],
  *   cap: number,
  *   paused?: string | null,
+ *   enqueue: LaneDeps['enqueue'],
  *   findEditor: import('./editor.mjs').FindEditor,
  * }} TurnContext
  *   `readerFor`: a repo's reader, one a turn. `configOf`: a served repo's
@@ -1447,7 +1448,7 @@ const sessionStopped = (deps, login) => {
  *   who made a body edit on an issue in the fire's repo, its owner first
  *   (dispatch/editor.mjs). `paused`: why the login's pause holds the turn
  *   (dispatch/login-pause.mjs), its cap then 0; null or absent where it
- *   does not.
+ *   does not. `enqueue`: a fire onto the lane, if the turn has one.
  */
 
 /**
@@ -1727,7 +1728,6 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
  *   budgeted: import('./launcher.mjs').Budgeted,
  *   review: CliDeps['review'],
  *   transcript: CliDeps['transcript'],
- *   enqueue: LaneDeps['enqueue'],
  *   owners: readonly string[],
  *   deploysOf: (merge: { at: string, into?: string }, on: number | undefined) => Promise<import('./message-text.mjs').Deploys | null>,
  * }} KindContext
@@ -1736,7 +1736,7 @@ const turnFor = async (invocation, deps, finder, { served, bare, refusal, repo, 
  *   fire's repo's reader. `clock`: the turn's (dispatch/clock.mjs).
  *   `budgeted`: the turn's launch budget, which a model run shares with the
  *   launcher. `review` and `transcript`: the CLI's model run and the drop box
- *   for its transcript. `enqueue`: a fire onto the lane, if the turn has one.
+ *   for its transcript.
  *   `owners`: the stack's owner list. `deploysOf`: a merge's deploys to
  *   come, by the repo's switches.
  */

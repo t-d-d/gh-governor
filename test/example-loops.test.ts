@@ -252,6 +252,15 @@ describe('examples/loops/', () => {
     }
   });
 
+  test('each README that tells a repo to copy a skill or prompt file points at "Credit a copy" on that line', () => {
+    assert.match(read('examples/setup.md'), /^## Credit a copy$/m, 'the section the link names');
+    for (const folder of [...SKILLED, ...Object.keys(PROMPT_LOOPS)]) {
+      const copyLines = read(`${LOOPS}${folder}/README.md`).split('\n').filter((line) => /^- Copy `(SKILL|prompt)\.md`/.test(line));
+      assert.equal(copyLines.length, 1, `${folder}: one line says to copy its file`);
+      assert.ok(copyLines[0]?.includes('["Credit a copy" in setup.md](../../setup.md#credit-a-copy)'), `${folder}: ${copyLines[0]}`);
+    }
+  });
+
   test('the PR review\'s entry is the prReview section, reading the skill, with merge off and the rule paths held for a person', () => {
     const entry = entryOf('pr-review') as { prReview: { enabled?: unknown, prompt: unknown, merge?: unknown, humanOnly: Array<{ glob: string }> } };
     assert.deepEqual(Object.keys(entry), ['prReview']);

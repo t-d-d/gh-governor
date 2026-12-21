@@ -626,6 +626,49 @@ describe('the alarm hook: the URL and key from Parameter Store', () => {
     }
   });
 
+  test('a missing parameter is named, with no value, in one warn line and in the fallback message', async () => {
+    const url = { [URL_NAME]: ENV.HOOK_URL }, key = { [KEY_NAME]: `v1.${KEY}` };
+    for (const [values, missing] of [[url, [KEY_NAME]], [key, [URL_NAME]], [{}, [URL_NAME, KEY_NAME]]] as Array<[Record<string, string>, string[]]>) {
+      const f = warm({ values });
+      await f.fire(alarm());
+      const warned = f.logs.filter((l) => l.line.includes('alarm-hook-unread'));
+      assert.equal(warned.length, 1, String(missing));
+      assert.equal(warned[0]?.level, 'warn');
+      assert.equal(JSON.parse(warned[0]!.line).why, `no ${missing.join(' or ')} in Parameter Store`);
+      assert.equal(f.published.length, 1);
+      const message = String(f.published[0]?.Message);
+      assert.ok(message.includes(`no ${missing.join(' or ')} in Parameter Store`), message);
+      assert.ok(!message.includes('v<version>.<hex>'), message);
+      for (const written of [...f.logs.map((l) => l.line), JSON.stringify(f.published)]) {
+        for (const value of Object.values(values)) assert.ok(!written.includes(value), written);
+        for (const name of [URL_NAME, KEY_NAME]) if (!missing.includes(name)) assert.ok(!written.includes(name), written);
+      }
+    }
+  });
+
+  test('a read that fails says so in the fallback message, by the error\'s name, and a stored bad key still says its own', async () => {
+    const denied = warm({ ...stored(), fails: true });
+    await denied.fire(alarm());
+    const unread = String(denied.published[0]?.Message);
+    assert.ok(unread.includes('Parameter Store could not be read (AccessDeniedException)'), unread);
+    assert.ok(!unread.includes('v<version>.<hex>'), unread);
+    assert.ok(denied.logs.some((l) => l.level === 'warn' && l.line.includes('AccessDeniedException')));
+
+    const bad = warm(stored(KEY));
+    await bad.fire(alarm());
+    const badKey = String(bad.published[0]?.Message);
+    assert.ok(badKey.includes('v<version>.<hex>'), badKey);
+    assert.ok(!badKey.includes('Parameter Store'), badKey);
+  });
+
+  test('with no fallback topic, the error line says which parameter is missing', async () => {
+    const f = warm({ values: { [URL_NAME]: ENV.HOOK_URL } }, { env: { FALLBACK_TOPIC_ARN: '' } });
+    await f.fire(alarm());
+    const errors = f.logs.filter((l) => l.level === 'error');
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0]?.line.includes(`no ${KEY_NAME} in Parameter Store`), errors[0]?.line);
+  });
+
   test('a failed read is not kept: the next alarm reads again', async () => {
     const store: Store = { ...stored(), fails: true };
     const f = warm(store);
@@ -779,6 +822,13 @@ describe('the alarm hook: the docs', () => {
       assert.equal(resource.Properties?.[nameProperty ?? ''], undefined, `${id} has no ${nameProperty}`);
       assert.ok(doc.includes(`\`<stack name>-${id}-<suffix>\``), `${id}'s shape`);
     }
+  });
+
+  test('docs/hooks.md grants logs:DescribeLogGroups on `*` each time it names it, since AWS takes no narrower resource for it', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    const named = doc.split('\n').filter((line) => line.includes('DescribeLogGroups'));
+    assert.equal(named.length, 2, 'the deploy role\'s list and the part on reading the log');
+    for (const line of named) assert.match(line, /`logs:DescribeLogGroups`, which lists log groups\. It takes no resource but `\*`/);
   });
 
   test('docs/hooks.md says the function logs to the stack\'s own log group, and how to recover a failed first apply', () => {

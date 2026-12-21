@@ -20,7 +20,7 @@ Every 7 days. `when` in `entry.json` sets this.
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/constraint-review/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/constraint-review/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": the constraint directory, its conventions file, the lines that hold a file's task match, decision and reason, the other files that restate rules, and the record issue's number.
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there.
 - Its pull request changes constraint files. Keep those on the repo's human-only paths, so a person merges it.

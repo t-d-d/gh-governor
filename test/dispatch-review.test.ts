@@ -2047,7 +2047,7 @@ describe('run — a review of every open PR', () => {
       const failed = h.checkRuns[1]!;
       assert.equal(failed.title, 'The PR review did not run.');
       assert.match(failed.summary, /ran out of time before it reached this pull request/);
-      assert.match(failed.summary, /A push or an edit to the description runs it again\./);
+      assert.match(failed.summary, /Governor runs it again within the hour, until a day after it first did not run at this commit\. A push or an edit to the description runs it again too\./);
       assert.deepEqual(result.reviews.map((r) => [r.pr, r.outcome]), [
         [767, 'commented'], [780, 'out-of-time'], [781, 'skipped'], [782, 'skipped'], [783, 'skipped'], [784, 'skipped'], [785, 'skipped'], [786, 'skipped'],
       ]);
@@ -2404,15 +2404,25 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     const refused = harness({ merge: async () => { throw Object.assign(new Error('PUT /repos/acme/factory/pulls/767/merge failed: 405 Method Not Allowed'), { status: 405 }); } });
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, limited)).reviews.map((r) => r.outcome), ['limited']);
     assert.deepEqual((await review({ kind: 'review', pr: 767 }, refused)).reviews.map((r) => r.outcome), ['failed']);
-    for (const [h, why, title] of [[limited, /5-hour limit/, /did not run/], [refused, /405/, /^The merge failed\.$/]] as const) {
+    // Only the review that did not run is queued again by the hourly fire.
+    const hourly = /Governor runs it again within the hour, until a day after it first did not run at this commit\. A push or an edit to the description runs it again too\.$/;
+    for (const [h, why, title, again] of [[limited, /5-hour limit/, /did not run/, hourly], [refused, /405/, /^The merge failed\.$/, /\. A push or an edit to the description runs it again\.$/]] as const) {
       const last = h.checkRuns.at(-1)!;
       assert.deepEqual([last.name, last.sha, last.state], ['governor', HEAD, 'failure']);
       assert.match(last.title, title);
       assert.match(last.summary, why);
-      assert.match(last.summary, /A push or an edit to the description runs it again\./);
+      assert.match(last.summary, again);
       assert.deepEqual(h.comments, [], 'no marker, so the next fire reads it again');
     }
     assert.deepEqual(refused.writes, ['check success', 'merge', 'check failure'], 'the refused merge\'s success is overwritten');
+  });
+
+  test('a review whose comment GitHub refuses after its verdict says it did not finish, and that governor runs it again', async () => {
+    const h = harness({ answers: [COSTS], comment: async () => { throw new Error('502 Bad Gateway'); } });
+    assert.deepEqual((await review({ kind: 'review', pr: 767 }, h)).reviews.map((r) => r.outcome), ['failed']);
+    assert.deepEqual(h.checkRuns.map((c) => c.state), ['failure', 'failure'], 'the verdict, then the fault');
+    assert.equal(h.checkRuns[1]!.title, 'The PR review did not finish.');
+    assert.match(h.checkRuns[1]!.summary, /502 Bad Gateway\. Governor runs it again within the hour/);
   });
 
   test('a long error is quoted cut on a character: an emoji at the cut is dropped whole, not split', async () => {

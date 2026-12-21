@@ -1240,7 +1240,7 @@
                     "additionalProperties": false
                   }
                 ],
-                "description": "What the periodic's session runs: the text, or { \"file\": \"<path>\" }. Governor adds a line under it giving the last fire's time, and lists what each count in `when` counted since then."
+                "description": "What the periodic's session runs: the text, or { \"file\": \"<path>\" }. Governor adds a line under it giving the last fire's time, or on the first run the time its record starts, and lists what each count in `when` counted since then."
               },
               "when": {
                 "type": "object",

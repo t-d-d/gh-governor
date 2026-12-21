@@ -646,7 +646,7 @@ const whenSchema = z.strictObject(Object.fromEntries(LIMITS.map((key) => [key, l
   .meta({ description: `The periodic's limits: it comes due when any one is reached. At least one limit: at most one of \`days\` and \`hours\`, or a calendar limit in their place, and any of ${MEASURE_LIST}. A calendar limit is \`dayHour\`, or one of \`monthDay\` and \`weekDay\`, alone or with \`dayHour\`. \`monthDay\` is a whole number from 1 to 28, \`weekDay\` one from 0 to 6, where 0 is Sunday, and \`dayHour\` one from 0 to 23, all in UTC; every other limit is a whole number of at least one, or { "count": <number> }. A day, hour or calendar limit always starts a session, even where every count counted nothing. A periodic with counts alone runs only when one is reached.` });
 
 const periodicSchema = z.strictObject({
-  prompt: z.union([z.string().trim().min(1), promptFile]).meta({ description: 'What the periodic\'s session runs: the text, or { "file": "<path>" }. Governor adds a line under it giving the last fire\'s time, and lists what each count in `when` counted since then.' }),
+  prompt: z.union([z.string().trim().min(1), promptFile]).meta({ description: 'What the periodic\'s session runs: the text, or { "file": "<path>" }. Governor adds a line under it giving the last fire\'s time, or on the first run the time its record starts, and lists what each count in `when` counted since then.' }),
   when: whenSchema,
   gapHours: z.number().int().min(1).optional().meta({ description: 'The fewest whole hours between two of the periodic\'s runs, at least one. A limit reached inside the gap fires on the first event or sweep after it.' }),
   ...runsOnField('the periodic\'s session', { connectors: true }),
@@ -1313,11 +1313,12 @@ export const readConfig = (text) => {
 /**
  * A prompt file's text without a skill's frontmatter, which is the CLI's
  * metadata and nothing the model is to follow: a repo may point its
- * checklist at the skill its sessions run by hand.
+ * checklist at the skill its sessions run by hand. The file may open with a
+ * byte order mark and may have CRLF line endings.
  *
  * @param {string} text
  */
-export const withoutFrontmatter = (text) => text.replace(/^---\n[\s\S]*?\n---\n+/, '').trim();
+export const withoutFrontmatter = (text) => text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n)+/, '').trim();
 
 /**
  * The config with every prompt file it names read, through `read` (a path's

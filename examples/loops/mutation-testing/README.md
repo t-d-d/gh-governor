@@ -20,7 +20,7 @@ Every 7 days. `when` in `entry.json` sets this. A repo on its first pass through
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/mutation-testing/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/mutation-testing/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": the tool's commands, the file that defines the suites, the ledger, where a write-up goes, the longest a run may take, the default branch and the repo's own steps for a push.
 - Start the ledger's list of clusters not yet run with the areas where a fault costs most, such as money, sign-in and security checks.
 - A run takes an hour or more. Keep each suite to the test files that run its modules, since the tool runs all of them for every mutant.

@@ -21,7 +21,7 @@ On the 5th of each month, once the last month's bill has settled. `when.monthDay
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/cost-review/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/cost-review/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": how the bill is read, the access the session has, the threshold and the floor, how the stages are told apart, the resources that are expected, the labels for a ticket, and the record issue's number.
 - The skill is written for AWS. On another cloud, the bill's request in "Running it here" changes, and so do the names under "Where to look". The steps stay.
 - The example's threshold is $5 a month. Set your own: a saving smaller than it is a line on the record, not a ticket.

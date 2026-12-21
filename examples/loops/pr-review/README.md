@@ -24,7 +24,7 @@ When a pull request is opened or marked ready for review, when its body is edite
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/pr-review/SKILL.md`, the path the entry's `prompt.file` reads. Rewrite its last section, "Running it here".
+- Copy `SKILL.md` to `.claude/skills/pr-review/SKILL.md`, the path the entry's `prompt.file` reads. Rewrite its last section, "Running it here". Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Add the repo's own rule paths to `humanOnly`: its infrastructure, its constraint or policy files, anything that decides what the review or a session may do. The entry lists only the paths every repo has.
 - Start with `merge` off and read what the review concludes for a while. Turn it on once `humanOnly` holds every path that sets the rules, so the review cannot merge a change to its own checklist.
 - Put the repo's own ticket rules in `prReview.tickets`, such as forbidding a kind of ticket that is never built whole.
