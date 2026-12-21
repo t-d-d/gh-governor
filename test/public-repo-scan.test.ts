@@ -44,6 +44,16 @@ describe('scanText', () => {
     assert.deepEqual(kinds(`the old-${OLD_HOME} setup`, 'README.md'), ['name']);
   });
 
+  test('refuses the old home\'s name in a doc right after a colon or a hash, and still passes the bare name and its site', () => {
+    assert.deepEqual(kinds(`<!-- x:${OLD_HOME} -->`, 'README.md'), ['name']);
+    assert.deepEqual(kinds(`see #${OLD_HOME}`, 'docs/serving-a-repo.md'), ['name']);
+    assert.deepEqual(kinds(`the service: ${OLD_HOME}`, 'README.md'), []);
+    assert.deepEqual(kinds(`# ${OLD_HOME}`, 'docs/serving-a-repo.md'), []);
+    assert.deepEqual(kinds(`the site: https://${OLD_HOME}.com`, 'README.md'), []);
+    assert.deepEqual(kinds(`the site:${OLD_HOME}.com`, 'README.md'), []);
+    assert.deepEqual(kinds(`x:${OLD_HOME}.yml`, 'README.md'), ['name']);
+  });
+
   test('refuses the old home\'s name in a doc when a path follows it, and still passes the bare name and its site', () => {
     assert.deepEqual(kinds(`see ${OLD_HOME}/infra/stack.yml`, 'README.md'), ['name']);
     assert.deepEqual(kinds(`see ${OLD_HOME}/infra/stack.yml`, 'docs/serving-a-repo.md'), ['name']);
