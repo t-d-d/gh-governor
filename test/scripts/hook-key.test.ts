@@ -92,6 +92,7 @@ const fakes = (o: {
       },
       out: (line: string) => { out.push(line); },
       err: (line: string) => { err.push(line); },
+      hold: () => {},
     },
   };
 };

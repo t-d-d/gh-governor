@@ -56,6 +56,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { accountFromConfig, describeLogin, keychainAccount, keychainServiceName, parseLogin, storedLogin } from './lib/claude-login.mjs';
 import { messageOf } from './lib/error-message.mjs';
 import { NOT_FOUND, PARAMETERS, putArgv, reachArgv } from './lib/parameter-store.mjs';
+import { holdSignals, runStoppable, stopPoint } from './lib/stoppable.mjs';
 
 /**
  * What `spawnSync` hands back: `error` is set, and `status` null, when the
@@ -251,6 +252,9 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
       found.ok ? 'account and org ids stored' : `no account ids (${found.reason}): the task will look the org up on every call`
     }`;
 
+    // The sign-in and the keychain may each wait on a person: a signal
+    // during either stores nothing.
+    await stopPoint();
     if (to === 'parameter-store') {
       // The aws CLI reads the value from a file, so the login never sits in
       // an argument list; the file lives in the throwaway dir, removed below.
@@ -297,7 +301,10 @@ const realDeps = (profile) => ({
       return undefined;
     }
   })(),
-  mkdir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
+  mkdir: (dir) => {
+    holdSignals();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  },
   login: (configDir) =>
     spawnSync('claude', ['auth', 'login'], { stdio: 'inherit', env: loginEnv(process.env, configDir) }),
   readFile: (path) => readFileSync(path, 'utf8'),
@@ -337,12 +344,12 @@ const main = async () => {
   const result = await mintClaudeLogin(args, realDeps(args.profile));
   if (result.ok) {
     console.log(result.summary);
-    return 0;
+    return;
   }
   console.error(`❌ ${result.err}`);
-  return 1;
+  process.exitCode = 1;
 };
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
-  process.exit(await main());
+  await runStoppable(main);
 }

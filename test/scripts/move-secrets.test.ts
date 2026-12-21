@@ -59,9 +59,9 @@ const account = (secrets: Record<string, string>, parameters: Record<string, str
 };
 
 describe('move-secrets', () => {
-  test('copies each secret\'s value, character for character, into the parameter of the same name', () => {
+  test('copies each secret\'s value, character for character, into the parameter of the same name', async () => {
     const a = account(ALL);
-    moveSecrets(parseArgs([]), a.io);
+    await moveSecrets(parseArgs([]), a.io);
     assert.deepEqual(a.parameters, {
       '/governor/claude-login': LOGIN,
       '/governor/github-app': APP,
@@ -73,12 +73,12 @@ describe('move-secrets', () => {
 
   // A new hook secret would break every served repo's hook keys, and a new
   // webhook key every delivery until the deploy points the App at it.
-  test('never replaces a value a parameter already holds', () => {
+  test('never replaces a value a parameter already holds', async () => {
     const a = account(ALL, {
       '/governor/hook-secret': 'kept-hook', '/governor/webhook-secret': 'kept-webhook',
       '/governor/github-app': 'kept-app', '/governor/session-log-writer': 'kept-writer', '/governor/claude-login': 'stale-login',
     });
-    moveSecrets(parseArgs([]), a.io);
+    await moveSecrets(parseArgs([]), a.io);
     assert.equal(a.parameters['/governor/hook-secret'], 'kept-hook');
     assert.equal(a.parameters['/governor/webhook-secret'], 'kept-webhook');
     assert.equal(a.parameters['/governor/github-app'], 'kept-app');
@@ -92,34 +92,34 @@ describe('move-secrets', () => {
   // one, and the operator copies it again just before the deploy. After
   // the deploy the parameter holds the live one, so the copy is never the
   // default: it would put a dead login over a live one.
-  test('copies the login over the parameter\'s only when told to, and then nothing else', () => {
+  test('copies the login over the parameter\'s only when told to, and then nothing else', async () => {
     const a = account(ALL, { '/governor/claude-login': 'stale-login', '/governor/hook-secret': 'kept-hook' });
-    moveSecrets(parseArgs(['--login-again']), a.io);
+    await moveSecrets(parseArgs(['--login-again']), a.io);
     assert.equal(a.parameters['/governor/claude-login'], LOGIN);
     assert.equal(a.parameters['/governor/hook-secret'], 'kept-hook');
     assert.deepEqual(a.calls.filter((c) => c.argv.includes('--overwrite')).map((c) => c.argv[c.argv.indexOf('--name') + 1]), ['/governor/claude-login']);
   });
 
-  test('a run that leaves the login says how to copy it again, and when not to', () => {
+  test('a run that leaves the login says how to copy it again, and when not to', async () => {
     const a = account(ALL, { '/governor/claude-login': 'stale-login' });
-    moveSecrets(parseArgs([]), a.io);
+    await moveSecrets(parseArgs([]), a.io);
     assert.ok(a.lines.some((l) => /--login-again/.test(l) && /before the deploy/.test(l) && /never after/.test(l)), a.lines.join('\n'));
   });
 
   // The bootstrap stack made each of its secrets holding {"placeholder": …},
   // which nothing read as a value.
-  test('skips a secret the operator never wrote, and one that does not exist', () => {
+  test('skips a secret the operator never wrote, and one that does not exist', async () => {
     const { 'governor/hook-secret': _gone, ...rest } = ALL;
     const a = account({ ...rest, 'governor/session-log-writer': PLACEHOLDER });
-    moveSecrets(parseArgs([]), a.io);
+    await moveSecrets(parseArgs([]), a.io);
     assert.deepEqual(Object.keys(a.parameters).sort(), ['/governor/claude-login', '/governor/github-app', '/governor/webhook-secret']);
     assert.ok(a.lines.some((l) => /governor\/session-log-writer holds only the placeholder/.test(l)), a.lines.join('\n'));
     assert.ok(a.lines.some((l) => /Secrets Manager holds no governor\/hook-secret/.test(l)), a.lines.join('\n'));
   });
 
-  test('shows no value, hands each to the aws CLI in a file, and removes every file', () => {
+  test('shows no value, hands each to the aws CLI in a file, and removes every file', async () => {
     const a = account(ALL);
-    moveSecrets(parseArgs(['--profile', 'admin']), a.io);
+    await moveSecrets(parseArgs(['--profile', 'admin']), a.io);
     const shown = [...a.lines, ...a.calls.flatMap((c) => c.argv)].join('\n');
     for (const value of [HOOK, WEBHOOK, 'MIIfake', 'claudeAiOauth', ALL['governor/session-log-writer']]) {
       assert.ok(!shown.includes(value), `${value} was shown or passed as an argument`);
@@ -128,11 +128,11 @@ describe('move-secrets', () => {
     assert.ok(a.calls.every((c) => c.profile === 'admin'));
   });
 
-  test('a read or a write that is refused fails the run, and the file is still removed', () => {
+  test('a read or a write that is refused fails the run, and the file is still removed', async () => {
     const read = account(ALL, {}, ['governor/hook-secret']);
-    assert.throws(() => moveSecrets(parseArgs([]), read.io), /governor\/hook-secret.*AccessDeniedException/);
+    await assert.rejects(moveSecrets(parseArgs([]), read.io), /governor\/hook-secret.*AccessDeniedException/);
     const write = account(ALL, {}, ['/governor/claude-login']);
-    assert.throws(() => moveSecrets(parseArgs([]), write.io), /put-parameter \/governor\/claude-login failed: AccessDeniedException/);
+    await assert.rejects(moveSecrets(parseArgs([]), write.io), /put-parameter \/governor\/claude-login failed: AccessDeniedException/);
     assert.equal(write.removed.length, 1);
   });
 
