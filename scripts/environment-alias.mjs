@@ -41,6 +41,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { ALIAS_NAME, BRIDGE_KIND, ENVIRONMENTS_API, ENVIRONMENT_ALIASES, REPO_NAME, aliasMapOf, environmentHeaders } from './lib/environment-aliases.mjs';
 import { NOT_FOUND, PARAMETERS, getArgv } from './lib/parameter-store.mjs';
 import { parseLogin, readStoredLogin } from './lib/claude-login.mjs';
+import { runStoppable } from './lib/stoppable.mjs';
 
 /**
  * The commands that change or show the map alone.
@@ -344,22 +345,17 @@ export const aliasCommand = async (args, io) => {
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
   const { stdin, stdout } = process;
-  try {
-    await aliasCommand(parseArgs(process.argv.slice(2)), {
-      aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
-      writeTemp: (text) => {
-        const path = join(mkdtempSync(join(tmpdir(), 'governor-aliases-')), 'value.json');
-        writeFileSync(path, text, { mode: 0o600 });
-        return path;
-      },
-      remove: (path) => rmSync(join(path, '..'), { recursive: true, force: true }),
-      log: console.log,
-      fetch: (url, init) => fetch(url, init),
-      now: Date.now,
-      terminal: stdin.isTTY && stdout.isTTY ? { input: stdin, output: stdout } : null,
-    });
-  } catch (error) {
-    console.error(/** @type {Error} */ (error).message);
-    process.exit(1);
-  }
+  await runStoppable(() => aliasCommand(parseArgs(process.argv.slice(2)), {
+    aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    writeTemp: (text) => {
+      const path = join(mkdtempSync(join(tmpdir(), 'governor-aliases-')), 'value.json');
+      writeFileSync(path, text, { mode: 0o600 });
+      return path;
+    },
+    remove: (path) => rmSync(join(path, '..'), { recursive: true, force: true }),
+    log: console.log,
+    fetch: (url, init) => fetch(url, init),
+    now: Date.now,
+    terminal: stdin.isTTY && stdout.isTTY ? { input: stdin, output: stdout } : null,
+  }));
 }

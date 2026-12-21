@@ -48,6 +48,7 @@ import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, getArgv } from './lib/parameter-store.mjs';
 import { URL_OUTPUT, readWebhookUrl, urlUnder } from './lib/conformance-webhook-url.mjs';
+import { runStoppable } from './lib/stoppable.mjs';
 
 /** The hook secret's parameter, which the operator writes once (scripts/save-secret.mjs). */
 export const HOOK_SECRET_ID = PARAMETERS['hook-secret'];
@@ -399,15 +400,12 @@ const runCli = (cli, argv, input) => {
 };
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
-  try {
+  await runStoppable(() => {
     run(parseArgs(process.argv.slice(2)), {
       aws: (argv) => runCli('aws', argv),
       gh: (argv, input) => runCli('gh', argv, input),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     });
-  } catch (error) {
-    console.error(/** @type {Error} */ (error).message);
-    process.exit(1);
-  }
+  });
 }

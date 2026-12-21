@@ -56,6 +56,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { accountFromConfig, describeLogin, keychainAccount, keychainServiceName, parseLogin, storedLogin } from './lib/claude-login.mjs';
 import { messageOf } from './lib/error-message.mjs';
 import { NOT_FOUND, PARAMETERS, putArgv, reachArgv } from './lib/parameter-store.mjs';
+import { runStoppable } from './lib/stoppable.mjs';
 
 /**
  * What `spawnSync` hands back: `error` is set, and `status` null, when the
@@ -337,12 +338,12 @@ const main = async () => {
   const result = await mintClaudeLogin(args, realDeps(args.profile));
   if (result.ok) {
     console.log(result.summary);
-    return 0;
+    return;
   }
   console.error(`❌ ${result.err}`);
-  return 1;
+  process.exitCode = 1;
 };
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
-  process.exit(await main());
+  await runStoppable(main);
 }

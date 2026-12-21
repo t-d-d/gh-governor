@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, putArgv } from './lib/parameter-store.mjs';
+import { runStoppable } from './lib/stoppable.mjs';
 
 /** Each parameter this script writes, by the name it is given on the command line. */
 export const SECRETS = Object.freeze({
@@ -133,7 +134,7 @@ export const saveSecret = (args, io) => {
 };
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
-  try {
+  await runStoppable(() => {
     saveSecret(parseArgs(process.argv.slice(2)), {
       readFile: (path) => readFileSync(path, 'utf8'),
       writeTemp: (text) => {
@@ -146,8 +147,5 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
       aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'] }),
       log: console.log,
     });
-  } catch (error) {
-    console.error(/** @type {Error} */ (error).message);
-    process.exit(1);
-  }
+  });
 }
