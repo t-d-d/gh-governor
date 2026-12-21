@@ -387,20 +387,17 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
   /**
    * A launch's working directory for `launched`, beside the turn's own: a
    * git checkout-less repo whose origin is the repo, so the CLI starts the
-   * session there, and the repo's cloud environment as its default.
+   * session there.
    *
    * @param {string} launched
-   * @param {string} environment
    */
-  const workspaceFor = (launched, environment) => {
+  const workspaceFor = (launched) => {
     const dir = join(repos, ...launched.split('/'));
     if (!existsSync(join(dir, '.git'))) {
       mkdirSync(dir, { recursive: true });
       spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
       spawnSync('git', ['remote', 'add', 'origin', `https://github.com/${launched}.git`], { cwd: dir, stdio: 'ignore' });
     }
-    mkdirSync(join(dir, '.claude'), { recursive: true });
-    writeFileSync(join(dir, '.claude', 'settings.local.json'), JSON.stringify({ remote: { defaultEnvironmentId: environment } }));
     trust(dir);
     return dir;
   };
@@ -510,9 +507,9 @@ export const realDeps = (memory = taskMemory({ now: Date.now })) => {
           const promptFile = join(dir, 'prompt.txt');
           writeFileSync(promptFile, `${prompt}\n`);
           const result = await collect(spawn('python3', [launcherPath(), promptFile], {
-            cwd: workspaceFor(launched, environment),
-            // Always set, empty for none, so the launch never takes an effort the task's own environment carries.
-            env: cliEnv({ ...env, CLAUDE_MODEL: model, DISPATCH_EFFORT: effort ?? '', CLAUDE_SESSION_NAME: sessionName, CLAUDE_ON_BRANCH: branch ?? '' }, home, account),
+            cwd: workspaceFor(launched),
+            // The effort is always set, empty for none, so the launch never takes one the task's own environment carries.
+            env: cliEnv({ ...env, CLAUDE_MODEL: model, DISPATCH_EFFORT: effort ?? '', DISPATCH_ENVIRONMENT: environment, CLAUDE_SESSION_NAME: sessionName, CLAUDE_ON_BRANCH: branch ?? '' }, home, account),
             stdio: ['ignore', 'pipe', 'pipe'],
           }));
           log('dispatch-launcher-output', { sessionName, status: result.status, tail: outputTail(result.output) });

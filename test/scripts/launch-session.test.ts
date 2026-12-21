@@ -283,7 +283,7 @@ const argvFrom = (env: Record<string, string>, help = CLOUD_HELP) => {
   return argv;
 };
 
-const NO_ENV = { CLAUDE_MODEL: '', DISPATCH_EFFORT: '', CLAUDE_SESSION_NAME: '', CLAUDE_ON_BRANCH: '' };
+const NO_ENV = { CLAUDE_MODEL: '', DISPATCH_EFFORT: '', DISPATCH_ENVIRONMENT: '', CLAUDE_SESSION_NAME: '', CLAUDE_ON_BRANCH: '' };
 /** The launcher's "unconfirmed" status, asserted below to be one the
  *  interpreter cannot produce on its own. */
 const UNCONFIRMED = 3;
@@ -407,6 +407,12 @@ describe('launch-session.py argv', () => {
   // The effort is the CLI's own --effort, which the cloud create request
   // carries to the session. Passed only where the launch names one: without
   // it the session takes its model's default, as before the key existed.
+  test('names the environment in --settings only where DISPATCH_ENVIRONMENT gives one, ahead of the cloud flag', () => {
+    const argv = argvFrom({ ...NO_ENV, DISPATCH_ENVIRONMENT: 'env_01MAC' });
+    assert.deepEqual(argv, ['--settings', '{"remote": {"defaultEnvironmentId": "env_01MAC"}}', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);
+    assert.ok(!argvFrom(NO_ENV).includes('--settings'));
+  });
+
   test('passes --effort only where DISPATCH_EFFORT names one, beside the model and ahead of the cloud flag', () => {
     const argv = argvFrom({ ...NO_ENV, CLAUDE_MODEL: 'claude-opus-5', DISPATCH_EFFORT: 'xhigh' });
     assert.deepEqual(argv, ['--model', 'claude-opus-5', '--effort', 'xhigh', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);

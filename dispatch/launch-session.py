@@ -93,6 +93,15 @@ Code sets CLAUDE_EFFORT itself, in every shell and hook command it runs, to
 the effort of the session doing the running. A launcher started from inside
 a session would read that session's effort as the one to dispatch at.
 
+## Why the environment is passed as `--settings`
+
+`claude --cloud` has no flag for the cloud environment: it takes the
+`remote.defaultEnvironmentId` setting. The caller hands the environment over
+in DISPATCH_ENVIRONMENT, and it goes on as `--settings`, the operator's own
+word for this one launch. A project's settings file will not do: 2.1.354
+refuses a machine (a Remote Control environment) that one names, so a ticket
+sent to a machine by its label would never start.
+
 ## Why feature-flag evaluation is off for the child
 
 The preflight above asks the Claude backend for the App's installation
@@ -173,6 +182,7 @@ seconds. Neither caller sets them; the tests do, so a path that costs 30
 seconds or four minutes in an overnight run costs a few here.
 """
 
+import json
 import os
 import re
 import select
@@ -342,6 +352,9 @@ model = os.environ.get("CLAUDE_MODEL", "")
 # The effort the session runs at, where the repo's config file sets one; see
 # the module docstring § Why the effort is passed only where one is set.
 effort = os.environ.get("DISPATCH_EFFORT", "")
+# The environment the session starts in; see the module docstring § Why the
+# environment is passed as `--settings`.
+environment = os.environ.get("DISPATCH_ENVIRONMENT", "")
 session_name = os.environ.get("CLAUDE_SESSION_NAME", "")
 # The branch a session takes over, when it is given one; see the module
 # docstring § Why a takeover starts on the PR's branch.
@@ -439,6 +452,9 @@ try:
             cmd += ["--model", model]
         if effort:
             cmd += ["--effort", effort]
+        if environment:
+            settings = {"remote": {"defaultEnvironmentId": environment}}
+            cmd += ["--settings", json.dumps(settings)]
         # Naming the session outright is the only way an issue number survives into
         # the sessions pane: the namer summarises the prompt rather than copying it,
         # and an identifier reads as boilerplate to a summariser. Optional, so the
