@@ -123,7 +123,11 @@ Where `FallbackEmail` is given, the stack also holds the fallback topic and the 
 | `429`, `503`, any other `5xx`, or no answer | Tries again, up to three tries in all. Then the alarm goes to the fallback topic. |
 | `401`, `400`, `404`, `413`, `200`, a redirect, or anything else | Sends the alarm to the fallback topic at once, since the same request cannot succeed. It follows no redirect. |
 
-A key that is not `v<version>.<hex>`, or a URL that is not `https`, sends no request and goes to the fallback topic the same way. The message there says which alarm fired, in the text the hook would have had, and what governor answered. With no fallback topic, the function logs the same at error and publishes nothing. No log line holds the key.
+A key that is not `v<version>.<hex>`, or a URL that is not `https`, sends no request and goes to the fallback topic the same way. The message there says which alarm fired, in the text the hook would have had, and what governor answered.
+
+Given the names, a parameter that does not exist, or a read that fails, also sends no request and goes to the fallback topic. The message names each missing parameter, or gives the name of the error the read failed with, and the function logs the same at warn as `alarm-hook-unread`. Before `v1.2.1`, the message blamed the key's format instead.
+
+With no fallback topic, the function logs each refusal at error and publishes nothing. No log line holds the key.
 
 The function signs the request once and sends the same bytes on each try, so governor takes a try that reaches it after an earlier one as the same fire, not a second. The function tries again itself, so AWS does not retry the invocation, and an alarm reaches the fallback topic once. If the function itself fails and a fallback topic is given, AWS publishes a record of the failed invocation there, with the notification inside it. With no fallback topic, a failed invocation leaves only its log.
 

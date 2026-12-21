@@ -231,31 +231,31 @@ Resources:
       #   nothing.
       # - hook: the URL and the key. Given the names, it reads both parameters
       #   and keeps them five minutes, or reads again when asked. A read that
-      #   fails is not kept, and is logged by the error's name alone.
+      #   fails, or finds a parameter missing, is not kept. It logs why, by the
+      #   error's name or the missing parameters' names, and post answers with it.
       # - post: fires the hook, and gives null once governor queued it, else
       #   what it answered. It signs once, so a try again sends the same bytes,
       #   the queue drops it as the same fire, and the tries end well inside
       #   the clock window.
-      # - send: a 401 may mean the key in Parameter Store has changed, so given
+      # - handler: a 401 may mean the key in Parameter Store has changed, so given
       #   the names it reads both again and posts once more.
       Code:
         ZipFile: |
           const { createHmac } = require('node:crypto');
           const { SNSClient, PublishCommand } = require('@aws-sdk/client-sns');
           const sns = new SNSClient({});
-          const env = process.env;
+          const { env } = process;
+          const { LABEL, HOOK_KEY_PARAMETER: P, FALLBACK_TOPIC_ARN: TopicArn } = env;
           const MAX = 1999, CUT = '[cut]', TRIES = 3;
           const KEY = /^v([1-9][0-9]{0,8})\.([0-9a-f]{64})$/;
           const log = (level, event, data) =>
-            console[level](JSON.stringify({ level, event, label: env.LABEL, ...data }));
+            console[level](JSON.stringify({ level, event, label: LABEL, ...data }));
           const join = (parts) => parts.filter(Boolean).join('\n\n');
 
-          const fit = (head, parts) => {
-            const out = [...parts];
+          const fit = (head, out) => {
             for (let i = out.length - 1; i >= 0; i--) {
               const over = join([head, ...out]).length - MAX;
-              if (over <= 0) break;
-              if (!out[i]) continue;
+              if (over <= 0 || !out[i]) continue;
               const keep = out[i].length - over - CUT.length - 1;
               out[i] = keep > 0 ? `${out[i].slice(0, keep)} ${CUT}` : CUT;
             }
@@ -264,60 +264,51 @@ Resources:
 
           const textOf = ({ Subject, Message = '' }) => {
             let a;
-            try { a = JSON.parse(Message); } catch { a = null; }
-            if (a && typeof a.AlarmName === 'string' && typeof a.NewStateValue === 'string') {
+            try { a = JSON.parse(Message); } catch {}
+            if (typeof a?.AlarmName === 'string' && typeof a.NewStateValue === 'string') {
               if (a.NewStateValue !== 'ALARM') return null;
-              return fit(`${env.LABEL}: ${a.AlarmName} is in ALARM`,
+              return fit(`${LABEL}: ${a.AlarmName} is in ALARM`,
                 [String(a.NewStateReason || ''), String(a.AlarmDescription || '')]);
             }
-            return fit(`${env.LABEL}: ${Subject || 'a notification'}`, [Message]);
+            return fit(`${LABEL}: ${Subject || 'a notification'}`, [Message]);
           };
 
-          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-
-          const P = env.HOOK_KEY_PARAMETER;
           let kept, at;
+          const unread = (why) => { log('warn', 'alarm-hook-unread', { why }); return ['', '', why]; };
           const hook = async (again) => {
             if (!P) return [env.HOOK_URL, env.HOOK_KEY];
-            if (again || !kept || Date.now() - at > 3e5) {
-              kept = null;
-              try {
-                const { SSMClient, GetParametersCommand } = require('@aws-sdk/client-ssm');
-                const Names = [env.HOOK_URL_PARAMETER, P];
-                const { Parameters: got = [] } = await new SSMClient({}).send(new GetParametersCommand({ Names, WithDecryption: true }));
-                const v = Names.map((n) => got.find((p) => p.Name === n)?.Value);
-                if (v.every(Boolean)) { kept = v; at = Date.now(); }
-              } catch (e) { log('warn', 'alarm-hook-unread', { error: e.name }); }
-            }
-            return kept || [];
+            if (!again && kept && Date.now() - at <= 3e5) return kept;
+            kept = null;
+            try {
+              const ssm = require('@aws-sdk/client-ssm');
+              const Names = [env.HOOK_URL_PARAMETER, P];
+              const { Parameters: got, InvalidParameters: missing = [] } =
+                await new ssm.SSMClient({}).send(new ssm.GetParametersCommand({ Names, WithDecryption: true }));
+              if (missing[0]) return unread(`no ${missing.join(' or ')} in Parameter Store`);
+              at = Date.now();
+              return kept = Names.map((n) => got.find((p) => p.Name === n).Value);
+            } catch (e) { return unread(`Parameter Store could not be read (${e.name})`); }
           };
 
-          const post = async ([url, raw], text) => {
+          const post = async ([url, raw, why = 'no https URL and v<version>.<hex> key'], text) => {
             const key = KEY.exec(raw || '');
-            if (!key || !/^https:\/\//.test(url)) return 'nothing: no https URL and v<version>.<hex> key, so no request was sent';
+            if (!key || !/^https:\/\//.test(url)) return `nothing: ${why}, so no request was sent`;
             const body = JSON.stringify({ text });
             const t = Math.floor(Date.now() / 1000);
             const hex = createHmac('sha256', key[2]).update(`${t}.${body}`).digest('hex');
             const headers = { 'content-type': 'application/json', 'governor-signature': `v=${key[1]},t=${t},sha256=${hex}` };
             let answer;
             for (let i = 1; i <= TRIES; i++) {
-              if (i > 1) await wait(2000 * i);
+              if (i > 1) await new Promise((done) => setTimeout(done, 2000 * i));
               try {
                 const res = await fetch(url, { method: 'POST', body, headers, redirect: 'manual', signal: AbortSignal.timeout(10000) });
                 if (res.status === 202) { log('info', 'alarm-hook-fired', { status: 202, tries: i }); return null; }
                 answer = String(res.status);
                 if (res.status !== 429 && res.status < 500) return answer;
-              } catch (e) {
-                answer = `no answer (${e.name})`;
-              }
+              } catch (e) { answer = `no answer (${e.name})`; }
               log('warn', 'alarm-hook-retry', { answer, tries: i });
             }
             return `${answer}, after ${TRIES} tries`;
-          };
-
-          const send = async (text) => {
-            const answer = await post(await hook(), text);
-            return answer === '401' && P ? post(await hook(1), text) : answer;
           };
 
           exports.handler = async (event) => {
@@ -325,14 +316,14 @@ Resources:
               if (!Sns) continue;
               const text = textOf(Sns);
               if (text === null) { log('info', 'alarm-hook-skipped', { reason: 'not a change to ALARM' }); continue; }
-              const answer = await send(text);
+              let answer = await post(await hook(), text);
+              if (answer === '401' && P) answer = await post(await hook(1), text);
               if (answer === null) continue;
-              if (!env.FALLBACK_TOPIC_ARN) { log('error', 'alarm-hook-refused', { answer, text }); continue; }
+              if (!TopicArn) { log('error', 'alarm-hook-refused', { answer, text }); continue; }
               await sns.send(new PublishCommand({
-                TopicArn: env.FALLBACK_TOPIC_ARN,
-                Subject: `Alarm hook not accepted: ${env.LABEL}`.slice(0, 100),
-                Message: `Governor did not accept this alarm's hook fire. It answered ${answer}.\n\n` +
-                  `The alarm, as the hook would have had it:\n\n${text}`,
+                TopicArn,
+                Subject: `Alarm hook not accepted: ${LABEL}`.slice(0, 100),
+                Message: `Governor did not accept this alarm's hook fire. It answered ${answer}.\n\nThe alarm, as the hook would have had it:\n\n${text}`,
               }));
               log('warn', 'alarm-hook-fallback', { answer });
             }
