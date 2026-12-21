@@ -114,13 +114,13 @@ describe('the role lines', () => {
     const once = (text: string) => assert.equal(text.match(/spec owner|own its spec/g)?.length, 1, text);
     once(rolesText(rolesFrom({ issue: 7, owner: SPEC }), { role: 'spec owner', merged: false }, { duty: true }));
     once(rolesText(rolesFrom({ issue: 7, owner: SPEC, builders: [SPEC] }), { role: 'spec owner and builder', merged: false, session: SPEC }, { duty: true }));
-    once(specOwnerNote(7, 'A comment.'));
+    once(specOwnerNote(7, 'A comment.', true));
   });
 
   test('no line says the spec owner must edit the body', () => {
     const duty = rolesText(roles, { role: 'spec owner', merged: false, session: SPEC }, { duty: true });
     assert.doesNotMatch(duty, /edit the body to say so|is yours to make in its body/);
-    const note = specOwnerNote(7, 'A comment.');
+    const note = specOwnerNote(7, 'A comment.', true);
     assert.match(note, /If the comment calls for a change you agree with, edit the body\. If you disagree, reply on the issue saying why\./);
     assert.doesNotMatch(note, /is yours to make in its body/);
   });

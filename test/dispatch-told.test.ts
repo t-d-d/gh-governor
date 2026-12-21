@@ -9,6 +9,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { TOLD, specOwnerNote, specOwnerTeller, tellBuilderChange, tellerFor, unmarked } from '../dispatch/told.mjs';
+import { NOTHING_ASKED, SPEC_OWNER_DUTY } from '../dispatch/webhook/roles-text.mjs';
 import { WAIT_UNREADABLE_MARKER, reportUnreadable } from '../dispatch/waits.mjs';
 
 const REPO = 'acme/factory';
@@ -33,7 +34,7 @@ const delivered = (over: Record<string, unknown> = {}) => ({ ok: true, answered:
 
 describe('the spec owner\'s message of governor\'s comment', () => {
   test('quotes the comment without governor\'s markers, and says the fix is the spec owner\'s', () => {
-    const note = specOwnerNote(7, `Governor cannot read the date.\n\n${WAIT_UNREADABLE_MARKER}`);
+    const note = specOwnerNote(7, `Governor cannot read the date.\n\n${WAIT_UNREADABLE_MARKER}`, true);
     assert.match(note, /^Governor commented on #7:\n\nGovernor cannot read the date\.\n\n/);
     assert.doesNotMatch(note, /<!--/);
     assert.match(note, /You are its spec owner\./);
@@ -53,6 +54,25 @@ describe('the spec owner\'s message of governor\'s comment', () => {
     await tell(7, 'The comment.');
     assert.deepEqual(sent.map((s) => [s.session, s.issue]), [[SPEC, 7]]);
     assert.match(sent[0]!.text, /The comment\./);
+  });
+
+  test('calls on the spec owner\'s duty on an open ticket, and asks nothing on a closed one', async () => {
+    const textFor = async (state: string) => {
+      const sent: string[] = [];
+      await specOwnerTeller({ read: async () => ({ state, body: `x\n\n${SPEC}`, association: 'OWNER' }), relay: ['OWNER'], deliver: async (_s, text) => { sent.push(text); return delivered() as never; }, log: logs().log, repo: REPO })(7, 'The comment.');
+      return sent;
+    };
+    const head = 'Governor commented on #7:\n\nThe comment.\n\nYou are its spec owner.';
+    assert.deepEqual(await textFor('open'), [`${head}\n${SPEC_OWNER_DUTY}`]);
+    assert.deepEqual(await textFor('closed'), [`${head}\n${NOTHING_ASKED}`]);
+  });
+
+  test('takes the ticket\'s state from the row the turn hands in', async () => {
+    const sent: string[] = [];
+    const tell = specOwnerTeller({ read: async () => { throw new Error('not read again'); }, relay: ['OWNER'], deliver: async (_s, text) => { sent.push(text); return delivered() as never; }, log: logs().log, repo: REPO });
+    await tell(7, 'The comment.', { state: 'closed', body: `x\n\n${SPEC}`, association: 'OWNER' });
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0]!.endsWith(NOTHING_ASKED), sent[0]);
   });
 
   test('a body naming no session, or one trust.relay leaves out, tells nobody', async () => {

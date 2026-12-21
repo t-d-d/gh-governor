@@ -47,8 +47,9 @@ export const NOTHING_ASKED = 'Nothing is asked of you.';
 /**
  * Whether a message about a ticket calls on each role's duty or says it
  * asks nothing ({@link rolesText}'s `duty` and `notice`), decided here for
- * every path that sends one: the ticket fire, a summons's notice and the
- * receiver's relay to an issue's spec owner.
+ * every path that sends one: the ticket fire, a summons's notice, the
+ * receiver's relay to an issue's spec owner and the message to a spec owner
+ * of governor's own comment (dispatch/told.mjs).
  *
  * - `comment`: a comment, sent as itself. On an open ticket it calls on
  *   each role's duty. On a closed one nothing is left to build, so it asks
