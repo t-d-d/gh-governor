@@ -19,6 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { REPO_ROOT } from './helpers/repo-model.ts';
+import { TEST_LIMIT_MS } from './helpers/test-limit.ts';
 import { loadWorkflow } from './helpers/workflow.ts';
 
 const WORKFLOWS = resolve(REPO_ROOT, '.github/workflows');
@@ -102,10 +103,11 @@ describe('the gate runs once per pull request', () => {
 // job ends it well before GitHub's six-hour limit.
 //
 // On Node 22 `--test-timeout` limits each test file, run in its own process,
-// not each test: the file is cancelled while its own tests run with no limit.
-// So the run names the hung file and lists the tests in it that passed, and
-// the hung test is the next one in the file. Every file must also finish in a
-// minute; the whole suite takes well under that.
+// not each test. So the script also loads test/helpers/test-limit.ts into
+// every file's process, which times each test and names the one that hangs.
+// The file's limit stays for a hang outside any test, such as at import.
+// Every file must also finish in a minute; the whole suite takes well under
+// that.
 describe('a hung gate run fails in minutes', () => {
   const testScript = (): string =>
     (JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: { test: string } }).scripts.test;
@@ -120,43 +122,104 @@ describe('a hung gate run fails in minutes', () => {
     assert.match(testScript(), /(^|\s)--test-timeout=60000(\s|$)/);
   });
 
-  test('under the test script\'s flags, a file with a test that never settles fails by name, after the tests before it', () => {
-    // The script's own flags, with a short timeout in place of the minute so
-    // this test does not wait it out, run over a file whose second test waits
-    // on a promise nothing settles. A timer keeps the process alive, as a
-    // pending call would. Only the script's flags are kept, so its file glob
-    // never reaches the spawned run however it is quoted. The reporter is set
-    // to tap, since the default differs between Node versions and between a
-    // terminal and a pipe.
+  test('a test\'s own limit runs out well before its file\'s', () => {
+    const fileLimit = Number(/--test-timeout=(\d+)/.exec(testScript())?.[1]);
+    assert.ok(TEST_LIMIT_MS <= fileLimit / 2, `${TEST_LIMIT_MS} ms against the file's ${fileLimit}`);
+  });
+
+  // Runs one file under the script's own flags, with limits short enough not
+  // to wait out. Only the script's flags are kept, so its file glob never
+  // reaches the spawned run however it is quoted. The reporter is set to tap,
+  // since the default differs between Node versions and between a terminal and
+  // a pipe.
+  const runFile = (lines: string[], limits: { file: number, test: number }) => {
     const flags = [
       ...testScript().split(/\s+/).filter((f) => f.startsWith('--'))
-        .map((f) => (f.startsWith('--test-timeout=') ? '--test-timeout=1000' : f)),
+        .map((f) => (f.startsWith('--test-timeout=') ? `--test-timeout=${limits.file}` : f)),
       '--test-reporter=tap',
     ];
     const dir = mkdtempSync(join(tmpdir(), 'hung-'));
     try {
       const file = join(dir, 'hung.test.ts');
-      writeFileSync(file, [
-        "import { test } from 'node:test';",
-        "test('the test before the hang', () => {});",
-        "test('a promise nothing settles', async () => {",
-        '  setInterval(() => {}, 1000);',
-        '  await new Promise(() => {});',
-        '});',
-        '',
-      ].join('\n'));
+      writeFileSync(file, `${lines.join('\n')}\n`);
       // Without NODE_TEST_CONTEXT, which this file's own run sets, so the
       // spawned node runs as a test runner rather than as a runner's child.
       const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-      const run = spawnSync(process.execPath, [...flags, file], { encoding: 'utf8', env, timeout: 30_000 });
+      const run = spawnSync(process.execPath, [...flags, file], {
+        cwd: REPO_ROOT, encoding: 'utf8', env: { ...env, TEST_LIMIT_MS: String(limits.test) }, timeout: 30_000,
+      });
       assert.equal(run.signal, null, 'the run ended by itself');
-      assert.notEqual(run.status, 0);
-      assert.match(run.stdout, /^\s*ok \d+ - the test before the hang$/m);
-      assert.match(run.stdout, /^not ok \d+ - .*\bhung\.test\.ts$/m);
-      assert.match(run.stdout, /test timed out after 1000ms/);
-      assert.doesNotMatch(run.stdout, /^\s*ok \d+ - a promise nothing settles$/m);
+      return { status: run.status, output: run.stdout + run.stderr };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+
+  // A timer keeps the process alive, as a pending call would.
+  const HANG = 'async () => { setInterval(() => {}, 1000); await new Promise(() => {}); }';
+
+  test('a test that never settles fails with its own name, after the tests before it', () => {
+    const { status, output } = runFile([
+      "import { test, describe } from 'node:test';",
+      "test('the test before the hang', () => {});",
+      "describe('a suite', () => {",
+      `  test('a promise nothing settles', ${HANG});`,
+      '});',
+    ], { file: 5_000, test: 500 });
+    assert.notEqual(status, 0);
+    assert.match(output, /^\s*ok \d+ - the test before the hang$/m);
+    assert.match(output, /test timed out after 500 ms: a suite > a promise nothing settles, in .*\bhung\.test\.ts$/m);
+    assert.match(output, /^not ok \d+ - .*\bhung\.test\.ts$/m);
+  });
+
+  test('a hang after a failed test is named with its file, which the runner then leaves out', () => {
+    const { status, output } = runFile([
+      "import { test } from 'node:test';",
+      "test('fails', () => { throw new Error('no'); });",
+      `test('hangs', ${HANG});`,
+    ], { file: 5_000, test: 500 });
+    assert.notEqual(status, 0);
+    assert.match(output, /test timed out after 500 ms: hangs, in .*\bhung\.test\.ts$/m);
+  });
+
+  test('of tests that run at once, only the one that hangs is named', () => {
+    const { status, output } = runFile([
+      "import { test, describe } from 'node:test';",
+      "describe('at once', { concurrency: true }, () => {",
+      `  test('hangs', ${HANG});`,
+      "  test('settles', () => {});",
+      '});',
+    ], { file: 5_000, test: 500 });
+    assert.notEqual(status, 0);
+    assert.deepEqual(output.match(/test timed out after .*(?=, in )/g), ['test timed out after 500 ms: at once > hangs']);
+  });
+
+  test('a file whose tests all finish passes, though it outlasts one test\'s limit', () => {
+    // Every test before the last two ends long before the file does. A timer
+    // left behind by any of them would go off in the last.
+    const { status, output } = runFile([
+      "import { test, describe } from 'node:test';",
+      "import { setTimeout as wait } from 'node:timers/promises';",
+      "describe('at once', { concurrency: true }, () => {",
+      "  test('one', () => wait(100));",
+      "  test('two', () => wait(50));",
+      '});',
+      "test('skipped', { skip: true }, () => {});",
+      "test('skips itself', (t) => t.skip());",
+      "test('three', () => wait(1100));",
+      "test('four', () => wait(1100));",
+    ], { file: 5_000, test: 2000 });
+    assert.equal(status, 0, output);
+    assert.doesNotMatch(output, /timed out/);
+  });
+
+  test('a file that hangs outside any test fails by its file\'s name', () => {
+    const { status, output } = runFile([
+      'setInterval(() => {}, 1000);',
+      'await new Promise(() => {});',
+    ], { file: 1000, test: 500 });
+    assert.notEqual(status, 0);
+    assert.match(output, /^not ok \d+ - .*\bhung\.test\.ts$/m);
+    assert.match(output, /test timed out after 1000ms/);
   });
 });
