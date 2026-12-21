@@ -486,7 +486,7 @@ describe('run: the model and effort the review\'s run uses', () => {
     const { runsOn: _runsOn, ...prReview } = file.prReview;
     const h = harness({ config: JSON.stringify({ ...file, prReview }) });
     await review({ kind: 'review', pr: 767 }, h);
-    assert.deepEqual(h.judged.map((r) => [r.model, 'effort' in r]), [['claude-opus-5-5', false]]);
+    assert.deepEqual(h.judged.map((r) => [r.model, 'effort' in r]), [['claude-opus-5-6', false]]);
   });
 
   test('the run is handed prReview\'s own model and effort, then the file\'s', async () => {

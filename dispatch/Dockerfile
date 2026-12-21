@@ -32,7 +32,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @anthropic-ai/claude-code@2.1.282
+RUN npm install -g @anthropic-ai/claude-code@2.1.354
 
 RUN useradd --create-home --shell /bin/sh dispatch
 

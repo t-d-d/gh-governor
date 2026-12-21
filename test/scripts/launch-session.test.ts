@@ -283,7 +283,7 @@ const argvFrom = (env: Record<string, string>, help = CLOUD_HELP) => {
   return argv;
 };
 
-const NO_ENV = { CLAUDE_MODEL: '', DISPATCH_EFFORT: '', CLAUDE_SESSION_NAME: '', CLAUDE_ON_BRANCH: '' };
+const NO_ENV = { CLAUDE_MODEL: '', DISPATCH_EFFORT: '', DISPATCH_ENVIRONMENT: '', CLAUDE_SESSION_NAME: '', CLAUDE_ON_BRANCH: '' };
 /** The launcher's "unconfirmed" status, asserted below to be one the
  *  interpreter cannot produce on its own. */
 const UNCONFIRMED = 3;
@@ -413,6 +413,12 @@ describe('launch-session.py argv', () => {
     for (const env of [NO_ENV, { ...NO_ENV, DISPATCH_EFFORT: '' }, { ...NO_ENV, CLAUDE_MODEL: 'claude-opus-5', DISPATCH_EFFORT: '' }]) {
       assert.ok(!argvFrom(env).includes('--effort'), `no effort was asked for: ${argvFrom(env).join(' ')}`);
     }
+  });
+
+  test('names the environment in --settings only where DISPATCH_ENVIRONMENT gives one, ahead of the cloud flag', () => {
+    const argv = argvFrom({ ...NO_ENV, DISPATCH_ENVIRONMENT: 'env_01MAC' });
+    assert.deepEqual(argv, ['--settings', '{"remote": {"defaultEnvironmentId": "env_01MAC"}}', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);
+    assert.ok(!argvFrom(NO_ENV).includes('--settings'));
   });
 
   // Claude Code exports CLAUDE_EFFORT to every shell and hook it runs, the

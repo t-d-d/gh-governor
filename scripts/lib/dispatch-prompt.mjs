@@ -13,7 +13,7 @@ import { instruction } from '../../dispatch/prompts.mjs';
 import { untilAsked } from './session-signoff.mjs';
 
 /** The model the worker session runs on. */
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'claude-opus-5-6';
 
 /**
  * The name the session shows in the sessions pane.

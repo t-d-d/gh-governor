@@ -177,7 +177,7 @@ describe('realDeps: the model and effort a launch or a review names reach the CL
     });
   });
 
-  test('a launch passes its model, and --effort only where it names one, whatever CLAUDE_EFFORT the task inherited', async () => {
+  test('a launch passes its model and its environment, and --effort only where it names one, whatever CLAUDE_EFFORT the task inherited', async () => {
     const saved = { grace: process.env.DISPATCH_CONFIRM_GRACE, own: process.env.DISPATCH_EFFORT, inherited: process.env.CLAUDE_EFFORT };
     process.env.DISPATCH_CONFIRM_GRACE = '0.1';
     // What a task started from a Claude Code shell would inherit: not the launch's.
@@ -191,6 +191,7 @@ describe('realDeps: the model and effort a launch or a review names reach the CL
         const argv = argvOf(named.output);
         assert.equal(argv[argv.indexOf('--model') + 1], 'claude-sonnet-5-5');
         assert.equal(argv[argv.indexOf('--effort') + 1], 'xhigh');
+        assert.deepEqual(JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}'), { remote: { defaultEnvironmentId: 'env_01FACTORY' } }, 'the launch names its environment itself: the CLI refuses a machine that a project\'s settings name');
         const bare = await realDeps().cli.launch({ ...launch, model: 'claude-sonnet-5-5' });
         assert.equal(bare.status, 0, bare.output);
         assert.ok(!argvOf(bare.output).includes('--effort'), argvOf(bare.output).join(' '));

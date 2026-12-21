@@ -1326,7 +1326,7 @@ describe('run: an issueReview fire through the turn', () => {
     const [name] = Object.keys(file.issueReviews.reviews) as [string];
     for (const review of Object.values(file.issueReviews.reviews)) delete review.runsOn;
     const bare = await turn(JSON.stringify(file));
-    assert.deepEqual((bare.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, 'effort' in r]), [['claude-opus-5-5', false]]);
+    assert.deepEqual((bare.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, 'effort' in r]), [['claude-opus-5-6', false]]);
     const runsOn = { ...file.runsOn, model: 'file-model', effort: 'medium' };
     const whole = await turn(JSON.stringify({ ...file, runsOn }));
     assert.deepEqual((whole.runs as Array<{ model?: string, effort?: string }>).map((r) => [r.model, r.effort]), [['file-model', 'medium']]);

@@ -94,7 +94,7 @@ describe('routedRunOf: the run a ready ticket\'s labels choose', () => {
 
   test('a ticket matching no entry, and a file with no byLabel, run on pickup\'s and the file\'s settings with no environment of their own', () => {
     assert.deepEqual(routedRunOf(tuned, ['enhancement']), { model: 'pickup-model', effort: 'medium' });
-    assert.deepEqual(routedRunOf(configOf(file()), ['size: hard']), { model: 'claude-opus-5-5' });
+    assert.deepEqual(routedRunOf(configOf(file()), ['size: hard']), { model: 'claude-opus-5-6' });
   });
 });
 
