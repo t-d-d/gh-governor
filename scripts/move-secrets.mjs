@@ -38,7 +38,7 @@ import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, putArgv } from './lib/parameter-store.mjs';
-import { runStoppable } from './lib/stoppable.mjs';
+import { runStoppable, stopPoint } from './lib/stoppable.mjs';
 
 /** The one value `--login-again` copies over its parameter's. */
 const LOGIN = 'claude-login';
@@ -82,7 +82,7 @@ const isPlaceholder = (text) => {
  * @param {Args} args
  * @param {Io} io
  */
-export const moveSecrets = (args, io) => {
+export const moveSecrets = async (args, io) => {
   for (const [kind, name] of Object.entries(PARAMETERS)) {
     const secretId = `governor/${kind}`;
     // JSON output, so the value is read back exactly: text output ends it
@@ -102,6 +102,7 @@ export const moveSecrets = (args, io) => {
       io.log(`${secretId} holds only the placeholder its stack made, so nothing was copied to ${name}.`);
       continue;
     }
+    await stopPoint();
     const file = io.writeTemp(value);
     try {
       const put = io.aws(putArgv(name, file, { overwrite: kind === LOGIN && args.loginAgain }), args.profile);
@@ -120,16 +121,14 @@ export const moveSecrets = (args, io) => {
 };
 
 if (isCliEntry(import.meta.url, process.argv[1])) {
-  await runStoppable(() => {
-    moveSecrets(parseArgs(process.argv.slice(2)), {
-      aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
-      writeTemp: (text) => {
-        const path = join(mkdtempSync(join(tmpdir(), 'governor-secret-')), 'value');
-        writeFileSync(path, text, { mode: 0o600 });
-        return path;
-      },
-      remove: (path) => rmSync(join(path, '..'), { recursive: true, force: true }),
-      log: console.log,
-    });
-  });
+  await runStoppable(() => moveSecrets(parseArgs(process.argv.slice(2)), {
+    aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    writeTemp: (text) => {
+      const path = join(mkdtempSync(join(tmpdir(), 'governor-secret-')), 'value');
+      writeFileSync(path, text, { mode: 0o600 });
+      return path;
+    },
+    remove: (path) => rmSync(join(path, '..'), { recursive: true, force: true }),
+    log: console.log,
+  }));
 }

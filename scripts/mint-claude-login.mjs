@@ -56,7 +56,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { accountFromConfig, describeLogin, keychainAccount, keychainServiceName, parseLogin, storedLogin } from './lib/claude-login.mjs';
 import { messageOf } from './lib/error-message.mjs';
 import { NOT_FOUND, PARAMETERS, putArgv, reachArgv } from './lib/parameter-store.mjs';
-import { runStoppable } from './lib/stoppable.mjs';
+import { runStoppable, stopPoint } from './lib/stoppable.mjs';
 
 /**
  * What `spawnSync` hands back: `error` is set, and `status` null, when the
@@ -214,6 +214,9 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
     if (signIn.status !== 0) {
       return { ok: false, err: `claude auth login ${exitReason(signIn)}; nothing was stored` };
     }
+
+    // A signal during the sign-in, which waits on a person, stores nothing.
+    await stopPoint();
 
     // The keychain on macOS, else the file; the CLI falls back to the file
     // when the keychain refuses the write (locked, none over ssh), so a Mac
