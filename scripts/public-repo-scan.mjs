@@ -59,7 +59,7 @@ const isDoc = (/** @type {string} */ path) => path === 'README.md' || /^docs\/.+
  */
 const SITE = '\\.com(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])';
 const NOT_BARE = new RegExp(
-  `(?<=[A-Za-z0-9_\\\\-]|(?<![A-Za-z0-9_./-])/|(?<![A-Za-z0-9_-])\\.)${OLD_HOME.source}` +
+  `(?<=[A-Za-z0-9_:#\\\\-]|(?<![A-Za-z0-9_./-])/|(?<![A-Za-z0-9_-])\\.)${OLD_HOME.source}` +
     `|(?<=//)${OLD_HOME.source}(?!${SITE})` +
     `|${OLD_HOME.source}(?=[A-Za-z0-9_:#/\\\\-]|(?!${SITE})\\.[A-Za-z0-9_-])`,
   'gi',
