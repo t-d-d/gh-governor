@@ -4,8 +4,11 @@
  *
  * On Node 22 the runner's --test-timeout limits a whole file and names only
  * the file. This times each test, and when one runs past the limit it prints
- * the test's name, with the suites it is in, and ends the process, so the
+ * the test's name, with its suites and its file, and ends the process, so the
  * runner fails the file.
+ *
+ * A test's subtests, run with t.test(), count towards its limit, and a hung
+ * subtest is reported under the test's name.
  *
  * A test that blocks the process, such as in spawnSync, holds up the timer
  * too. A hang there is left to the file's own limit.
@@ -21,10 +24,12 @@ import { clearTimeout, setTimeout } from 'node:timers';
 export const TEST_LIMIT_MS = Number(process.env.TEST_LIMIT_MS || 30_000);
 
 beforeEach((context) => {
-  const { fullName, signal } = context as TestContext;
+  const { filePath, fullName, signal } = context as TestContext;
   const timer = setTimeout(() => {
-    // Written at once, since the process ends on the next line.
-    writeSync(2, `test timed out after ${TEST_LIMIT_MS} ms: ${fullName}\n`);
+    // Written at once, since the process ends on the next line. It names the
+    // file because the runner reports no failure for the file itself when a
+    // test in it has already failed.
+    writeSync(2, `test timed out after ${TEST_LIMIT_MS} ms: ${fullName}, in ${filePath}\n`);
     process.exit(1);
   }, TEST_LIMIT_MS);
   // So the timer never keeps a process running that would have ended.

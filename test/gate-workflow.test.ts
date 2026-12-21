@@ -168,8 +168,18 @@ describe('a hung gate run fails in minutes', () => {
     ], { file: 5_000, test: 500 });
     assert.notEqual(status, 0);
     assert.match(output, /^\s*ok \d+ - the test before the hang$/m);
-    assert.match(output, /test timed out after 500 ms: a suite > a promise nothing settles$/m);
+    assert.match(output, /test timed out after 500 ms: a suite > a promise nothing settles, in .*\bhung\.test\.ts$/m);
     assert.match(output, /^not ok \d+ - .*\bhung\.test\.ts$/m);
+  });
+
+  test('a hang after a failed test is named with its file, which the runner then leaves out', () => {
+    const { status, output } = runFile([
+      "import { test } from 'node:test';",
+      "test('fails', () => { throw new Error('no'); });",
+      `test('hangs', ${HANG});`,
+    ], { file: 5_000, test: 500 });
+    assert.notEqual(status, 0);
+    assert.match(output, /test timed out after 500 ms: hangs, in .*\bhung\.test\.ts$/m);
   });
 
   test('of tests that run at once, only the one that hangs is named', () => {
@@ -181,7 +191,7 @@ describe('a hung gate run fails in minutes', () => {
       '});',
     ], { file: 5_000, test: 500 });
     assert.notEqual(status, 0);
-    assert.deepEqual(output.match(/test timed out after .*/g), ['test timed out after 500 ms: at once > hangs']);
+    assert.deepEqual(output.match(/test timed out after .*(?=, in )/g), ['test timed out after 500 ms: at once > hangs']);
   });
 
   test('a file whose tests all finish passes, though it outlasts one test\'s limit', () => {
