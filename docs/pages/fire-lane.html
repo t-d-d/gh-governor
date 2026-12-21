@@ -244,7 +244,7 @@ svg text { font-family: var(--font-mono); fill: var(--ink); }
   <div class="context">
     <section aria-labelledby="ctx-lane">
       <h2 id="ctx-lane">The lane</h2>
-      <p>Every producer sends to one FIFO queue, <code>governor-fires.fifo</code>, in one message group. The webhook receiver sends GitHub's deliveries, hook calls and the two-hourly pickup. A turn sends the <code>unblocked</code> fires it queues, and <code>scripts/run-turn.mjs</code> sends a fire by hand.</p>
+      <p>Every producer sends to one FIFO queue, <code>governor-fires.fifo</code>, in one message group. The webhook receiver sends GitHub's deliveries, hook calls and the two-hourly pickup. A turn sends the fires it queues, such as a close's <code>unblocked</code> fires and the hourly fire's <code>review</code> of a pull request whose last review did not run, and <code>scripts/run-turn.mjs</code> sends a fire by hand.</p>
       <p>The dispatcher task, <code>dispatch/lane.mjs</code> on Fargate, is the lane's only reader. Once started, it takes fires until the lane has been empty for 5 minutes, so a burst pays one cold start.</p>
     </section>
     <section aria-labelledby="ctx-constraints">

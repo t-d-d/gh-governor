@@ -450,6 +450,7 @@ describe('planSweep: the bare schedule fire\'s plan', () => {
     const calls: string[] = [];
     const tickets = new Map<number, unknown>([[5, READY_TICKET]]);
     const reader = {
+      openPulls: async () => [],
       readyIssues: async (labels: readonly string[]) => {
         calls.push(`list ${labels.join(', ')}`);
         return labels.length === 1 && labels[0] === WAIT_LABEL ? waiting : [READY_TICKET];
