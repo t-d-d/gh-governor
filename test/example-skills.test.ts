@@ -50,6 +50,14 @@ describe('examples/skills/', () => {
     }
   });
 
+  test('every README points at "Credit a copy" on the line that says to copy the skill', () => {
+    for (const folder of folders) {
+      const copyLines = read(`${SKILLS}${folder}/README.md`).split('\n').filter((line) => line.startsWith('- Copy the skill '));
+      assert.equal(copyLines.length, 1, `${folder}: one line says to copy the skill`);
+      assert.ok(copyLines[0]?.includes('["Credit a copy" in setup.md](../../setup.md#credit-a-copy)'), `${folder}: ${copyLines[0]}`);
+    }
+  });
+
   test('setup.md names every skill folder, and sends a session to the link in its README', () => {
     const setup = read('examples/setup.md');
     assert.match(setup, /^## Add one skill$/m);

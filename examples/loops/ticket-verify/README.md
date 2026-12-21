@@ -24,7 +24,7 @@ When 5 issues have closed, or 7 days have passed, whichever comes first. `when` 
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/ticket-verify/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/ticket-verify/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": the queue, the verified label, the start date, how a deploy is known, the table's column and its values, the labels for a filed ticket, and the tracking issue's number.
 - Set the start date once, to when the table came into the pull request template, and leave it. An earlier date files a ticket for every criterion of every old ticket.
 - Create the verified label. Governor creates only the claim label.

@@ -21,7 +21,7 @@ First, whenever a session is given an issue number. The session the [ticket work
 
 ## Fitting it to a repo
 
-- Copy the skill from the link above to `.claude/skills/fetch-ticket/SKILL.md`, and credit it to that link.
+- Copy the skill from the link above to `.claude/skills/fetch-ticket/SKILL.md`, and credit it to that link as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite its last section, "Running it here": how a session reaches GitHub, the hold label, the parent line and its label, and where the written rules live.
 - In a repo with no written rules, take out step 6, the rules line under "Then state" and the "Written rules" line.
 - Add this line to the repo's `CLAUDE.md`, so every session runs it:

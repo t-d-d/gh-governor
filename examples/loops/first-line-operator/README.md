@@ -30,7 +30,7 @@ On each alarm, up to 4 an hour. `perHour` in `entry.json` sets the cap.
 
 ## Fitting it to a repo
 
-- Copy `prompt.md` to `.github/hooks/operator.md`, the path the entry's `prompt.file` reads.
+- Copy `prompt.md` to `.github/hooks/operator.md`, the path the entry's `prompt.file` reads. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the prompt's last section, "Running it here": where the runbook is, how a session reads the account and which logs to read first, what only the owner can do, and the repo's own rules.
 - Pick one of two shapes. **Email and hook for every alarm**: the repo's email stays on the alerts topic beside the function, so no alarm is lost. **Email only when the hook fails**: the topic has only the function, and the step passes `fallback-email` from a secret.
 - A public repo passes `hook-url-parameter` and `hook-key-parameter`, two Parameter Store names in its own account, in place of the two secrets. The hooks page says why.
