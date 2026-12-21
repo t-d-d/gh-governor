@@ -117,7 +117,7 @@ export const planUnblocked = async (invocation, ctx) => {
   // nobody builds, `row` as the turn read it: governor's comment is a
   // record for people, which the relay sends to nobody. A send that fails
   // is logged, and the comment stands.
-  /** @param {{ body?: unknown, author?: string, association?: string, app?: boolean }} row @param {string} comment */
+  /** @param {import('./roles.mjs').TicketRow} row @param {string} comment */
   const tellOwnerOf = async (row, comment) => {
     await specOwnerTeller({
       read: async () => row,
