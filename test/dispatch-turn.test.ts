@@ -3938,12 +3938,12 @@ describe('run — periodics', () => {
     }
   });
 
-  test('after the baseline, the first run says so', async () => {
+  test('after the baseline, the first run says so and names the baseline\'s time', async () => {
     const h = harness();
     h.periodics.set(key(RETRO.name), { at: ago(8), session: null, baseline: true });
     h.periodics.set(key(REVIEW.name), fired(1));
     await run({ source: 'aws.events' }, h.deps as never);
-    assert.equal(h.launches[0]?.prompt, signed(`${RETRO.prompt}\n\nThis is the first run of this periodic that governor has a record of.`));
+    assert.equal(h.launches[0]?.prompt, signed(`${RETRO.prompt}\n\nThis is the first run of this periodic that governor has a record of. The record starts at ${ago(8)}.`));
   });
 
   test('a repo\'s prompt cannot drop or reword governor\'s line', async () => {
