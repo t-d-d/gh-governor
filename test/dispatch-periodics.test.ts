@@ -241,9 +241,9 @@ describe('periodicPrompt', () => {
     assert.ok(!text.includes(`#${LISTED_MAX + 1} `));
   });
 
-  test('or saying this is the first run, where the record is the baseline', () => {
+  test('or saying this is the first run and when the record starts, where the record is the baseline', () => {
     const text = periodicPrompt('Run a retro.', { at: '2026-10-20T12:00:00.000Z', session: null, baseline: true });
-    assert.equal(text, 'Run a retro.\n\nThis is the first run of this periodic that governor has a record of.');
+    assert.equal(text, 'Run a retro.\n\nThis is the first run of this periodic that governor has a record of. The record starts at 2026-10-20T12:00:00.000Z.');
   });
 });
 

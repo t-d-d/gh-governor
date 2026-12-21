@@ -334,12 +334,13 @@ export const sharedWindow = (window, oldest) => {
 
 /**
  * The line governor writes under a periodic's prompt: when it last fired,
- * or that this is the first run governor knows of. No repo can drop or
- * reword it.
+ * or that this is the first run governor knows of and when its record
+ * starts. Either way it gives a time to fetch history from. No repo can drop
+ * or reword it.
  *
  * @param {PeriodicRecord} read The record the turn read.
  */
-const lastFireLine = (read) => (read.baseline ? 'This is the first run of this periodic that governor has a record of.' : `This periodic last fired at ${read.at}.`);
+const lastFireLine = (read) => (read.baseline ? `This is the first run of this periodic that governor has a record of. The record starts at ${read.at}.` : `This periodic last fired at ${read.at}.`);
 
 /**
  * One counted item's line under the prompt. An item that names its author
