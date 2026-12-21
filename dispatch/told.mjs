@@ -21,7 +21,7 @@
  */
 
 import { sameSession, sessionId } from './webhook/subscribe.mjs';
-import { rolesFrom, rolesOf, rolesText, sessionLink, titleLink } from './roles.mjs';
+import { askedOf, rolesFrom, rolesOf, rolesText, sessionLink, titleLink } from './roles.mjs';
 import { messageOf } from '../scripts/lib/error-message.mjs';
 import { relayOf } from './trust.mjs';
 import { refusedAs } from './deliveries.mjs';
@@ -42,18 +42,21 @@ export const unmarked = (text) => text.replace(/\n*<!-- governor:[^>]*-->/g, '')
 
 /**
  * A spec owner's message of governor's comment on its ticket: the comment,
- * and that the spec owner weighs it as it weighs any comment: it edits the
- * body where it agrees a change is needed, and replies where it does not.
+ * and what it asks of the spec owner, as any comment on the ticket does
+ * (`askedOf`, dispatch/webhook/roles-text.mjs): on an open ticket, to edit
+ * the body where it agrees a change is needed and to reply where it does
+ * not, and on a closed one, nothing.
  *
  * @param {number} issue
  * @param {string} comment
+ * @param {boolean} open whether the ticket is open
  */
-export const specOwnerNote = (issue, comment) => [
+export const specOwnerNote = (issue, comment, open) => [
   `Governor commented on #${issue}:`,
   '',
   unmarked(comment),
   '',
-  rolesText({ issue, owner: null, builders: [] }, { role: 'spec owner', merged: false }, { duty: true }),
+  rolesText({ issue, owner: null, builders: [] }, { role: 'spec owner', merged: false }, askedOf('comment', open)),
 ].join('\n');
 
 /**
@@ -200,8 +203,12 @@ export const specOwnerTeller = ({ read, relay, deliver, log, repo }) => async (i
   const about = { repo, issue, change: 'comment' };
   /** @type {string | null} */
   let owner;
+  let open;
   try {
-    ({ owner } = await rolesOf({ issue, relay, ticket: row ?? await read(issue) }));
+    const ticket = row ?? await read(issue);
+    ({ owner } = await rolesOf({ issue, relay, ticket }));
+    // A row with no state counts as open, as `rolesOf` counts it.
+    open = (ticket.state ?? 'open') === 'open';
   } catch (error) {
     log(TOLD, { ...about, level: 'error', outcome: 'nobody told', error: messageOf(error), reason: 'the ticket could not be read for its spec owner; the comment stands' });
     return;
@@ -210,7 +217,7 @@ export const specOwnerTeller = ({ read, relay, deliver, log, repo }) => async (i
     log(TOLD, { ...about, outcome: 'nobody told', reason: 'its body names no spec owner' });
     return;
   }
-  await sendAll({ deliver, log, issue, about, sends: [{ session: owner, text: specOwnerNote(issue, comment), role: 'spec owner' }] });
+  await sendAll({ deliver, log, issue, about, sends: [{ session: owner, text: specOwnerNote(issue, comment, open), role: 'spec owner' }] });
 };
 
 /** Each turn's last queued tell, so its tellers send one at a time. @type {WeakMap<object, Promise<void>>} */
