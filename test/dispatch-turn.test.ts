@@ -3705,6 +3705,14 @@ describe('run: the bare fire reviews again a PR whose last review did not run', 
     assert.equal(since.queued.length, 1, 'a verdict starts the day again');
   });
 
+  test('a review whose comment fails after its verdict each time is one that did not finish: its own verdict does not start the day again', async () => {
+    const didNotFinish = (hours: number) => ended('The PR review did not finish.', hours);
+    const verdict = (hours: number) => ended('Waits for a description edit: x (test 3).', hours);
+    assert.equal((await bareTurn({ runs: [didNotFinish(1), verdict(1), didNotFinish(23), verdict(23)] })).queued.length, 1);
+    assert.deepEqual((await bareTurn({ runs: [didNotFinish(1), verdict(1), didNotFinish(13), verdict(13), didNotRun(25)] })).queued, []);
+    assert.equal((await bareTurn({ runs: [didNotFinish(1), verdict(1), verdict(2), didNotRun(25)] })).queued.length, 1, 'an earlier review\'s verdict does');
+  });
+
   test('a repo with prReview off is not read, and one with pickup off or not due for its sweep still is', async () => {
     const off = await bareTurn({ runs: [didNotRun(1)], file: (c) => { c.prReview!.enabled = false; } });
     assert.deepEqual([off.queued, off.read], [[], []]);
@@ -3729,6 +3737,13 @@ describe('run: the bare fire reviews again a PR whose last review did not run', 
       assert.equal(h.sweepWrites.length, 1, 'the sweep still ran');
       assert.equal(exitCodeFor(result as never), 1);
     }
+  });
+
+  test('a rate limit GitHub answers with a 403 is a failed read, not a missing permission, and the repo\'s other PRs wait for the next fire', async () => {
+    const { h, read, result } = await bareTurn({ pulls: [pull(12), pull(13)], checks: async () => { throw Object.assign(new Error('403 rate limit exceeded'), { status: 403, rateLimited: true }); } });
+    assert.ok(h.logged.some((l) => l.event === 'dispatch-review-again' && l.level === 'error'), JSON.stringify(h.logged));
+    assert.equal(read.length, 1);
+    assert.equal(exitCodeFor(result as never), 1);
   });
 
   test('an installation that has not granted the Checks permission has no governor run to read, and fails nothing', async () => {

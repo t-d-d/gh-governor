@@ -85,7 +85,7 @@
  * owed message, and one edited in place at the same head and body tells
  * nobody again.
  *
- * A review that did not finish or start (`DID_NOT_RUN`) is run again by the
+ * A review that did not finish or start (`DID_NOT_RUN`, `DID_NOT_FINISH`) is run again by the
  * hourly bare fire, which queues a `review` fire for each open PR whose
  * latest `governor` check says so ({@link rerunReviews}), for a day at most.
  *
@@ -287,8 +287,15 @@ const TITLE_CHARS = 200;
 /** How much of an error a check that did not finish quotes: a check run on a public repo is public. */
 const ERROR_CHARS = 300;
 
-/** The `governor` check's title for a review that did not finish or start. */
+/** The `governor` check's title for a review that reached no verdict. */
 const DID_NOT_RUN = 'The PR review did not run.';
+
+/**
+ * The `governor` check's title for a review that wrote its verdict's check
+ * and then failed, as where GitHub refused its comment. The run before it at
+ * the head is that verdict, which {@link rerunReviews} does not count.
+ */
+const DID_NOT_FINISH = 'The PR review did not finish.';
 
 /** What a check whose review no hourly fire queues again tells the reader to do. */
 const RUNS_AGAIN = 'A push or an edit to the description runs it again.';
@@ -588,6 +595,9 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
   // Set once a pass's success check is written and its merge is sent: a
   // fault after that is the merge's, not a review that did not run.
   let merging = false;
+  // Set once the verdict's check is written: a fault after that leaves the
+  // verdict's run under its own.
+  let answered = false;
   // The check's Details link: the pull request it reviews.
   let url = '';
   /**
@@ -735,6 +745,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // The check is the conclusion's name. A conflict is the author
     // session's to push, so `failure`: `neutral` passes a required check.
     await check(answer.conclusion === 'success' && !conflict ? 'success' : acts ? 'failure' : 'neutral', firstSentence(text), text);
+    answered = true;
     if (outcome === 'merged') {
       merging = true;
       // A refusal on the pass's own check still pending, and on no other
@@ -810,7 +821,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       // that fails here too leaves the review's own error as the one told.
       const quoted = message.length <= ERROR_CHARS ? message : `${upTo(message, ERROR_CHARS - 1).trimEnd()}…`;
       const why = limited ? `The claude.ai login's usage limit stopped it: ${quoted}` : `It failed: ${quoted}`;
-      await check('failure', merging ? MERGE_FAILED : DID_NOT_RUN, `${sentence(why)} ${merging ? RUNS_AGAIN : RERUNS}`).catch(() => {});
+      await check('failure', merging ? MERGE_FAILED : answered ? DID_NOT_FINISH : DID_NOT_RUN, `${sentence(why)} ${merging ? RUNS_AGAIN : RERUNS}`).catch(() => {});
     }
     return { ...reviewed, outcome: limited ? 'limited' : 'failed', error: message };
   }
@@ -819,14 +830,17 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
 /**
  * The bare schedule fire's reviews of one repo: a `review` fire for each open,
  * non-draft PR whose latest `governor` check at its head says the review did
- * not run, unless the first such check since governor's last verdict there is
- * older than {@link RERUN_FOR_MS}. The PR then waits for a push or an edit. A
+ * not run or finish, unless the first such check since governor's last verdict
+ * there is older than {@link RERUN_FOR_MS}. The PR then waits for a push or an
+ * edit. The verdict of a review that did not finish is not one: a comment
+ * GitHub always refuses would start the day again every hour. A
  * run in progress is a review waiting on a check, whose end reviews it. The
  * checks' own ages are the bound, so nothing is kept for a later turn.
  *
  * Catches its own failures: one it could not read or queue is logged at error
  * and returned, and the next bare fire looks again. An installation that has
- * not granted the Checks permission (a 403) has no `governor` check to read.
+ * not granted the Checks permission (a 403) has no `governor` check to read. A
+ * rate limit leaves the repo's other PRs to the next fire.
  *
  * @param {{
  *   reader: Pick<ReviewReader, 'ownCheckRuns'> & { openPulls: () => Promise<Array<{ number: number, draft: boolean, headSha: string }>> },
@@ -857,9 +871,17 @@ export const rerunReviews = async ({ reader, repo, now, enqueue, log }) => {
     if (draft) continue;
     try {
       const runs = await reader.ownCheckRuns(CHECK, headSha);
-      const verdict = runs.findIndex((r) => r.title !== DID_NOT_RUN);
-      const first = (verdict === -1 ? runs : runs.slice(0, verdict)).at(-1);
-      if (first === undefined) continue;
+      /** @type {{ completedAt: string } | null} */
+      let first = null;
+      // Whether the run below is the verdict of a review that did not finish.
+      let itsOwn = false;
+      for (const run of runs) {
+        const stopped = run.title === DID_NOT_RUN || run.title === DID_NOT_FINISH;
+        if (!stopped && !itsOwn) break;
+        if (stopped) first = run;
+        itsOwn = run.title === DID_NOT_FINISH;
+      }
+      if (first === null) continue;
       if (!(now - Date.parse(first.completedAt) <= RERUN_FOR_MS)) {
         log(RERUN_EVENT, { level: 'info', repo, pr, headSha, outcome: 'left', reason: `its review first did not run at ${first.completedAt}, more than a day ago: a push or an edit reviews it` });
         continue;
@@ -868,11 +890,13 @@ export const rerunReviews = async ({ reader, repo, now, enqueue, log }) => {
       await enqueue({ fire: { ...build.review({ pr, headSha }), repo }, reason: `the last review of ${repo}#${pr} did not run at ${headSha.slice(0, 12)}: review it again` }, rerunId(repo, pr, headSha));
       log(RERUN_EVENT, { level: 'info', repo, pr, headSha, outcome: 'queued' });
     } catch (error) {
-      if (/** @type {{ status?: number }} */ (error)?.status === 403) {
+      const { status, rateLimited } = /** @type {{ status?: number, rateLimited?: boolean }} */ (error);
+      if (status === 403 && rateLimited !== true) {
         log(RERUN_EVENT, { level: 'info', repo, outcome: 'refused', reason: messageOf(error) });
         return unread;
       }
       failed(error, { pr });
+      if (rateLimited === true) return unread;
     }
   }
   return unread;

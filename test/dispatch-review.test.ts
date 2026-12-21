@@ -2417,6 +2417,14 @@ describe('fitness: the review posts its verdict as the `governor` check (pr-revi
     assert.deepEqual(refused.writes, ['check success', 'merge', 'check failure'], 'the refused merge\'s success is overwritten');
   });
 
+  test('a review whose comment GitHub refuses after its verdict says it did not finish, and that governor runs it again', async () => {
+    const h = harness({ answers: [COSTS], comment: async () => { throw new Error('502 Bad Gateway'); } });
+    assert.deepEqual((await review({ kind: 'review', pr: 767 }, h)).reviews.map((r) => r.outcome), ['failed']);
+    assert.deepEqual(h.checkRuns.map((c) => c.state), ['failure', 'failure'], 'the verdict, then the fault');
+    assert.equal(h.checkRuns[1]!.title, 'The PR review did not finish.');
+    assert.match(h.checkRuns[1]!.summary, /502 Bad Gateway\. Governor runs it again within the hour/);
+  });
+
   test('a long error is quoted cut on a character: an emoji at the cut is dropped whole, not split', async () => {
     // 298 units then emoji puts the cut at 299 between the two halves of a pair.
     const message = `${'x'.repeat(298)}${'😀'.repeat(20)}`;
