@@ -677,7 +677,7 @@ describe('run — one dispatch', () => {
     const { deps, calls, launches, comments } = harness();
     const result = turn(await run({ kind: 'dispatch', prompt: 'hello', sessionName: 'TEST' }, deps as never));
     assert.deepEqual(calls.slice(0, 5), ['githubToken', 'workspace.prepare', 'secret.get', 'workspace.writeLogin', 'workspace.useAccount'], 'the repo\'s config is read first');
-    assert.deepEqual(launches, [{ prompt: signed('hello'), sessionName: 'TEST', model: 'claude-opus-5-5', repo: REPO, environment: JSON.parse(FACTORY_FILE).runsOn.environment }]);
+    assert.deepEqual(launches, [{ prompt: signed('hello'), sessionName: 'TEST', model: 'claude-opus-5-6', repo: REPO, environment: JSON.parse(FACTORY_FILE).runsOn.environment }]);
     assert.deepEqual(comments, []);
     assert.ok(!calls.includes('heartbeat'));
     assert.deepEqual(result.dispatched, [{ repo: REPO, issue: null, outcome: 'dispatched', sessionUrl: 'https://claude.ai/code/session_01ABC' }]);
