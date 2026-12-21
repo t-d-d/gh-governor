@@ -407,18 +407,18 @@ describe('launch-session.py argv', () => {
   // The effort is the CLI's own --effort, which the cloud create request
   // carries to the session. Passed only where the launch names one: without
   // it the session takes its model's default, as before the key existed.
-  test('names the environment in --settings only where DISPATCH_ENVIRONMENT gives one, ahead of the cloud flag', () => {
-    const argv = argvFrom({ ...NO_ENV, DISPATCH_ENVIRONMENT: 'env_01MAC' });
-    assert.deepEqual(argv, ['--settings', '{"remote": {"defaultEnvironmentId": "env_01MAC"}}', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);
-    assert.ok(!argvFrom(NO_ENV).includes('--settings'));
-  });
-
   test('passes --effort only where DISPATCH_EFFORT names one, beside the model and ahead of the cloud flag', () => {
     const argv = argvFrom({ ...NO_ENV, CLAUDE_MODEL: 'claude-opus-5', DISPATCH_EFFORT: 'xhigh' });
     assert.deepEqual(argv, ['--model', 'claude-opus-5', '--effort', 'xhigh', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);
     for (const env of [NO_ENV, { ...NO_ENV, DISPATCH_EFFORT: '' }, { ...NO_ENV, CLAUDE_MODEL: 'claude-opus-5', DISPATCH_EFFORT: '' }]) {
       assert.ok(!argvFrom(env).includes('--effort'), `no effort was asked for: ${argvFrom(env).join(' ')}`);
     }
+  });
+
+  test('names the environment in --settings only where DISPATCH_ENVIRONMENT gives one, ahead of the cloud flag', () => {
+    const argv = argvFrom({ ...NO_ENV, DISPATCH_ENVIRONMENT: 'env_01MAC' });
+    assert.deepEqual(argv, ['--settings', '{"remote": {"defaultEnvironmentId": "env_01MAC"}}', '--permission-mode', 'auto', '--ref', 'main', '--cloud', 'do the thing']);
+    assert.ok(!argvFrom(NO_ENV).includes('--settings'));
   });
 
   // Claude Code exports CLAUDE_EFFORT to every shell and hook it runs, the
