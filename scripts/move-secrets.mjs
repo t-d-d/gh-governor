@@ -38,7 +38,7 @@ import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, putArgv } from './lib/parameter-store.mjs';
-import { runStoppable, stopPoint } from './lib/stoppable.mjs';
+import { holdSignals, runStoppable, stopPoint } from './lib/stoppable.mjs';
 
 /** The one value `--login-again` copies over its parameter's. */
 const LOGIN = 'claude-login';
@@ -124,6 +124,7 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
   await runStoppable(() => moveSecrets(parseArgs(process.argv.slice(2)), {
     aws: (argv, profile) => spawnSync('aws', [...argv, ...(profile ? ['--profile', profile] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
     writeTemp: (text) => {
+      holdSignals();
       const path = join(mkdtempSync(join(tmpdir(), 'governor-secret-')), 'value');
       writeFileSync(path, text, { mode: 0o600 });
       return path;

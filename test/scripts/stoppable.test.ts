@@ -22,8 +22,9 @@ const SCRIPTS: Record<string, string[]> = {
   'environment-alias': ['add', 'acme/factory', 'laptop', 'acme-laptop'],
 };
 
-/** Answers each read, and at a write notes the file it was given, then runs `$ON_PUT`. */
+/** Runs `$ON_READ` at each read and answers it, and at a write notes the file it was given, then runs `$ON_PUT`. */
 const AWS = `#!/bin/sh
+case "$*" in *put-parameter*) ;; *) eval "$ON_READ" ;; esac
 case "$*" in
   cloudformation*) echo '["https://abc123.lambda-url.us-east-1.on.aws/"]' ;;
   sts*) echo 123456789012 ;;
@@ -37,15 +38,17 @@ esac
 `;
 
 const CLAUDE = `#!/bin/sh
+echo sign-in >> "$SIGN_INS"
 echo '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1,"scopes":["user:sessions:claude_code"]}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
 eval "$ON_SIGN_IN"
 `;
 
 /**
  * Runs a script with `onPut` as what the fake aws does once it has the file,
- * and `onSignIn` as what the fake claude does once it has written the login.
+ * `onSignIn` as what the fake claude does once it has written the login, and
+ * `onRead` as what the fake aws does before it answers a read.
  */
-const runScript = (script: string, onPut: string, onSignIn = '') => {
+const runScript = (script: string, { onPut = 'exit 0', onSignIn = '', onRead = '' } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'stoppable-'));
   try {
     const at = (name: string) => join(dir, name);
@@ -55,12 +58,12 @@ const runScript = (script: string, onPut: string, onSignIn = '') => {
     const done = spawnSync(process.execPath, [fileURLToPath(new URL(`../../scripts/${script}.mjs`, import.meta.url)), ...SCRIPTS[script]!], {
       encoding: 'utf8',
       timeout: 30_000,
-      env: { PATH: `${at('bin')}:${process.env.PATH}`, TMPDIR: at('tmp'), HOME: at('home'), SEEN: at('seen'), ON_PUT: onPut, ON_SIGN_IN: onSignIn },
+      env: { PATH: `${at('bin')}:${process.env.PATH}`, TMPDIR: at('tmp'), HOME: at('home'), SEEN: at('seen'), ON_PUT: onPut, ON_SIGN_IN: onSignIn, ON_READ: onRead, SIGN_INS: at('sign-ins') },
     });
     const seen = existsSync(at('seen')) ? readFileSync(at('seen'), 'utf8').trim().split('\n') : [];
     const files = [at('tmp'), at('home')].flatMap((under) => readdirSync(under, { recursive: true, withFileTypes: true }))
       .filter((entry) => entry.isFile()).map((entry) => entry.name);
-    return { status: done.status, signal: done.signal, stderr: done.stderr, seen, left: [...files, ...seen.filter((path) => existsSync(path))] };
+    return { status: done.status, signal: done.signal, stderr: done.stderr, seen, signedIn: existsSync(at('sign-ins')), left: [...files, ...seen.filter((path) => existsSync(path))] };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -69,7 +72,7 @@ const runScript = (script: string, onPut: string, onSignIn = '') => {
 for (const script of Object.keys(SCRIPTS)) {
   describe(`scripts/${script}.mjs, stopped while aws writes`, () => {
     test('a run nothing stops passes, and leaves no file', () => {
-      const done = runScript(script, 'exit 0');
+      const done = runScript(script);
       assert.equal(done.status, 0, done.stderr);
       assert.notEqual(done.seen.length, 0, 'aws was given a file');
       assert.deepEqual(done.left, []);
@@ -82,7 +85,7 @@ for (const script of Object.keys(SCRIPTS)) {
         ['the script alone', `kill -${signal} $PPID; sleep 0.1`],
       ] as const) {
         test(`SIG${signal} to ${who} leaves no file, and the run ends by that signal`, () => {
-          const done = runScript(script, onPut);
+          const done = runScript(script, { onPut });
           assert.notEqual(done.seen.length, 0, `aws was given a file: ${done.stderr}`);
           assert.deepEqual(done.left, []);
           // Ended by the signal, not by an exit code, so a shell loop stops too.
@@ -96,15 +99,30 @@ for (const script of Object.keys(SCRIPTS)) {
 
 describe('scripts/lib/stoppable.mjs', () => {
   test('move-secrets copies no further secret after a signal to it alone', () => {
-    const done = runScript('move-secrets', 'kill -TERM $PPID; sleep 0.1');
+    const done = runScript('move-secrets', { onPut: 'kill -TERM $PPID; sleep 0.1' });
     assert.equal(done.seen.length, 1, done.seen.join('\n'));
   });
 
   test('mint-claude-login stores nothing after a signal to it alone during the sign-in, and removes the login', () => {
-    const done = runScript('mint-claude-login', 'exit 0', 'kill -TERM $PPID; sleep 0.1');
+    const done = runScript('mint-claude-login', { onSignIn: 'kill -TERM $PPID; sleep 0.1' });
     assert.deepEqual(done.seen, []);
     assert.deepEqual(done.left, []);
     assert.equal(done.signal, 'SIGTERM', done.stderr);
+  });
+
+  for (const script of ['hook-key', 'move-secrets', 'mint-claude-login', 'environment-alias']) {
+    test(`a signal to ${script} alone while aws reads stops it there, with nothing written and no sign-in`, () => {
+      const done = runScript(script, { onRead: 'kill -TERM $PPID; sleep 0.1' });
+      assert.deepEqual(done.seen, []);
+      assert.equal(done.signedIn, false);
+      assert.equal(done.signal, 'SIGTERM', done.stderr);
+    });
+  }
+
+  test('hook-key stopped at its second write still says the first was made', () => {
+    const done = runScript('hook-key', { onPut: 'case "$*" in *hook-url*) kill -INT $PPID; kill -INT $$ ;; esac' });
+    assert.equal(done.seen.length, 2);
+    assert.match(done.stderr, /now holds \/acme\/governor\/hook-key, but writing \/acme\/governor\/hook-url failed[^]*Stopped by SIGINT/);
   });
 
   // environment-alias's picker resumes its run from the terminal's input.
@@ -112,9 +130,10 @@ describe('scripts/lib/stoppable.mjs', () => {
     const lib = new URL('../../scripts/lib/stoppable.mjs', import.meta.url).href;
     const done = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import { spawnSync } from 'node:child_process';
-      import { runStoppable } from ${JSON.stringify(lib)};
+      import { holdSignals, runStoppable } from ${JSON.stringify(lib)};
       await runStoppable(async () => {
         await new Promise((resolve) => { process.stdin.once('data', () => { process.stdin.pause(); resolve(); }); });
+        holdSignals();
         spawnSync('sh', ['-c', 'kill -TERM $PPID; sleep 0.1']);
       });
     `], { encoding: 'utf8', input: 'x', timeout: 30_000 });

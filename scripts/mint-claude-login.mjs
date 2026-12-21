@@ -56,7 +56,7 @@ import { isCliEntry } from './lib/cli-entry.mjs';
 import { accountFromConfig, describeLogin, keychainAccount, keychainServiceName, parseLogin, storedLogin } from './lib/claude-login.mjs';
 import { messageOf } from './lib/error-message.mjs';
 import { NOT_FOUND, PARAMETERS, putArgv, reachArgv } from './lib/parameter-store.mjs';
-import { runStoppable, stopPoint } from './lib/stoppable.mjs';
+import { holdSignals, runStoppable, stopPoint } from './lib/stoppable.mjs';
 
 /**
  * What `spawnSync` hands back: `error` is set, and `status` null, when the
@@ -301,7 +301,10 @@ const realDeps = (profile) => ({
       return undefined;
     }
   })(),
-  mkdir: (dir) => mkdirSync(dir, { recursive: true, mode: 0o700 }),
+  mkdir: (dir) => {
+    holdSignals();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  },
   login: (configDir) =>
     spawnSync('claude', ['auth', 'login'], { stdio: 'inherit', env: loginEnv(process.env, configDir) }),
   readFile: (path) => readFileSync(path, 'utf8'),

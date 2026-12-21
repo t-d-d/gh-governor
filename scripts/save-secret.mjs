@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, putArgv } from './lib/parameter-store.mjs';
-import { runStoppable } from './lib/stoppable.mjs';
+import { holdSignals, runStoppable } from './lib/stoppable.mjs';
 
 /** Each parameter this script writes, by the name it is given on the command line. */
 export const SECRETS = Object.freeze({
@@ -138,6 +138,7 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
     saveSecret(parseArgs(process.argv.slice(2)), {
       readFile: (path) => readFileSync(path, 'utf8'),
       writeTemp: (text) => {
+        holdSignals();
         const path = join(mkdtempSync(join(tmpdir(), 'governor-secret-')), 'value');
         writeFileSync(path, text, { mode: 0o600 });
         return path;

@@ -48,7 +48,7 @@ import { CONFIG_PATH, readConfig } from '../dispatch/repo-config.mjs';
 import { isCliEntry } from './lib/cli-entry.mjs';
 import { PARAMETERS, getArgv } from './lib/parameter-store.mjs';
 import { URL_OUTPUT, readWebhookUrl, urlUnder } from './lib/conformance-webhook-url.mjs';
-import { runStoppable } from './lib/stoppable.mjs';
+import { holdSignals, runStoppable } from './lib/stoppable.mjs';
 
 /** The hook secret's parameter, which the operator writes once (scripts/save-secret.mjs). */
 export const HOOK_SECRET_ID = PARAMETERS['hook-secret'];
@@ -86,9 +86,11 @@ const PER_PAGE = 100;
  *   gh: (argv: string[], input?: string) => string,
  *   out: (line: string) => void,
  *   err: (line: string) => void,
+ *   hold: () => void,
  * }} Io
  *   `aws` and `gh` answer the CLI's stdout and throw with its message when
  *   the call fails. `gh` takes `input` on stdin.
+ *   `hold` keeps a signal waiting until the run is over, so that it leaves no key file.
  */
 
 /**
@@ -302,6 +304,7 @@ const targetAccount = (args, io, target) => {
 const writeParameters = (args, io, { key, url, account, target }) => {
   const keyName = `${args.parameterStore}/${KEY_PARAMETER}`;
   const urlName = `${args.parameterStore}/${URL_PARAMETER}`;
+  io.hold();
   const dir = mkdtempSync(join(tmpdir(), 'hook-key-'));
   try {
     const put = (/** @type {string} */ name, /** @type {string} */ type, /** @type {string} */ value) => {
@@ -406,6 +409,7 @@ if (isCliEntry(import.meta.url, process.argv[1])) {
       gh: (argv, input) => runCli('gh', argv, input),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
+      hold: holdSignals,
     });
   });
 }
