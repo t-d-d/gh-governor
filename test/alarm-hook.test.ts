@@ -781,6 +781,13 @@ describe('the alarm hook: the docs', () => {
     }
   });
 
+  test('docs/hooks.md grants logs:DescribeLogGroups on `*` each time it names it, since AWS takes no narrower resource for it', () => {
+    const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
+    const named = doc.split('\n').filter((line) => line.includes('DescribeLogGroups'));
+    assert.equal(named.length, 2, 'the deploy role\'s list and the part on reading the log');
+    for (const line of named) assert.match(line, /`logs:DescribeLogGroups`, which lists log groups\. It takes no resource but `\*`/);
+  });
+
   test('docs/hooks.md says the function logs to the stack\'s own log group, and how to recover a failed first apply', () => {
     const doc = readFileSync(resolve(REPO_ROOT, 'docs/hooks.md'), 'utf8');
     const logging = template().Resources.Function?.Properties?.LoggingConfig as { LogGroup?: { Ref?: string } } | undefined;
