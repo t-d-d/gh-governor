@@ -52,15 +52,15 @@ const isDoc = (/** @type {string} */ path) => path === 'README.md' || /^docs\/.+
  * `~/.` and the name is refused too.
  *
  * Three things pass. Its site, the name and `.com`, with or without a host
- * such as `www.` before it, and only when no other domain or extension
- * follows. A `.` that ends a sentence. And a slash after an owner, or a
+ * such as `www.` before it or a `:` or `#` right before it, and only when
+ * no other domain or extension follows. A `.` that ends a sentence. And a slash after an owner, or a
  * URL's `//` before the site: `owner/` and the name is the repo rule's
  * finding, and the site's URL is the site.
  */
 const SITE = '\\.com(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])';
 const NOT_BARE = new RegExp(
-  `(?<=[A-Za-z0-9_:#\\\\-]|(?<![A-Za-z0-9_./-])/|(?<![A-Za-z0-9_-])\\.)${OLD_HOME.source}` +
-    `|(?<=//)${OLD_HOME.source}(?!${SITE})` +
+  `(?<=[A-Za-z0-9_\\\\-]|(?<![A-Za-z0-9_./-])/|(?<![A-Za-z0-9_-])\\.)${OLD_HOME.source}` +
+    `|(?<=//|[:#])${OLD_HOME.source}(?!${SITE})` +
     `|${OLD_HOME.source}(?=[A-Za-z0-9_:#/\\\\-]|(?!${SITE})\\.[A-Za-z0-9_-])`,
   'gi',
 );

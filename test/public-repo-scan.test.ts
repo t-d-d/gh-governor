@@ -50,6 +50,8 @@ describe('scanText', () => {
     assert.deepEqual(kinds(`the service: ${OLD_HOME}`, 'README.md'), []);
     assert.deepEqual(kinds(`# ${OLD_HOME}`, 'docs/serving-a-repo.md'), []);
     assert.deepEqual(kinds(`the site: https://${OLD_HOME}.com`, 'README.md'), []);
+    assert.deepEqual(kinds(`the site:${OLD_HOME}.com`, 'README.md'), []);
+    assert.deepEqual(kinds(`x:${OLD_HOME}.yml`, 'README.md'), ['name']);
   });
 
   test('refuses the old home\'s name in a doc when a path follows it, and still passes the bare name and its site', () => {
