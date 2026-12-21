@@ -215,9 +215,6 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
       return { ok: false, err: `claude auth login ${exitReason(signIn)}; nothing was stored` };
     }
 
-    // A signal during the sign-in, which waits on a person, stores nothing.
-    await stopPoint();
-
     // The keychain on macOS, else the file; the CLI falls back to the file
     // when the keychain refuses the write (locked, none over ssh), so a Mac
     // reads both before concluding nothing was written.
@@ -255,6 +252,9 @@ export const mintClaudeLogin = async ({ repo, secret, to, profile }, deps) => {
       found.ok ? 'account and org ids stored' : `no account ids (${found.reason}): the task will look the org up on every call`
     }`;
 
+    // The sign-in and the keychain may each wait on a person: a signal
+    // during either stores nothing.
+    await stopPoint();
     if (to === 'parameter-store') {
       // The aws CLI reads the value from a file, so the login never sits in
       // an argument list; the file lives in the throwaway dir, removed below.

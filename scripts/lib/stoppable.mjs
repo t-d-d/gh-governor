@@ -69,6 +69,8 @@ export const runStoppable = async (main) => {
   if (held !== undefined) {
     console.error(`Stopped by ${held}.`);
     for (const signal of SIGNALS) process.off(signal, hold);
+    // The kernel drops the signal where the script is a container's first process.
+    process.exitCode = 1;
     process.kill(process.pid, held);
   } else if (failed) process.exit(1);
 };

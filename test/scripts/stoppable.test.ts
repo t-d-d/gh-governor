@@ -43,22 +43,29 @@ echo '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1,"scop
 eval "$ON_SIGN_IN"
 `;
 
+/** The macOS keychain, which holds nothing and may wait on a prompt: the script is stopped meanwhile. */
+const SECURITY = `#!/bin/sh
+case "$1" in find-*) kill -TERM $PPID; sleep 0.1; exit 1 ;; esac
+`;
+
 /**
  * Runs a script with `onPut` as what the fake aws does once it has the file,
  * `onSignIn` as what the fake claude does once it has written the login, and
- * `onRead` as what the fake aws does before it answers a read.
+ * `onRead` as what the fake aws does before it answers a read. `preload` is
+ * JavaScript, with no space in it, that runs in the script's process first.
  */
-const runScript = (script: string, { onPut = 'exit 0', onSignIn = '', onRead = '' } = {}) => {
+const runScript = (script: string, { onPut = 'exit 0', onSignIn = '', onRead = '', preload = '' } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'stoppable-'));
   try {
     const at = (name: string) => join(dir, name);
     for (const name of ['bin', 'tmp', 'home']) mkdirSync(at(name));
     writeFileSync(join(at('bin'), 'aws'), AWS, { mode: 0o755 });
     writeFileSync(join(at('bin'), 'claude'), CLAUDE, { mode: 0o755 });
+    writeFileSync(join(at('bin'), 'security'), SECURITY, { mode: 0o755 });
     const done = spawnSync(process.execPath, [fileURLToPath(new URL(`../../scripts/${script}.mjs`, import.meta.url)), ...SCRIPTS[script]!], {
       encoding: 'utf8',
       timeout: 30_000,
-      env: { PATH: `${at('bin')}:${process.env.PATH}`, TMPDIR: at('tmp'), HOME: at('home'), SEEN: at('seen'), ON_PUT: onPut, ON_SIGN_IN: onSignIn, ON_READ: onRead, SIGN_INS: at('sign-ins') },
+      env: { PATH: `${at('bin')}:${process.env.PATH}`, TMPDIR: at('tmp'), HOME: at('home'), SEEN: at('seen'), ON_PUT: onPut, ON_SIGN_IN: onSignIn, ON_READ: onRead, SIGN_INS: at('sign-ins'), ...(preload ? { NODE_OPTIONS: `--import=data:text/javascript,${preload}` } : {}) },
     });
     const seen = existsSync(at('seen')) ? readFileSync(at('seen'), 'utf8').trim().split('\n') : [];
     const files = [at('tmp'), at('home')].flatMap((under) => readdirSync(under, { recursive: true, withFileTypes: true }))
@@ -108,6 +115,21 @@ describe('scripts/lib/stoppable.mjs', () => {
     assert.deepEqual(done.seen, []);
     assert.deepEqual(done.left, []);
     assert.equal(done.signal, 'SIGTERM', done.stderr);
+  });
+
+  test('mint-claude-login on a Mac stores nothing after a signal to it alone at the keychain\'s prompt', () => {
+    const done = runScript('mint-claude-login', { preload: "Object.defineProperty(process,'platform',{value:'darwin'})" });
+    assert.equal(done.signedIn, true);
+    assert.deepEqual(done.seen, []);
+    assert.deepEqual(done.left, []);
+    assert.equal(done.signal, 'SIGTERM', done.stderr);
+  });
+
+  // As a container's first process, which the kernel lets ignore its own signal.
+  test('a stopped run exits 1 where the signal cannot end it', () => {
+    const done = runScript('save-secret', { onPut: 'kill -TERM $PPID; exit 1', preload: 'process.kill=()=>true' });
+    assert.equal(done.signal, null);
+    assert.equal(done.status, 1);
   });
 
   for (const script of ['hook-key', 'move-secrets', 'mint-claude-login', 'environment-alias']) {
