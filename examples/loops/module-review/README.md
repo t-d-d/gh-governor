@@ -21,7 +21,7 @@ Every 7 days. `when` in `entry.json` sets this.
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/module-review/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/module-review/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": the modules and their paths, the record issue's number, the default branch, where the written rules are, and the repo's own steps for a push.
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there.
 - The session pushes and raises a pull request with nobody asked. Where the repo's review may merge, check that the paths a module covers are ones you let it merge.

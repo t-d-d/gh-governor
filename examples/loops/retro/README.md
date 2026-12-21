@@ -25,7 +25,7 @@ Every 7 days. `when` in `entry.json` sets this.
 
 ## Fitting it to a repo
 
-- Copy `SKILL.md` to `.claude/skills/retro/SKILL.md`. The entry's prompt reads it from there.
+- Copy `SKILL.md` to `.claude/skills/retro/SKILL.md`. The entry's prompt reads it from there. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the skill's last section, "Running it here": the drop box and how the session reads it, the reducer's command, the ledger's number, the labels a defect's ticket carries, and where the repo keeps its hooks, checks and rules.
 - Put the entry under `periodics.sessions` in `.github/governor.json`, beside any loops already there.
 - The retro readies its own defect tickets. Governor counts a ready label only from someone the repo's `trust.start` lets in, so check that the session's account is one of them.

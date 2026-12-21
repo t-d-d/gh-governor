@@ -24,7 +24,7 @@ When a ticket is opened or reopened, and again each time a person edits its body
 
 ## Fitting it to a repo
 
-- Copy `prompt.md` to `.github/issue-review/mode.md`, the path the entry's `prompt.file` reads.
+- Copy `prompt.md` to `.github/issue-review/mode.md`, the path the entry's `prompt.file` reads. Credit the copy as ["Credit a copy" in setup.md](../../setup.md#credit-a-copy) says.
 - Rewrite the prompt's last section, "Running it here": what only the owner can do, and where the repo keeps its rules.
 - Use the ticket workflow's labels. The `success` label is `pickup.ready`, and the `neutral` label goes in `pickup.exclude`, as `docs/config-reference.md` advises. The claim label, the kinds never built whole and every hold label go in `when.exclude`, so the review leaves a held ticket alone.
 - Every label a conclusion adds starts with the review's name and a colon, so a review named `mode` may add `mode: afk`. Rename the review and its labels together.
