@@ -77,6 +77,7 @@ const readerOf = (w: World) => {
     closure: async () => ({ title: BLOCKER.title, reason: 'completed', pr: null, closedAt: '2026-12-17T11:00:00Z' }),
     comments: async () => (w.thread ?? []).map((c, i) => ({ id: i + 1, created_at: '2026-12-01T00:00:00Z', ...c })),
     allComments: async () => w.thread ?? [],
+    openPulls: async () => [],
     openClosing: async () => [],
     comment: async (_n: number, body: string) => { sink.comments.push(body); },
     addLabels: async (n: number, labels: string[]) => { sink.added.push([n, labels]); },

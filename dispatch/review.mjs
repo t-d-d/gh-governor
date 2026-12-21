@@ -85,6 +85,10 @@
  * owed message, and one edited in place at the same head and body tells
  * nobody again.
  *
+ * A review that did not finish or start (`DID_NOT_RUN`) is run again by the
+ * hourly bare fire, which queues a `review` fire for each open PR whose
+ * latest `governor` check says so ({@link rerunReviews}), for a day at most.
+ *
  * `reviewPull` reads and writes through the injected reader.
  */
 
@@ -126,12 +130,13 @@ import { RED_CONCLUSIONS } from '../scripts/lib/github-app.mjs';
  *   requiredChecks: (branch: string) => Promise<string[]>,
  *   checksAt: (sha: string) => Promise<Array<{ name: string, state: 'red' | 'green' | 'pending', app?: string }>>,
  *   ownCheck: (name: string, sha: string) => Promise<{ state: 'red' | 'green' | 'pending', title: string } | null>,
+ *   ownCheckRuns: (name: string, sha: string) => Promise<Array<{ state: 'red' | 'green' | 'pending', title: string, completedAt: string }>>,
  *   ciRuns: (path: string, sha: string) => Promise<Array<import('../scripts/lib/github-app.mjs').RunRow & { path: string }>>,
  * }} ReviewReader
  *   `requiredChecks`: the status checks a branch's protection and rulesets
  *   require. `checksAt`: the latest check runs and statuses at a commit,
  *   each red, green or pending, a check run with the slug of its App. `ownCheck`: governor's own
- *   latest run of a check at a commit, with its title, or null. `ciRuns`: a workflow's runs at a commit,
+ *   latest run of a check at a commit, with its title, or null. `ownCheckRuns`: all of them, newest first, each with when it completed. `ciRuns`: a workflow's runs at a commit,
  *   newest first.
  * @typedef {{ headSha: string, bodySha: string, readSha: string | null, pass: { reason: string, at: string } | null, again: boolean, owed?: Owed | null, proseSha?: string }} Verdict
  *   What a review that commented decided, as the next review relies on it:
@@ -259,6 +264,20 @@ export const ownerMessage = ({ pull, text, acts }) => {
  */
 export const ownerMessageId = (repo, pr, comment, at) => createHash('sha256').update(`pr-review:${repo.toLowerCase()}#${pr}:${at}:${comment}`).digest('hex');
 
+/** The bare schedule fire queued a review again, left one, or could not tell ({@link rerunReviews}). */
+const RERUN_EVENT = 'dispatch-review-again';
+
+/**
+ * The lane's deduplication id for a review the bare schedule fire queues
+ * again: the repo, the PR and the head, hashed, since SQS takes 128
+ * characters. SQS forgets it after five minutes, so the next hour's goes.
+ *
+ * @param {string} repo
+ * @param {number} pr
+ * @param {string} headSha
+ */
+const rerunId = (repo, pr, headSha) => createHash('sha256').update(`review-again:${repo.toLowerCase()}#${pr}:${headSha}`).digest('hex');
+
 /** The check run the review posts its verdict as. It is named for governor, not the review: it is a gate, and approves nothing. */
 export const CHECK = 'governor';
 
@@ -271,8 +290,19 @@ const ERROR_CHARS = 300;
 /** The `governor` check's title for a review that did not finish or start. */
 const DID_NOT_RUN = 'The PR review did not run.';
 
-/** What a review that did not finish or start tells the reader to do. */
+/** What a check whose review no hourly fire queues again tells the reader to do. */
 const RUNS_AGAIN = 'A push or an edit to the description runs it again.';
+
+/**
+ * How long the hourly fire goes on queueing a review that does not run at
+ * one head, from the first such check since governor's last verdict there.
+ * The checklist runs before the mergeable read, so a review that throws
+ * every time would run the model once an hour for as long as the PR is open.
+ */
+const RERUN_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** What a review the hourly fire queues again ({@link rerunReviews}) tells the reader, in place of {@link RUNS_AGAIN}. */
+const RERUNS = 'Governor runs it again within the hour, until a day after it first did not run at this commit. A push or an edit to the description runs it again too.';
 
 /** The `governor` check's title for a pass whose merge GitHub refused: the review ran. */
 const MERGE_FAILED = 'The merge failed.';
@@ -678,7 +708,7 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
     // A required check would wait on a PR that gets no check at all, so it
     // fails out loud, and the owner can bypass it.
     if (outOfTime) {
-      const why = `The review turn ran out of time before it reached this pull request. ${RUNS_AGAIN}`;
+      const why = `The review turn ran out of time before it reached this pull request. ${RERUNS}`;
       await check('failure', DID_NOT_RUN, why);
       return { ...reviewed, outcome: /** @type {Outcome} */ ('out-of-time'), reason: why };
     }
@@ -780,8 +810,70 @@ export const reviewPull = async ({ number, headSha, reader, judge, sleep, review
       // that fails here too leaves the review's own error as the one told.
       const quoted = message.length <= ERROR_CHARS ? message : `${upTo(message, ERROR_CHARS - 1).trimEnd()}…`;
       const why = limited ? `The claude.ai login's usage limit stopped it: ${quoted}` : `It failed: ${quoted}`;
-      await check('failure', merging ? MERGE_FAILED : DID_NOT_RUN, `${sentence(why)} ${RUNS_AGAIN}`).catch(() => {});
+      await check('failure', merging ? MERGE_FAILED : DID_NOT_RUN, `${sentence(why)} ${merging ? RUNS_AGAIN : RERUNS}`).catch(() => {});
     }
     return { ...reviewed, outcome: limited ? 'limited' : 'failed', error: message };
   }
+};
+
+/**
+ * The bare schedule fire's reviews of one repo: a `review` fire for each open,
+ * non-draft PR whose latest `governor` check at its head says the review did
+ * not run, unless the first such check since governor's last verdict there is
+ * older than {@link RERUN_FOR_MS}. The PR then waits for a push or an edit. A
+ * run in progress is a review waiting on a check, whose end reviews it. The
+ * checks' own ages are the bound, so nothing is kept for a later turn.
+ *
+ * Catches its own failures: one it could not read or queue is logged at error
+ * and returned, and the next bare fire looks again. An installation that has
+ * not granted the Checks permission (a 403) has no `governor` check to read.
+ *
+ * @param {{
+ *   reader: Pick<ReviewReader, 'ownCheckRuns'> & { openPulls: () => Promise<Array<{ number: number, draft: boolean, headSha: string }>> },
+ *   repo: string,
+ *   now: number,
+ *   enqueue: ((message: import('./webhook/fire.mjs').FireMessage, dedupId: string) => Promise<string>) | undefined,
+ *   log: (event: string, context?: Record<string, unknown>) => void,
+ * }} args
+ * @returns {Promise<Array<{ repo: string, error: string }>>}
+ */
+export const rerunReviews = async ({ reader, repo, now, enqueue, log }) => {
+  /** @type {Array<{ repo: string, error: string }>} */
+  const unread = [];
+  /** @param {unknown} error @param {{ pr?: number }} [about] */
+  const failed = (error, about = {}) => {
+    log(RERUN_EVENT, { level: 'error', repo, ...about, error: messageOf(error), reason: 'the next hourly fire looks again' });
+    unread.push({ repo, error: `reviews that did not run: ${messageOf(error)}` });
+  };
+  /** @type {Array<{ number: number, draft: boolean, headSha: string }>} */
+  let open;
+  try {
+    open = await reader.openPulls();
+  } catch (error) {
+    failed(error);
+    return unread;
+  }
+  for (const { number: pr, draft, headSha } of open) {
+    if (draft) continue;
+    try {
+      const runs = await reader.ownCheckRuns(CHECK, headSha);
+      const verdict = runs.findIndex((r) => r.title !== DID_NOT_RUN);
+      const first = (verdict === -1 ? runs : runs.slice(0, verdict)).at(-1);
+      if (first === undefined) continue;
+      if (!(now - Date.parse(first.completedAt) <= RERUN_FOR_MS)) {
+        log(RERUN_EVENT, { level: 'info', repo, pr, headSha, outcome: 'left', reason: `its review first did not run at ${first.completedAt}, more than a day ago: a push or an edit reviews it` });
+        continue;
+      }
+      if (enqueue === undefined) throw new Error('this turn has no fire lane to queue the review on');
+      await enqueue({ fire: { ...build.review({ pr, headSha }), repo }, reason: `the last review of ${repo}#${pr} did not run at ${headSha.slice(0, 12)}: review it again` }, rerunId(repo, pr, headSha));
+      log(RERUN_EVENT, { level: 'info', repo, pr, headSha, outcome: 'queued' });
+    } catch (error) {
+      if (/** @type {{ status?: number }} */ (error)?.status === 403) {
+        log(RERUN_EVENT, { level: 'info', repo, outcome: 'refused', reason: messageOf(error) });
+        return unread;
+      }
+      failed(error, { pr });
+    }
+  }
+  return unread;
 };

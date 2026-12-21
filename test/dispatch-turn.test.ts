@@ -325,6 +325,8 @@ const harness = (...overs: Over[]) => {
       searches.push(id);
       return [];
     },
+    // No PR is open unless a test says otherwise.
+    openPulls: async (): Promise<Array<Record<string, unknown>>> => [],
     // No open PR closes a ticket unless a test says otherwise.
     openClosing: async (_n: number): Promise<Array<{ number: number; title: string; html_url: string }>> => [],
     // No claimed ticket is open unless a test says otherwise.
@@ -3616,6 +3618,123 @@ describe('run: a ticket held by its `Blocked until:` line', () => {
       assert.deepEqual(h.launches, []);
       assert.equal(h.comments.filter((c) => c.issue === 7 && c.body.includes(WAIT_UNREADABLE_MARKER)).length, 1, JSON.stringify(h.comments));
     });
+  });
+});
+
+/**
+ * A review that did not run (dispatch/review.mjs, `rerunReviews`): the bare
+ * schedule fire queues it again, for up to a day after it first did not run
+ * at the head.
+ */
+describe('run: the bare fire reviews again a PR whose last review did not run', () => {
+  const HOUR = 60 * 60 * 1000;
+  const AT_HEAD = 'a'.repeat(40);
+  type OwnRun = { state: 'red' | 'green' | 'pending'; title: string; completedAt: string };
+  /** A completed `governor` run, `hours` ago. */
+  const ended = (title: string, hours: number, state: OwnRun['state'] = 'red'): OwnRun => ({ state, title, completedAt: new Date(NOW - hours * HOUR).toISOString() });
+  const didNotRun = (hours: number) => ended('The PR review did not run.', hours);
+  const WAITING: OwnRun = { state: 'pending', title: 'Waits for its required checks to finish.', completedAt: '' };
+  const pull = (number: number, over: Record<string, unknown> = {}) => ({ number, draft: false, base: 'main', head: 'claude/x', headSha: AT_HEAD, title: 'T', html_url: '', body: '', ...over });
+  type Section = { enabled?: boolean };
+
+  /** A bare fire over the factory with `pulls` open and governor's `runs` at every head, newest first. */
+  const bareTurn = async ({ pulls = [pull(12)], runs = [] as OwnRun[], file = (_: Record<string, Section>) => {}, checks, enqueue, sweptAt }: {
+    pulls?: Array<Record<string, unknown>>;
+    runs?: OwnRun[];
+    file?: (config: Record<string, Section>) => void;
+    checks?: () => Promise<OwnRun[]>;
+    enqueue?: () => Promise<string>;
+    sweptAt?: string;
+  } = {}) => {
+    const config = JSON.parse(FACTORY_FILE);
+    file(config);
+    const queued: Array<{ fire: Record<string, unknown>; dedupId: string }> = [];
+    const read: string[] = [];
+    const h = harness({
+      github: { repo: (repo: string) => ({ configFile: factoryFiles(JSON.stringify(config))(repo) }) },
+      lane: {
+        enqueue: enqueue ?? (async ({ fire }: { fire: Record<string, unknown> }, dedupId: string) => { queued.push({ fire, dedupId }); return 'm'; }),
+      },
+    });
+    if (sweptAt !== undefined) h.sweeps.set(REPO, sweptAt);
+    withReader(h.deps, (reader) => ({
+      ...reader,
+      readyIssues: async () => [],
+      openPulls: async () => pulls,
+      ownCheckRuns: async (name: string, sha: string) => { read.push(`${name} ${sha}`); return checks === undefined ? runs : checks(); },
+    }));
+    const result = await run({ source: 'aws.events' }, h.deps as never);
+    return { h, queued, read, result };
+  };
+
+  test('a PR whose latest governor run at its head did not run is queued for a review of that PR and head', async () => {
+    const { queued, read, result } = await bareTurn({ runs: [didNotRun(1)] });
+    assert.deepEqual(queued.map((q) => q.fire), [{ kind: 'review', pr: 12, headSha: AT_HEAD, repo: REPO }]);
+    assert.deepEqual(read, [`governor ${AT_HEAD}`]);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('each queued review has its own deduplication id by PR and head, the same at a second fire, inside SQS\'s 128 characters', async () => {
+    const pulls = [pull(12), pull(13), pull(12, { headSha: 'b'.repeat(40) })];
+    const ids = async () => (await bareTurn({ pulls, runs: [didNotRun(1)] })).queued.map((q) => q.dedupId);
+    const first = await ids();
+    assert.equal(new Set(first).size, 3);
+    assert.ok(first.every((id) => id.length <= 128));
+    assert.deepEqual(await ids(), first);
+  });
+
+  test('a verdict, a review waiting on a check, a failed merge, a head with no governor run and a draft get none', async () => {
+    for (const [name, over] of [
+      ['a failure', { runs: [ended('Waits for a description edit: x (test 3).', 1), didNotRun(2)] }],
+      ['a success', { runs: [ended('Passes the PR review: x.', 1, 'green'), didNotRun(2)] }],
+      ['in progress', { runs: [WAITING, didNotRun(2)] }],
+      ['a failed merge', { runs: [ended('The merge failed.', 1), didNotRun(2)] }],
+      ['no run', { runs: [] }],
+      ['a draft', { pulls: [pull(12, { draft: true })], runs: [didNotRun(1)] }],
+    ] as const) {
+      const { queued } = await bareTurn(over as never);
+      assert.deepEqual(queued, [], name);
+    }
+  });
+
+  test('a review that has not run for more than a day at the head, counted from the last verdict there, is left for a push or an edit', async () => {
+    const stuck = await bareTurn({ runs: [didNotRun(1), didNotRun(13), didNotRun(25)] });
+    assert.deepEqual(stuck.queued, []);
+    assert.equal((await bareTurn({ runs: [didNotRun(1), didNotRun(13), didNotRun(23)] })).queued.length, 1);
+    const since = await bareTurn({ runs: [didNotRun(1), ended('Waits for a description edit: x (test 3).', 2), didNotRun(25)] });
+    assert.equal(since.queued.length, 1, 'a verdict starts the day again');
+  });
+
+  test('a repo with prReview off is not read, and one with pickup off or not due for its sweep still is', async () => {
+    const off = await bareTurn({ runs: [didNotRun(1)], file: (c) => { c.prReview!.enabled = false; } });
+    assert.deepEqual([off.queued, off.read], [[], []]);
+    const noPickup = await bareTurn({ runs: [didNotRun(1)], file: (c) => { c.pickup!.enabled = false; } });
+    assert.equal(noPickup.queued.length, 1);
+    const notDue = await bareTurn({ runs: [didNotRun(1)], sweptAt: new Date(NOW).toISOString() });
+    assert.deepEqual(notDue.h.sweepWrites, [], 'the repo is not due for its sweep');
+    assert.equal(notDue.queued.length, 1);
+  });
+
+  test('a fire for one ticket queues no review: only the bare fire does', async () => {
+    const h = harness();
+    withReader(h.deps, (reader) => ({ ...reader, openPulls: async () => { throw new Error('listed the open PRs'); } }));
+    const result = await run({ kind: 'schedule', repo: REPO, issue: 9 }, h.deps as never);
+    assert.equal(exitCodeFor(result as never), 0);
+  });
+
+  test('a read or a queue write that fails is told and fails the turn, and the rest of the fire goes on', async () => {
+    for (const over of [{ checks: async () => { throw new Error('502 Bad Gateway'); } }, { runs: [didNotRun(1)], enqueue: async () => { throw new Error('the lane refused it'); } }]) {
+      const { h, result } = await bareTurn(over);
+      assert.ok(h.logged.some((l) => l.event === 'dispatch-review-again' && l.level === 'error' && l.repo === REPO), JSON.stringify(h.logged));
+      assert.equal(h.sweepWrites.length, 1, 'the sweep still ran');
+      assert.equal(exitCodeFor(result as never), 1);
+    }
+  });
+
+  test('an installation that has not granted the Checks permission has no governor run to read, and fails nothing', async () => {
+    const { queued, result } = await bareTurn({ checks: async () => { throw Object.assign(new Error('403 Resource not accessible by integration'), { status: 403 }); } });
+    assert.deepEqual(queued, []);
+    assert.equal(exitCodeFor(result as never), 0);
   });
 });
 

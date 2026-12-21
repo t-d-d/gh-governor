@@ -1785,6 +1785,22 @@ describe('a served repo\'s reads', () => {
     });
   });
 
+  test('ownCheckRuns reads every run of a name governor\'s App posted at a commit, newest first, each with when it completed', async () => {
+    const SHA = 'c'.repeat(40);
+    const APP = 77;
+    const run = (id: number, over: Record<string, unknown> = {}) => ({ id, name: 'governor', status: 'completed', conclusion: 'failure', completed_at: `2026-09-26T0${id}:00:00Z`, app: { id: APP }, output: { title: `run ${id}` }, ...over });
+    const { fetch, calls } = fakeFetch({ [`https://api.github.com/repos/t-d-d/askme-mcp/commits/${SHA}/check-runs`]: { check_runs: [run(1), run(3, { status: 'in_progress', conclusion: null, completed_at: null }), run(4, { app: { id: 5 } }), run(2, { conclusion: 'success' })] } });
+    assert.deepEqual(await githubReader({ token: 't', repo: 't-d-d/askme-mcp', appId: APP, fetch }).ownCheckRuns('governor', SHA), [
+      { state: 'pending', title: 'run 3', completedAt: '' },
+      { state: 'green', title: 'run 2', completedAt: '2026-09-26T02:00:00Z' },
+      { state: 'red', title: 'run 1', completedAt: '2026-09-26T01:00:00Z' },
+    ]);
+    const { searchParams } = new URL(calls[0]!.url);
+    assert.deepEqual(['check_name', 'app_id', 'filter'].map((k) => searchParams.get(k)), ['governor', String(APP), 'all']);
+    assert.deepEqual(await githubReader({ token: 't', repo: 't-d-d/askme-mcp', fetch }).ownCheckRuns('governor', SHA), []);
+    assert.equal(calls.length, 1, 'a reader without the App reads nothing');
+  });
+
   describe('checkRun over a governor run already at the commit', () => {
     const SHA = 'b'.repeat(40);
     const APP = 77;

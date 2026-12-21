@@ -609,6 +609,25 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
     .then((rows) => rows.map((row) => ({ number: row.number, title: row.title, html_url: row.html_url, pull: Boolean(row.pull_request), body: row.body, labels: (row.labels ?? []).map((/** @type {{ name?: unknown } | string} */ l) => (typeof l === 'string' ? l : String(l?.name ?? ''))), ...authorOf(row) })))
     .catch((error) => { openRows = null; openSessions.clear(); throw error; });
   /**
+   * The runs of the check `name` at `sha` that `appId`'s App posted, newest
+   * first by id, as the API's `filter` answers them: `latest` or `all`.
+   * None for a reader without `appId`, which cannot tell governor's runs
+   * from another App's and reads nothing.
+   *
+   * @param {string} name
+   * @param {string} sha
+   * @param {'latest' | 'all'} filter
+   * @returns {Promise<Array<{ state: 'red' | 'green' | 'pending', title: string, completedAt: string }>>}
+   */
+  const ownRuns = async (name, sha, filter) => {
+    if (appId === undefined) return [];
+    const runs = await allPages(call, `/repos/${repo}/commits/${sha}/check-runs`, { check_name: name, filter, app_id: String(appId) }, undefined, (answer) => answer?.check_runs ?? []);
+    return runs
+      .filter((/** @type {any} */ r) => r?.name === name && r?.app?.id === appId && Number.isSafeInteger(r?.id))
+      .sort((/** @type {any} */ a, /** @type {any} */ b) => b.id - a.id)
+      .map((/** @type {any} */ r) => ({ state: runState(r.conclusion), title: String(r.output?.title ?? ''), completedAt: String(r.completed_at ?? '') }));
+  };
+  /**
    * The open issues of `rows` carrying the claim label `claim` that no open
    * PR in `rows` closes: the claimed tickets `openNaming` and `openClaimed`
    * both read.
@@ -1267,14 +1286,21 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
      * @returns {Promise<{ state: 'red' | 'green' | 'pending', title: string } | null>}
      */
     ownCheck: async (name, sha) => {
-      if (appId === undefined) return null;
-      const runs = await allPages(call, `/repos/${repo}/commits/${sha}/check-runs`, { check_name: name, filter: 'latest', app_id: String(appId) }, undefined, (answer) => answer?.check_runs ?? []);
-      const own = runs
-        .filter((/** @type {any} */ r) => r?.name === name && r?.app?.id === appId && Number.isSafeInteger(r?.id))
-        .reduce((/** @type {any} */ newest, /** @type {any} */ r) => (newest === null || r.id > newest.id ? r : newest), null);
-      if (own === null) return null;
-      return { state: runState(own.conclusion), title: String(own.output?.title ?? '') };
+      const own = (await ownRuns(name, sha, 'latest'))[0];
+      return own === undefined ? null : { state: own.state, title: own.title };
     },
+
+    /**
+     * Every run of the check `name` at `sha` that `appId`'s App posted,
+     * newest first by id, as {@link ownCheck} reads the latest, each with
+     * when it completed, empty while it has not. None for a reader without
+     * `appId`. Needs the App's Checks read.
+     *
+     * @param {string} name
+     * @param {string} sha
+     * @returns {Promise<Array<{ state: 'red' | 'green' | 'pending', title: string, completedAt: string }>>}
+     */
+    ownCheckRuns: (name, sha) => ownRuns(name, sha, 'all'),
 
     /**
      * Write the check run named `name` at `sha`: in progress, or completed

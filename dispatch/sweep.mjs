@@ -6,7 +6,8 @@
  * The bare fire first takes each repo's wait label off the tickets whose
  * `Blocked until:` date has passed (dispatch/waits.mjs), so its sweep sees
  * them freed, and adds it to each ready ticket the sweep read that its line
- * still holds. It sweeps each served repo turning pickup on whose
+ * still holds. It queues a review of each PR whose last one did not run
+ * (`rerunReviews`, dispatch/review.mjs). It sweeps each served repo turning pickup on whose
  * interval has passed since its last sweep (dispatch/pickup.mjs), and reads
  * each repo's due periodics (dispatch/periodics.mjs). The periodics launch
  * first, oldest due first, then the ready tickets. Once every launch has
@@ -26,6 +27,7 @@ import { autoOf } from './trust.mjs';
 import { tellerFor } from './told.mjs';
 import { STOPPED_EVENT, releaseStopped } from './stopped.mjs';
 import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
+import { rerunReviews } from './review.mjs';
 
 /**
  * A schedule fire's plan. The bare fire's due periodics go ahead of the
@@ -36,7 +38,7 @@ import { rulesOf, sayVerdict, saysOwn } from './ticket-verdict.mjs';
  * `done` records each repo's sweep and adds pickup's heartbeat line, which
  * the turn writes. The plan's `result` carries `heartbeat`, false until the
  * turn has written a pickup line. Its `unread` is complete once `done` has
- * run: the backlogs, the sweeps, the periodics and the wait labels, in that order.
+ * run: the backlogs, the sweeps, the periodics, the wait labels and the reviews, in that order.
  *
  * @param {import('./webhook/fire.mjs').Fire & { kind: 'schedule' }} invocation
  * @param {import('./turn.mjs').TurnContext} ctx
@@ -51,6 +53,8 @@ export const planSweep = async (invocation, ctx) => {
   const periodicsUnread = [];
   /** The wait labels the bare fire could not list, take off or add. @type {Array<{ repo: string, error: string }>} */
   const waitsUnread = [];
+  /** The reviews that did not run which the bare fire could not read or queue again. @type {Array<{ repo: string, error: string }>} */
+  const reviewsUnread = [];
   /** The served repos whose last sweep the bare fire could not read, or whose sweep it could not record. @type {Array<{ repo: string, error: string }>} */
   const sweepsUnread = [];
   /** The repos the bare fire sweeps, each with the time the turn read their last sweep, which it records. @type {Map<string, string>} */
@@ -72,6 +76,12 @@ export const planSweep = async (invocation, ctx) => {
       return (await clearWaitLabels({ reader: await ctx.readerFor(repo), repo, label, now: ctx.now(), log: ctx.log })).unread;
     }));
     waitsUnread.push(...byRepo.flat());
+    // Each repo turning prReview on, whatever its pickup says: a fire for
+    // each open PR whose last review did not run (dispatch/review.mjs). Each
+    // fire is a turn of its own, so it spends none of this one's launches.
+    const again = await Promise.all(ctx.served.filter(({ config }) => turnsOn(config, 'prReview')).map(async ({ repo }) =>
+      rerunReviews({ reader: await ctx.readerFor(repo), repo, now: ctx.now(), enqueue: ctx.enqueue, log: ctx.log })));
+    reviewsUnread.push(...again.flat());
   }
   // Every served repo's ready tickets in one queue; a repo
   // whose file turns pickup off is still swept, and its backlog unread.
@@ -297,7 +307,7 @@ export const planSweep = async (invocation, ctx) => {
           ctx.beats.push({ repo, beat: { pickup: { at: new Date(ctx.now()).toISOString(), started: startedOf(pickupOwn(repo)) } } });
         }
       }
-      failed.push(...unread, ...sweepsUnread, ...periodicsUnread, ...waitsUnread);
+      failed.push(...unread, ...sweepsUnread, ...periodicsUnread, ...waitsUnread, ...reviewsUnread);
     },
   };
 };
