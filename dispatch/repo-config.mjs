@@ -1313,11 +1313,12 @@ export const readConfig = (text) => {
 /**
  * A prompt file's text without a skill's frontmatter, which is the CLI's
  * metadata and nothing the model is to follow: a repo may point its
- * checklist at the skill its sessions run by hand.
+ * checklist at the skill its sessions run by hand. The file may open with a
+ * byte order mark and may have CRLF line endings.
  *
  * @param {string} text
  */
-export const withoutFrontmatter = (text) => text.replace(/^---\n[\s\S]*?\n---\n+/, '').trim();
+export const withoutFrontmatter = (text) => text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n)+/, '').trim();
 
 /**
  * The config with every prompt file it names read, through `read` (a path's
