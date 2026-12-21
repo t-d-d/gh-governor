@@ -8,7 +8,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { repoServed, servedRepos } from '../dispatch/repos.mjs';
-import { BUILT_IN_RUN, CONFIG_PATH, EFFORTS, GENERIC_SWITCHES, LABEL_READERS, OLD_CONFIG_PATH, PROMPT_KEYS, RUN_SECTIONS, SECTIONS, SECTION_PROMPTS, environmentFrom, readConfig, resolveFiles, runOf, switchOf, turnsOn } from '../dispatch/repo-config.mjs';
+import { BUILT_IN_RUN, CONFIG_PATH, EFFORTS, GENERIC_SWITCHES, LABEL_READERS, OLD_CONFIG_PATH, PROMPT_KEYS, RUN_SECTIONS, SECTIONS, SECTION_PROMPTS, environmentFrom, readConfig, resolveFiles, runOf, switchOf, turnsOn, withoutFrontmatter } from '../dispatch/repo-config.mjs';
 import { DEFAULT_MODEL } from '../scripts/lib/dispatch-prompt.mjs';
 import { PROMPTS } from '../dispatch/prompts.mjs';
 import { factoryFile } from './helpers/factory.ts';
@@ -697,6 +697,23 @@ describe('environmentFrom', () => {
     assert.ok(readConfig(named('askme')).ok);
     assert.ok(readConfig(named('env_01ASK')).ok);
     assert.match((readConfig(named(' ')) as { fault: string }).fault, /environment/);
+  });
+});
+
+describe('withoutFrontmatter', () => {
+  const FILE = '---\nname: review\nmetadata:\n  credits: []\n---\n\n# Review\n\nRead the diff.\n';
+
+  test('a prompt file with LF endings loses its front matter and keeps its body', () => {
+    assert.equal(withoutFrontmatter(FILE), '# Review\n\nRead the diff.');
+  });
+
+  test('a prompt file with CRLF endings loses its front matter and keeps its body', () => {
+    assert.equal(withoutFrontmatter(FILE.replace(/\n/g, '\r\n')), '# Review\r\n\r\nRead the diff.');
+  });
+
+  test('a prompt file that opens with a byte order mark loses its front matter, whatever its endings', () => {
+    assert.equal(withoutFrontmatter(`\uFEFF${FILE}`), '# Review\n\nRead the diff.');
+    assert.equal(withoutFrontmatter(`\uFEFF${FILE.replace(/\n/g, '\r\n')}`), '# Review\r\n\r\nRead the diff.');
   });
 });
 
