@@ -629,7 +629,8 @@ export const labelTickets = async (invocation, reader, coverage, deps, about) =>
       }
     }
     try {
-      await reader.addLabels(ticket, [plan.label]);
+      // Resent after a blip: no later turn adds a label this one missed.
+      await reader.addLabels(ticket, [plan.label], { resend: true });
       added.push(ticket);
     } catch (error) {
       failed.push({ ticket, error: messageOf(error) });

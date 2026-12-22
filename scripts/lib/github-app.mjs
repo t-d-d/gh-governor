@@ -1512,9 +1512,18 @@ export const githubReader = ({ token, repo, appId, renew, files, fetch = globalT
         .filter((row) => typeof row.created_at === 'string')
         .map((row) => ({ label: row.label.name, at: row.created_at, ours: postedByApp({ user: row.actor, performed_via_github_app: row.performed_via_github_app }, appId) })),
 
-    /** Add labels to an issue, leaving the ones it has. @param {number} number @param {string[]} labels */
-    addLabels: async (number, labels) => {
-      await call('POST', `/repos/${repo}/issues/${number}/labels`, { labels });
+    /**
+     * Add labels to an issue, leaving the ones it has, sent once unless
+     * `resend` marks it safe to repeat. A resend after a write GitHub saved
+     * but answered 500 puts back a label someone took off in the pause, so
+     * only a deployed label, which people rarely touch, is marked.
+     *
+     * @param {number} number
+     * @param {string[]} labels
+     * @param {{ resend?: boolean }} [options]
+     */
+    addLabels: async (number, labels, { resend = false } = {}) => {
+      await request(io, auth, 'POST', `/repos/${repo}/issues/${number}/labels`, { labels }, resend);
     },
 
     /**
