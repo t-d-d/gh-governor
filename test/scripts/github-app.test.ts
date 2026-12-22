@@ -499,6 +499,16 @@ describe('githubReader', () => {
     assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), { labels: ['deployed: dev'] });
   });
 
+  // A person may take a claim or a ready label off in the pause before a
+  // resend, which would put it back, so only a caller that marks it resends.
+  test('addLabels not marked to resend, answered with a 500, is sent once and fails', async () => {
+    let sent = 0;
+    const fetch = (async () => { sent += 1; return new Response('', { status: 500, statusText: 'Internal Server Error' }); }) as unknown as typeof globalThis.fetch;
+    const reader = githubReader({ token: 't', repo: 'acme/factory', fetch, sleep: async () => {} });
+    await assert.rejects(reader.addLabels(804, ['workflow: under development']), /500/);
+    assert.equal(sent, 1);
+  });
+
   test('removeLabel removes one label, its name escaped into the path', async () => {
     const { fetch, calls } = fakeFetch({ 'https://api.github.com/repos/acme/factory/issues/804/labels/workflow%3A%20ready%20for%20development': [] });
     const reader = githubReader({ token: 't', repo: 'acme/factory', fetch });

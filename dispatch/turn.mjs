@@ -158,7 +158,7 @@ export { CLAIM_STRANDED, CONNECTOR_MISSING, REPO_SKIPPED, ROUTINE_REFUSED, ticke
  *   openClosing: (n: number) => Promise<Array<{ number: number, title: string, html_url: string }>>,
  *   openClaimed: (claim: string) => Promise<Array<{ number: number, title: string, labels: string[] }>>,
  *   commit: (sha: string) => Promise<{ sha: string, message: string, parents?: string[] }>,
- *   addLabels: (n: number, labels: string[]) => Promise<void>,
+ *   addLabels: (n: number, labels: string[], options?: { resend?: boolean }) => Promise<void>,
  *   removeLabel: (n: number, label: string) => Promise<void>,
  *   labelRemovals: (n: number) => Promise<Array<{ label: string, at: string, ours: boolean }>>,
  *   labelAdds: (n: number) => Promise<Array<{ label: string, at: string, actor: string, ours?: boolean }>>,
