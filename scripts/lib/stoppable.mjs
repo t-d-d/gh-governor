@@ -17,6 +17,8 @@
  * Node built-ins only: the scripts run from a bare checkout.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
+
 /** Ctrl-C, `kill`, and a closed terminal. */
 const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 
@@ -26,26 +28,36 @@ let held;
 /** @param {typeof SIGNALS[number]} signal */
 const hold = (signal) => { held ??= signal; };
 
+/**
+ * How long a stop point waits for a signal already sent, as a count of steps
+ * and each step's milliseconds. The kernel may hand the signal to a thread of
+ * node's that has yet to run when the CLI has already ended: 12 ms late at
+ * most on a machine running three times the processes it has cores for.
+ */
+const LATE = { steps: 50, ms: 5 };
+
 /** What a stop point throws. */
 class Stopped extends Error {}
 
+const holding = () => process.listeners('SIGTERM').includes(hold);
+
 /** Hold each signal from here on. A second call changes nothing. */
 export const holdSignals = () => {
-  for (const signal of SIGNALS) {
-    if (!process.listeners(signal).includes(hold)) process.on(signal, hold);
-  }
+  if (holding()) return;
+  for (const signal of SIGNALS) process.on(signal, hold);
 };
 
 /**
  * Throws where a held signal has come, so the caller's `finally` runs and
  * nothing after it does. Awaited before a write that a stopped run must not
- * make.
+ * make. Takes a quarter of a second where no signal comes, and no time
+ * before the hold, when a signal would have ended the script itself.
  */
 export const stopPoint = async () => {
-  // Node hands over a signal only when its event loop reads its input. The
-  // first turn may already be past that, where an input event led here, so
-  // it takes a second.
-  await new Promise((resolve) => { setImmediate(() => setImmediate(resolve)); });
+  if (!holding()) return;
+  // Counted in steps, not by the clock: node reads its signals once a step,
+  // and a timer set just after a `spawnSync` may fire at once.
+  for (let step = 0; held === undefined && step < LATE.steps; step += 1) await sleep(LATE.ms);
   if (held !== undefined) throw new Stopped();
 };
 
