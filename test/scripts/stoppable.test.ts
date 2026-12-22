@@ -76,6 +76,9 @@ const runScript = (script: string, { onPut = 'exit 0', onSignIn = '', onRead = '
   }
 };
 
+/** Signals the script alone, a moment after the fake that runs this has gone on or ended. */
+const late = (signal: string) => `(sleep 0.02; kill -${signal} $PPID) </dev/null >/dev/null 2>&1 &`;
+
 for (const script of Object.keys(SCRIPTS)) {
   describe(`scripts/${script}.mjs, stopped while aws writes`, () => {
     test('a run nothing stops passes, and leaves no file', () => {
@@ -101,6 +104,15 @@ for (const script of Object.keys(SCRIPTS)) {
         });
       }
     }
+
+    // The kernel may hand the script's signal to a thread of node's that runs after aws has ended.
+    test('a signal the script sees only after aws has ended by it still ends the run, and leaves no file', () => {
+      const done = runScript(script, { onPut: `${late('TERM')} trap - TERM; kill -TERM $$` });
+      assert.notEqual(done.seen.length, 0, `aws was given a file: ${done.stderr}`);
+      assert.deepEqual(done.left, []);
+      assert.equal(done.signal, 'SIGTERM', done.stderr);
+      assert.match(done.stderr, /Stopped by SIGTERM/);
+    });
   });
 }
 
@@ -114,6 +126,19 @@ describe('scripts/lib/stoppable.mjs', () => {
     const done = runScript('mint-claude-login', { onSignIn: 'kill -TERM $PPID; sleep 0.1' });
     assert.deepEqual(done.seen, []);
     assert.deepEqual(done.left, []);
+    assert.equal(done.signal, 'SIGTERM', done.stderr);
+  });
+
+  test('mint-claude-login stores nothing after a signal it sees only once the sign-in has ended', () => {
+    const done = runScript('mint-claude-login', { onSignIn: late('TERM') });
+    assert.deepEqual(done.seen, []);
+    assert.deepEqual(done.left, []);
+    assert.equal(done.signal, 'SIGTERM', done.stderr);
+  });
+
+  test('move-secrets copies no further secret after a signal it sees only once aws has ended', () => {
+    const done = runScript('move-secrets', { onPut: late('TERM') });
+    assert.equal(done.seen.length, 1, done.seen.join('\n'));
     assert.equal(done.signal, 'SIGTERM', done.stderr);
   });
 
