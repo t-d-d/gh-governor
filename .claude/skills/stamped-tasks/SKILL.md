@@ -5,7 +5,7 @@ metadata:
   # A copy. Before editing it, read https://github.com/t-d-d/skills/blob/main/skills/vendor-skills/SKILL.md
   credits:
     - skill: stamped-tasks
-      url: "https://github.com/t-d-d/skills/blob/7759d21191199d1b8602b7d7ef09c075a453942b/skills/stamped-tasks/SKILL.md"
+      url: "https://github.com/t-d-d/skills/blob/2c42af6668f218c2f44a88c01a037932912fa46b/skills/stamped-tasks/SKILL.md"
 ---
 
 # Stamped tasks
@@ -173,7 +173,7 @@ Before the task runs, `run` sets up what it may write:
 
 The kernel enforces what a task reads and writes. `run` also compares the tree after the task with the tree before it: it notes each file's inode, size, mode, times and link count before the task, and compares after it. That catches a change the kernel allows, such as a `chmod` or a `touch` of a declared input. The line is `CHANGED  <task>: what was there before the run differs after it.`, with the paths under it. A folder is held to being the same folder with the same mode and owner, since making a file in it changes its times. Another program that writes in the repo while the task runs, such as an editor or a dev server, ends the run the same way: stop it, or name what it writes in `scratch`. Scratch, outputs, results and the files `run`'s own output is sent to are left out of the comparison.
 
-`run` does not start a task where it cannot list a folder in the repo, or look at a name in it, since what the folder holds is not known. The line is `UNLISTED <task>`, with the folders under it. Give the user that runs the task read and search access to the folder, or remove it.
+`run` does not start a task where it cannot list a folder in the repo, or look at a name in it, since what the folder holds is not known. The line is `UNLISTED <task>`, with the folders under it. Give the user that runs the task read and search access to the folder, or remove it. Where a task's `inputs`, `outputs` or `results` match a file git lists in a folder that cannot be searched, a command that looks at the task exits 2 with a line that names the file. `outputs` prints that line and goes on to the other tasks.
 
 `run` does not start a task where an undeclared file in the repo that no `.gitignore` in it ignores has a second name, a hard link, since the task could read it through a name outside the repo. The line is `LINKED   <task>`, with the files under it. Declare them, or remove the other name. A file the repo's `.gitignore` files ignore can never be an input, so the check leaves it out: a task in a repo where pnpm or uv links `node_modules` or `.venv` from its store runs without naming the folder. git's listing of ignored files stops at a submodule or a nested repo, so a file only that repo's `.gitignore` ignores still counts. Name such a folder in `covered`.
 
@@ -219,6 +219,27 @@ Things to tell the user when wiring this up:
 
 - **Pushes with the default token do not trigger workflows.** The stamp commit would land on the PR with no checks against it. The example workflow takes an optional `STAMP_PUSH_TOKEN` secret (GitHub App token or fine-grained PAT) so the push triggers a normal rerun, which finds everything fresh and commits nothing.
 - **Self-hosted runners** need a kernel with Landlock ABI 2 or later, python3, and ptrace permitted in the container for `strace` to work. Verify with a one-task run before relying on it.
+
+## Who can trust a stamp
+
+Tell the user this when wiring the tier up. A stamp makes three claims, and each rests on something different:
+
+| Claim | Rests on |
+|---|---|
+| Every repo file the task read is one its globs declare | The kernel, on each enforced run |
+| The task ran and passed on those inputs | Whoever wrote the file in `.stamps` |
+| A rerun would pass again | `audit` |
+
+The second is the weak one, and the first leans on it, since `"enforced": true` can be typed too. A changed task or glob shows in review, and a forged stamp looks like any other. § Where stamps live gives three ways to hold it:
+
+- **Development machines write stamps.** Nothing checks one before the merge, and `audit` reruns it that night.
+- **CI writes them, with no key.** Each changed input gets a CI run before the merge, and a stamp committed by hand is taken as CI's.
+- **CI writes and signs them.** A stamp CI did not sign is rerun before the merge. That stops a mistake, a conflict resolved by hand and an agent's shortcut.
+
+None stops a person who can push a branch and means to forge. The `stamp` job runs the branch's own workflow, script and task, so that person can read the key, or have CI sign what they like. A signature says the stamp was written with the key, not that the run was honest. Running the workflow and the script from main, and signing in a job that runs no code from the branch, would leave the task as the only way in, and review reads the task. The skill does not do that yet. The signature is in the stamp and not on the commit, so it survives a squash or rebase merge.
+
+- **Enough** where everyone whose stamps reach main is trusted not to forge, and the faults to catch are mistakes and shortcuts. With no key that takes in the author of a fork's pull request. A wrong stamp can sit on main until the next `audit`, so where a release must not ship on one, run `audit` before the release.
+- **Not enough** where one of them may forge on purpose, or where a pass must stand as evidence to someone outside the team. Run such a check as an ordinary required step on every pull request, and stamp nothing.
 
 ## Concurrent PRs
 
